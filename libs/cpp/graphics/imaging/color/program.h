@@ -18,6 +18,8 @@ static_assert(sizeof(Color_program_limit) == 4U && alignof(Color_program_limit) 
 static_assert(sizeof(Step_table) == sizeof(metal_step_header) && alignof(Step_table) == alignof(metal_step_header));
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+
 struct Table_texels {
     const device packed_float4* texels;
     uint2 extent;

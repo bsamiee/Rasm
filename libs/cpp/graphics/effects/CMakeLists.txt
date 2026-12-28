@@ -1,8 +1,8 @@
-project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect layouts, MSL operations, and material kernels" LANGUAGES C)
+project(rasm-effects VERSION 0.1.0 DESCRIPTION "Draw skies, clouds, water, particles, glass and light over a view, and carry one picture into the next, with Metal functions and kernels" LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-imaging-shaders rasm-reconstruction rasm-shading rasm-viewport)
+set(package_dependencies rasm-imaging rasm-reconstruction rasm-shading rasm-viewport)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

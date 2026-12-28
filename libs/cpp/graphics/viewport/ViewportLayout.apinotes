@@ -1,0 +1,5 @@
+---
+Name: ViewportLayout
+Tags:
+    - { Name: viewport_reading, EnumKind: CFClosedEnum }
+    - { Name: viewport_tone, EnumKind: CFClosedEnum }

@@ -2,6 +2,7 @@
 #include "fractures.h"
 #include "graphics/materials/program.h"
 #include "nap.h"
+#include "shrinkage.h"
 #include "solids.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -9,6 +10,7 @@
 MATERIAL_STAGE(material_flow);
 MATERIAL_STAGE(material_fractures);
 MATERIAL_STAGE(material_nap);
+MATERIAL_STAGE(material_shrinkage);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);
 MATERIAL_STAGE(material_inclusions);

@@ -3,29 +3,20 @@ internal import EffectsLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
+internal import ViewportLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private enum MeshDraw: String, CaseIterable, Sendable {
-    case sectionCap
     case xray
     case layeredTransparency
 
-    func encode(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, depth: any MTLTexture, into target: any MTLTexture,
-        graph: inout PassGraph
-    ) throws(RenderingError) {
-        let passes =
-            switch self {
-            case .sectionCap:
-                try mesh.sectionCap(
-                    cutBy: plane, material: .init(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), hatchWidth: 1.5), surfaceBias: 0.02, over: positions, camera: camera, into: target,
-                    load: .clear, in: &graph)
-            case .xray: [try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)]
-            case .layeredTransparency: [try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)]
-            }
-        try graph.encode(passes)
+    func pass(_ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, behind depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        switch self {
+        case .xray: try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
+        case .layeredTransparency: try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
+        }
     }
 }
 
@@ -67,7 +58,9 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
     return [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "\(occlusion.occlusion.steps)"]) { view, target throws(RenderingError) in
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
-        }, NamedPass(name: "eyeDomeShade") { view, target throws(RenderingError) in [try shader_eye_dome.standard.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)] },
+        }, NamedPass(name: "relief", tags: ["reading": "depth"]) { view, target throws(RenderingError) in
+            [try viewport_relief.edged.pass(depth: view.depth, color: view.color, camera: view.camera, into: target)]
+        },
         NamedPass(name: "contactShadow", tags: ["steps": "\(shadow.contact.steps)"]) { view, target throws(RenderingError) in
             [try shadow.with { $0.seed = view.sequence }.pass(view.surface, camera: view.camera, into: target)]
         },
@@ -102,7 +95,7 @@ private struct StyleFrame {
 
 private func angleMap(_ name: String, _ measure: AngleMap.Measure) -> NamedPass<StyleFrame> {
     NamedPass(name: "surfaceAngleMap", tags: ["measurement": name]) { view, target throws(RenderingError) in
-        try AngleMap(measure: measure, axis: SIMD3(0, 1, 0), range: 0...(.pi), opacity: 0.9).passes(view.surface, palette: view.ramp, through: view.angles, into: target)
+        try AngleMap(measure: measure, axis: SIMD3(0, 1, 0), range: 0...(.pi), opacity: 0.9).passes(view.surface, palette: view.ramp, camera: view.camera, through: view.angles, into: target)
     }
 }
 
@@ -122,10 +115,12 @@ private let stylePasses: [NamedPass<StyleFrame>] = [
     NamedPass(name: "isolineBands", tags: ["labels": "on"]) { view, target throws(RenderingError) in
         [try shader_isoline_band.standard.with { $0.lines.interval = 0.08 }.pass(view.scalar, ramp: view.ramp, labels: view.labels, into: target)]
     },
-    NamedPass(name: "materialCapture") { view, target throws(RenderingError) in
-        [try shader_material_capture.standard.with { $0.rotation = view.rotation }.pass(view.surface, sphere: view.sphere, tint: view.shade, camera: view.camera, into: target)]
+    NamedPass(name: "capturedTones") { view, target throws(RenderingError) in
+        [try viewport_tone_table.captured.with { $0.turn = view.rotation }.pass(view.surface, table: view.sphere, object: view.shade, camera: view.camera, into: target)]
     }, angleMap("slope", .slope), angleMap("aspect", .aspect(north: SIMD3(0, 0, -1))), angleMap("draft", .draft),
-    NamedPass(name: "coolWarmShade") { view, target throws(RenderingError) in [try shader_cool_warm.standard.pass(view.surface, material: view.shade, camera: view.camera, into: target)] },
+    NamedPass(name: "litTones") { view, target throws(RenderingError) in
+        [try viewport_tone_table.lit.pass(view.surface, table: view.ramp, object: view.shade, camera: view.camera, into: target)]
+    },
     NamedPass(name: "reflectionLines") { view, target throws(RenderingError) in
         [try shader_reflection_lines.standard.with { $0.axis = SIMD3(0, 1, 0) }.pass(view.surface, camera: view.camera, into: target)]
     }
@@ -276,10 +271,9 @@ internal enum ViewportSuite {
                 registerMetalWorkload("Viewport.\(mode.rawValue)", tags: ["triangles": "\(triangles)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let output = try resolution.output()
                     let mesh = try makeMeshVertices(triangles: triangles, device: output.device)
-                    let (cameras, positions, depth) = try await resolution.geometry(on: output.device, shift: 0.1)
-                    let plane = try defaultViewportPlane(normal: SIMD3(0, 0, 1))
-                    return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: output, inputs: [positions, depth, mesh.buffer]) { frame, graph throws(RenderingError) in
-                        try mode.encode(mesh, camera: cameras[frame], plane: plane, positions: positions, depth: depth, into: output, graph: &graph)
+                    let (cameras, _, depth) = try await resolution.geometry(on: output.device, shift: 0.1)
+                    return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: output, inputs: [depth, mesh.buffer]) { frame, graph throws(RenderingError) in
+                        try graph.encode(mode.pass(mesh, camera: cameras[frame], behind: depth, into: output))
                     }
                 }
             }

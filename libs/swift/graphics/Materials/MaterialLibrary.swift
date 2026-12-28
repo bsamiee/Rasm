@@ -3,6 +3,7 @@ public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 public import OrderedCollections
 public import Rendering
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +11,8 @@ public import Rendering
     public struct Parameter: Sendable {
         public let path: String
         public let meaning: String
-        public let unit: String
+        public let unit: parameter_unit
+        public let code: String
         public let scalar: material_scalar
         public let offset: Int
         public let lanes: Int
@@ -36,16 +38,22 @@ public import Rendering
         public let role: material_role
         public let surfaces: Int
         public let width: Float
-        public let presets: [String: Preset]
-        public let parameters: [String: Parameter]
-        public let parts: [String: (part: String, offset: Int)]
+        public let presets: OrderedDictionary<String, Preset>
+        public let parameters: OrderedDictionary<String, Parameter>
+        public let parts: OrderedDictionary<String, (part: String, offset: Int)>
+    }
+
+    public struct Match: Sendable {
+        public let stage: Stage
+        public let presets: [String]
     }
 
     public struct Channel: Sendable {
         public let name: String
         public let exchange: String
         public let meaning: String
-        public let unit: String
+        public let unit: parameter_unit
+        public let code: String
         public let property: material_property
         public let lanes: Int
         public let isColor: Bool
@@ -53,15 +61,16 @@ public import Rendering
         public let unformed: SIMD4<Float>
     }
 
-    private static let name = "rasm-material-shaders"
+    private static let name = "rasm-materials"
 
     private let binary: NativeLibrary
     let runtime: material_interface
     let handle: material_library
+    let pictures: PictureCache
     public let device: any MTLDevice
-    public let stages: [String: Stage]
-    public let parts: [String: Stage]
-    public let channels: [String: Channel]
+    public let stages: OrderedDictionary<String, Stage>
+    public let parts: OrderedDictionary<String, Stage>
+    public let channels: OrderedDictionary<String, Channel>
 
     public convenience init(folder: URL, device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
@@ -94,6 +103,7 @@ public import Rendering
                 listing: UnsafeRawPointer(arena.copy(text)).bindMemory(to: CChar.self, capacity: text.count), listing_size: text.count)
         }
         let kept = archives?.path(percentEncoded: false)
+        pictures = try PictureCache(on: device)
         let handle = try unsafe runtime.made { library, error in
             unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(device as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
         }
@@ -104,7 +114,7 @@ public import Rendering
         parts = unsafe Self.listed { records in unsafe runtime.library_parts_read(handle, records) }
         var listed: UnsafePointer<material_channel>?
         let count = unsafe runtime.library_channels_read(handle, &listed)
-        channels = unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: listed, count: count).lazy.map(Channel.init).map { channel in (channel.name, channel) })
+        channels = unsafe OrderedDictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: listed, count: count).lazy.map(Channel.init).map { channel in (channel.name, channel) })
         unsafe self.handle = handle
     }
 
@@ -115,10 +125,10 @@ public import Rendering
         try RenderingError.require(source === self, .sameLibrary)
     }
 
-    private static func listed(_ read: (UnsafeMutablePointer<UnsafePointer<material_stage>?>) -> Int) -> [String: Stage] {
+    private static func listed(_ read: (UnsafeMutablePointer<UnsafePointer<material_stage>?>) -> Int) -> OrderedDictionary<String, Stage> {
         var records: UnsafePointer<material_stage>?
         let count = unsafe read(&records)
-        return unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).lazy.map(Stage.init).map { stage in (stage.name, stage) })
+        return unsafe OrderedDictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).lazy.map(Stage.init).map { stage in (stage.name, stage) })
     }
 
     public var usage: material_usage { withExtendedLifetime(self) { unsafe runtime.library_usage_read(handle) } }
@@ -143,8 +153,8 @@ extension MaterialLibrary.Parameter {
     fileprivate init(_ record: material_parameter) {
         path = unsafe String(cString: record.path)
         meaning = unsafe String(cString: record.meaning)
-        unit = unsafe String(cString: record.code)
-        (scalar, offset, lanes) = unsafe (record.scalar, Int(record.offset), Int(record.lanes))
+        code = unsafe String(cString: record.code)
+        (unit, scalar, offset, lanes) = unsafe (record.unit, record.scalar, Int(record.offset), Int(record.lanes))
         limits = unsafe record.least...max(record.least, record.most)
         usual = unsafe record.usual_least...max(record.usual_least, record.usual_most)
         cases = unsafe OrderedDictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: record.cases, count: record.case_count).map { held in unsafe (String(cString: held.name), held.value) })
@@ -156,7 +166,7 @@ extension MaterialLibrary.Stage {
     fileprivate init(_ record: material_stage) {
         name = unsafe String(cString: record.name)
         (size, role, surfaces, width) = unsafe (record.size, record.role, Int(record.surfaces), record.width)
-        presets = unsafe Dictionary(
+        presets = unsafe OrderedDictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.presets, count: record.preset_count).map { preset in
                 let entries = unsafe UnsafeBufferPointer(start: preset.entries, count: preset.entry_count).map { entry in unsafe (String(cString: entry.place), String(cString: entry.name)) }
                 return unsafe (
@@ -165,10 +175,10 @@ extension MaterialLibrary.Stage {
                         record: Data(bytes: preset.record, count: record.size), entries: Dictionary(uniqueKeysWithValues: entries), source: preset.source.map { unsafe String(cString: $0) })
                 )
             })
-        parameters = unsafe Dictionary(
+        parameters = unsafe OrderedDictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameter_count).lazy.map(MaterialLibrary.Parameter.init).map { parameter in (parameter.path, parameter) }
         )
-        parts = unsafe Dictionary(
+        parts = unsafe OrderedDictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.members, count: record.member_count).map { member in
                 unsafe (String(cString: member.path), (part: String(cString: member.part), offset: Int(member.offset)))
             })
@@ -180,8 +190,8 @@ extension MaterialLibrary.Channel {
         name = unsafe String(cString: record.name)
         exchange = unsafe String(cString: record.exchange)
         meaning = unsafe String(cString: record.meaning)
-        unit = unsafe String(cString: record.code)
-        (property, lanes, isColor) = unsafe (record.property, Int(record.lanes), record.color != 0)
+        code = unsafe String(cString: record.code)
+        (unit, property, lanes, isColor) = unsafe (record.unit, record.property, Int(record.lanes), record.color != 0)
         limits = unsafe record.least...max(record.least, record.most)
         unformed = unsafe record.unformed
     }
@@ -213,15 +223,14 @@ extension material_interface {
         var error: material_error?
         defer { unsafe error_destroy(error) }
         let status = unsafe call(&error)
-        var failure: NSError {
-            let (text, spot) = unsafe (String(cString: error_message_read(error)), String(cString: error_place_read(error)))
-            let details: [String: String?] = [NSLocalizedDescriptionKey: text, NSLocalizedFailureReasonErrorKey: spot.isEmpty ? nil : spot]
-            return NSError(domain: "Materials", code: Int(status.rawValue), userInfo: details.compactMapValues(\.self))
+        var refusal: MaterialRefusal {
+            let (message, place) = unsafe (String(cString: error_message_read(error)), String(cString: error_place_read(error)))
+            return MaterialRefusal(status: status, place: place.isEmpty ? nil : place, message: message)
         }
         switch status {
         case .done: ()
-        case .stalled: throw .renderStalled(failure)
-        default: throw .renderFailed(failure)
+        case .stalled: throw .renderStalled(refusal as NSError)
+        default: throw .renderFailed(refusal as NSError)
         }
     }
 
@@ -237,7 +246,24 @@ extension material_interface {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension MaterialLibrary.Preset { fileprivate var words: [String] { [source].compactMap(\.self) + entries.values } }
+
 extension MaterialLibrary {
+    public func search(_ text: String) -> [Match] {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        func holds(_ texts: [String]) -> Bool { words.allSatisfy { word in texts.contains { held in held.localizedStandardContains(word) } } }
+        let found = stages.values.compactMap { stage -> (isNamed: Bool, match: Match)? in
+            let stated = [stage.name] + stage.parameters.values.flatMap { parameter in [parameter.path, parameter.meaning] }
+            let presets = stage.presets.filter { name, preset in holds([stage.name, name] + preset.words) }.keys.elements
+            return switch (holds(stated), presets.isEmpty) {
+            case (false, true): nil
+            case (true, true): (holds([stage.name]), Match(stage: stage, presets: stage.presets.keys.elements))
+            case (_, false): (holds([stage.name]) || presets.contains { name in holds([stage.name, name]) }, Match(stage: stage, presets: presets))
+            }
+        }
+        return (found.filter(\.isNamed) + found.filter { entry in !entry.isNamed }).map(\.match)
+    }
+
     @unsafe func opaque(_ resource: any MTLResource) throws(RenderingError) -> UnsafeMutableRawPointer {
         try RenderingError.require(resource.device === device, .sameDevice)
         return unsafe Unmanaged.passUnretained(resource as AnyObject).toOpaque()

@@ -22,10 +22,7 @@ extension shader_occlusion: CameraRecord {
         try target.requireExtent(of: [intermediate] + illumination.compactMap(\.self))
         let record = try seen(from: camera, in: target)
         let filtered: [(any MTLTexture)?] = [target, intermediate] + surface.textures
-        return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: illumination),
-            EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])
-        ]
+        return [try record.pass(into: intermediate, reading: surface.textures, tables: illumination), EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])]
     }
 }
 
@@ -43,27 +40,6 @@ extension shader_contact_shadow: CameraRecord {
 }
 
 // --- [DEPTH_CUES] ----------------------------------------------------------------------
-
-extension shader_cavity: CameraRecord {
-    public static let function = "viewport_cavity_shade"
-
-    public static let standard = Self(camera: .init(), ridge: 0.6, valley: 0.8, stride: 1, reach: 0.5)
-
-    public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).pass(into: target, reading: surface.textures + [color])
-    }
-}
-
-extension shader_eye_dome: CameraRecord {
-    public static let function = "viewport_eye_dome_shade"
-
-    public static let standard = Self(camera: .init(), strength: 1.4, near_radius: 2, far_radius: 8, far_share: 0.45)
-
-    public func pass(depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(depth.pixelFormat.isDepth, .pixelFormat(depth.pixelFormat))
-        return try seen(from: camera, in: target).pass(into: target, reading: [depth, color])
-    }
-}
 
 extension shader_occluded_ghost: CameraRecord {
     public static let function = "viewport_occluded_ghost"
@@ -104,15 +80,16 @@ public struct AccumulatedView: Sendable {
     }
 
     public func accumulating(
-        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, camera: ViewportCamera, onto previous: Self? = nil,
-        settings: metal_accumulation = .resting
+        _ picture: any MTLTexture, depth: any MTLTexture, normals: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil, field: motion_field? = nil, camera: ViewportCamera,
+        onto previous: Self? = nil, settings: metal_accumulation = .resting
     ) throws(RenderingError) -> Pass {
-        try color.requireExtent(of: [picture, depth] + [normals, motion].compactMap(\.self))
+        try color.requireExtent(of: [picture, depth] + [normals].compactMap(\.self))
         let started = settings.with(halfLife: previous == nil ? 0 : settings.half_life)
-        let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth)
-        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
         let vectors = motion.map { [.rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float].contains($0.pixelFormat) } ?? false
-        return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)], constants: [0: .bool(vectors)])
+        let frame = motion_field(across: frame_motion_field.across, down: frame_motion_field.down, span: frame_motion_field.span, moment: 0, confident: vectors ? 0 : 1, fit: .stretched)
+        let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth, motion: field ?? frame)
+        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
+        return EffectLibrary.pass("history_accumulate", textures: textures, buffers: [.value(record)])
     }
 
     public func filtered(through intermediate: Self, into target: Self, rounds: Int = 4, settledAfter samples: Float = 32, settings: metal_accumulation) throws(RenderingError) -> [Pass] {

@@ -22,7 +22,13 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/effects/simulation/simulation.h"
+#include "graphics/simulation/fluids/compositing.h"
+#include "graphics/simulation/fluids/flow.h"
+#include "graphics/simulation/library.h"
+#include "graphics/simulation/particles/neighbors.h"
+#include "graphics/simulation/particles/system.h"
+#include "graphics/simulation/potentials/gradients.h"
+#include "graphics/simulation/waves.h"
 #include "metal/compute_harness.hpp"
 
 namespace {

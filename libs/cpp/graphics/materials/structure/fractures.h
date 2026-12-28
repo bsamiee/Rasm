@@ -1,5 +1,6 @@
 #pragma once
 
+#include "constituents.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "relief.h"
@@ -9,22 +10,23 @@
 enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_fracture_branches = 4 };
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
 constexpr constant uint sheet_layers = 6U;
 constexpr constant float uniform_half_width = 1.7320508F;
 constexpr constant float least_share = 1.0F / 256.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_constituent {
-    packed_float3 color COLOR("Color light leaves with, linear Rec.709");
-    packed_float3 free_path PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean free path per channel");
-    float scattering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that scatters inside");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the constituent takes under the finish of its host");
-    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of its surface");
-    float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the constituent that conducts");
-    float relief PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands above its host, negative where it is lost");
-} material_constituent;
 
 typedef struct material_attitude {
     float strike PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of its trace on the face");
@@ -436,10 +438,10 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
     const Dual<2> across = frame.projected(frame.at.x, float3(1.0F, 0.0F, 0.0F));
     return fold(Steps<sheet_layers>(float(set.sized()) * (metal::floor(at.x - 0.5F + bound) - first + 1.0F)), state, [&](const uint index, const State& found) {
         const int layer = int(first) + int(index);
-        const float2 patch = at.yz + drawn(int4(layer, 0, 0, shift), seed).xy;
+        const float2 patch = at.yz + unit_draws(int4(layer, 0, 0, shift), seed).xy;
         const float2 cell = metal::floor(patch) * held.yz;
         const int4 key(layer, int2(cell), pose_of_patch);
-        const uint4 words = keyed(key, seed);
+        const uint4 words = hashed(key, seed);
         const uint name = mixed_word(words.z);
         const auto grown = [&] {
             const float4 draw = unit_draws(words);
@@ -457,7 +459,7 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
                 const float segment = scale * set.segment;
                 const float section = along.value / segment;
                 const float whole = metal::floor(section);
-                const auto offset = [&](const float end) { return shifting * (drawn(int4(layer, int(whole + end), int(cell.x), offset_of_segment), seed).x - 0.5F); };
+                const auto offset = [&](const float end) { return shifting * (unit_draws(int4(layer, int(whole + end), int(cell.x), offset_of_segment), seed).x - 0.5F); };
                 const float2 ends(offset(0.0F), offset(1.0F));
                 const float jog = metal::saturate((section - whole - 1.0F) / crossing + 1.0F);
                 return float2(metal::mix(ends.x, ends.y, jog), (ends.y - ends.x) * float(jog > 0.0F && jog < 1.0F) / (crossing * segment));
@@ -486,7 +488,7 @@ static inline auto sheets(const material_fracture_network& set, const Fracture_f
             const Dual<2> remaining = 1.0F - squared(depth);
             const State parent = traced(path, slope, remaining - squared(along / half_length), found);
             return fold(Steps<material_fracture_branches>(set.branch_length > 0.0F ? set.branches : 0U), parent, [&](const uint child, const State& before) {
-                const float4 fork = signed_draws(keyed(int4(key.xyz, first_fork + int(child) + pose_of_patch), seed));
+                const float4 fork = signed_draws(hashed(int4(key.xyz, first_fork + int(child) + pose_of_patch), seed));
                 const float heading = metal::copysign(1.0F, fork.x);
                 const float root = 2.0F * metal::abs(fork.x) - 1.0F;
                 const float2 smaller = 1.0F - (1.0F - ratio) * metal::abs(fork.yw);
@@ -544,11 +546,11 @@ static inline auto network(const material_fracture_network& set, const Fracture_
 
     const auto block_at = [&](const float middle, const int3 corner) {
         const int column = int(metal::floor(place.x - middle)) + corner.x;
-        const float aside = drawn(int4(column, 0, 0, row_offset), set.seed).x;
+        const float aside = unit_draws(int4(column, 0, 0, row_offset), set.seed).x;
         const int row = int(metal::floor(place.y + aside - middle)) + corner.y;
-        const float below = active_axes.z * drawn(int4(column, row, 0, level_offset), set.seed).x;
+        const float below = active_axes.z * unit_draws(int4(column, row, 0, level_offset), set.seed).x;
         const int3 cell(column, row, int(metal::floor(place.z + below - middle * active_axes.z)) + corner.z);
-        const uint4 words = keyed(int4(cell, 0), set.seed);
+        const uint4 words = hashed(int4(cell, 0), set.seed);
         const float3 center = float3(cell) + (0.5F + disorder * set.healing * set.spread * signed_draws(words << 16U).xyz) * active_axes - float3(0.0F, aside, below);
         const float3 offset = place - center;
         const float3 squared = offset * offset;
@@ -566,7 +568,7 @@ static inline auto network(const material_fracture_network& set, const Fracture_
             const auto faced_by = [&] {
                 const float3 gradient = -side * float3(lanes == 0) * frame.density;
                 return parting(
-                    0.5F - metal::abs(local[axis]), Dual_vector<3, 2>::made([&](const int i) { return gradient[i]; }), 1.0F, -side[axis], true, keyed(int4(cell, first_face + int(axis)), set.seed).x);
+                    0.5F - metal::abs(local[axis]), Dual_vector<3, 2>::made([&](const int i) { return gradient[i]; }), 1.0F, -side[axis], true, hashed(int4(cell, first_face + int(axis)), set.seed).x);
             };
             return active_axes[axis] > 0.0F ? step(faced_by(), before) : before;
         });
@@ -703,42 +705,14 @@ static inline auto fractures(const material_fractures& set, const Surface_locati
 
 // --- [FILLING]
 
-static inline auto mingled(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
-    const auto mixed = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
-    const auto absorbed = [](const float3 color) { return metal::log(metal::max(color, FLT_MIN)); };
-    return {
-        .color = metal::exp(mixed(absorbed(first.color), absorbed(second.color))),
-        .free_path = mixed(float3(first.free_path), float3(second.free_path)),
-        .scattering = mixed(first.scattering, second.scattering),
-        .roughness = mixed(first.roughness, second.roughness),
-        .ior = mixed(first.ior, second.ior),
-        .metalness = mixed(first.metalness, second.metalness),
-        .relief = mixed(first.relief, second.relief)
-    };
-}
-
-static inline auto stated(const material_constituent part) -> bool { return part.ior > 0.0F; }
-
-static inline auto stated(const material_constituent part, const material_constituent otherwise) -> material_constituent { return stated(part) ? part : otherwise; }
-
-static inline auto surfaced(const material_constituent made, const metal_surface_properties surface = dielectric_surface()) -> metal_surface_properties {
-    return with<&metal_surface_properties::base,
-        &metal_surface_properties::conductor,
-        &metal_surface_properties::subsurface,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::ior>(
-        surface, float4(made.color, 1.0F), float4(made.color, made.metalness), float4(made.color, made.scattering), float4(made.free_path, 0.0F), made.roughness, made.ior);
-}
-
 static inline auto filled(const material_fractures& set, const Fractured& found, const Dual<2> scale = 1.0F) -> Filled {
     constexpr uint laminae = 5U;
     constexpr float thinning = 1.0F / 24.0F;
     constexpr float grouping = 4.0F;
     const material_fracture_filling& filling = set.filling;
-    const material_constituent mineral = stated(filling.body, stated(filling.core, filling.margin));
-    const material_constituent residual = stated(filling.margin, mineral);
-    const material_constituent interior = stated(filling.core, mineral);
+    const material_constituent mineral = filling.body.stated() ? filling.body : filling.core.stated() ? filling.core : filling.margin;
+    const material_constituent residual = filling.margin.stated() ? filling.margin : mineral;
+    const material_constituent interior = filling.core.stated() ? filling.core : mineral;
     const Dual<2> blur = found.stock.footprint(found.bend);
     const Dual<2> split = filling.feathered_share() * found.opening;
     const Dual<2> bare = found.presence.value > 0.0F ? coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
@@ -775,16 +749,16 @@ static inline auto filled(const material_fractures& set, const Fractured& found,
     const auto seam = [&] { return max(torn.within(found.opening + residue) - torn.within(max(found.opening - residue, 0.0F)), 0.0F); };
     const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * found.opening, batter * found.opening) : 0.0F, beyond);
     const Dual<2> share = mix(drawn_share, 1.0F, found.unseen);
-    const Dual<2> margin = near && residue.value > 0.0F && stated(residual) ? seam() : 0.0F;
+    const Dual<2> margin = near && residue.value > 0.0F && residual.stated() ? seam() : 0.0F;
     const Dual<2> lift = found.lift(set.motion, scale);
     const Dual<2> band = saturate(filling.banding * layered[2]);
-    const material_constituent body = share.value > 0.0F ? mingled(mingled(mineral, residual, band.value), interior, core.value) : mineral;
+    const material_constituent body = share.value > 0.0F ? mixed<Mixing::intimate>(mixed<Mixing::intimate>(mineral, residual, band.value), interior, core.value) : mineral;
     const Dual<2> relief = mix(mix(mineral.relief, residual.relief, band), interior.relief, core);
     const Dual<2> rise = share * relief + margin * residual.relief + lift;
     return {
         body,
         residual,
-        filling.opacity * float(stated(mineral)),
+        filling.opacity * float(mineral.stated()),
         share,
         margin,
         rise,
@@ -797,10 +771,10 @@ static inline auto mineralized(const Surface_state& host, const Filled& vein, co
     const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
     const auto altered = host.with<&Surface_state::surface>(walls);
     const auto laid = [&] {
-        const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, surfaced(vein.body), vein.opacity), vein.body.roughness);
-        return altered.replaced(body, vein.share, kinds.x).replaced(surfaced(vein.residue), vein.margin, kinds.y);
+        const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, vein.body.surface(), vein.opacity), vein.body.roughness);
+        return altered.replaced(body, vein.share, kinds.x).replaced(vein.residue.surface(), vein.margin, kinds.y);
     };
-    return (stated(vein.body) ? laid() : altered).raised(vein.rise);
+    return (vein.body.stated() ? laid() : altered).raised(vein.rise);
 }
 
 template <typename Older>

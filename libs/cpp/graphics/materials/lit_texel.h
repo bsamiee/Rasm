@@ -98,7 +98,8 @@ template <uint... Row>
 // --- [SURFACES]
 
 [[gnu::always_inline]] static inline auto lit_surface(
-    const thread material_texel& texel, const shading::Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const float2 footprint = float2(0.0F)) -> shading::Lit_surface {
+    const thread material_texel& texel, const shading::Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const metal::float2x2 footprint = metal::float2x2(0.0F))
+    -> shading::Lit_surface {
     const auto& held = texel.surface;
     const float depth = metal::fdim(texel.coat_height, texel.height);
     const float pooled = held.coat_thickness > 0.0F && depth > 0.0F ? depth / held.coat_thickness : 1.0F;

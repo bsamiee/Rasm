@@ -34,6 +34,13 @@ typedef struct ROLE(substance, 0.1F) material_translucent {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_pearl::operator()(const Surface_state held) const -> Surface_state {
@@ -50,7 +57,7 @@ inline auto material_pearl::operator()(const Surface_state held) const -> Surfac
         const float change = metal::mix(terraced(line - 1.0F), terraced(line), metal::saturate(safe_div(level - line, width, 1.0F)));
         const float hidden = metal::length(float2((1.0F - noise_visibility(pixel / reach)) * spread, (1.0F - seen) * stepped * metal::rsqrt(12.0F)));
         const Repeated_layers stack{{ior, metal::max(tablet + spread * standard.x + seen * stepped * change, 0.0F)}, {organic_ior, organic}, disorder, hidden, tablets};
-        const auto returned = [&](const float cosine) { return metal::saturate(observed(visible_light, illuminant_d65, [&](const Wavelengths at) { return stack(cosine, at); }).reflectance()); };
+        const auto returned = [&](const float cosine) { return observed(visible_light, illuminant_d65, [&](const Wavelengths at) { return stack(cosine, at); }).reflectance(); };
         const float3 facing = returned(1.0F);
         const float3 tilted = returned(conductor_edge_cosine);
         const float strongest = metal::max3(facing.x, facing.y, facing.z);

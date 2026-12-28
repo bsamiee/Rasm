@@ -27,6 +27,7 @@ Tags:
     - { Name: metal_wave_profile_code, EnumKind: CFClosedEnum }
     - { Name: metal_medium_code, EnumKind: CFClosedEnum }
     - { Name: metal_surface_mark_code, EnumKind: CFClosedEnum }
+    - { Name: shading_weather_form, EnumKind: CFClosedEnum }
     - { Name: metal_hatch_filter_code, EnumKind: CFClosedEnum }
     - { Name: metal_display_encoding, EnumKind: CFClosedEnum }
     - { Name: metal_pixel_alpha, EnumKind: CFClosedEnum }

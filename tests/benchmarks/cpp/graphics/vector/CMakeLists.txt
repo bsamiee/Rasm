@@ -1,5 +1,5 @@
-project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
+project(rasm-vector-bench LANGUAGES CXX OBJCXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-add_metal_benchmark(${PROJECT_NAME} LIBRARIES rasm-vector-shaders)
+add_metal_benchmark(${PROJECT_NAME} LIBRARIES rasm-vector)

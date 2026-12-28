@@ -94,7 +94,7 @@ struct EffectsOracleTests {
             let periods = try samples.map { context in
                 let draw = glitch.draw(in: size, context: context, budget: .full)
                 try #require(draw.record.count >= MemoryLayout<Glitch>.size)
-                return unsafe draw.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Glitch.self).blocks.seed.period }
+                return unsafe draw.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Glitch.self).blocks.seed.draw }
             }
             #expect(periods.allSatisfy { $0 == periods.first })
         default:

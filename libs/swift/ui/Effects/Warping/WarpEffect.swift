@@ -167,7 +167,7 @@ public enum WarpEffect: Sendable {
             Wave_parameters(
                 profile: profile, count: min(count, Self.counts.upperBound), wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound),
                 amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount, direction: Float(direction.radians), spread: Float(spread.radians), shift: phase - Float(elapsed * rate),
-                decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius), seed: metal_seed_parameters(seed: seed, period: 0, stream: Wave_parameters.self))
+                decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius), seed: metal_seed_parameters(seed: seed, draw: 0, stream: Wave_parameters.self))
         }
     }
 
@@ -258,7 +258,7 @@ extension WarpEffect {
         public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
             let turbulence = Turbulence_parameters(
                 source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: context.time), amount: SIMD2(1, Float(vertical)),
-                seed: metal_seed_parameters(seed: seed, period: 0, stream: Turbulence_parameters.self))
+                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Turbulence_parameters.self))
             let reach = Float(abs(amplitude.value)) * size.extent.min() * SIMD2(1, abs(Float(vertical)))
             return WarpDrawing(.turbulence(turbulence), wrap: .clamp, share: amplitude, reach: reach)
         }
@@ -434,7 +434,7 @@ extension WarpEffect {
             let gain = Float(turn.radians)
             let pose = Pose_shake_parameters(
                 rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel, rotation: gain, zoom: max(zoom, 0.01), octaves: octaves.layout,
-                seed: metal_seed_parameters(seed: seed, period: 0, stream: Pose_shake_parameters.self))
+                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Pose_shake_parameters.self))
             let still = metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
             let expansion: Float = 0.5 * simd_length(size.extent) * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
             return WarpDrawing(

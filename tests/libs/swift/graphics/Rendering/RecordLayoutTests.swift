@@ -43,7 +43,7 @@ struct RecordLayoutTests {
         let filter = RecordLayout(of: Defocus_radius.self)
         let shape = RecordLayout(of: vector_shape.self)
         let expected = [
-            (filter, "focus.focal_length", MemoryLayout<Defocus_radius>.offset(of: \.focus)), (filter, "limit", MemoryLayout<Defocus_radius>.offset(of: \.limit)),
+            (filter, "lens.focus.focal_length", MemoryLayout<Defocus_radius>.offset(of: \.lens.focus)), (filter, "limit", MemoryLayout<Defocus_radius>.offset(of: \.limit)),
             (shape, "fill_rule", MemoryLayout<vector_shape>.offset(of: \.fill_rule)), (shape, "blend_mode", MemoryLayout<vector_shape>.offset(of: \.blend_mode))
         ]
         expected.forEach { layout, name, offset in #expect(layout.fields.first { $0.name == name }?.offset == offset, "\(name)") }

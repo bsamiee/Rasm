@@ -26,7 +26,7 @@ extension WarpEffect {
                     return UInt32(texels.isFinite ? min(max(1, texels), CGFloat(Int32.max / 4)) : 1)
                 } ?? 0
             let record = EffectsLayout.shader_pixel_sort(
-                seed: metal_seed_parameters(seed: seed, period: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
+                seed: metal_seed_parameters(seed: seed, draw: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
                 jitter: jitter.isFinite ? Float(min(max(0, jitter), 1)) : 0, span: span, descending: descending ? 1 : 0, metric: metric)
             return jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true) ? record : nil
         }

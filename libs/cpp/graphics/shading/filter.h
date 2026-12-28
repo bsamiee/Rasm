@@ -4,6 +4,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "primitives.h"
 #include "textures.h"
 

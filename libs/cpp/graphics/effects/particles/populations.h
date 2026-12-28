@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/procedural/shapes.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
@@ -284,7 +284,7 @@ struct Sprite {
         return float4(bright.rgb, disc.a) * safe_div(core * core, radius * radius);
     }
 
-    auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? blend_normal_premul(held, front) : metal::max(held, front); }
+    auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? source_over(held, front) : metal::max(held, front); }
 
     auto stamped(const Scattered element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
         const float4 over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
@@ -409,7 +409,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
         const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
         const float side = values.x * lattice.scale;
         const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
-        return blend_normal_premul(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
+        return source_over(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
     const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};

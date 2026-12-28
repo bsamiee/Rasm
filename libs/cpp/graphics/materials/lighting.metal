@@ -16,7 +16,7 @@ using shading::Base;
 using shading::basis;
 using shading::clip_to_ndc;
 using shading::cone_sample;
-using shading::Diffusion;
+using shading::diffusion_of;
 using shading::Environment;
 using shading::extinguishing;
 using shading::Fiber;
@@ -32,7 +32,7 @@ using shading::sample_position;
 using shading::Sampled;
 using shading::Scattered;
 using shading::Scattering_body;
-using shading::Slab;
+using shading::slab_of;
 using shading::Substance;
 using shading::Surroundings;
 using shading::Tangent_plane;
@@ -120,7 +120,7 @@ struct Camera_ray {
         return {float3(camera.eye) + (1.0F - camera.perspective) * aside, safe_normalize(float3(camera.forward) + camera.perspective * aside)};
     }
 
-    static auto footprint(const material_camera camera, const metal_grid_origin size, const float distance, const float3 ray, const Tangent_plane plane) -> float2 {
+    static auto footprint(const material_camera camera, const metal_grid_origin size, const float distance, const float3 ray, const Tangent_plane plane) -> metal::float2x2 {
         const float cosine = metal::dot(plane.outward, ray);
         const float inverse = metal::copysign(1.0F / metal::max(metal::abs(cosine), Mirror_lobe::narrowest), cosine);
         const auto axes = plane.dual_basis(plane.outward);
@@ -129,11 +129,7 @@ struct Camera_ray {
             const float3 projected = axis - ray * (inverse * metal::dot(axis, plane.outward));
             return (projected * axes) * (scale / float(count));
         };
-        const float2 dx = moved(float3(camera.across), size.x);
-        const float2 dy = moved(float3(camera.up), size.y);
-        const float2 extent = metal::sqrt(dx * dx + dy * dy);
-        const float area = metal::abs(metal::fma(dx.x, dy.y, -dx.y * dy.x));
-        return extent * metal::sqrt(safe_div(area, extent.x * extent.y));
+        return metal::float2x2(moved(float3(camera.across), size.x), moved(float3(camera.up), size.y));
     }
 };
 
@@ -225,7 +221,7 @@ auto forward_cosine(const float asymmetry, const float random) -> float {
 
 // --- [PATH_TRACING]
 
-auto path_medium(const material_path path) -> Medium { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
+auto path_medium(const material_path path) -> Medium<> { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
 
 auto peak(const float3 light) -> float {
     const float3 magnitude = metal::abs(light);
@@ -391,7 +387,7 @@ struct Scene {
                     intersection_result<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data> hit) {
                 return medium.extinction() * (is_miss(hit) ? FLT_MAX : hit.distance);
             };
-        const Slab slab = Slab::holding(Diffusion::through(medium, float3(path.asymmetry)), {depth(near), depth(far), 1.0F, 1.0F});
+        const auto slab = slab_of(diffusion_of(medium, path.asymmetry), {depth(near), depth(far), 1.0F, 1.0F});
         const float3 front = is_miss(near) ? float3(0.0F) : float3(path.throughput) * slab.above;
         const float3 back = is_miss(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
         const float2 weight(rec709_luma(metal::abs(front)), rec709_luma(metal::abs(back)));
@@ -449,7 +445,7 @@ struct Scene {
         const auto flashing = [&] {
             const float4 facets = row_at(parts[hit.geometry_id], met.patch.place, glint_row);
             const Tangent_plane plane = met.patch.plane;
-            const float2 footprint = Camera_ray::footprint(view->shot.camera, view->size, hit.distance, float3(path.direction), plane);
+            const auto footprint = Camera_ray::footprint(view->shot.camera, view->size, hit.distance, float3(path.direction), plane);
             const float area = metal::length(metal::cross(plane.across, plane.down));
             return with<&Shading_point::texel>(met, with<&Lit_surface::glints>(met.texel, Glints{met.patch.place, footprint, facets.x * area, facets.y}));
         };

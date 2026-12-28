@@ -50,7 +50,7 @@ public protocol BackgroundEffect: DrawnEffect {}
             let phase = context.time * Double(speed) + Double(index)
             return shader_color_point(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
-        let layer = Color_field_layer(falloff: falloff.nonnegative, grain: grain.unit, hue: 0, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
+        let layer = Color_field_layer(falloff: falloff.nonnegative, grain: grain.unit, hue: 0, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self))
         let field = EffectsLayout.shader_color_field(layer: layer, points: UInt32(placed.count))
         return EffectDraw(BackdropFunction.colorField, field, payload: Data(elements: placed), colors: drawn.map { context.resolveRGBA($0.color) })
     }

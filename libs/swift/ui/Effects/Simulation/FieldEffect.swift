@@ -87,7 +87,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let record = ImagingLayout.Cloud_picture(
             colors: .init(), glow: .init(), cover: metal_varying_parameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time),
             bend: sway, frame: frame, within: metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
-            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: ImagingLayout.Cloud_picture.self), bend_reach: Float(bend?.reach ?? 0),
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: ImagingLayout.Cloud_picture.self), bend_reach: Float(bend?.reach ?? 0),
             vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
             vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
             envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
@@ -263,7 +263,7 @@ internal enum ProceduralFunction: String, EffectFunction {
             } ?? metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2))
         let band = max(Float.ulpOfOne, simd_length(lattice.rows.0), simd_length(lattice.rows.1))
         return Grid_layer(
-            frame: lattice, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
+            frame: lattice, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
             brick_width: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_frequency: max(0, offsetPeriod), squash: Float(max(.ulpOfOne, squash)),
             squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: band, color_spread: Float(colorSpread.unit))
     }
@@ -318,7 +318,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     private func style(frame: metal_packed_float3x2, band: Float) -> Shape_layer {
         let rim = Float(max(0, rimWidth))
         return Shape_layer(
-            frame: frame, gate: .field(octaves: edgeOctaves), seed: metal_seed_parameters(seed: Int32(bitPattern: edgeSeed), period: 0, stream: Shape_layer.self), band: band, outline_offset: -rim / 2,
+            frame: frame, gate: .field(octaves: edgeOctaves), seed: metal_seed_parameters(seed: Int32(bitPattern: edgeSeed), draw: 0, stream: Shape_layer.self), band: band, outline_offset: -rim / 2,
             outline_width: rim, roughness: Float(max(0, edgeRoughness)), inverted: 0, roughness_frequency: max(0, edgeFrequency))
     }
 
@@ -499,7 +499,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let pulse = Float(1 - (stroke - floor(stroke)))
         let path = Bolt_path(
             length: length * unit * 0.5, thickness: max(0, thickness), displacement: max(0, jitter), reach: max(0, branchReach), spread: Float(spread.radians), taper: min(max(taper, 0), 1), clock: 0,
-            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), period: Float(event).bitPattern, stream: Bolt_path.self),
+            depth: Int32(min(max(depth ?? levels, 0), levels)), seed: .init(seed: Int32(bitPattern: seed), draw: Float(event).bitPattern, stream: Bolt_path.self),
             roughness: min(max(roughness, 0), 1), chance: min(max(branchChance, 0), 1))
         let halo = glowStops == nil ? 0 : max(0, glowReach)
         let gain = glowStops.map { exp2(min(max($0, -24), 24)) } ?? 0
@@ -603,7 +603,7 @@ extension Fog_layer {
         let light = sunGlow > 0 ? sun / solar : .zero
         self.init(
             density: .init(coverage: .init(), value: density, least: least), view: view, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
-            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Fog_layer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
+            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Fog_layer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
             variation: variation, falloff: 1 / height, up: .init(up / vertical), sun: .init(light), glow: sunGlow, forward: forward)
     }
 }

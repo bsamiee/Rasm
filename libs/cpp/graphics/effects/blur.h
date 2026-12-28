@@ -76,7 +76,7 @@ static_assert(sizeof(shader_field_blur) == 96U && alignof(shader_field_blur) == 
 static_assert(sizeof(shader_backdrop_blur) == 20U && alignof(shader_backdrop_blur) == 4U);
 static_assert(sizeof(shader_directional_blur) == 48U && alignof(shader_directional_blur) == 8U);
 static_assert(__builtin_offsetof(shader_directional_blur, zoom) == 16U && __builtin_offsetof(shader_directional_blur, edge) == 44U);
-static_assert(sizeof(shader_bokeh_blur) == 112U && alignof(shader_bokeh_blur) == 16U);
+static_assert(sizeof(shader_bokeh_blur) == 128U && alignof(shader_bokeh_blur) == 16U);
 
 // --- [FILTERS]
 
@@ -146,7 +146,7 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 #ifdef __METAL_VERSION__
 #include "graphics/shading/filter.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/motion_blur.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/color/spectra.h"

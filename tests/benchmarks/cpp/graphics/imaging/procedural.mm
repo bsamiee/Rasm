@@ -31,7 +31,7 @@ extern "C" {
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"

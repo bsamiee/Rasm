@@ -2,6 +2,7 @@
 
 #include "clouds.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

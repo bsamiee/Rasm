@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

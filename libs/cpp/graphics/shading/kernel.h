@@ -5,6 +5,7 @@
 enum { grid_origin_slot = 30, grid_longest_side = 16384 };
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
 #include "primitives.h"
 
 uint3 grid_thread [[thread_position_in_grid]];

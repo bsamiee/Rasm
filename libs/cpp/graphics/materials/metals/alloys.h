@@ -20,7 +20,7 @@ typedef struct ROLE(finish, 0.05F) material_grains {
 } material_grains;
 
 typedef struct ROLE(wear, 0.2F) material_tarnish {
-    material_matter matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
+    material_deposit matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time the film has aged since the last polish, 0 for a fresh film");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.00001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.0000002F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
@@ -101,7 +101,7 @@ inline auto material_tarnish::over(const Surface_state held, const float relief,
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
         const auto reflectance = [&](const Wavelengths at) { return 1.0F - substrate.absorptance(at); };
         const Band_spectrum reflected = substrate.measured() && matter.scattering > 0.0F ? Band_spectrum::sampled(reflectance) : Band_spectrum(1.0F);
-        const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_matter::separation>(matter, separation), layer, reflected);
+        const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
         const auto surface = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };

@@ -1,11 +1,14 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "populations.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

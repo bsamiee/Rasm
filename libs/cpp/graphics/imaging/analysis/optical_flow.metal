@@ -1,6 +1,9 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
+#include "graphics/imaging/camera/motion_blur.h"
+#include "graphics/shading/primitives.h"
 #include "optical_flow.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

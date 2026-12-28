@@ -10,7 +10,7 @@ constant bool shaded_ahead [[function_constant(0)]];
 
 namespace {
 
-inline auto transport_of(constant metal_medium_parameters& medium) -> float3 { return shading::Diffusion::through(shading::medium_of(medium), shading::phase_of(medium).asymmetry()).transport; }
+inline auto transport_of(constant metal_medium_parameters& medium) -> float3 { return shading::diffusion_of(shading::medium_of(medium), shading::phase_of(medium).asymmetry()).transport; }
 
 template <typename... Record>
 inline auto lit(constant Volume_layer& layer,
@@ -24,9 +24,9 @@ inline auto lit(constant Volume_layer& layer,
     const shading::Ray_path path,
     const metal_march_parameters march,
     const uint2 position,
-    const Record... record) -> shading::Transported {
+    const Record... record) -> shading::Transported<> {
     const shading::Medium held = shading::medium_of(medium);
-    const Volume volume{layer.density, with<&shading::Medium::emission>(held, light.source == volume_source_dome ? held.emission : float3(0.0F))};
+    const Volume volume{layer.density, with<&shading::Medium<>::emission>(held, light.source == volume_source_dome ? held.emission : float3(0.0F))};
     const auto phase = shading::phase_of(medium);
     const float2 draws = sample_sequence(position, layer.frame, seeded(layer.density.seed))(0U).square;
     const Scene_shade scene{layer.view, layer.sunward, metal_contact_parameters(layer.screen), layer.screen_reach, surfaces, sunlit, position, draws.y};
@@ -37,13 +37,13 @@ inline auto lit(constant Volume_layer& layer,
         return read ? shading::stored_shadow(volume, stored, held.extinction(), first)(point, toward, distance)
                     : shading::shadowing(volume, steps, layer.shadow_growth, metal::fract(draws.x + draws.y), through)(point, toward, distance);
     };
-    const auto cut = [&](const shading::Optical_depths depths, const float visible) { return shading::Optical_depths{depths.toward, depths.beyond, depths.inclination, visible}; };
+    const auto cut = [&](const shading::Optical_depths<> depths, const float visible) { return shading::Optical_depths{depths.toward, depths.beyond, depths.inclination, visible}; };
     const auto beamed = [&](const float3 point, const float3 toward, const float distance) {
         const float open = light.source == volume_source_sun ? scene.sunned(point) : 1.0F;
         return cut(shadow(0U, spread, point, toward, distance), open > 0.0F ? open * scene.passed(point, toward, distance) : 0.0F);
     };
     const auto above = [&](const float3 point, const float3 toward, const float distance) { return shadow(2U, true, point, toward, distance); };
-    const auto arriving = [&](const shading::Medium here, const shading::Segment segment) -> float3 {
+    const auto arriving = [&](const shading::Medium<> here, const shading::Segment<> segment) -> float3 {
         switch (light.source) {
         case volume_source_dome:
             return shading::dome_scattering(layer.dome, float3(layer.density.up), phase, view.origin, view.direction, above)(here, segment);
@@ -107,7 +107,7 @@ inline auto lit(constant Volume_layer& layer,
     const uint2 column = grid_position();
     const float2 pixel = shading::sample_position(column) * extent_of(layer.view.camera.lens) / float2(radiance.get_width(), radiance.get_height());
     const metal_march_parameters march{radiance.get_depth(), layer.march.octaves, layer.march.growth, -1.0F};
-    lit(layer, medium, lights, light, stored, {}, sunlit, world_ray(layer.view.camera, pixel), {{0.0F, layer.reach}}, march, column, [&](const uint slice, const shading::Transported held) {
+    lit(layer, medium, lights, light, stored, {}, sunlit, world_ray(layer.view.camera, pixel), {{0.0F, layer.reach}}, march, column, [&](const uint slice, const shading::Transported<> held) {
         const float3 before = metal::is_null_texture(gathered) ? float3(0.0F) : gathered.read(uint3(column, slice)).rgb;
         radiance.write(float4(before + held.radiance, held.moments.x), uint3(column, slice));
         transmission.write(float4(held.transmission, held.moments.y), uint3(column, slice));

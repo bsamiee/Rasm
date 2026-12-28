@@ -1,12 +1,15 @@
 #pragma once
 
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/camera.h"
 #ifdef __METAL_VERSION__
-#include "graphics/effects/simulation/ocean.h"
 #include "sky.h"
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { ocean_bands = 3, ocean_maps = ocean_bands + (ocean_bands + 1) / 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,3 +36,22 @@ typedef struct shader_ocean_surface {
 } shader_ocean_surface;
 
 static_assert(sizeof(shader_ocean_surface) == 320U && alignof(shader_ocean_surface) == 16U);
+
+#ifdef __METAL_VERSION__
+
+struct Ocean_relief {
+    float2 slope;
+    float compression;
+    float2 chop;
+    float height;
+
+    template <typename Read>
+    static auto of(const uint band, const Read read) -> Ocean_relief {
+        const float4 joined = read(band);
+        const float4 paired = read(ocean_bands + band / 2U);
+        const float2 own = (band & 1U) != 0U ? paired.zw : paired.xy;
+        return {float2(joined.w, own.x), own.y, joined.yz, joined.x};
+    }
+};
+
+#endif

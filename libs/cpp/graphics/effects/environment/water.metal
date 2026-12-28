@@ -1,4 +1,5 @@
 #include "clouds.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/instantiation.h"
@@ -7,9 +8,12 @@
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "sky.h"
 #include "water.h"
 

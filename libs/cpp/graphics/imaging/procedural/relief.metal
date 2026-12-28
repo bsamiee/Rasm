@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/aperture.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/instantiation.h"

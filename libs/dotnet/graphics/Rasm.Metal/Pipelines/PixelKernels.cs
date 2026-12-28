@@ -111,14 +111,10 @@ internal static class PixelKernels {
             PositionalOperation.EdgeSource edge => (edge.Source is EdgeSource.Luma luma
                     ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
                 .Called(edge, edge.Source),
-            PositionalOperation.BokehDepth depth => Parameters.Of(bind => {
-                float focus = (float)depth.FocusDistance;
-                return new Defocus_radius {
-                    focus = new Lens_focus { distance = focus, residual = (float)(depth.FocusDistance - focus) },
-                    scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
-                    projection = depth.FocusPlane.Map(static plane => plane.Projection.Parameters()).IfNone(default(metal_projection_parameters)),
-                    normal = depth.FocusPlane.Map(static plane => plane.Normal).IfNone(Vector3.Zero),
-                };
+            PositionalOperation.BokehDepth depth => Parameters.Of(bind => new Defocus_radius {
+                scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
+                lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },
+                zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
             }).Called(PixelKernel.DefaultEntry<Defocus_radius>()),
             Screening screening => Impressions.Encode(screening),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),

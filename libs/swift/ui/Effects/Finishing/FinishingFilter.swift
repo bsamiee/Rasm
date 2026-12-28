@@ -214,7 +214,7 @@ extension FinishingEffect {
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, graph throws(RenderingError) in
                 switch (haze, share) {
                 case (.depth(let distances, let density), let share?):
-                    let measured = Pass("depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)
+                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)
                     let refined = try refinement.map { filter throws(RenderingError) in
                         let veil = try textures.session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")

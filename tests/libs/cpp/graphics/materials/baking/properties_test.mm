@@ -54,11 +54,11 @@ constexpr std::string_view running = " runs\n";
 constexpr Region first_square{.texel = 0x1p-9F, .width = 32U, .height = 32U};
 constexpr Region first_tile{.texel = 0x1p-9F, .width = 32U, .height = 32U, .overlap = 0x1p-6F, .tiles = true};
 
-constexpr Relief_weathering rates{
+constexpr Relief_erosion rates{
     .drift = {0.0F, 1.0F}, .steps = 16U, .rain = 0.002F, .evaporation = 1.0F, .fall = 0.002F, .repose = 0.6F, .strength = 1.5F, .mobility = 0.8F, .capacity = 4.0F, .abrasion = 10.0F, .settling = 40.0F
 };
 
-constexpr Relief_exposure sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
+constexpr Relief_sky_view sky{.radius = 0.05F, .slices = 8U, .steps = 16U};
 
 constexpr material_environment weather{.passes = {.exposure = &sky, .weathering = &rates, .finest = 0.005F}};
 
@@ -202,7 +202,7 @@ auto specimens() {
                 @{@"stage" : @"material_bark",
                     @"base" : @"oak_mossy",
                     @"cork" : cork,
-                    @"skin" : @{@"sand" : birch},
+                    @"skin" : cork,
                     @"growth" : @{@"lifetime" : @0.5}},
                 0x1p-11F,
                 {},
@@ -564,7 +564,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(material_shaders_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);
@@ -698,6 +698,41 @@ TEST_CASE("a tile closes without a seam", "[native][gpu][materials]") {
         closes("reflectance", reflectance, 1.0e-4);
         closes("height", level, 1.0e-6);
         closes("roughness", gloss, 1.0e-4);
+    });
+}
+
+TEST_CASE("the first column of a tile with the widest feather is the ground that follows its last", "[native][gpu][materials]") {
+    constexpr std::uint32_t side = 256U;
+    constexpr Region tile{.texel = 0x1p-8F, .width = side, .height = side, .overlap = 1.0F, .tiles = true};
+    constexpr Region beyond{.origin = {side * tile.texel, 0.0F}, .texel = tile.texel, .width = side, .height = side, .tiles = true};
+    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral"))));
+    const auto closed = baked(*program, tile);
+    const auto following = baked(*program, beyond);
+    const auto differs = [&](std::size_t property) {
+        return std::ranges::count_if(std::views::iota(std::size_t{side / 2U}, std::size_t{side}),
+            [&](std::size_t y) { return std::bit_cast<std::uint32_t>(closed.at(property, 0U, y)) != std::bit_cast<std::uint32_t>(following.at(property, 0U, y)); });
+    };
+    CHECK(differs(material_property_element) == 0);
+    CHECK(differs(material_property_metalness) == 0);
+    CHECK(differs(material_property_height) == 0);
+}
+
+TEST_CASE("closing a ground that already repeats changes nothing", "[native][gpu][materials]") {
+    constexpr std::size_t side = 256U;
+    const auto program = checked(bakery().program(checked(bakery().chain("specimen_ground/mineral+material_weathering/wall_rain"))));
+    const auto wall = [&](float overlap) { return baked(*program, {.texel = 0x1p-8F, .width = side, .height = side, .overlap = overlap, .tiles = true}); };
+    const auto open = wall(0.0F);
+    const auto closed = wall(0.125F);
+    std::ranges::for_each(std::array{material_property_height, material_property_roughness, material_property_water, material_property_washed}, [&](std::size_t property) {
+        const auto read = [&](const Baked& from) {
+            return std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return double(from.at(property, at % side, at / side)); }) | std::ranges::to<std::vector>();
+        };
+        const auto wanted = read(open);
+        const auto [least, most] = std::ranges::minmax(wanted);
+        const auto moved =
+            std::ranges::fold_left(std::views::zip(read(closed), wanted), 0.0, [](double held, const auto& pair) static { return std::max(held, std::abs(std::get<0>(pair) - std::get<1>(pair))); });
+        CAPTURE(property);
+        CHECK(moved <= 0.01 * (most - least));
     });
 }
 

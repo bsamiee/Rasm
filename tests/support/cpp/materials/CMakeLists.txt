@@ -1,16 +1,16 @@
-project(rasm-test-material LANGUAGES CXX OBJCXX)
+project(rasm-test-materials LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-test-material STATIC appearance.cpp bakery.mm photograph.mm)
+add_library(rasm-test-materials STATIC appearance.cpp bakery.mm photograph.mm)
 set_source_files_properties(bakery.hpp PROPERTIES LANGUAGE OBJCXX)
-target_sources(rasm-test-material PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hpp bakery.hpp photograph.hpp)
-target_link_libraries(rasm-test-material PUBLIC rasm-material-shaders rasm-test-metal-compute)
+target_sources(rasm-test-materials PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES appearance.hpp bakery.hpp photograph.hpp)
+target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-test-metal-compute)
 target_compile_definitions(
-    rasm-test-material
-    PUBLIC "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-material-shaders>/rasm-material-shaders.metallib\"" "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
+    rasm-test-materials
+    PUBLIC "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\"" "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
 )
-target_frameworks(rasm-test-material PRIVATE ImageIO)
+target_frameworks(rasm-test-materials PRIVATE ImageIO)
 
 add_executable(material-sheet sheet.mm)
-target_link_libraries(material-sheet PRIVATE rasm-test-material magic_enum::magic_enum)
+target_link_libraries(material-sheet PRIVATE rasm-test-materials magic_enum::magic_enum)

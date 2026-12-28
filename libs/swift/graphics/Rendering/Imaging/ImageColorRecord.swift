@@ -187,14 +187,14 @@ extension Quantized {
 extension Photon_noise_parameters {
     public static let standard = Self(
         hot: .init(), size: 1 / 1080, row: 0, shot: 0.046875 * 0.046875, read: 0.0015 * 0.0015, mix: .channels(0.65), luminance: .init(Gamut.sRGB.luminanceWeights),
-        seed: .init(seed: 0, period: 0, stream: Self.self), defect_weights: .zero, defect_crosstalk: 0, defect_softness: 0, window: .init())
+        seed: .init(seed: 0, draw: 0, stream: Self.self), defect_weights: .zero, defect_crosstalk: 0, defect_softness: 0, window: .init())
 }
 
 extension Picture_grain {
     public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
             scan: .init(),
-            grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), period: frame, stream: Self.self), amount: .init(amount)),
+            grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), draw: frame, stream: Self.self), amount: .init(amount)),
             stock: stock, chroma: chroma)
     }
 }
@@ -207,14 +207,14 @@ extension Picture_damage {
         self.init(
             damage: .init(
                 format: .init(pixel: pixelMicrometers, stage: .print), origin: origin, frame: frameMicrometers, pitch: pitchMicrometers, index: index, defocus: defocus, lamp: lamp,
-                fading: .init(fading), unevenness: unevenness.amount, unevenness_size: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: Self.self), populations: 0),
+                fading: .init(fading), unevenness: unevenness.amount, unevenness_size: unevenness.size, seed: .init(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self), populations: 0),
             stock: stock)
     }
 }
 
 extension Flicker_stops {
     public static let standard = Self(
-        depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, period: 0, stream: Self.self))
+        depth: 0.03, position: 0, octaves: .init(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0), seed: .init(seed: 0, draw: 0, stream: Self.self))
 }
 
 // --- [LIGHT] ---------------------------------------------------------------------------
@@ -224,15 +224,14 @@ extension Bright_pass_parameters { public static let standard = Self(threshold: 
 extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
 
 extension Lens_focus {
-    public init(focalLength: Float = 0, fNumber: Float = 0, sensorHeight: Float = 0, at distance: Double) {
-        let nearest = Float(distance)
-        self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: nearest, residual: Float(distance - Double(nearest)))
+    public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {
+        self.init(focal_length: focalLength, f_number: fNumber, sensor_height: sensorHeight, distance: distance, tilt: tilt, curvature: curvature)
     }
 }
 
 extension Defocus_radius {
-    public init(focus: Lens_focus, scale: Float = 1, least: Float = 0, limit: Float, projection: metal_projection_parameters = .init(), normal: SIMD3<Float> = .zero) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), focus: focus, limit: limit, projection: projection, normal: packed_float3(normal))
+    public init(through lens: Lens, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, scale: Float = 1, least: Float = 0, limit: Float) {
+        self.init(scale: .init(coverage: .init(), value: scale, least: least), lens: lens, zone: zone, strength: strength, limit: limit, reserved: 0)
     }
 }
 
@@ -260,12 +259,14 @@ extension Overlay {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension metal_seed_parameters {
-    package init(seed: Int32, period: UInt32, stream: Any.Type) {
-        self.init(seed: seed, period: period, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
+    package init(seed: Int32, draw: UInt32, stream: Any.Type) {
+        self.init(seed: seed, draw: draw, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
     }
 }
 
 extension packed_float3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
+extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
+
 
 extension metal_packed_float4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 

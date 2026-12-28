@@ -147,7 +147,7 @@ struct Conductor {
         constexpr float brightest = 1.0F - 0x1p-12F;
         constexpr float cosine = conductor_edge_cosine;
         constexpr float across = 1.0F - cosine * cosine;
-        const float3 facing = metal::min(reflectance, brightest);
+        const float3 facing = metal::clamp(reflectance, 0.0F, brightest);
         const float3 contrast = (1.0F + facing) / (1.0F - facing);
         const float3 perpendicular = contrast + cosine;
         const float3 parallel = cosine * (contrast * cosine + 1.0F);

@@ -3,6 +3,7 @@
 #include "drawings.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "paints.h"
 #include "paths.h"

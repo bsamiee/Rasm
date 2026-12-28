@@ -91,34 +91,21 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [COATING_OPTICS]
-
-static inline auto matte(const metal_surface_properties surface, const float roughness) -> metal_surface_properties { return with<&metal_surface_properties::roughness>(surface, roughness); }
-
-static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(
-        host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
-}
-
-static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
-    const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
-    return with<&metal_surface_properties::coat,
-        &metal_surface_properties::coat_ior,
-        &metal_surface_properties::coat_roughness,
-        &metal_surface_properties::coat_anisotropy,
-        &metal_surface_properties::coat_darkening,
-        &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
-}
-
-static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> Surface_state {
-    const float thickness = held.surface.thickness;
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
-}
 
 // --- [ABRASION]
 
@@ -168,7 +155,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         0.0F,
         touched,
         [&](const float over, const float drawn, const Strewn_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
-    const auto grease = matte(held.surface, metal::max(roughness, held.surface.roughness));
+    const auto grease = with<&metal_surface_properties::roughness>(held.surface, metal::max(roughness, held.surface.roughness));
     return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
 }
 
@@ -201,7 +188,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
         const float bend = 0.5F * runs;
         return fold(Steps<3U>(), Drops{}, [&](const uint index, const Drops over) {
             const float site = metal::floor(aside.value / runs) + float(index) - 1.0F;
-            const float4 draw = drawn(int4(int(site), 0, 0, 5), seed);
+            const float4 draw = unit_draws(int4(int(site), 0, 0, 5), seed);
             const Dual<2> stray = gradient_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), site + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
             const Dual<2> across = aside - stray * (meander * bend) - (site + draw.x) * runs;
             const Dual<2> place = down * (0.5F / run_length) - draw.y;

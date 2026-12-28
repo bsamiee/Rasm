@@ -2,6 +2,8 @@
 
 #include "drawings.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "paints.h"
 #include "tiles.h"
 #include "windows.h"

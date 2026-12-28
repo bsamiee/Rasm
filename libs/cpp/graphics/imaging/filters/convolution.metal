@@ -1,9 +1,14 @@
 #include <metal_stdlib>
 
 #include "convolution.h"
-#include "graphics/shading/kernel.h"
+#include "edges.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 namespace {

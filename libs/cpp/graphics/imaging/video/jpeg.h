@@ -2,10 +2,14 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Jpeg_limit : uint32_t { jpeg_limit_generations = 8U, jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U } Jpeg_limit;
+typedef enum Jpeg_limit : uint32_t { jpeg_limit_generations = 8U, jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U, jpeg_limit_steps = 128U } Jpeg_limit;
 
 typedef enum Jpeg_color_code : uint32_t {
     jpeg_color_code_luminance = 0x01U,
@@ -20,11 +24,12 @@ typedef enum Jpeg_color_code : uint32_t {
 } Jpeg_color_code;
 
 typedef struct Jpeg_parameters {
-    int32_t quality PARAMETER(parameter_unit_one, 1, 100, "Quality on the scale of the Independent JPEG Group") USUAL(5, 95);
+    int32_t quality PARAMETER(parameter_unit_one, 0, 100, "Quality on the scale of the Independent JPEG Group, 0 to take the steps below") USUAL(5, 95);
     Jpeg_color_code color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
+    uint8_t steps[jpeg_limit_steps] MEANING("Quantization steps a file names, 64 for luma row by row from the lowest frequencies and 64 for color");
 } Jpeg_parameters;
 
-static_assert(sizeof(Jpeg_parameters) == 8U && alignof(Jpeg_parameters) == 4U);
+static_assert(sizeof(Jpeg_parameters) == 136U && alignof(Jpeg_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -33,6 +38,10 @@ static_assert(sizeof(Jpeg_parameters) == 8U && alignof(Jpeg_parameters) == 4U);
 namespace jpeg {
 
 constexpr constant uint side = 8U;
+constexpr constant uint block_samples = side * side;
+constexpr constant uint tile_texels = uint(jpeg_limit_tile_width) * uint(jpeg_limit_tile_height);
+constexpr constant uint tile_blocks = tile_texels / block_samples;
+constexpr constant uint tile_samples = 4U * tile_texels;
 constexpr constant float level = 128.0F;
 constexpr constant float white = 255.0F;
 constexpr constant float2 weights(0.299F, 0.114F);
@@ -87,16 +96,13 @@ static inline auto joined(const float3 signal, const float2 shares = weights) ->
 }
 
 struct Coding {
+    Jpeg_parameters record;
     uint planes;
     bool differences;
     uint2 shift;
-    int scale;
 
     explicit Coding(const Jpeg_parameters parameters)
-        : planes(uint(parameters.color) & 7U),
-          differences((uint(parameters.color) >> 4U & 1U) != 0U),
-          shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U),
-          scale(parameters.quality < 50 ? 5000 / metal::max(parameters.quality, 1) : 2 * (100 - metal::min(parameters.quality, 100))) {}
+        : record(parameters), planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U) {}
 
     auto encoded(const float3 straight) const -> float4 {
         const float3 rgb = metal::round(metal::saturate(straight) * white);
@@ -112,76 +118,89 @@ struct Coding {
         return metal::clamp(metal::round(shown), 0.0F, white) / white;
     }
 
+    // --- [PLANES]
+
+    auto halvings(const uint plane) const -> uint2 { return plane == 1U || plane == 2U ? shift : uint2(0U); }
+
+    auto color_blocks() const -> uint { return tile_blocks >> (shift.x + shift.y); }
+
+    auto blocks() const -> uint { return tile_blocks * (planes == 4U ? 2U : 1U) + (planes > 1U ? 2U * color_blocks() : 0U); }
+
+    auto plane_of(const uint block) const -> uint { return block < tile_blocks ? 0U : metal::min(1U + (block - tile_blocks) / color_blocks(), 3U); }
+
+    auto first_block(const uint plane) const -> uint { return plane == 0U ? 0U : tile_blocks + (plane - 1U) * color_blocks(); }
+
+    auto columns(const uint plane) const -> uint { return (uint(jpeg_limit_tile_width) / side) >> halvings(plane).x; }
+
+    auto slot(const uint plane, const uint2 sample) const -> uint {
+        const uint2 block = sample / side;
+        const uint2 inside = sample % side;
+        return (first_block(plane) + block.y * columns(plane) + block.x) * block_samples + inside.y * side + inside.x;
+    }
+
     template <typename Read>
-    auto pooled(const uint2 sample, const Read read) const -> float3 {
-        const float4 sum = fold(Steps<side>(1U << (shift.x + shift.y)), float4(0.0F), [&](const uint tap, const float4 held) {
-            const float4 codes = read((sample << shift) + uint2(tap & ((1U << shift.x) - 1U), tap >> shift.x));
-            return metal::isnan(codes.x) ? held : held + float4(codes.yzw, 1.0F);
+    auto pooled(const uint at, const Read read) const -> float {
+        const uint block = at / block_samples;
+        const uint plane = plane_of(block);
+        const uint inside = at % block_samples;
+        const uint within = block - first_block(plane);
+        const uint2 halved = halvings(plane);
+        const uint2 corner = (uint2(within % columns(plane), within / columns(plane)) * side + uint2(inside % side, inside / side)) << halved;
+        const float2 sum = fold(Steps<side>(1U << (halved.x + halved.y)), float2(0.0F), [&](const uint tap, const float2 held) {
+            const float code = read(corner + uint2(tap & ((1U << halved.x) - 1U), tap >> halved.x))[plane];
+            return metal::isnan(code) ? held : held + float2(code, 1.0F);
         });
-        return sum.w > 0.0F ? sum.xyz / sum.w : float3(NAN);
+        return sum.y > 0.0F ? sum.x / sum.y : NAN;
     }
 
     // --- [BLOCKS]
 
-    template <typename Block>
-    static auto mended(const uint index, const Block block) -> float4 {
-        const auto mean = [&] {
-            const metal::float2x4 sum = fold(Steps<side * side>(), metal::float2x4(0.0F), [&](const uint at, const metal::float2x4 held) {
-                const float4 codes = block(at);
-                const bool4 absent = metal::isnan(codes);
-                return held + metal::float2x4(metal::select(codes, 0.0F, absent), float4(!absent));
-            });
-            return sum[0] / metal::max(sum[1], 1.0F);
+    auto step(const uint plane, const uint at) const -> float {
+        const uint table = uint(differences && (plane == 1U || plane == 2U));
+        const int scale = record.quality < 50 ? 5000 / metal::max(record.quality, 1) : 2 * (100 - metal::min(record.quality, 100));
+        const int standard = metal::clamp((int(quantization[table][at / side][at % side]) * scale + 50) / 100, 1, 255);
+        return float(record.quality > 0 ? standard : metal::max(int(record.steps[table * block_samples + at]), 1));
+    }
+
+    [[gnu::always_inline]] auto recode(const threadgroup float* const basis, threadgroup float* const block, const uint plane, const Worker lane) const -> void {
+        const auto loaded = [](const threadgroup float* const from, const bool turned) __attribute__((always_inline)) {
+            metal::simdgroup_float8x8 matrix(0.0F);
+            metal::simdgroup_load(matrix, from, side, ulong2(0UL), turned);
+            return matrix;
         };
-        const float4 own = block(index);
-        return (metal::any(metal::isnan(own)) ? metal::select(own, mean(), metal::isnan(own)) : own) - level;
-    }
-
-    template <uint Stride, bool Forward, typename Block>
-    static auto transformed(const uint index, const Block block) -> float4 {
-        const uint place = index / Stride % side;
-        return fold(
-            Steps<side>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + waves[Forward ? place * side + tap : tap * side + place] * block(index + (tap - place) * Stride); });
-    }
-
-    auto quantized(const uint index, const float4 coefficient) const -> float4 {
-        const auto step = [&](const uint table) { return metal::clamp((int(quantization[table][index / side][index % side]) * scale + 50) / 100, 1, 255); };
-        const int fine = step(0U);
-        const int coarse = differences ? step(1U) : fine;
-        const float4 steps = float4(int4(fine, coarse, coarse, fine));
-        return metal::rint(coefficient / steps) * steps;
+        const auto transformed = [&](const auto first, const auto last) __attribute__((always_inline)) {
+            metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+            metal::simdgroup_store(first * loaded(block, false) * last, block, side);
+            metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
+        };
+        const float2 seen = metal::simd_sum(
+            fold_share<block_samples>(block_samples, lane, float2(0.0F), [&](const uint at, const float2 held) { return metal::isnan(block[at]) ? held : held + float2(block[at], 1.0F); }));
+        const float mean = seen.x / metal::max(seen.y, 1.0F);
+        const auto forward = loaded(basis, false);
+        const auto inverse = loaded(basis, true);
+        each_share<block_samples>(block_samples, lane, [&](const uint at) { block[at] = (metal::isnan(block[at]) ? mean : block[at]) - level; });
+        transformed(forward, inverse);
+        each_share<block_samples>(block_samples, lane, [&](const uint at) { block[at] = metal::rint(block[at] / step(plane, at)) * step(plane, at); });
+        transformed(inverse, forward);
     }
 };
 
-// --- [TILES]
-
-struct Tile {
-    threadgroup float4* planes;
-    threadgroup float4* spectra;
-    uint2 local;
-    uint own;
-
-    auto recoded(const Coding coding, const float4 codes) const -> float4 {
-        const uint2 inside = local % side;
-        const uint corner = own - inside.y * jpeg_limit_tile_width - inside.x;
-        const uint place = inside.y * side + inside.x;
-        const auto at = [&](const threadgroup float4* const held) { return [=](const uint2 sample) { return held[sample.y * jpeg_limit_tile_width + sample.x]; }; };
-        const auto block = [&](const threadgroup float4* const held) { return [=](const uint index) { return held[corner + index / side * jpeg_limit_tile_width + index % side]; }; };
-        const auto stage = [&](threadgroup float4* const held, const float4 value) {
-            held[own] = value;
-            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        };
-        const bool pools = metal::all(local << coding.shift < uint2(jpeg_limit_tile_width, jpeg_limit_tile_height));
-        stage(planes, codes);
-        stage(spectra, float4(planes[own].x, pools ? coding.pooled(local, at(planes)) : float3(0.0F)));
-        stage(planes, coding.mended(place, block(spectra)));
-        stage(spectra, coding.transformed<1U, true>(place, block(planes)));
-        stage(planes, coding.quantized(place, coding.transformed<side, true>(place, block(spectra))));
-        stage(spectra, coding.transformed<side, false>(place, block(planes)));
-        stage(planes, coding.transformed<1U, false>(place, block(spectra)) + level);
-        return float4(planes[own].x, at(planes)(local >> coding.shift).yzw);
-    }
-};
+[[gnu::always_inline]] static inline auto recoded(
+    const Coding coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples, const uint2 local, const uint own, const Worker lane, const Worker wave) -> float4 {
+    texels[own] = codes;
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each_share<tile_samples>(coding.blocks() * block_samples, {own, tile_texels}, [&](const uint at) {
+        samples[at] = coding.pooled(at, [&](const uint2 texel) { return texels[texel.y * uint(jpeg_limit_tile_width) + texel.x]; });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    threadgroup float* const basis = reinterpret_cast<threadgroup float*>(texels);
+    static_cast<void>(own < block_samples ? (basis[own] = waves[own]) : 0.0F);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each_share<tile_samples / block_samples>(coding.blocks(), wave, [&](const uint block) { coding.recode(basis, samples + block * block_samples, coding.plane_of(block), lane); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto plane = [&](const uint index) { return index < coding.planes ? samples[coding.slot(index, local >> coding.halvings(index))] : 0.0F; };
+    return level + float4(plane(0U), plane(1U), plane(2U), plane(3U));
+}
 
 }
 

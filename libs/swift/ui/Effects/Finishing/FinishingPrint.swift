@@ -29,9 +29,9 @@ extension FinishingEffect {
             return (
                 fields.tensor,
                 [
-                    Pass("structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
-                    Pass("structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
-                    Pass("structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
+                    Pass("imaging_structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
                 ]
             )
         }

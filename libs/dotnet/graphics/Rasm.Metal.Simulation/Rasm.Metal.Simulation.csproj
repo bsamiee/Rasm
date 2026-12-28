@@ -24,8 +24,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <InterfaceHeader Include="$(NativeSources)effects/simulation/simulation.h" />
-        <BindingHeader Include="$(NativeSources)effects/environment/fire.h;$(NativeSources)effects/simulation/*.h" LibraryPath="$(InterfaceLibrary)"
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)"
             Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

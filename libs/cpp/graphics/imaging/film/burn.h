@@ -74,10 +74,7 @@ struct Film_heating {
     float held;
     float2 precision;
 
-    static auto time_from_exposure(const float time, const float cooling) -> float {
-        const float lost = metal::min(cooling * time, 1.0F - FLT_EPSILON);
-        return lost < 0.01F ? time * (1.0F + lost * (0.5F + lost / 3.0F)) : -metal::log(1.0F - lost) / cooling;
-    }
+    static auto time_from_exposure(const float time, const float cooling) -> float { return cooling > 0.0F ? -log1p(-metal::min(cooling * time, 1.0F - FLT_EPSILON)) / cooling : time; }
 
     [[gnu::always_inline]] static auto of(const Film_burn burn) -> Film_heating {
         const float held = burn.seconds * exprel(-burn.cooling * burn.seconds);

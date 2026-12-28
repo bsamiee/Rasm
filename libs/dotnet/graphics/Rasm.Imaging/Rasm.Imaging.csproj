@@ -48,6 +48,7 @@
 
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)shading/**/*.h" MethodClassName="ShadingTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'CameraTypes'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Layout="true" Namespace="$(RootNamespace).Materials" Using="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" Using="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Layout="true" Namespace="$(RootNamespace).Procedural" Using="$(RootNamespace).Shading" />

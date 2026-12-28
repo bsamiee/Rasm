@@ -43,21 +43,25 @@ endfunction()
 
 # --- [EXPORTS]
 
-function(target_exports target prefix)
+function(target_exports target)
+    set(prefixes ${ARGN})
     set(exports "${CMAKE_CURRENT_BINARY_DIR}/${target}.exports")
     if(APPLE)
-        target_link_options(${target} PRIVATE "LINKER:-exported_symbol,_${prefix}*")
+        list(TRANSFORM prefixes REPLACE "^(.+)$" "LINKER:-exported_symbol,_\\1*")
+        target_link_options(${target} PRIVATE ${prefixes})
     elseif(WIN32)
+        list(JOIN prefixes "|" prefixes)
         execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=llvm-nm OUTPUT_VARIABLE nm OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
         add_custom_command(
             TARGET ${target}
             PRE_LINK
-            COMMAND "${CMAKE_COMMAND}" "-Dnm=${nm}" "-Dobjects=$<TARGET_OBJECTS:${target}>" "-Dprefix=${prefix}" "-Dexports=${exports}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            COMMAND "${CMAKE_COMMAND}" "-Dnm=${nm}" "-Dobjects=$<TARGET_OBJECTS:${target}>" "-Dprefixes=${prefixes}" "-Dexports=${exports}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
             VERBATIM
         )
         target_link_options(${target} PRIVATE "LINKER:/DEF:${exports}")
     else()
-        file(CONFIGURE OUTPUT "${exports}" CONTENT "{ global: ${prefix}*; local: *; };")
+        list(JOIN prefixes "*; " prefixes)
+        file(CONFIGURE OUTPUT "${exports}" CONTENT "{ global: ${prefixes}*; local: *; };")
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
         target_link_options(${target} PRIVATE "LINKER:--version-script,${exports}")
     endif()
@@ -67,19 +71,63 @@ endfunction()
 
 function(target_interface target)
     set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
-    cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${root}" OUTPUT_VARIABLE folder)
     file(GLOB_RECURSE headers CONFIGURE_DEPENDS "*.h")
     file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
+    file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
     file(GLOB module CONFIGURE_DEPENDS module.modulemap "*.apinotes")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS module.modulemap)
-    file(STRINGS module.modulemap excluded REGEX "^ *exclude header ")
-    list(TRANSFORM excluded REPLACE "^[^\"]*\"([^\"]+)\"$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
-    list(REMOVE_ITEM headers ${excluded})
     set(scope PUBLIC)
     get_property(type TARGET ${target} PROPERTY TYPE)
     if(type STREQUAL INTERFACE_LIBRARY)
         set(scope INTERFACE)
     endif()
+    if(NOT type STREQUAL SHARED_LIBRARY)
+        target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
+    endif()
+
+    # --- [CLANG_MODULE]
+
+    if(module)
+        include(GNUInstallDirs)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS module.modulemap)
+        file(STRINGS module.modulemap excluded REGEX "^ *exclude header ")
+        list(TRANSFORM excluded REPLACE "^[^\"]*\"([^\"]+)\"$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
+        list(REMOVE_ITEM headers ${excluded})
+        set(importer "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>")
+        if(type STREQUAL SHARED_LIBRARY)
+            set(importer "$<BUILD_INTERFACE:${importer}>")
+        endif()
+        cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${root}" OUTPUT_VARIABLE folder)
+        target_sources(${target} INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS "${root}" FILES ${module})
+        target_compile_options(${target} INTERFACE "${importer}" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>")
+        target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${folder}>")
+    endif()
+
+    # --- [KERNEL_HEADERS]
+
+    set(kernel_headers "")
+    set(readers ${headers} ${kernels})
+    while(readers AND private_headers)
+        set(included "")
+        foreach(reader IN LISTS readers)
+            cmake_path(GET reader PARENT_PATH folder)
+            file(STRINGS "${reader}" lines REGEX "^[ \t]*#[ \t]*include[ \t]*\"[^\"]+[.]hpp\"")
+            foreach(line IN LISTS lines)
+                string(REGEX REPLACE "^[^\"]*\"([^\"]+)\".*$" "\\1" name "${line}")
+                list(APPEND included "${folder}/${name}" "${root}/${name}")
+            endforeach()
+        endforeach()
+        set(readers "")
+        foreach(header IN LISTS private_headers)
+            if(header IN_LIST included)
+                list(APPEND readers "${header}")
+            endif()
+        endforeach()
+        list(APPEND kernel_headers ${readers})
+        list(REMOVE_ITEM private_headers ${readers})
+    endwhile()
+
+    # --- [FILE_SETS]
+
     target_sources(
         ${target}
         ${scope}
@@ -89,23 +137,25 @@ function(target_interface target)
         FILES
         ${headers}
     )
-    target_sources(${target} INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS "${root}" FILES ${module})
     if(kernels)
         target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${root}" FILES ${kernels})
     endif()
-    set(importer "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>")
-    if(type STREQUAL SHARED_LIBRARY)
-        set(importer "$<BUILD_INTERFACE:${importer}>")
-        file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
-        if(private_headers)
-            target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${root}" FILES ${private_headers})
-        endif()
-    else()
-        target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
+    if(kernel_headers)
+        target_sources(
+            ${target}
+            ${scope}
+            FILE_SET kernel_headers
+            TYPE
+            HEADERS
+            BASE_DIRS
+            "${root}"
+            FILES
+            ${kernel_headers}
+        )
     endif()
-    target_compile_options(${target} INTERFACE "${importer}" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>")
-    include(GNUInstallDirs)
-    target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${folder}>")
+    if(private_headers AND type STREQUAL SHARED_LIBRARY)
+        target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${root}" FILES ${private_headers})
+    endif()
 endfunction()
 
 function(verify_headers target scope sets)

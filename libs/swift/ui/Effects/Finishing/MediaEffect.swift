@@ -122,7 +122,7 @@ public enum MediaEffect: Sendable {
             marks.prefix(Int(Film_damage_limit.film_damage_limit_populations.rawValue)).map { mark in
                 var held = mark
                 held.density *= max(0, amount)
-                held.seed = metal_seed_parameters(seed: mark.seed.seed ^ Int32(bitPattern: seed), period: mark.seed.period, stream: Film_marks.self)
+                held.seed = metal_seed_parameters(seed: mark.seed.seed ^ Int32(bitPattern: seed), draw: mark.seed.draw, stream: Film_marks.self)
                 return held
             }
         }
@@ -280,7 +280,7 @@ public enum MediaEffect: Sendable {
         private func record(shortSide: Float, at context: EffectContext) -> (glitch: Glitch, blocks: shader_scatter) {
             let scale = shortSide / 1080
             var blocks = scatter(cell: Double(max(1 / shortSide, Float(blockSize) / 1080))).record(at: context.time, stream: Glitch.self)
-            blocks.elements.seed.period = context.period(rate)
+            blocks.elements.seed.draw = context.period(rate)
             let luma = Gamut.sRGB.luminanceWeights
             let glitch = Glitch(
                 blocks: blocks.elements, shift: displacement * scale, freeze: freeze, heading: heading.direction, split: fringe * scale, lean: .init(x: 1, y: 0, z: -1),
@@ -478,7 +478,7 @@ public enum MediaEffect: Sendable {
             let palette = try GeneratedLayer.table(colors(in: context), in: context, for: source.pixelFormat, on: atlas.device)
             let settings = Glyph_tiles(
                 luminance: .init(context.destination.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text, saturation: 0, jitter: 0,
-                side: UInt32(atlas.height), seed: .init(seed: 0, period: 0, stream: Glyph_tiles.self), alignment: .init())
+                side: UInt32(atlas.height), seed: .init(seed: 0, draw: 0, stream: Glyph_tiles.self), alignment: .init())
             let effect = try ImageMosaic.glyphs(
                 atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch(shortSide: Float(min(source.width, source.height)), pixel: 1)), colors: palette, settings: settings,
                 followEdges: unit(followEdges))

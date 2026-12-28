@@ -10,6 +10,9 @@ enum { field_rows_limit = 1U << 16U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/numerics/iteration.h"
+
 #define ROWS_OF(record) const device record*
 #else
 #define ROWS_OF(record) const record* _Nullable
@@ -19,7 +22,7 @@ enum { field_rows_limit = 1U << 16U };
     typedef struct SLOT(rows) record##_rows { \
         ROWS_OF(record) first; \
         uint32_t count; \
-        uint32_t reserved; \
+        uint32_t offset; \
     } record##_rows
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

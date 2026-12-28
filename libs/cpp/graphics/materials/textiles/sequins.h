@@ -32,7 +32,11 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 #include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Sequin {
     Dual<2> rise = 0.0F;

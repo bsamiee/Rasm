@@ -1,20 +1,78 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_seed_parameters {
     int32_t seed;
-    uint32_t period;
-    uint32_t stream;
+    uint32_t draw MEANING("Number of the draw. Held for a clip it keeps every place, and another number draws them again");
+    uint32_t stream MEANING("Use the draw serves, apart from every other use of one seed");
 } metal_seed_parameters;
 
 static_assert(sizeof(metal_seed_parameters) == 12U && alignof(metal_seed_parameters) == 4U);
 
+#ifdef __METAL_VERSION__
+
+template <int L>
+struct Cell_window {
+    metal::vec<int, L> low;
+    metal::vec<uint, L> extent;
+
+    static auto between(const metal::vec<int, L> first, const metal::vec<int, L> last, const uint widest) -> Cell_window {
+        return {first, metal::vec<uint, L>(metal::clamp(last - first + 1, 0, int(widest)))};
+    }
+
+    auto count() const -> uint {
+        return unrolled<0, L>(1U, [&](const int axis, const uint held) { return held * extent[axis]; });
+    }
+
+    auto operator[](const uint index) const -> metal::vec<int, L>;
+};
+
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+static inline uint32_t mixed_word(const uint32_t word) {
+    const uint32_t first = (uint32_t)((uint64_t)(word ^ (word >> 16U)) * 0x21F0AAADU & 0xFFFFFFFFU);
+    const uint32_t second = (uint32_t)((uint64_t)(first ^ (first >> 15U)) * 0x735A2D97U & 0xFFFFFFFFU);
+    return second ^ (second >> 15U);
+}
+
+#pragma clang diagnostic pop
+
 #ifdef __METAL_VERSION__
+
+// --- [CELLS]
+
+template <int L>
+static inline auto cell_at(const uint index, const metal::vec<uint, L> extent) -> metal::vec<int, L> {
+    struct Walk {
+        metal::vec<uint, L> place;
+        uint left;
+    };
+
+    const Walk ended = unrolled<0, L - 1>(Walk{metal::vec<uint, L>(0U), index}, [&](const int axis, const Walk held) {
+        const uint whole = held.left / extent[axis];
+        const uint own = held.left - whole * extent[axis];
+        return Walk{lanes_of<L, uint>([&](const int lane) { return lane == axis ? own : held.place[lane]; }), whole};
+    });
+    return metal::vec<int, L>(lanes_of<L, uint>([&](const int lane) { return lane == L - 1 ? ended.left : ended.place[lane]; }));
+}
+
+template <int L>
+inline auto Cell_window<L>::operator[](const uint index) const -> metal::vec<int, L> {
+    return low + cell_at(index, extent);
+}
 
 // --- [PCG]
 
@@ -41,7 +99,7 @@ static inline auto nested_scramble(const Words reversed, const Words seed) -> Wo
     return folded ^ (folded * 0x53A22864U);
 }
 
-static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.period, seed.stream)).x; }
+static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.draw, seed.stream)).x; }
 
 static inline auto branch(const uint field, const uint index) -> uint { return pcg(uint3(field, index, 0U)).x; }
 
@@ -54,11 +112,9 @@ static inline auto wrap_hash_cell(const Coordinate whole) -> Words {
     return metal::select(residue, Words(0U) - residue, finite < 0.0F);
 }
 
-template <typename Words>
-static inline auto mixed_word(const Words word) -> Words {
-    const Words first = (word ^ (word >> 16U)) * 0x21F0AAADU;
-    const Words second = (first ^ (first >> 15U)) * 0x735A2D97U;
-    return second ^ (second >> 15U);
+template <int Lanes>
+static inline auto mixed_word(const metal::vec<uint, Lanes> words) -> metal::vec<uint, Lanes> {
+    return lanes_of<Lanes, uint>([&](const int lane) { return mixed_word(words[lane]); });
 }
 
 template <int Axis = 0, int L>
@@ -102,68 +158,6 @@ static inline auto uniform_cdf(const float level, const float2 widths) -> float 
     return level < 0.5F * end ? fraction : 1.0F - fraction;
 }
 
-template <typename T>
-static inline auto normal_survival(const T standard) -> T {
-    constexpr float coefficient = 0.147F;
-    const T squared = 0.5F * standard * standard;
-    const T exponent = squared * (1.0F + (4.0F * M_1_PI_F - 1.0F) / (1.0F + coefficient * squared));
-    const T window = metal::fast::exp(-exponent);
-    const T root = metal::select(metal::sqrt(1.0F - window), metal::sqrt(exponent) * (1.0F - 0.25F * exponent), exponent < metal::sqrt(FLT_EPSILON));
-    const T tail = 0.5F * window / (1.0F + root);
-    return metal::select(tail, 1.0F - tail, standard < 0.0F);
-}
-
-// --- [QUANTILES]
-
-constexpr constant metal::array<float2, 9> erfinv_coefficients{
-    {{2.81022636e-08F, -0.000200214257F},
-        {3.43273939e-07F, 0.000100950558F},
-        {-3.5233877e-06F, 0.00134934322F},
-        {-4.39150654e-06F, -0.00367342844F},
-        {0.00021858087F, 0.00573950773F},
-        {-0.00125372503F, -0.0076224613F},
-        {-0.00417768164F, 0.00943887047F},
-        {0.246640727F, 1.00167406F},
-        {1.50140941F, 2.83297682F}}
-};
-
-template <typename T>
-[[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
-#pragma METAL fp math_mode(safe)
-    const auto central = w < 5.0F;
-    const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
-    const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
-    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) {
-        return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U]));
-    });
-    return x * metal::select(value, w, w == INFINITY);
-}
-
-[[gnu::always_inline]] static inline auto erfinv(const float x) -> float {
-#pragma METAL fp math_mode(safe)
-    return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F)));
-}
-
-template <typename T>
-[[gnu::always_inline]] static inline auto normal_quantile_from_tail(const T tail) -> T {
-#pragma METAL fp math_mode(safe)
-    const T twice = 2.0F * metal::abs(tail);
-    return M_SQRT2_F * metal::copysign(erfinv(1.0F - twice, -metal::precise::log(twice * (2.0F - twice))), tail);
-}
-
-template <typename T>
-[[gnu::always_inline]] static inline auto normal_quantile(const T p) -> T {
-#pragma METAL fp math_mode(safe)
-    const T tail = metal::select(1.0F - p, -p, p <= 0.5F);
-    return normal_quantile_from_tail(metal::select(T(NAN), tail, p >= 0.0F && p <= 1.0F));
-}
-
-template <typename T>
-static inline auto triangular_quantile(const T p) -> T {
-    const T centered = 2.0F * p - 1.0F;
-    return metal::copysign(1.0F - metal::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered);
-}
-
 // --- [DRAWS]
 
 template <uint Count, typename Weight>
@@ -189,6 +183,8 @@ template <int Lanes>
 static inline auto unit_draws(const metal::vec<uint, Lanes> words) -> metal::vec<float, Lanes> {
     return metal::fma(metal::vec<float, Lanes>(words >> 9U), 0x1p-23F, 0x1p-24F);
 }
+
+static inline auto signed_draws(const uint4 words) -> float4 { return 2.0F * unit_draws(words) - 1.0F; }
 
 template <int L>
 static inline auto unit_draws(const metal::vec<int, L> cell, const uint field) -> float4 {

@@ -182,5 +182,5 @@ static inline auto bolt_corona(const Shape_sample<float> stroke, const float rea
     return shape_coverages(style, shape, shape_banded(style, shape) ? -style.roughness * (2.0F * gated() - 1.0F) : 0.0F);
 }
 
-static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return blend_normal_premul(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }
+static inline auto shape_paint(const float2 coverage, const float4 fill, const float4 ink) -> float4 { return source_over(premultiply(fill, coverage.x), premultiply(ink, coverage.y)); }
 #endif

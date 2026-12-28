@@ -2,6 +2,7 @@
 
 #include "finish.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/grain.h"
@@ -77,6 +78,13 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 
 struct Overlay {
     float3 color = 0.0F;
@@ -156,10 +164,10 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
     -> Overlay {
     constexpr uint crystals = 2U;
     const bool foreign = ground.clasts > 0.0F && element != 0U && unit_draws(pcg(uint4(element, ground.seed, 0U, 0U))).y < ground.clasts;
-    const material_constituent matrix = foreign ? stated(ground.clast, ground.matrix) : ground.matrix;
+    const material_constituent matrix = foreign && ground.clast.stated() ? ground.clast : ground.matrix;
     const auto read = [&](const Surface_location point, const Overlay specks) {
         const Dual<2> fraction = ground.concentration(point, element, strain);
-        const auto body = fraction.value > 0.0F ? mingled(matrix, ground.impurity, fraction.value) : matrix;
+        const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(matrix, ground.impurity, fraction.value) : matrix;
         return specks.over(body, 1.0F, mix(matrix.relief, ground.impurity.relief, fraction));
     };
     const Overlay specks = flecks(at);
@@ -171,7 +179,7 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
             const Surface_location point{at.point + depth * inward, at.dx, at.dy};
             return read(point, flecks(point)).constituent();
         };
-        const material_constituent body = mingled(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
+        const material_constituent body = mixed(below(laguerre_nodes.x), below(laguerre_nodes.y), laguerre_weights.y);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::scattering>(skin, body.color, body.free_path, body.scattering);
     };
     const material_constituent rock = ground.clarity > 0.0F ? translucent() : skin;
@@ -185,7 +193,7 @@ static inline auto ground_section(const material_ground& ground, const Surface_l
 
 inline auto material_ground::operator()(const Surface_state held) const -> Surface_state {
     const Overlay rock = ground_section(*this, held.stock, held.element, held.strain.field(), Overlay{}, [](const Surface_location) { return Overlay{}; }, Stone_tool{});
-    return held.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(rock.constituent(), held.surface), 0U).raised(rock.rise);
+    return held.with<&Surface_state::surface, &Surface_state::constituent>(rock.constituent().surface(held.surface), 0U).raised(rock.rise);
 }
 
 // --- [FLECKS]
@@ -239,7 +247,7 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
 
 inline auto material_flecks::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> area = cover(held.stock);
-    return held.replaced(surfaced(body, held.surface), area * opacity, 1U).raised(area * body.relief);
+    return held.replaced(body.surface(held.surface), area * opacity, 1U).raised(area * body.relief);
 }
 
 // --- [VEINS]
@@ -305,7 +313,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
     };
     const Overlay whole = rock.above.open() ? grounded() : rock.above;
     const uint kind = uint(rock.above.transmittance < 0.5F);
-    const auto exposed = sawn.with<&Surface_state::surface, &Surface_state::constituent>(surfaced(whole.constituent(), held.surface), kind).raised(whole.rise);
+    const auto exposed = sawn.with<&Surface_state::surface, &Surface_state::constituent>(whole.constituent().surface(held.surface), kind).raised(whole.rise);
     return tool.applied(finish, exposed, whole.cut);
 }
 

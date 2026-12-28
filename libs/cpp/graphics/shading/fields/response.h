@@ -1,18 +1,19 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "rows.h"
 #ifdef __METAL_VERSION__
+#include "filtered.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct field_knot {
-    float at MEANING("Value of the field, in its unit");
+    float at MEANING("Place on the field, by the measure of the response");
     packed_float4 value MEANING("Value of the control there, in its unit");
 } field_knot;
 
@@ -25,15 +26,20 @@ typedef enum field_blend : uint32_t {
     field_blend_pigment MEANING("Colors between two knots as their pigments mix")
 } field_blend;
 
+typedef enum field_measure : uint32_t {
+    field_measure_value MEANING("A knot stands at a value of the field, in its unit"),
+    field_measure_area MEANING("A knot stands at the share of the surface where the field lies below it"),
+    field_measure_piece MEANING("A knot stands at the share of the pieces whose value lies below it")
+} field_measure;
+
 typedef struct SLOT(response) field_response {
     field_knot_rows knots MEANING("Points of the answer by rising field value, none passing the field through and one a constant. Two at one value make a step");
     field_blend blend;
-    uint32_t reserved;
+    field_measure measure;
 #ifdef __METAL_VERSION__
-    auto operator()(float level, float variance, const device field_knot* points) const -> float4;
-    auto operator()(Dual<2> field, const device field_knot* points) const -> Dual<2>;
     auto operator()(float level, float variance = 0.0F) const -> float4;
     auto operator()(Dual<2> field) const -> Dual<2>;
+    auto lanes(Dual<2> field, float4 absent) const -> Dual_vector<4, 2>;
 #endif
 } field_response;
 
@@ -65,11 +71,17 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
     const uint last = metal::max(count, 1U) - 1U;
     const bool tinted = blend == field_blend_pigment;
-    const auto shown = [&](const float4 held) { return tinted ? float4(deep_reflectance(held.rgb, float3(1.0F)), held.a) : held; };
+    const auto shown = [&](const float4 held) {
+        const float3 seen = kubelka_munk_reflectance(metal::abs(held.rgb), float3(1.0F));
+        return tinted ? float4(metal::select(seen, 1.0F / seen, held.rgb < 0.0F), held.a) : held;
+    };
+    const auto mixable = [&](const float4 value) {
+        const float3 mass = kubelka_munk_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN)));
+        return tinted ? float4(metal::copysign(mass, 1.0F - value.rgb), value.a) : value;
+    };
     const auto knot = [&](const uint index) {
         const field_knot held = knots(metal::min(index, last));
-        const float4 value(held.value);
-        return Knot{held.at, tinted ? float4(absorption_ratio(value.rgb), value.a) : value};
+        return Knot{held.at, mixable(float4(held.value))};
     };
     const float width = metal::max(metal::sqrt(12.0F * variance), 8.0F * FLT_EPSILON * metal::abs(at) + FLT_MIN);
     const float2 window = at + float2(-0.5F, 0.5F) * width;
@@ -119,20 +131,19 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     return {total.level, total.rate + total.jump, total.bend, metal::fdim(total.square, total.level * total.level), metal::fdim(total.steepness, total.rate * total.rate)};
 }
 
-inline auto field_response::operator()(const float level, const float variance, const device field_knot* const points) const -> float4 {
-    return knots.count == 0U ? float4(level) : answered([=](const uint index) { return points[index]; }, knots.count, blend, level, variance).level;
+inline auto field_response::operator()(const float level, const float variance) const -> float4 {
+    return knots.count == 0U ? float4(level) : answered([&](const uint index) { return knots.first[index]; }, knots.count, blend, level, variance).level;
 }
 
-inline auto field_response::operator()(const Dual<2> field, const device field_knot* const points) const -> Dual<2> {
+inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { return knots.count == 0U ? field : lanes(field, 0.0F)[0]; }
+
+inline auto field_response::lanes(const Dual<2> field, const float4 absent) const -> Dual_vector<4, 2> {
     const auto answer = [&] {
-        const auto lanes = answered([=](const uint index) { return points[index]; }, knots.count, blend, field.value, field.variance + metal::length_squared(field.slope) / 12.0F);
-        return Response<float>{lanes.level.x, lanes.rate.x, lanes.bend.x, lanes.variance.x, lanes.slope_variance.x}.applied(field);
+        const auto found = answered([&](const uint index) { return knots.first[index]; }, knots.count, blend, field.value, field.variance + metal::length_squared(field.slope) / 12.0F);
+        return Dual_vector<4, 2>::made(
+            [&](const int lane) { return Response<float>{found.level[lane], found.rate[lane], found.bend[lane], found.variance[lane], found.slope_variance[lane]}.applied(field); });
     };
-    return knots.count == 0U ? field : answer();
+    return knots.count == 0U ? Dual_vector<4, 2>::made([&](const int lane) { return Dual<2>(absent[lane]); }) : answer();
 }
-
-inline auto field_response::operator()(const float level, const float variance) const -> float4 { return (*this)(level, variance, knots.first); }
-
-inline auto field_response::operator()(const Dual<2> field) const -> Dual<2> { return (*this)(field, knots.first); }
 
 #endif

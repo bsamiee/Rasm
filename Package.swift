@@ -347,10 +347,12 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "CasePaths",
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "ViewportLayout", "Algorithms", "CasePaths",
                 "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
-        Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Tagged"], metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout"])
+        Suite(
+            ["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
+            metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
     ),
     (
         library(
@@ -375,6 +377,7 @@ let layouts: [Target] = [
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
     .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+    .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["windows.cpp"], publicHeadersPath: ".",

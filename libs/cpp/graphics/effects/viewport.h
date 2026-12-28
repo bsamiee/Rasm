@@ -121,27 +121,6 @@ typedef struct shader_splat_view {
     uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-typedef struct shader_material_capture {
-    metal_depth_view camera;
-    float rotation;
-} shader_material_capture;
-
-typedef struct shader_cavity {
-    metal_depth_view camera;
-    float ridge PARAMETER("1", 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
-    float valley PARAMETER("1", 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
-    int32_t stride PARAMETER("px", 1, 64, "Distance to the neighbors compared");
-    float reach PARAMETER("m", 0.000001F, INFINITY, "Difference in depth beyond which a neighbor belongs to another surface");
-} shader_cavity;
-
-typedef struct shader_eye_dome {
-    metal_depth_view camera;
-    float strength PARAMETER("1", 0.0F, INFINITY, "Halvings of the light for each doubling of the distance to a nearer neighbor") USUAL(0.0F, 4.0F);
-    int32_t near_radius PARAMETER("px", 1, 128, "Distance to the neighbors that draw fine edges");
-    int32_t far_radius PARAMETER("px", 1, 128, "Distance to the neighbors that part large shapes");
-    float far_share PARAMETER("1", 0.0F, 1.0F, "Weight of the farther neighbors against the near ones");
-} shader_eye_dome;
-
 typedef struct shader_occlusion {
     metal_depth_view camera;
     metal_occlusion_parameters occlusion;
@@ -200,14 +179,6 @@ typedef struct shader_isoline_band {
     shader_texture_channel channel;
 } shader_isoline_band;
 
-typedef struct shader_surface_angle {
-    simd_float3 axis;
-    simd_float3 north MEANING("Direction angles around the axis start from, zero to measure the angle to the axis");
-    float offset;
-    float sense;
-    uint32_t faceted;
-} shader_surface_angle;
-
 typedef struct shader_angle_bands {
     float lower;
     float upper;
@@ -215,16 +186,6 @@ typedef struct shader_angle_bands {
     float bands PARAMETER("1", 2.0F, INFINITY, "Colors the range is cut into");
     float period MEANING("Angle after which the measure repeats, infinity for never");
 } shader_angle_bands;
-
-typedef struct shader_cool_warm {
-    metal_depth_view camera;
-    simd_float3 light;
-    simd_float3 cool;
-    simd_float3 warm;
-    float highlight PARAMETER("1", 0.0F, INFINITY, "Light of the highlight") USUAL(0.0F, 1.0F);
-    float shininess PARAMETER("1", 1.0F, INFINITY, "Power that narrows it") USUAL(8.0F, 128.0F);
-    float material PARAMETER("1", 0.0F, 1.0F, "Share the color of the object keeps");
-} shader_cool_warm;
 
 typedef struct shader_reflection_lines {
     metal_depth_view camera;
@@ -282,18 +243,13 @@ static_assert(sizeof(shader_section_cut) == 288U && alignof(shader_section_cut) 
 static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
 static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
-static_assert(sizeof(shader_material_capture) == 180U && alignof(shader_material_capture) == 4U);
-static_assert(sizeof(shader_cavity) == 192U && alignof(shader_cavity) == 4U);
-static_assert(sizeof(shader_eye_dome) == 192U && alignof(shader_eye_dome) == 4U);
 static_assert(sizeof(shader_occlusion) == 204U && alignof(shader_occlusion) == 4U);
 static_assert(sizeof(shader_contact_shadow) == 240U && alignof(shader_contact_shadow) == 16U);
 static_assert(sizeof(shader_occluded_ghost) == 208U && alignof(shader_occluded_ghost) == 16U);
 static_assert(sizeof(shader_ground_reflection) == 288U && alignof(shader_ground_reflection) == 16U);
 static_assert(sizeof(shader_reference_grid) == 320U && alignof(shader_reference_grid) == 16U);
 static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
-static_assert(sizeof(shader_surface_angle) == 48U && alignof(shader_surface_angle) == 16U);
 static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
-static_assert(sizeof(shader_cool_warm) == 240U && alignof(shader_cool_warm) == 16U);
 static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);
 static_assert(sizeof(shader_ray_tracing) == 16U && sizeof(shader_sun_position) == 16U && sizeof(shader_daylight_ramp) == 12U);
 static_assert(sizeof(shader_sun_shadow) == 44U && sizeof(shader_sunlight) == 20U && sizeof(shader_sky_exposure) == 36U);

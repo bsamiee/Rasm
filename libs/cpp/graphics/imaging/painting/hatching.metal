@@ -54,7 +54,7 @@ struct Hatch_arc {
         const float share = record.following * metal::smoothstep(structure_alignment_range.x, structure_alignment_range.y, coherence);
         return Orientation::of(metal::mix(bearing(2.0F * record.angle), safe_div(turn, float2(coherence)), share)).along;
     };
-    const auto layer_transmittance = [&](const Hatch_layer layer, const uint field, const float paper_coverage) {
+    const auto kubelka_munk_transmittance = [&](const Hatch_layer layer, const uint field, const float paper_coverage) {
         const metal::float2x2 lattice = rotation(-(layer.angle + record.angle));
         const float2 pitch(metal::max(layer.spacing, stroke_overlap * layer.length), layer.spacing);
         const float reach = 0.5F * layer.length;
@@ -96,7 +96,7 @@ struct Hatch_arc {
     };
     const auto composite_hatching = [&] {
         const float paper_coverage = fold(Steps<hatch_most_layers>(record.layers), 1.0F, [&](const uint index, const float held) {
-            return darkness > layers[index].onset ? layer_transmittance(layers[index], branch(record.seed, index), held) : held;
+            return darkness > layers[index].onset ? kubelka_munk_transmittance(layers[index], branch(record.seed, index), held) : held;
         });
         return metal::mix(float4(record.ink), float4(record.paper), paper_coverage) * color.a;
     };

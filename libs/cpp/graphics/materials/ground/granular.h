@@ -2,6 +2,7 @@
 
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/parameter.h"
@@ -9,10 +10,19 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/substances.h"
 #endif
 
@@ -354,7 +364,7 @@ inline auto material_bed::formed(const Surface_state held, const float diameter,
     const Dual<2> swells = swell.amplitude > 0.0F ? granular_field(swell, at, bend, branch(seed, 2U))(0) : Dual<2>();
     const float grain_tone = uneven(rough.height * openness)(speckle) * metal::exp(ripples.sorting * blown.value);
     const float tone = uneven(at.point, patch, brownian, mottle, at.footprint(), branch(seed, 3U)) * grain_tone;
-    const auto dry = with<&metal_surface_properties::diffuse_roughness>(retoned(surfaced(body), tone), body.roughness);
+    const auto dry = with<&metal_surface_properties::diffuse_roughness>(recolored(body.surface(), float3(body.color) * tone), body.roughness);
     const Dual<2> pores = porosity * openness;
     const auto damp = wet_substrate(dry, pores.value, saturation.value);
     const Dual<2> amplitude = openness * untouched * (relief * (1.0F - saturation));

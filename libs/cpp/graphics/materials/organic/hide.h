@@ -2,6 +2,7 @@
 
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/nap.h"
 #include "graphics/materials/structure/strands.h"
@@ -687,7 +688,7 @@ inline auto material_hide::over(const Surface_state held, const Finish finish) c
     const Dual<2> exposed = max(max(bent.openness, cells.openness), hairs.openness) * clear;
     const Dual<2> open = exposed * (1.0F - sueding.sanding);
     const Dual<2> wear = max(folds.strain * bent.openness, grain.strain * cells.openness) * left;
-    const Surface_state stock = held.with<&Surface_state::stock, &Surface_state::surface, &Surface_state::pores>(skin.at, surfaced(body, held.surface), mix(1.0F - uptake, 1.0F, exposed));
+    const Surface_state stock = held.with<&Surface_state::stock, &Surface_state::surface, &Surface_state::pores>(skin.at, body.surface(held.surface), mix(1.0F - uptake, 1.0F, exposed));
     const auto surface =
         with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(drum(stock).surface, metal::mix(body.roughness, 1.0F, matting * open.value), diffuse_roughness);
     const Surface_state shaped = held.raised(body.relief + (hairs.height - (bent.depth + cells.depth) * (1.0F - hairs.raised)) * left + healed.height);
@@ -741,17 +742,17 @@ inline auto material_reptile::operator()(const Surface_state held) const -> Surf
         const float shade = metal::exp(variety * scale.seen.value * normal_quantile(member.draw.w));
         const float3 tone = tinted(marking.band > 0.0F ? marked(float3(plate.color)) : float3(plate.color), float3(shade)) * ((1.0F - edged) * (1.0F - stain * cleft.value));
         const auto horn = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
-            surfaced(plate, held.surface), float4(tone, 1.0F), float4(tone, plate.scattering), haze, haze_spread);
+            plate.surface(held.surface), float4(tone, 1.0F), float4(tone, plate.scattering), haze, haze_spread);
         const Dual<2> relief = mix(plate.relief, hinge.relief, scale.bare) + scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen;
         return held.raised(relief).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::wear, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
-            phase_mixed(horn, surfaced(hinge, held.surface), scale.bare.value),
+            phase_mixed(horn, hinge.surface(held.surface), scale.bare.value),
             max(scale.openness, lined.openness),
             metal::max(held.wear, wrinkles.strain * lined.openness.value * scale.face.value * scale.seen.value),
             -member.edge,
             member.element,
             held.constituent + uint(scale.bare.value > 0.5F));
     };
-    return scales.rows.laid() ? scaled() : held.raised(plate.relief).with<&Surface_state::surface>(surfaced(plate, held.surface));
+    return scales.rows.laid() ? scaled() : held.raised(plate.relief).with<&Surface_state::surface>(plate.surface(held.surface));
 }
 
 #endif

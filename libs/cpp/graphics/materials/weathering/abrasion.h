@@ -40,11 +40,18 @@ static_assert(sizeof(material_abrasive) == 36U && alignof(material_abrasive) == 
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Tool_contact {
-    Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool");
+    Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool, 0 taken as marble");
     Dual<2> body MEANING("The same for the whole face, which the tool feels at a border") = hardness;
-    Dual<2> level MEANING("Meters the face stands over the highest places, 0 there and negative in a hollow, with the variance of those a pixel hides") = 0.0F;
+    Dual<2> level MEANING("Meters the face stands over the plane the first tool rests on, negative in a hollow, with the variance a pixel hides") = 0.0F;
     Dual<2> edge MEANING("Meters to the border of this grain, negative inside") = -FLT_MAX;
     float breadth MEANING("Width of the grain in meters") = FLT_MAX;
     bool distinct MEANING("False where the pixel holds many such grains") = true;
@@ -53,6 +60,7 @@ struct Tool_contact {
 };
 
 struct Abraded {
+    Dual<2> face MEANING("Meters the face stands over the highest places there were, as in the contact");
     Dual<2> loss MEANING("Meters taken from this matter");
     Dual<2> met MEANING("Share of the face the tools reached");
     Dual<2> torn MEANING("Share of the face torn open at a border, 1 at the bottom of a splinter");
@@ -73,6 +81,7 @@ struct Abrasion {
     Surface_location site;
     Surface_location stock;
     Dual<2> load MEANING("Load of every pass over the stated one, as along a wheel path") = 1.0F;
+    Abraded start MEANING("Finish the face had before the first of them"){};
 
     auto operator()(const Tool_contact& contact) const -> Abraded;
 };
@@ -142,13 +151,27 @@ inline auto Tool_contact::bordered(const float reach) const -> Dual<2> {
 
 // --- [PASSES]
 
+static inline auto above(const Dual<2> height) -> Dual<2> {
+    const auto spread = [&] {
+        const float deviation = metal::sqrt(height.variance);
+        const float standard = height.value / deviation;
+        const float share = normal_survival(-standard);
+        const float density = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F * metal::exp(-0.5F * standard * standard);
+        const Dual<2> mean = height.mapped(height.value * share + deviation * density, share, density / deviation);
+        const float power = (height.value * height.value + height.variance) * share + height.value * deviation * density;
+        const auto slopes = height.slope_covariance * share + Dual<2>::outer(height.slope, height.slope * (share * (1.0F - share)));
+        return Dual<2>{mean.value, mean.slope, mean.curvature, metal::fdim(power, mean.value * mean.value), slopes};
+    };
+    return height.variance > 0.0F ? spread() : max(height, 0.0F);
+}
+
 inline auto material_abrasive::yielded(const Dual<2> matter) const -> Dual<2> {
     constexpr float marble = 0.3F;
     constexpr float softest = 0.05F;
     constexpr float falling = 1.7F;
     constexpr float sharp = 0.8F;
     constexpr float blunting = 2.5F;
-    const Dual<2> held = max(matter, softest);
+    const Dual<2> held = matter.value > 0.0F ? max(matter, softest) : Dual<2>(marble);
     const Dual<2> bite = min(powr(held / metal::max(hardness, softest), -3.0F) * sharp, 1.0F);
     return powr(held * (1.0F / marble), -falling) * powr(bite, blunting);
 }
@@ -164,18 +187,18 @@ inline auto material_abrasive::passed(const Abraded& before, const Tool_contact&
     constexpr float phase = 1.6156e7F;
     constexpr float skin = 2.5e-4F;
     constexpr float lightest = 1.0e-4F;
-    const auto taken = [](const Dual<2>& over, const Dual<2>& most) -> Dual<2> {
-        const Dual<2> share = over / most;
-        return most * (share.variance > 0.0F ? Profile<Ramp_shape>{}.averaged(share) : saturate(share));
-    };
     const Dual<2> sunk = load * wear;
-    const Dual<2> over = contact.level + before.lowered + cut;
+    const Dual<2> resting = before.lowered + cut;
+    const Dual<2> proud = before.face + resting;
+    const Dual<2> planed = cut > 0.0F ? above(proud) : Dual<2>();
     const Dual<2> own = yielded(contact.hardness);
-    const Dual<2> rate = mix(own, yielded(contact.body), contact.bordered(bridging));
-    const Dual<2> planed = cut > 0.0F ? taken(over, Dual<2>(cut)) : Dual<2>();
-    const Dual<2> worn = sunk.value > 0.0F ? taken(over + sunk, sunk) * rate : Dual<2>();
+    const auto pressed_in = [&] {
+        const Dual<2> share = 1.0F + (contact.level + resting) / sunk;
+        return sunk * (share.variance > 0.0F ? Profile<Ramp_shape>{}.averaged(share) : saturate(share)) * mix(own, yielded(contact.body), contact.bordered(bridging));
+    };
+    const Dual<2> worn = sunk.value > 0.0F ? pressed_in() : Dual<2>();
     const Dual<2> loss = planed + worn;
-    const Dual<2> lowered = before.lowered + cut + sunk;
+    const Dual<2> lowered = resting + sunk;
     const Dual<2> met = lowered.value > 0.0F ? exceeding(contact.level + lowered, 0.0F) : before.met;
     const float grain = grit > 0.0F ? coarsest * metal::powr(grit, mesh) : 0.0F;
     const float scratched = grit > 0.0F ? scored * grain * metal::sqrt(metal::max(load.value * own.value, lightest)) : bared;
@@ -185,6 +208,7 @@ inline auto material_abrasive::passed(const Abraded& before, const Tool_contact&
     const float scattering = grit > 0.0F ? 1.0F - metal::exp(-spread * spread) : 1.0F;
     const float2 torn(metal::max(before.splinter.x - loss.value, 0.0F), before.splinter.y);
     return {
+        .face = (cut > 0.0F ? -above(-proud) - resting : before.face) - worn,
         .loss = before.loss + loss,
         .met = met,
         .lowered = lowered,
@@ -198,7 +222,7 @@ inline auto material_abrasive::passed(const Abraded& before, const Tool_contact&
 
 inline auto Abrasion::operator()(const Tool_contact& contact) const -> Abraded {
     constexpr float run = 6.0F;
-    const Abraded worked = fold(Steps<material_rows_limit>(passes.count), Abraded{}, [&](const uint index, const Abraded& before) {
+    const Abraded worked = fold(Steps<material_rows_limit>(passes.count), with<&Abraded::face>(start, contact.level), [&](const uint index, const Abraded& before) {
         const material_abrasive pass = passes.first[index];
         return pass.passed(before, contact, load * pass.pressed(site));
     });
@@ -211,8 +235,8 @@ inline auto Abrasion::operator()(const Tool_contact& contact) const -> Abraded {
         const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
                               : contact.distinct    ? splintered(contact.edge / width, opening)
                                                     : Profile<Splintered_border>{{0.5F * contact.breadth / width}}.averaged(field);
-        return with<&Abraded::loss, &Abraded::torn, &Abraded::renewed, &Abraded::scattered>(
-            worked, worked.loss + depth * width, depth, metal::mix(worked.renewed, 1.0F, depth.value), metal::mix(worked.scattered, 1.0F, depth.value));
+        return with<&Abraded::face, &Abraded::loss, &Abraded::torn, &Abraded::renewed, &Abraded::scattered>(
+            worked, worked.face - depth * width, worked.loss + depth * width, depth, metal::mix(worked.renewed, 1.0F, depth.value), metal::mix(worked.scattered, 1.0F, depth.value));
     };
     return width * share > 0.0F && contact.edge.value > -FLT_MAX ? torn() : worked;
 }
@@ -221,6 +245,7 @@ inline auto Abrasion::operator()(const Tool_contact& contact) const -> Abraded {
 
 inline auto Abraded::joined(const Abraded& other, const Dual<2>& area) const -> Abraded {
     return {
+        .face = face + area * other.face,
         .loss = loss + area * other.loss,
         .met = met + area * other.met,
         .torn = torn + area * other.torn,
@@ -233,7 +258,7 @@ inline auto Abraded::joined(const Abraded& other, const Dual<2>& area) const -> 
     };
 }
 
-static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + bruising)) : color; }
+static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? reflectance_scaled(color, float3(1.0F), float3(1.0F + bruising)) : color; }
 
 inline auto Abraded::finished(const metal_surface_properties surface) const -> metal_surface_properties {
     constexpr float groove = 0.55F;

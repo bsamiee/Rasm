@@ -7,8 +7,8 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/fronts.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/primitives.h"
 #include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,6 +39,14 @@ typedef struct ROLE(finish, 0.3F) material_gilding {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_metal_leaf::operator()(const Surface_state held) const -> Surface_state {
@@ -47,7 +55,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
     const auto laid = [&] {
         const Laid_unit leaf = leaves.laid(held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>()));
         const Surface_location stock = leaf.state.stock;
-        const float4 draws = drawn(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
+        const float4 draws = unit_draws(int4(as_type<int>(leaf.state.element), 0, 0, 0), leaves.seed);
         const auto overlapped = [&](const int axis) {
             const Dual<2> inside(leaf.within.point[axis] + leaf.half_extent[axis], float2(leaf.within.dx[axis], leaf.within.dy[axis]));
             const float half_lap = 0.5F * metal::mix(lap[0], lap[1], draws[axis]);
@@ -72,7 +80,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
         const Surface_state bright = held.with<&Surface_state::surface, &Surface_state::stock>(smooth, stock) >> material_alloy{.metal = metal, .tarnish = tarnish};
 
         const auto absorbed = [&](const Wavelengths at) { return metal::exp(-round_trip * thickness * layers.value * metal.extinction(at) / at.length); };
-        const float3 passed = metal::mix(metal::saturate(observed(visible_light, illuminant_d65, absorbed).reflectance()), float3(1.0F), metal::powr(pinholes, layers.value));
+        const float3 passed = metal::mix(observed(visible_light, illuminant_d65, absorbed).reflectance(), float3(1.0F), metal::powr(pinholes, layers.value));
         const float clear = metal::max3(passed.r, passed.g, passed.b);
         const float4 tint(safe_div(passed, float3(clear)), 1.0F);
         const auto shown = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::specular>(

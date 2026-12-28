@@ -1,0 +1,12 @@
+{
+    "material_constituent": { "calcite": { "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "ior": 1.6 }, "clouded_calcite": { "free_path": [0.00015, 0.00015, 0.00015], "scattering": 1.0, "roughness": 0.03, "ior": 1.6 }, "dense": { "roughness": 0.03, "ior": 1.57 } },
+    "material_medium": {
+        "clear_glass": { "absorption": [14.0, 4.5, 5.3], "ior": 1.5234, "dispersion": 0.0156 },
+        "low_iron_glass": { "absorption": [3.1, 1.0, 1.2], "ior": 1.5234, "dispersion": 0.0156 },
+        "bronze_glass": { "absorption": [73.4, 95.5, 121.1], "ior": 1.5234, "dispersion": 0.0156 },
+        "green_glass": { "absorption": [66.6, 25.6, 27.1], "ior": 1.5234, "dispersion": 0.0156 },
+        "ice": { "absorption": [0.209, 0.042, 0.001], "ior": 1.3098, "dispersion": 0.0188 },
+        "white_ice": { "absorption": [0.209, 0.042, 0.001], "scattering": [130.0, 130.0, 130.0], "ior": 1.3098, "dispersion": 0.0188 },
+        "water": { "absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179 }
+    }
+}

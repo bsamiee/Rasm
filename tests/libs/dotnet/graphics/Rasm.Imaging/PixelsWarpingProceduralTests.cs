@@ -182,7 +182,7 @@ public sealed class PixelsWarpingProceduralTests {
         double? focused = adjusted.Match<double?>(
             Succ: picture => {
                 ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(Assert.Single(picture.ToSeq())).Filter);
-                return Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<PixelPass.Positional>(gather.Radius).Operation).FocusDistance;
+                return (double)Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<PixelPass.Positional>(gather.Radius).Operation).Focus.FocusDistance.Meters;
             },
             Fail: _ => {
                 Expect.FailedReason(adjusted, ImagingReason.Range);

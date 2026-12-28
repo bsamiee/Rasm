@@ -133,7 +133,7 @@ constexpr auto uniform_varying(float value) noexcept -> metal_varying_parameters
 constexpr auto identity_frame() noexcept -> metal_packed_float3x2 { return {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}}; }
 
 constexpr auto default_seed(std::uint32_t frame) noexcept -> metal_seed_parameters {
-    return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .period = 1024U, .stream = frame + 1U};
+    return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .draw = 1024U, .stream = frame + 1U};
 }
 
 constexpr auto default_projection(Extent extent, metal_projection_code kind = metal_projection_code_rectilinear, std::optional<metal_lens_distortion_parameters> distortion = {}) noexcept

@@ -19,7 +19,7 @@ internal static class Enhancements {
                 .Map(_ => Work.Draw((Guide: guide, Extent: extent), new TensorImage(extent),
                     static (scope, state, destination) => Guided(scope, state.Guide, state.Extent, destination))),
             Enhancement.Veil veil => Fault.Unless(veil.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, veil)
-                .Map(Work (_) => Dispatch(new Depth_veil { density = veil.Density }, [veil.Distances])),
+                .Map(Work (_) => new Work.Kernel(Parameters.Of(new Depth_veil { density = veil.Density }).Called("imaging_depth_veil"), [veil.Distances], [])),
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {

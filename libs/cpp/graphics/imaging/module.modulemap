@@ -1,5 +1,8 @@
 module ImagingLayout {
     use ShadingLayout
     umbrella "."
+    exclude header "analysis/stripes.hpp"
+    exclude header "analysis/structure_tensor.hpp"
+    exclude header "painting/hatching.hpp"
     export *
 }

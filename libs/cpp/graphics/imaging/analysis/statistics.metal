@@ -1,10 +1,12 @@
 #include "graphics/imaging/color/dither.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "statistics.h"
 
@@ -41,12 +43,12 @@ auto measured(const metal::texture2d<float, metal::access::read> source, const u
 
 auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Color_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position, parameters.stored);
-    return float4(parameters.chroma != 0U ? float3(sat(color.rgb), 0.0F, 0.0F) : color.rgb, float(color.a > 0.0F));
+    return float4(parameters.chroma != 0U ? float3(chroma(color.rgb), 0.0F, 0.0F) : color.rgb, float(color.a > 0.0F));
 }
 
 auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Chromatic_band band) -> float4 {
     const float4 color = sampled(source, band.region, position);
-    const float2 level = metal::max(float2(metal::dot(color.rgb, float3(band.luminance)), sat(color.rgb)), 0.0F);
+    const float2 level = metal::max(float2(metal::dot(color.rgb, float3(band.luminance)), chroma(color.rgb)), 0.0F);
     const float2 exponent(band.luminance_power, band.chroma_power);
     const float2 power = metal::select(metal::powr(level, exponent), float2(1.0F), exponent == 0.0F);
     const float weight = color.a > 0.0F ? metal::max(metal::fma(band.gain, power.x * power.y, band.offset), 0.0F) : 0.0F;

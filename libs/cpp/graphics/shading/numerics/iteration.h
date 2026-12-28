@@ -3,57 +3,124 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "dual.h"
-#include "graphics/shading/primitives.h"
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <int L>
-struct Cell_window {
-    metal::vec<int, L> low;
-    metal::vec<uint, L> extent;
+template <uint Most>
+struct Steps {
+    uint count = Most;
 
-    static auto between(const metal::vec<int, L> first, const metal::vec<int, L> last, const uint widest) -> Cell_window {
-        return {first, metal::vec<uint, L>(metal::clamp(last - first + 1, 0, int(widest)))};
-    }
+    constexpr Steps() = default;
 
-    auto count() const -> uint {
-        return unrolled<0, L>(1U, [&](const int axis, const uint held) { return held * extent[axis]; });
-    }
+    explicit constexpr Steps(const uint wanted)
+        : count(wanted < Most           ? wanted
+                : wanted <= 0x7FFFFFFFU ? Most
+                                        : 0U) {}
 
-    auto operator[](const uint index) const -> metal::vec<int, L>;
+    explicit constexpr Steps(const float wanted)
+        : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Value, uint... At>
-[[gnu::always_inline]] static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) -> metal::array<decltype(value(0U)), sizeof...(At)> {
-    return {{value(At)...}};
+// --- [LOOPS]
+
+template <uint Most, typename State, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold(const Steps<Most> steps, State state, const Step step, const Continue... continuing) -> State {
+    const uint rounds = metal::min(steps.count, Most);
+    for (uint index = 0U; index < rounds && (... && continuing(state));) {
+        const uint next = index + 1U;
+        state = step(index, state);
+        index = next;
+    }
+    return state;
 }
 
-template <typename Store, uint... At>
-[[gnu::always_inline]] static inline auto each(const Store store, metal::integer_sequence<uint, At...>) -> void {
-    (store(At), ...);
+template <uint Most, typename Body>
+[[gnu::always_inline]] static inline auto each(const Steps<Most> steps, const Body body) -> uint {
+    return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
 }
 
-template <int L>
-static inline auto cell_at(const uint index, const metal::vec<uint, L> extent) -> metal::vec<int, L> {
-    struct Walk {
-        metal::vec<uint, L> place;
-        uint left;
+template <uint Most, typename State, typename Source, typename Next, typename Step>
+[[gnu::always_inline]] static inline auto fold_sources(const Steps<Most> budget, const Source first, const State start, const Next next, const Step step) -> State {
+    struct Cursor {
+        Source source;
+        uint item;
+        State state;
     };
 
-    const Walk ended = unrolled<0, L - 1>(Walk{metal::vec<uint, L>(0U), index}, [&](const int axis, const Walk held) {
-        const uint whole = held.left / extent[axis];
-        const uint own = held.left - whole * extent[axis];
-        return Walk{lanes_of<L, uint>([&](const int lane) { return lane == axis ? own : held.place[lane]; }), whole};
-    });
-    return metal::vec<int, L>(lanes_of<L, uint>([&](const int lane) { return lane == L - 1 ? ended.left : ended.place[lane]; }));
+    const auto advanced = [&](const uint, const Cursor held) __attribute__((always_inline)) {
+        const auto visited = [&]() __attribute__((always_inline)) { return Cursor{held.source, held.item + 1U, step(held.source, held.item, held.state)}; };
+        const auto entered = [&]() __attribute__((always_inline)) { return Cursor{next(held.source), 0U, held.state}; };
+        return held.item < held.source.count ? visited() : entered();
+    };
+    return fold(budget, Cursor{first, 0U, start}, advanced, [](const Cursor held) { return held.item < held.source.count || held.source.pending(); }).state;
+}
+
+template <uint Most, typename State, typename Open, typename Step>
+[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
+    struct Group {
+        decltype(open(0U)) opened;
+        uint count;
+        uint next;
+        uint last;
+
+        auto pending() const -> bool { return next < last; }
+    };
+
+    const auto entered = [&](const Group held) __attribute__((always_inline)) {
+        const auto opened = open(held.next);
+        return Group{opened, opened.count, held.next + 1U, held.last};
+    };
+    return fold_sources(
+        budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
+}
+
+template <uint Halvings = uint(sizeof(uint) * 8U), typename Predicate>
+static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
+    const auto bisect = [&](const uint, const uint2 span) {
+        const uint middle = metal::hadd(span.x, span.y);
+        return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
+    };
+    return fold(Steps<Halvings>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
+}
+
+// --- [PACKS]
+
+template <int From, int To, typename T, typename Step>
+[[gnu::always_inline]] static inline auto unrolled(const T start, const Step step) -> T {
+    return [&]<int... At>(T held, metal::integer_sequence<int, At...>) __attribute__((always_inline)) {
+        ((held = step(From + At, held)), ...);
+        return held;
+    }(start, metal::make_integer_sequence<int, To - From>{});
+}
+
+template <int L, typename T, typename Lane>
+[[gnu::always_inline]] static inline auto lanes_of(const Lane lane) -> metal::vec<T, L> {
+    return [&]<int... Axis>(metal::integer_sequence<int, Axis...>) __attribute__((always_inline)) { return metal::vec<T, L>{T(lane(Axis))...}; }(metal::make_integer_sequence<int, L>{});
 }
 
 template <int L>
-inline auto Cell_window<L>::operator[](const uint index) const -> metal::vec<int, L> {
-    return low + cell_at(index, extent);
+[[gnu::always_inline]] static inline auto highest_lane(const metal::vec<float, L> held) -> int {
+    return unrolled<1, L>(0, [&](const int axis, const int peak) { return held[axis] > held[peak] ? axis : peak; });
 }
 
+template <uint Count, typename Value>
+[[gnu::always_inline]] static inline auto collected(const Value value) {
+    return [&]<uint... At>(metal::integer_sequence<uint, At...>)
+               __attribute__((always_inline)) { return metal::array<decltype(value(0U)), Count>{{value(At)...}}; }(metal::make_integer_sequence<uint, Count>{});
+}
+
+template <typename Value, uint... At>
+[[gnu::always_inline]] static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) {
+    return collected<sizeof...(At)>(value);
+}
+
+template <auto First, auto... Rest, typename Code, typename Then>
+[[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {
+    if constexpr (sizeof...(Rest) == 0) {
+        return then(metal::integral_constant<decltype(First), First>{});
+    } else {
+        return code == First ? then(metal::integral_constant<decltype(First), First>{}) : chosen<Rest...>(code, then);
+    }
+}
 #endif

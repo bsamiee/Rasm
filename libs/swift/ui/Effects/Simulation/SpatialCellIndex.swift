@@ -1,7 +1,7 @@
 internal import Algorithms
-internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

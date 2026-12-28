@@ -15,7 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { flare_face_limit = 24, flare_reflection_limit = flare_face_limit * (flare_face_limit - 1) / 2, flare_reflection_columns = 8, flare_ghost_limit = 64, ray_sample_limit = 512 };
+enum { flare_reflection_limit = lens_face_limit * (lens_face_limit - 1) / 2, flare_reflection_columns = 8, flare_ghost_limit = 64, ray_sample_limit = 512 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,54 +97,13 @@ typedef struct Ray_march {
     float density MEANING("Share of the way to the source over which light gathers, 1 for all of it");
 } Ray_march;
 
-typedef struct Lens_ghosts {
-    Lens_face faces MEANING("Faces in order from the scene, the blades among them")[flare_face_limit];
-    uint32_t count;
-} Lens_ghosts;
-
 static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
 static_assert(sizeof(Flare_ramp) == 12U && sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
-static_assert(sizeof(Flare_layer) == 680U && alignof(Flare_layer) == 8U);
-static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U && sizeof(Lens_ghosts) == 964U);
+static_assert(sizeof(Flare_layer) == 712U && alignof(Flare_layer) == 8U);
+static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
-static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 512U && __builtin_offsetof(Flare_layer, hotspot_gain) == 572U);
+static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 540U && __builtin_offsetof(Flare_layer, hotspot_gain) == 600U);
 static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
-
-// --- [LENSES]
-
-PRESET metal_film_layer lens_coating_magnesium_fluoride = {.thickness = 0.1F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
-
-PRESET Lens_ghosts lens_double_gauss = {
-    .faces =
-        {{.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
-            {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
-            {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
-            {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}},
-    .count = 11U
-};
-
-PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.0496F, .distance = 1.0e+9F};
-
-PRESET Lens_ghosts lens_triplet = {
-    .faces =
-        {{.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
-            {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
-            {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
-            {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}},
-    .count = 7U
-};
-
-PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F, .sensor_height = 0.024F, .distance = 1.0e+9F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -184,11 +143,11 @@ struct Reflection {
 
 static inline auto reflection_light() -> Spectral_sample { return with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), 4U)(0U); }
 
-static inline auto traced_reflection(constant Lens_ghosts& lens, const uint row) -> Reflection {
+static inline auto traced_reflection(constant Lens_prescription& lens, const uint row) -> Reflection {
     const Wavelengths at = reflection_light().at;
     const uint far = uint(metal::rint(metal::sqrt(float(2U * row + 2U))));
     const uint near = row - far * (far - 1U) / 2U;
-    const uint count = metal::min(lens.count, uint(flare_face_limit));
+    const uint count = metal::min(lens.count, uint(lens_face_limit));
     const auto behind = [&](const uint face) { return face == 0U ? float4(1.0F) : refractive_index(lens.faces[face - 1U].index, lens.faces[face - 1U].dispersion)(at); };
 
     const auto crossed = [&](const uint step, const Reflection held) -> Reflection {
@@ -216,7 +175,7 @@ static inline auto traced_reflection(constant Lens_ghosts& lens, const uint row)
     };
     const metal::float2x4 none(0.0F);
     const Reflection start{{float4(lens.faces[0].extent), float4(0.0F)}, {float4(0.0F), float4(1.0F)}, none, none, float(far < count)};
-    return fold(Steps<3U * uint(flare_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
+    return fold(Steps<3U * uint(lens_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
 }
 
 struct Lens_reflections {
@@ -424,7 +383,7 @@ static inline auto ray_light(const Ray_march record, const float2 point, const T
     const Steps<uint(ray_sample_limit)> steps(metal::min(float(record.samples), metal::ceil(span)));
     const auto marched = [&] {
         const float interval = 1.0F / float(steps.count);
-        const auto drawn = [&] { return record.jitter * (sample_sequence(uint2(point), record.seed.period, seeded({record.seed.seed, 0U, record.seed.stream}))(0U).square.x - 0.5F); };
+        const auto drawn = [&] { return record.jitter * (sample_sequence(uint2(point), record.seed.draw, seeded({record.seed.seed, 0U, record.seed.stream}))(0U).square.x - 0.5F); };
         const float place = 0.5F + (steps.count > 1U && record.jitter > 0.0F ? drawn() : 0.0F);
         return fold(steps, float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
             const float remaining = falloff_power(1.0F - float(index + 1U) * interval, record.falloff + 1.0F);

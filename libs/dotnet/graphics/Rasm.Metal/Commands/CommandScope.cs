@@ -267,10 +267,13 @@ internal sealed class CommandScope {
             Stream, destination.Texture,
             (additionalDestinations + inputs).Map(static image => Some(image.Texture)), handles[0], inputBuffer, inlineWeights));
 
-    internal IO<Unit> DispatchSlots(KernelDispatch dispatch, MPSImage destination, Seq<Option<MPSImage>> slots, ReadOnlyMemory<float> inlineWeights = default)
+    internal IO<Unit> DispatchSlots(
+        KernelDispatch dispatch, MPSImage destination, Seq<Option<MPSImage>> slots, ReadOnlyMemory<float> inlineWeights = default,
+        Option<IMTLBuffer> inputBuffer = default, Option<MTLSize> grid = default)
         => Reading([dispatch], slots.Choose(identity).Strict(), handles => dispatch.Encode(
             Stream, destination.Texture,
-            slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0], inlineWeights: inlineWeights));
+            slots.Map(static slot => slot.Map(static image => image.Texture)), handles[0], inputBuffer, inlineWeights,
+            grid.Map(static size => new MTLRegion(default, size))));
 
     internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
         => Encode(edge, unit, (device, _) => create(device), source, destination);

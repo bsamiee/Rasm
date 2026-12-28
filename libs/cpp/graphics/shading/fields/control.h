@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/fields/response.h"
-#include "graphics/shading/fields/sample.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "response.h"
+#include "sample.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +25,12 @@ typedef struct field_control {
     uint32_t rows MEANING("Place in the record of the list the control lies in, counted from 1, 0 for the record itself");
     uint32_t row;
 #ifdef __METAL_VERSION__
-    auto operator()(Field_sample followed, const device field_knot* points, float moved = 0.0F) const -> float4;
+
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+
+    template <typename Knots>
+    auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;
 #endif
 } field_control;
@@ -36,10 +41,13 @@ static_assert(sizeof(field_control) == 56U && alignof(field_control) == 8U && __
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto field_control::operator()(const Field_sample followed, const device field_knot* const points, const float moved) const -> float4 {
+template <typename Knots>
+inline auto field_control::operator()(const Field_sample followed, const Knots knots, const float moved) const -> float4 {
     const auto answer = [&](const field_lane named) {
         const Dual<2> level = followed.lane(named);
-        return response(level.value + moved, level.variance + metal::length_squared(level.slope) / 12.0F, points);
+        const uint count = response.knots.count;
+        const float at = level.value + moved;
+        return count == 0U ? float4(at) : answered(knots, count, response.blend, at, level.variance + metal::length_squared(level.slope) / 12.0F).level;
     };
     return lane == field_lane_each ? float4(answer(field_lane_x).x, answer(field_lane_y).y, answer(field_lane_z).z, answer(field_lane_w).w) : answer(lane);
 }

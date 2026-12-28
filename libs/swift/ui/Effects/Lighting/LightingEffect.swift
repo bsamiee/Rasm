@@ -355,11 +355,11 @@ public enum LightingEffect: Sendable {
             let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
             let side = max(1, pixels.min())
             var record = Flare_layer()
-            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, barrel: 0, swirl: 0)
+            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, coma: 0, astigmatism: 0, barrel: 0, swirl: 0)
             record.anchor.position = SIMD2(Float(origin.x), Float(origin.y)) * pixels
             record.streaks = .field(octaves: 1)
-            record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self)
-            record.draws = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Flare_layer.self)
+            record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self)
+            record.draws = metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Flare_layer.self)
             record.frame = GeneratedLayer.centered(in: pixels).frame
             record.spectra = spectra
             let gain = { (stage: FlareAppearance.Stage) in max(0, stage.gain) * Float(max(0, intensity)) }
@@ -425,7 +425,7 @@ public enum LightingEffect: Sendable {
         private func march(over extent: SIMD2<Float>, budget: EffectBudget) -> Ray_march {
             let position = SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)) * extent
             return Ray_march(
-                anchor: .init(camera: .init(), target: .zero, position: position, projected: 0), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self),
+                anchor: .init(camera: .init(), target: .zero, position: position, projected: 0), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self),
                 reach: simd_length(extent) * Float(min(max(reach, 0), 1)), jitter: Float(min(max(jitter, 0), 1)), gain: Float(max(weight, 0)),
                 falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), samples: UInt32(min(2 * (budget.maxBlurTaps + 4), Int(ray_sample_limit))),
                 density: Float(min(max(density, 0), 1.5)))

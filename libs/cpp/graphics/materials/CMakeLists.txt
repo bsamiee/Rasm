@@ -1,23 +1,23 @@
-project(rasm-material-shaders VERSION 0.1.0 DESCRIPTION "Stages that form procedural materials, baked on the GPU through a C23 interface" LANGUAGES C OBJCXX)
+project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points on the GPU, through a C23 interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
+include(metallib)
 include(GNUInstallDirs)
 include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
-get_target_property(relief rasm-imaging-shaders SOURCE_SET_kernels)
-list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|regions|transport|weathering)\\.metal$")
+get_target_property(relief rasm-imaging SOURCE_SET_kernels)
+list(FILTER relief INCLUDE REGEX "/relief/(conversion|erosion|heights|padding|profiles|regions|sky_view|transport)\\.metal$")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
 target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-scheduling-pace rasm-shading rasm-vector-shaders PRIVATE rasm-reconstruction rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging rasm-scheduling-abi rasm-shading rasm-vector PRIVATE rasm-reconstruction rasm-scheduling)
 target_exports(${PROJECT_NAME} material_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
@@ -32,14 +32,7 @@ foreach(unit IN LISTS kernels)
         list(APPEND published "${unit}")
     endif()
 endforeach()
-target_metallib(
-    ${PROJECT_NAME}
-    LISTING material_listing
-    INTERFACE ${published}
-    SOURCES ${kernels} ${relief}
-    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders
-    OPTIONS -mllvm -inline-threshold=1000000
-)
+target_metallib(${PROJECT_NAME} LISTING material_listing INTERFACE ${published} SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging OPTIONS -mllvm -inline-threshold=1000000)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

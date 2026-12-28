@@ -10,22 +10,23 @@ enum { material_cord_strands = 96, material_course_points = 24 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_lay : uint32_t {
-    material_lay_twisted MEANING("Strands wind round each other, as in rope, twine and wire rope"),
-    material_lay_braided MEANING("Half the strands wind one way round the cord and half the other, as in a sheath"),
-    material_lay_plaited MEANING("Each strand travels across a flat band and back")
-} material_lay;
+typedef enum material_cord_lay : uint32_t {
+    material_cord_lay_twisted MEANING("Strands wind round each other, as in rope, twine and wire rope"),
+    material_cord_lay_braided MEANING("Half the strands wind one way round the cord and half the other, as in a sheath"),
+    material_cord_lay_plaited MEANING("Each strand travels across a flat band and back")
+} material_cord_lay;
 
 typedef struct material_cord {
     material_yarn strand MEANING("Yarn, wire, rod or peel of one strand. A cord of one strand is that yarn");
     packed_float3 dyes COLOR("Colors the order names, linear Rec.709")[material_sett_dyes];
     packed_float3 filling COLOR("Color of the core where it shows between strands, linear Rec.709");
     material_sett order MEANING("Colors of the strands in their order round the cord or across the band");
-    material_lay lay MEANING("Way the strands cross");
+    material_cord_lay lay MEANING("Way the strands cross");
     uint32_t strands PARAMETER(parameter_unit_one, 0, material_cord_strands, "Strands in the cord, below 2 for a single one");
     uint32_t over PARAMETER(parameter_unit_one, 0, 16, "Strands one passes over before it passes under as many, in a braid or a plait");
     float turn PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Length of cord in which a strand comes back to its place, Z above 0") USUAL(0.005F, 0.2F);
     float core PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter the strands close around, 0 where they fill the cord themselves");
+    float clasp PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness twisted strands part around at every crossing, as a pair of weavers around a stake");
     float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a strand loses to its width where others bear on it") USUAL(0.0F, 0.6F);
     uint32_t wire PARAMETER(parameter_unit_one, 0, 1, "1 where the strands are drawn from the substance before this stage, as wire from its alloy");
 #ifdef __METAL_VERSION__
@@ -58,6 +59,7 @@ typedef struct material_course {
 
 struct Cord_form {
     float radius;
+    float depth;
     float breadth;
     float rise;
     float slant;
@@ -155,28 +157,29 @@ inline auto material_cord::formed() const -> Cord_form {
         const float gap = fold(Steps<20U>(), float2(0.0F, step), halved).x;
         const float leaning = length / math_tau * metal::sqrt(tight - gap * gap) / (2.0F * metal::sin(0.5F * (step - gap)));
         const float radius = metal::max(leaning, 0.5F * (core + thickness));
-        return {radius, radius + 0.5F * strand.diameter, radius + 0.5F * strand.diameter, metal::length(float2(1.0F, math_tau * radius / length))};
+        const float depth = metal::max(radius, 0.5F * (clasp + thickness));
+        return {radius, depth, radius + 0.5F * strand.diameter, depth + 0.5F * strand.diameter, metal::length(float2(1.0F, math_tau * radius / length))};
     };
     const auto crossed = [&](const float filled) { return filled * length / metal::sqrt(metal::max(length * length - filled * filled, 0.01F * length * length)); };
     const auto braided = [&]() -> Cord_form {
         const float radius = metal::max(crossed(0.5F * circuit * width) / math_tau, core > 0.0F ? 0.5F * core + thickness : 0.0F);
-        return {radius, radius + thickness, radius + thickness, metal::length(float2(1.0F, math_tau * radius / length))};
+        return {radius, radius, radius + thickness, radius + thickness, metal::length(float2(1.0F, math_tau * radius / length))};
     };
     const auto plaited = [&]() -> Cord_form {
         const float path = crossed(circuit * width);
-        return {0.25F * path, 0.25F * path + 0.5F * width, thickness, metal::length(float2(1.0F, path / length))};
+        return {0.25F * path, 0.5F * thickness, 0.25F * path + 0.5F * width, thickness, metal::length(float2(1.0F, path / length))};
     };
     const auto crossing = [&]() -> Cord_form {
         switch (lay) {
-        case material_lay_twisted:
+        case material_cord_lay_twisted:
             return twisted();
-        case material_lay_braided:
+        case material_cord_lay_braided:
             return braided();
-        case material_lay_plaited:
+        case material_cord_lay_plaited:
             return plaited();
         }
     };
-    return strands < 2U || turn == 0.0F ? Cord_form{0.0F, 0.5F * width, 0.5F * thickness, 1.0F} : crossing();
+    return strands < 2U || turn == 0.0F ? Cord_form{0.0F, 0.0F, 0.5F * width, 0.5F * thickness, 1.0F} : crossing();
 }
 
 inline auto material_cord::dyed(const float2 range) const -> float3 { return sett_mean(order, sett_yarns(order), float3(strand.color), dyes, range); }
@@ -202,9 +205,9 @@ inline auto material_cord::sampled(const Cord_form form, const Cord_path path, c
     };
 
     const auto crossed = [&] {
-        const bool flat = lay == material_lay_plaited;
-        const bool both = lay != material_lay_twisted;
-        const float circuit = lay == material_lay_braided ? 0.5F * float(strands) : float(strands);
+        const bool flat = lay == material_cord_lay_plaited;
+        const bool both = lay != material_cord_lay_twisted;
+        const float circuit = lay == material_cord_lay_braided ? 0.5F * float(strands) : float(strands);
         const float run = float(metal::max(over, 1U));
         const float squash = both ? flatness : 1.0F;
         const float bearing_height = both ? 0.5F * strand.diameter * metal::sqrt(flatness) : 0.0F;
@@ -242,14 +245,15 @@ inline auto material_cord::sampled(const Cord_form form, const Cord_path path, c
                 const Dual<2> reach = form.radius + raised;
                 const Dual<2> facing = sqrt(squared(cosine) + (squash * squash) * squared(sine));
                 const float turning = side * rate;
+                const float parted = form.depth / form.radius;
                 return {
                     t,
                     reach * sine,
-                    reach * cosine,
+                    parted * reach * cosine,
                     0.5F * strand.diameter * facing,
                     1.0F,
                     climb * sine + turning * reach * cosine,
-                    climb * cosine - turning * reach * sine,
+                    parted * (climb * cosine - turning * reach * sine),
                     (0.5F * strand.diameter * (squash * squash - 1.0F) * turning) * sine * cosine / facing
                 };
             };
@@ -261,7 +265,7 @@ inline auto material_cord::sampled(const Cord_form form, const Cord_path path, c
         const float reach = half_width * (1.0F + strand.looseness) + pixel;
         const auto side_of = [](const uint index) { return index < beside ? 1.0F : -1.0F; };
         const auto number_of = [&](const uint index) { return metal::rint((side_of(index) * phase - path.along.value / turn) * circuit) + float(index % beside) - 1.0F; };
-        const auto place_of = [&](const uint index) { return wrapped(number_of(index), circuit) + (lay == material_lay_braided && index >= beside ? circuit : 0.0F); };
+        const auto place_of = [&](const uint index) { return wrapped(number_of(index), circuit) + (lay == material_cord_lay_braided && index >= beside ? circuit : 0.0F); };
         const auto traced = [&](const uint index) {
             const float side = side_of(index);
             const float number = number_of(index);
@@ -302,8 +306,8 @@ inline auto material_cord::sampled(const Cord_form form, const Cord_path path, c
 
 inline auto material_cord::averaged(const Cord_form form, const float2 heading) const -> Cloth_sample {
     constexpr float flank = 0.95F;
-    const bool laid_round = form.radius > 0.0F && lay != material_lay_plaited;
-    const bool both = form.radius > 0.0F && lay != material_lay_twisted;
+    const bool laid_round = form.radius > 0.0F && lay != material_cord_lay_plaited;
+    const bool both = form.radius > 0.0F && lay != material_cord_lay_twisted;
     const float3 color = form.radius > 0.0F ? dyed(float2(0.0F, float(strands))) : float3(strand.color);
     const float steepness = metal::copysign(metal::sqrt(form.slant * form.slant - 1.0F), turn) * (laid_round ? M_2_PI_F : 1.0F);
     const auto one = [&](const float side) { return average_yarn_appearance(strand, color, rotation(heading) * metal::normalize(float2(1.0F, side * steepness)), 0.0F, compression); };

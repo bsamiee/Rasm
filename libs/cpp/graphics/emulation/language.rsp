@@ -1,0 +1,7 @@
+-std=c++2d
+-D__METAL_VERSION__=410
+-fdeclspec
+-fwrapv
+-fno-finite-loops
+-fno-strict-float-cast-overflow
+-w

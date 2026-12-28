@@ -1,8 +1,17 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
+#include "graphics/imaging/camera/motion_blur.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 #include "reprojection.h"

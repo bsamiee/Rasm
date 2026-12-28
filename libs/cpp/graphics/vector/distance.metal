@@ -3,6 +3,9 @@
 #include "coverage.h"
 #include "drawings.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/bezier.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "tiles.h"
 #include "windows.h"
 

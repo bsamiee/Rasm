@@ -1,7 +1,7 @@
 #include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 
@@ -69,12 +69,13 @@ template <typename Depth>
     const float3 center(0.0F, shell.ground, 0.0F);
     const float3 sun = air.sun;
     const float2 size(stored.get_width(), stored.get_height());
-    const shading::Lobed_phase phase{shade.droplet_phase()};
-    const shading::Diffusion diffusion = shading::Diffusion::through(shell.drops, phase.asymmetry());
+    const metal_phase_parameters phase = shade.droplet_phase();
+    const auto diffusion = shading::diffusion_of(shell.drops, phase.asymmetry());
     const float transport = shading::channel_mean(diffusion.transport);
     const float cosine = metal::dot(view.direction, sun);
     const float2 draws = sample_sequence(pixel, layer.frame, seeded(layer.seed))(0U).square;
-    const auto source = [&](const shading::Medium medium, const shading::Segment segment) {
+    const auto source = [&](const auto here, const auto segment) {
+        const auto medium = here.medium;
         const float3 point = view.origin + view.direction * segment.place;
         const float3 daylight = air.irradiance * atmosphere.direct(point + center, sun);
         const float3 skylight = air.irradiance * atmosphere.diffuse(point + center, sun);
@@ -87,11 +88,11 @@ template <typename Depth>
             const auto beam = [&] {
                 const float mean_path = safe_div(1.0F, transport * shading::channel_mean(medium.extinction()), layer.cloud.turbulence);
                 const float inclination = shell.facing(point, sun, metal::clamp(mean_path, layer.cloud.interface, layer.cloud.turbulence));
-                return shading::Slab::holding(diffusion, {sunward.toward, sunward.beyond, inclination}).beam();
+                return shading::slab_of(diffusion, {sunward.toward, sunward.beyond, inclination}).beam();
             };
             return daylight * shading::scattered_toward(phase, diffusion, sunward, cosine, layer.march.octaves, beam, segment);
         };
-        const shading::Slab open = shading::Slab::holding(diffusion, {float3(whole.z), float3(whole.w)});
+        const auto open = shading::slab_of(diffusion, {float3(whole.z), float3(whole.w)});
         const float3 walls = daylight * shading::isotropic_phase * open.above;
         const float3 around = diffusion.redirected * segment.attenuated(diffusion.transport) * (skylight * open.above + (skylight + walls) * open.below);
         return medium.scattering * (around + (metal::any(daylight > 0.0F) ? direct() : float3(0.0F)));
@@ -134,7 +135,7 @@ template <typename Depth>
     const Atmosphere atmosphere{air, depth, scattered};
     const float distance = metal::is_null_texture(surfaces) ? INFINITY : shading::surface_distance(scene, view, surfaces, surface_pixel(pixel, size, surfaces));
     const auto open = [&](const float3 point) { return shade.passed(point - center, sun); };
-    const auto seen = integrated ? atmosphere.between(view.origin + center, view.direction, distance, air.samples, open) : shading::Transported::clear();
+    const auto seen = integrated ? atmosphere.between(view.origin + center, view.direction, distance, air.samples, open) : shading::Transported<>::clear();
     const auto lit = [&] {
         const float3 point = view.origin + view.direction * distance + center;
         return atmosphere.direct(point, sun) * open(point);

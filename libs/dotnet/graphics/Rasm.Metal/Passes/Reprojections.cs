@@ -36,8 +36,8 @@ internal static class Reprojections {
                     })])).ToArray(),
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)]),
             Reprojection.Blur blur =>
-                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)ShadingTypes.metal_motion_most_taps
-                    && blur.Tile is > 0 and <= (int)ShadingTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
+                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)CameraTypes.metal_motion_most_taps
+                    && blur.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                 let depth = blur.Depth.IfNone(Flat)
                 let record = new Camera_blur {
                     depth = ShaderTypes.Metered,
@@ -72,7 +72,7 @@ internal static class Reprojections {
                 let backward = Descended(settings, pairs.Map(static pair => (First: pair.Second, Second: pair.First)))
                 select (Work)Dispatch(new Flow_agreement { tolerance = settings.Tolerance, relative = settings.Relative }, [forward, backward], taps: 2L),
             Reprojection.Between between =>
-                from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)ShadingTypes.metal_motion_most_tile, ImagingReason.Range, between)
+                from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile, ImagingReason.Range, between)
                 let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
                 let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
                 let record = new Camera_blur { depth = ShaderTypes.Metered, discontinuity = 1f, motion = Tiled(between.Settings.Reach, between.Tile) }
@@ -84,7 +84,7 @@ internal static class Reprojections {
 
         metal_motion_blur Tiled(ShortSideLength reach, int tile) {
             int side = int.Min(tile, int.Max(extent.Width, extent.Height));
-            return new() { reach = float.Min((float)reach.Pixels(extent), side * (int)ShadingTypes.metal_motion_most_neighbors), tile = (uint)side };
+            return new() { reach = float.Min((float)reach.Pixels(extent), side * (int)CameraTypes.metal_motion_most_neighbors), tile = (uint)side };
         }
 
         long TileReads(metal_motion_blur motion) {

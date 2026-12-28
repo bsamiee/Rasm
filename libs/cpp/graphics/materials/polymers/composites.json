@@ -1,25 +1,181 @@
 {
+    "material_fiber": {
+        "carbon_filament": { "base": "carbon", "source": "Index 2.3 - 0.6i in resin, laser and carbon fiber study, given as the dielectric that reflects as much under resin of 1.55", "ior": 2.5 },
+        "aramid": {
+            "source": "Kevlar 49, 12 um and 2.267 along by 1.605 across, IJFTR 16(1) 52. The index reflects as the mean of both. Lobe and grouping assumed",
+            "diameter": 1.2e-5,
+            "roughness": 0.26,
+            "ior": 1.95,
+            "disorder": 0.03,
+            "mottle": 0.05,
+            "relief": 0.06,
+            "clumping": 0.45,
+            "tuft": 4.0,
+            "run": 500.0,
+            "roundness": 0.7
+        },
+        "e_glass": { "source": "Index 1.547, ASTM D 276. Diameter within the 10 to 30 um of US 7886562. Lobe and grouping assumed", "diameter": 1.3e-5, "roughness": 0.15, "ior": 1.547, "disorder": 0.02, "mottle": 0.03, "relief": 0.06, "clumping": 0.45, "tuft": 4.0, "run": 600.0, "roundness": 0.8 }
+    },
+    "material_medium": { "laminating_epoxy": { "absorption": [2.0, 9.0, 45.0], "scattering": [2.0, 2.0, 3.0], "ior": 1.55, "dispersion": 0.03 }, "laminating_polyester": { "absorption": [32.0, 12.0, 24.0], "scattering": [30.0, 30.0, 32.0], "ior": 1.555, "dispersion": 0.028 } },
+    "material_yarn": {
+        "carbon_3k": { "fiber": "carbon_filament", "color": [0.035, 0.036, 0.038], "diameter": 0.000459, "unevenness": 0.02, "reach": 0.05, "drift": 5.3, "shade": 0.03, "wander": 0.01 },
+        "carbon_12k": { "base": "carbon_3k", "diameter": 0.000868, "unevenness": 0.03, "reach": 0.09, "wander": 0.03 },
+        "aramid_1270": { "fiber": "aramid", "color": [0.71, 0.5, 0.12], "diameter": 0.0004, "unevenness": 0.03, "reach": 0.05, "drift": 5.3, "shade": 0.05, "wander": 0.02 },
+        "glass_roving": { "fiber": "e_glass", "color": [0.88, 0.9, 0.88], "diameter": 0.00115, "unevenness": 0.04, "reach": 0.08, "drift": 5.3, "shade": 0.03, "wander": 0.03 },
+        "stitching_polyester": { "fiber": "polyester", "color": [0.78, 0.78, 0.75], "diameter": 0.00012, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "shade": 0.02, "wander": 0.2 }
+    },
     "material_weave": {
-        "carbon": {
-            "warp": { "yarn": { "fiber": "carbon", "color": [0.035, 0.036, 0.038], "diameter": 0.000374, "unevenness": 0.02, "reach": 0.05, "drift": 5.3, "shade": 0.03, "wander": 0.01 }, "pitch": 0.002, "crimp": 0.5, "compression": 0.963 },
-            "weft": { "yarn": { "fiber": "carbon", "color": [0.035, 0.036, 0.038], "diameter": 0.000374, "unevenness": 0.02, "reach": 0.05, "drift": 5.3, "shade": 0.03, "wander": 0.01 }, "pitch": 0.002, "crimp": 0.5, "compression": 0.963 },
+        "carbon_twill": {
+            "source": "Hexcel 43200 with Toray T300 3K: 200 g/m2, 5 ends per cm, 2/2 twill, tows up to 2 mm wide",
+            "warp": { "yarn": "carbon_3k", "pitch": 0.002, "crimp": 0.5, "compression": 0.945 },
+            "weft": { "yarn": "carbon_3k", "pitch": 0.002, "crimp": 0.5, "compression": 0.945 },
             "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
             "seed": 1
+        },
+        "carbon_plain": {
+            "source": "193 g/m2 of 3K at 4.8 ends per cm, FiberMax C193",
+            "warp": { "yarn": "carbon_3k", "pitch": 0.00208, "crimp": 0.5, "compression": 0.9475 },
+            "weft": { "yarn": "carbon_3k", "pitch": 0.00208, "crimp": 0.5, "compression": 0.9475 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "seed": 2
+        },
+        "carbon_satin": {
+            "source": "HexForce 584: 373 g/m2 of 3K at 24 ends per inch, 8 harness satin, 0.34 mm",
+            "warp": { "yarn": { "base": "carbon_3k", "diameter": 0.00042 }, "pitch": 0.00106, "crimp": 0.5, "compression": 0.8365 },
+            "weft": { "yarn": { "base": "carbon_3k", "diameter": 0.00042 }, "pitch": 0.00106, "crimp": 0.5, "compression": 0.8365 },
+            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
+            "seed": 3
+        },
+        "carbon_spread_tow": {
+            "source": "TeXtreme XT3004 HS: 80 g/m2, tapes 20 mm wide, 0.080 mm a ply at 60 % fiber. The tape is thicker than that at the limit of compression",
+            "warp": { "yarn": { "base": "carbon_12k", "diameter": 0.002, "unevenness": 0.01, "reach": 0.4, "wander": 0.0 }, "pitch": 0.0201, "crimp": 0.5, "compression": 0.99 },
+            "weft": { "yarn": { "base": "carbon_12k", "diameter": 0.002, "unevenness": 0.01, "reach": 0.4, "wander": 0.0 }, "pitch": 0.0201, "crimp": 0.5, "compression": 0.99 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "seed": 4
+        },
+        "carbon_unidirectional": {
+            "source": "12K tows of 800 tex laid for 300 g/m2, 2.67 mm apart, held by thin polyester threads. Spacing of the threads assumed",
+            "warp": { "yarn": "carbon_12k", "pitch": 0.00267, "crimp": 0.03, "compression": 0.8885 },
+            "weft": { "yarn": "stitching_polyester", "pitch": 0.0095, "crimp": 0.97, "compression": 0.4 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "distortion": 0.0002,
+            "distortion_reach": 0.06,
+            "seed": 5
+        },
+        "aramid_twill": {
+            "source": "Style 284: 171 g/m2 of Kevlar 49 at 127 tex and 6.5 ends per cm, 2/2 twill, 0.32 mm dry",
+            "warp": { "yarn": "aramid_1270", "pitch": 0.00154, "crimp": 0.5, "compression": 0.92 },
+            "weft": { "yarn": "aramid_1270", "pitch": 0.00154, "crimp": 0.5, "compression": 0.92 },
+            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "distortion": 0.0001,
+            "distortion_reach": 0.03,
+            "seed": 6
+        },
+        "carbon_aramid_twill": { "base": "carbon_twill", "weft": { "yarn": { "base": "aramid_1270", "diameter": 0.000459 }, "pitch": 0.002, "crimp": 0.5, "compression": 0.945 }, "seed": 7 },
+        "woven_roving": {
+            "source": "600 g/m2 of E glass, 0.6 to 0.8 mm a ply, at 1200 tex and so 4 mm apart",
+            "warp": { "yarn": "glass_roving", "pitch": 0.004, "crimp": 0.5, "compression": 0.913 },
+            "weft": { "yarn": "glass_roving", "pitch": 0.004, "crimp": 0.5, "compression": 0.913 },
+            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "distortion": 0.0003,
+            "distortion_reach": 0.05,
+            "seed": 8
         }
     },
     "material_chips": {
         "forged": {
-            "chips": { "length": 0.05, "length_spread": 0.3, "width": 0.008, "width_spread": 0.3, "depth": 4e-5, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.0, "taper": 0.02, "seed": 3 },
-            "fiber": "carbon",
+            "source": "HexMC: chips of 50 by 8 mm, 24 to 38 of them through 3.6 mm",
+            "chips": { "length": 0.05, "length_spread": 0.3, "width": 0.008, "width_spread": 0.3, "depth": 4e-5, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.0, "taper": 0.02, "effaced": 1.0, "seed": 3 },
+            "fiber": "carbon_filament",
             "color": [0.035, 0.036, 0.038],
-            "tilt": 0.05,
+            "thickness": 0.00012,
+            "tilt": 0.02,
             "shade": 0.25,
             "tow_pitch": 0.00014,
             "tow_rise": 3e-6
+        },
+        "strand_mat": {
+            "source": "450 g/m2 mat of 50 mm E glass strands, 1.15 mm a ply at 15 % fiber. Breadth of a strand assumed",
+            "chips": { "length": 0.05, "length_spread": 0.1, "width": 0.0009, "width_spread": 0.6, "depth": 3e-5, "curvature_spread": 22.0, "orientation_spread": 3.1416, "density": 4.0, "density_spread": 0.7, "taper": 0.04, "effaced": 0.7, "seed": 9 },
+            "fiber": "e_glass",
+            "color": [0.88, 0.9, 0.88],
+            "thickness": 5e-5,
+            "tilt": 0.03,
+            "shade": 0.04
         }
     },
+    "material_honeycomb": {
+        "aramid_paper": { "source": "HexWeb HRH-10 at 48 kg/m3. The wall follows from that density at 1000 kg/m3 of paper and phenolic", "cell": 0.0048, "wall": 8.6e-5, "color": [0.42, 0.25, 0.09], "roughness": 0.55, "dimpling": 9e-6 },
+        "aluminum_foil": { "source": "5052 foil of 0.0015 inch in cells of 1/4 inch", "cell": 0.00635, "wall": 3.8e-5, "color": [0.91, 0.92, 0.92], "metalness": 1.0, "roughness": 0.28, "dimpling": 1.2e-5 }
+    },
     "material_composite": {
-        "twill_carbon": { "cloth": "carbon", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "ply": 0.00035, "plies": 12, "interleaf": 3e-5, "crossing": 0.7854, "voids": 0.004, "void_size": 0.00024 },
-        "forged_carbon": { "chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3, "plies": 1, "voids": 0.006, "void_size": 0.00028 }
+        "twill_carbon": {
+            "layup": { "plies": [{ "thickness": 0.000216 }, { "thickness": 0.000216, "turn": 0.7854 }], "count": 2, "repeats": 3, "mirrored": 1, "interleaf": 1.5e-5 },
+            "cloth": "carbon_twill",
+            "resin": "laminating_epoxy",
+            "fiber_volume": 0.53,
+            "backing": [0.008, 0.008, 0.009],
+            "cover": 0.00015,
+            "unevenness": 0.12,
+            "reach": 0.03,
+            "shrinkage": 0.03,
+            "roughness": 0.05,
+            "cut_roughness": 0.5,
+            "pinholes": 0.006,
+            "pinhole_size": 0.0003,
+            "voids": 0.004,
+            "void_size": 0.00024,
+            "seed": 1,
+            "finish": "lacquer"
+        },
+        "plain_carbon": { "base": "twill_carbon", "layup": { "plies": [{ "thickness": 0.00021 }], "count": 1, "repeats": 5 }, "cloth": "carbon_plain", "cover": 4e-5, "unevenness": 0.3, "shrinkage": 0.05, "roughness": 0.14, "pinholes": 0.03, "voids": 0.008, "finish": { "film": { "thickness": 0.0 } }, "seed": 2 },
+        "spread_tow_carbon": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 8e-5 }], "count": 1, "repeats": 6 }, "cloth": "carbon_spread_tow", "fiber_volume": 0.6, "cover": 0.0002, "unevenness": 0.08, "roughness": 0.05, "pinholes": 0.0, "voids": 0.002, "seed": 3 },
+        "unidirectional_carbon": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 0.0003 }, { "thickness": 0.0003, "turn": 1.5708 }], "count": 2, "repeats": 2, "mirrored": 1 }, "cloth": "carbon_unidirectional", "fiber_volume": 0.57, "cover": 5e-5, "roughness": 0.2, "pinholes": 0.01, "seed": 4 },
+        "starved_satin_carbon": {
+            "base": "plain_carbon",
+            "layup": { "plies": [{ "thickness": 0.00034 }], "count": 1, "repeats": 4 },
+            "cloth": "carbon_satin",
+            "fiber_volume": 0.62,
+            "cover": 2e-5,
+            "unevenness": 1.6,
+            "reach": 0.018,
+            "roughness": 0.24,
+            "pinholes": 0.12,
+            "pinhole_size": 0.00045,
+            "voids": 0.03,
+            "void_size": 0.0004,
+            "seed": 5
+        },
+        "forged_carbon": { "base": "twill_carbon", "layup": { "plies": [{ "reinforcement": "chopped", "thickness": 0.0036 }], "count": 1, "repeats": 1, "mirrored": 0 }, "chopped": "forged", "fiber_volume": 0.545, "cover": 5e-5, "pinholes": 0.02, "voids": 0.006, "void_size": 0.00028, "seed": 6 },
+        "twill_aramid": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 0.000226 }], "count": 1, "repeats": 5 }, "cloth": "aramid_twill", "fiber_volume": 0.52, "backing": [0.3, 0.17, 0.02], "cover": 0.00012, "unevenness": 0.25, "roughness": 0.08, "seed": 7 },
+        "carbon_aramid": { "base": "twill_aramid", "layup": { "plies": [{ "thickness": 0.000216 }] }, "cloth": "carbon_aramid_twill", "backing": [0.05, 0.035, 0.012], "seed": 8 },
+        "glass_mat": {
+            "layup": { "plies": [{ "reinforcement": "chopped", "thickness": 0.00115 }], "count": 1, "repeats": 4, "interleaf": 0.0001 },
+            "chopped": "strand_mat",
+            "resin": "laminating_polyester",
+            "fiber_volume": 0.15,
+            "backing": [0.42, 0.47, 0.39],
+            "cover": 0.00012,
+            "unevenness": 0.9,
+            "reach": 0.012,
+            "shrinkage": 0.07,
+            "roughness": 0.12,
+            "cut_roughness": 0.6,
+            "pinholes": 0.02,
+            "pinhole_size": 0.0008,
+            "voids": 0.02,
+            "void_size": 0.0016,
+            "seed": 9
+        },
+        "woven_roving": { "base": "glass_mat", "layup": { "plies": [{ "thickness": 0.0007 }, { "reinforcement": "chopped", "thickness": 0.00115 }], "count": 2, "repeats": 3 }, "cloth": "woven_roving", "fiber_volume": 0.33, "backing": [0.05, 0.12, 0.2], "cover": 8e-5, "unevenness": 0.7, "voids": 0.012, "seed": 10 },
+        "honeycomb_panel": {
+            "base": "plain_carbon",
+            "layup": { "plies": [{ "thickness": 0.00021 }, { "thickness": 0.00021, "turn": 0.7854 }, { "reinforcement": "core", "thickness": 0.0127 }, { "thickness": 0.00021, "turn": 0.7854 }, { "thickness": 0.00021 }], "count": 5, "repeats": 1, "interleaf": 5e-5 },
+            "core": "aramid_paper",
+            "cover": 9e-5,
+            "roughness": 0.06,
+            "seed": 11
+        },
+        "aluminum_honeycomb": { "base": "honeycomb_panel", "layup": { "plies": [{ "reinforcement": "core", "thickness": 0.0127 }], "count": 1 }, "core": "aluminum_foil", "seed": 12 }
     }
 }

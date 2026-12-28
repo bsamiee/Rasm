@@ -3,6 +3,10 @@
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "layers.h"
 #endif
 

@@ -1,0 +1,62 @@
+{
+    "material_plaiting": {
+        "randed_willow": {
+            "source": "One rod over and under each stake. The spacing of the stakes is an estimate",
+            "ways": [
+                { "name": "stakes", "cord": { "base": "willow", "strand": { "color": [0.4, 0.23, 0.1], "diameter": 0.0055 } }, "heading": 1.5708, "pitch": 0.028, "crimp": 0.05 },
+                { "name": "weavers", "cord": "willow", "pitch": 0.0028, "crimp": 1.0 }
+            ],
+            "crossings": [{ "over": 1, "under": 1, "step": 1 }],
+            "seed": 1
+        },
+        "paired_willow": { "source": "Two weavers that change places between the stakes", "base": "randed_willow", "ways": { "weavers": { "cord": { "strands": 2, "turn": 0.056, "clasp": 0.0055 }, "pitch": 0.0056 } }, "crossings": [{ "over": 0 }] },
+        "waled_willow": { "source": "Three weavers, each over two stakes and behind the third", "base": "randed_willow", "ways": { "stakes": { "shift": 0.5 }, "weavers": { "cord": { "strands": 3, "turn": 0.084, "clasp": 0.0055 }, "pitch": 0.0061 } }, "crossings": [{ "over": 0 }] },
+        "chair_cane": {
+            "source": "Six way pattern of medium cane over holes 3/4 inch apart, seatweaving.org/chair-caning. Pairs run back to front and across, and each diagonal lies over one pair and under the other",
+            "ways": [
+                { "name": "uprights", "cord": "cane", "heading": 1.5708, "pitch": 0.01905, "grouped": 2, "spacing": 0.0045, "crimp": 0.5 },
+                { "name": "crosses", "cord": "cane", "pitch": 0.01905, "grouped": 2, "spacing": 0.0045, "crimp": 0.5 },
+                { "name": "rising", "cord": "cane", "heading": 0.7854, "pitch": 0.01347, "shift": 0.5, "crimp": 0.5 },
+                { "name": "falling", "cord": "cane", "heading": -0.7854, "pitch": 0.01347, "shift": 0.5, "crimp": 0.5 }
+            ],
+            "crossings": [{ "over": 1, "under": 1, "step": 1, "phase": 1 }, { "under": 1 }, { "over": 1 }, { "over": 1 }, { "under": 1 }, { "over": 1, "under": 1, "step": 1 }],
+            "seed": 2
+        },
+        "hexagonal_bamboo": {
+            "source": "Kagome: every way over one of the others and under the third. Strip and opening are estimates",
+            "ways": [
+                { "name": "level", "cord": "bamboo_strip", "pitch": 0.022, "crimp": 0.5 },
+                { "name": "rising", "cord": "bamboo_strip", "heading": 1.0472, "pitch": 0.022, "crimp": 0.5 },
+                { "name": "falling", "cord": "bamboo_strip", "heading": 2.0944, "pitch": 0.022, "shift": 0.5, "crimp": 0.5 }
+            ],
+            "crossings": [{ "over": 1 }, { "under": 1 }, { "over": 0 }, { "over": 1 }],
+            "seed": 3
+        },
+        "rattan": {
+            "source": "Flat strips of peel, two over two",
+            "ways": [
+                { "name": "uprights", "cord": "bamboo_strip", "heading": 1.5708, "pitch": 0.0056, "crimp": 0.5 },
+                { "name": "crosses", "cord": "bamboo_strip", "pitch": 0.0056, "crimp": 0.5 }
+            ],
+            "crossings": [{ "over": 2, "under": 2, "step": 1 }],
+            "seed": 2
+        },
+        "tatami": {
+            "source": "4,000 to 5,000 rushes in a mat of 1.91 m, kusaka-tatami.com/knowledge/structure/mat, over pairs of warps 1.4 cm apart. The warps are an estimate",
+            "ways": [
+                {
+                    "name": "warps",
+                    "cord": { "strand": { "fiber": "flax", "color": [0.36, 0.31, 0.19], "diameter": 0.0009, "plies": 2, "ply_press": 0.3, "ply_twist": -220.0, "twist": 330.0, "unevenness": 0.08, "reach": 0.02, "drift": 5.3, "looseness": 0.1, "shade": 0.04 } },
+                    "heading": 1.5708,
+                    "pitch": 0.014,
+                    "grouped": 2,
+                    "spacing": 0.0045,
+                    "crimp": 0.1
+                },
+                { "name": "rushes", "cord": "rush", "pitch": 0.00042, "crimp": 1.0 }
+            ],
+            "crossings": [{ "over": 2, "under": 2, "step": 2 }],
+            "seed": 4
+        }
+    }
+}
