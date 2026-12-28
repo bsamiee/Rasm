@@ -618,6 +618,10 @@ extern "C" {
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
+[[gnu::nothrow]] MEANING("Radius in pixels of the sites a layer reads on the whole canvas, including linear filtering. Applies to aligned pictures. Transform the window with each field and keep "
+                         "periodic site tables whole") float
+effect_population_layer_reach(const effect_population_layer* layer, uint32_t width, uint32_t height);
+
 typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_role : uint32_t {
     effect_population_layer_role_picture MEANING("The scene with the elements before it, premultiplied"),
     effect_population_layer_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they lie on nothing"),

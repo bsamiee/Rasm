@@ -216,6 +216,27 @@ extern "C" auto effect_population_layer_fits(const effect_population_layer* laye
         refusal);
 }
 
+extern "C" auto effect_population_layer_reach(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height) noexcept -> float {
+    const auto& [elements, clusters, shape] = layer->population;
+    const auto side = static_cast<float>(std::max(1U, std::min(width, height)));
+    const auto size = shading::largest_elements(elements).widest();
+    const auto sprite = [&](float scale) { return effect_population_sprite_reach(layer->sprite, size * scale, scale, 1.0F / side); };
+    const auto margin = std::max(sprite(0.0F), sprite(1.0F)) + shading::strayed(elements);
+    const auto probe = [](const shading_scatter_settings& field) static { return std::max(shading::strayed(field), field.attraction != 0.0F && field.attractor != 0.0F ? field.spacing : 0.0F); };
+    const auto window = [&](const shading_scatter_settings& field, float radius) {
+        const auto depth = static_cast<float>(std::min(field.levels, std::uint32_t{shading_scatter_levels})) - (field.flying != 0U ? 0.0F : 1.0F);
+        const auto jitter = field.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(field.separation / field.spacing, 0.0F, 1.0F);
+        return std::numbers::sqrt2_v<float> * (radius + (jitter * field.spacing * std::exp2(depth))) + probe(field);
+    };
+    const auto grouped = [&] {
+        const auto rim = shape.knots > 0.0F && shape.knot_count > 0U ? 1.0F + shape.knot_radius : 1.0F;
+        const auto radius = rim * shading::largest_elements(clusters).widest();
+        return std::max(window(clusters, margin + radius + shading::strayed(clusters)), margin + (2.0F * radius) + probe(elements));
+    };
+    const auto reach = [&] { return std::max(window(elements, margin), shading::stands(clusters) ? grouped() : 0.0F); };
+    return shading::stands(elements) ? std::ceil(side * reach()) + 1.0F : 0.0F;
+}
+
 extern "C" auto effect_population_layer_plan(const effect_population_layer_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
