@@ -47,6 +47,9 @@ public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule>
             public IReadOnlyList<string> {|TNET0302:Sorted|} { get; } = [.. Names.Order()];
             public Guid Id { get; } = Guid.NewGuid();
             public int Count => Names.Count;
+            public string Label { get; } = nameof(Names);
+            public Func<string> Missing { get; init; } = static () => nameof(Names.Count);
+            public Func<string> {|TNET0302:Description|} { get; } = () => nameof(Names) + Names.Count;
         }
 
         public sealed record Invoice(int Count) {

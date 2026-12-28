@@ -114,7 +114,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
             };
 
         private static IEnumerable<ISymbol> Inputs(IOperation value)
-            => value.DescendantsAndSelf().Select(static ISymbol? (read) => read switch {
+            => value.DescendantsAndSelf(static part => part is not INameOfOperation).Select(static ISymbol? (read) => read switch {
                 IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } } parameter } => parameter,
                 IPropertyReferenceOperation {
                     Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Property.OriginalDefinition: var property,
