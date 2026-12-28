@@ -74,14 +74,11 @@ internal sealed unsafe class MaterialSession : IDisposable {
     // --- [TURNS]
 
     internal IO<T> InTurn<T>(IO<T> body)
-        => (from turn in use(IO.liftAsync(env => _turn.EnterAsync(env.Token)))
-            from value in body
-            select value).Bracket();
+        => use(IO.liftAsync(env => _turn.EnterAsync(env.Token))).Bind(_ => body).Bracket();
 
     internal IO<Option<T>> Newest<T>(IO<T> body)
-        => from asked in IO.lift(() => Interlocked.Increment(ref _asked))
-           from value in InTurn(IO.lift(() => asked == Interlocked.Read(ref _asked)).Bind(newest => newest ? body.Map(Some) : IO.pure(Option<T>.None)))
-           select value;
+        => IO.lift(() => Interlocked.Increment(ref _asked)).Bind(asked =>
+            InTurn(IO.lift(() => asked == Interlocked.Read(ref _asked)).Bind(newest => newest ? body.Map(Some) : IO.pure(Option<T>.None))));
 
     // --- [CALLS]
 
@@ -95,7 +92,7 @@ internal sealed unsafe class MaterialSession : IDisposable {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _dropped);
             return NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) =>
                 _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)), either.Token);
-        }).Catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
+        }) | @catch(static error => error.HasReason(MaterialReason.Stalled), error => IO.lift(() =>
             (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static texture => ignore(texture.Detached())))).Bind(_ => IO.fail<T>(error)));
 
     [Description("Compiles another design for one call beside the one that is formed, which stays")]
@@ -122,8 +119,12 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     private Unit Replaced(MaterialProgram next, MaterialInstance owner, Option<MaterialSurroundings> surroundings) {
         ignore(surroundings.Iter(stated => {
-            (Seq<SurfaceTexture> before, Seq<SurfaceTexture> after) = (_given.Value, Kept(stated.Textures));
-            _ = _given.Swap(_ => after);
+            Seq<SurfaceTexture> before = [];
+            Seq<SurfaceTexture> after = Kept(stated.Textures);
+            _ = _given.Swap(current => {
+                before = current;
+                return after;
+            });
             ignore(before.Iter(static texture => texture.Dispose()));
         }));
         _native.Follow(next.Native);
