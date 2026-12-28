@@ -23,7 +23,7 @@
 
 ## [01]-[ARCHITECTURE]
 
-[CONCEPT_OVER_INSTANCE]: Libraries are publishable packages any outside project could consume, naming no product or repository, and encode reusable concepts (degrees of freedom, invariants, and behavior) in place of frozen snapshots, hardcoded presentation, or styled shells lacking interaction contracts:
+[CONCEPT_OVER_INSTANCE]: Libraries are publishable packages any outside project could consume, naming no product or repository past their package ID, and encode reusable concepts (degrees of freedom, invariants, and behavior) in place of frozen snapshots, hardcoded presentation, or styled shells lacking interaction contracts:
 - Derive outcomes from requirements and rules in place of freezing one caller's literal constants, counts, or layout numbers
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
