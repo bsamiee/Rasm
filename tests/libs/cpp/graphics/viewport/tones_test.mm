@@ -2,17 +2,21 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <vector>
 
 #include "graphics/imaging/depth/surface.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/viewport/tones.h"
+#include "graphics/viewport/view.h"
 }
 
 namespace imaging {
@@ -46,7 +50,7 @@ TEST_CASE("A table is read by the lean of the normal, and its first and last col
         };
         const auto toned = [&](std::array<float, 4> normal) {
             const auto positions = surface.positions([](float, float) static { return -10.0F; });
-            return image.pass("viewport_toned", {positions, image.solid(normal, 4, 4), image.plane(corners, 2)}, {image.uniform(settings)}).front();
+            return image.pass("viewport_toned", {positions, image.solid(normal, 4, 4), image.plane(corners, 2)}, {image.uniform(settings), image.uniform(std::array{1.0F, 1.0F, 1.0F, 1.0F})}).front();
         };
         const auto right = toned({0.6F, 0, 0.8F, 0});
         const auto top = toned({0, 0.6F, 0.8F, 0});
@@ -54,6 +58,31 @@ TEST_CASE("A table is read by the lean of the normal, and its first and last col
         CHECK_THAT(right[1], Catch::Matchers::WithinAbs(0.5, 0.01));
         CHECK_THAT(top[0], Catch::Matchers::WithinAbs(0.5, 0.01));
         CHECK_THAT(top[1], Catch::Matchers::WithinAbs(0.2, 0.01));
+    });
+}
+
+TEST_CASE("Without a table a surface shows the color of its material, dimmed as it turns from the eye", "[gpu]") {
+    with_image(4, 4, [](const Image& image) static {
+        const Surface surface{.image = image};
+        const auto positions = surface.positions([](float, float) static { return -10.0F; });
+        const simd_uint2 second = viewport_identity_packed({.object = 9, .material = 1, .cut = 0});
+        const auto identities =
+            checked(image.gpu.texture(MTLSizeMake(4, 4, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{std::vector(16, std::array{second.x, second.y})})));
+        const std::array<std::array<float, 4>, 2> colors{{{1, 0, 0, 1}, {0.2F, 0.4F, 0.8F, 0.5F}}};
+        const auto shown = [&](packed_float2 range) {
+            const viewport_tone_table settings{
+                .camera = {.camera = surface.camera(), .depth = {.scale = 1}, .jitter = {}},
+                .across = {.tone = viewport_tone_facing, .range = range},
+                .down = {.tone = viewport_tone_facing, .range = range},
+                .light = {.x = 0, .y = 0, .z = 1},
+                .material = 1,
+                .shininess = 1,
+                .colors = 2
+            };
+            return image.pass("viewport_toned", {positions, image.solid({0.6F, 0, 0.8F, 0}, 4, 4), nil, nil, nil, identities}, {image.uniform(settings), checked(image.gpu.upload(colors))}).front();
+        };
+        CHECK_THAT(shown({-1, -1}), Catch::Matchers::RangeEquals(std::array{0.1F, 0.2F, 0.4F, 0.5F}, test::Tolerance{.absolute = 1e-4}));
+        CHECK_THAT(shown({0, 1}), Catch::Matchers::RangeEquals(std::array{0.08F, 0.16F, 0.32F, 0.5F}, test::Tolerance{.absolute = 1e-4}));
     });
 }
 

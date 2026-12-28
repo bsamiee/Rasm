@@ -201,10 +201,15 @@ extension viewport_tone_table: CameraRecord {
     }
 
     public func pass(
-        _ surface: ViewportSurfaces, table: any MTLTexture, object: (any MTLTexture)? = nil, measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+        _ surface: ViewportSurfaces, table: (any MTLTexture)? = nil, object: (any MTLTexture)? = nil, colors: [SIMD4<Float>] = [], identities: (any MTLTexture)? = nil,
+        measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
-        return try seen(from: camera, in: target).with { $0.light = direction }.pass(into: target, reading: surface.textures, tables: [table, object, measure])
+        let record = try seen(from: camera, in: target).with { table in
+            table.light = direction
+            table.colors = UInt32(colors.count)
+        }
+        return try record.pass(into: target, reading: surface.textures, tables: [table, object, measure, identities], arguments: [.array(colors.isEmpty ? [.one] : colors)])
     }
 }
 
