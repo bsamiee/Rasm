@@ -31,14 +31,15 @@ struct Blurred_texel {
 
 struct Passing {
     float octave;
-    float even;
-    float own;
+    float4 even;
+    float4 own;
 };
 
 struct Blur_level {
     metal::texture2d<float, metal::access::read> light;
     metal::texture2d<float, metal::access::read> blur;
     imaging_defocus_level level;
+    float4 scale;
     float2 support;
     float2 detail;
     float stops;
@@ -54,6 +55,7 @@ struct Blur_level {
             light,
             blur,
             level,
+            float4(record.channel_scale) / widest_of(float4(record.channel_scale)),
             axes * (level.spread * metal::min(pupil.iris.squeeze, 1.0F)),
             float2(record.detail, metal::max(record.detail, record.highlight_detail)),
             record.highlights,
@@ -63,6 +65,8 @@ struct Blur_level {
 
     // --- [TEXELS]
 
+    static auto widest_of(const float4 channels) -> float { return metal::max(metal::max3(channels.r, channels.g, channels.b), channels.a); }
+
     auto at(const int2 place) const -> Blurred_texel {
         const auto edge = border == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : border;
         const float4 stored = metal::is_null_texture(blur) ? float4(level.radius, 0.0F, 0.0F, 1.0F) : texel(blur, place, edge, edge);
@@ -71,34 +75,35 @@ struct Blur_level {
         return {metal::min(metal::abs(radius), level.limit), !counted ? 0.0F : level.level == 0.0F ? 1.0F : stored.g};
     }
 
-    auto lit(const int2 place, const float share) const -> Pupil_light {
+    auto lit(const int2 place, const Blurred_texel found) const -> Pupil_light {
         const float4 color = texel(light, place, border, border);
-        return level.level == 0.0F ? Pupil_light{highlights_raised(color, stops), float4(level.layered != 0U ? color.a : 1.0F)} : Pupil_light{color, float4(share)};
+        const auto passed = [&] {
+            const float4 held = arrived(octaves(found.radius, detail.x), level.level);
+            return Pupil_light{color, found.share * held / widest_of(held)};
+        };
+        return level.level == 0.0F ? Pupil_light{highlights_raised(color, stops), float4(level.layered != 0U ? color.a : 1.0F)} : passed();
     }
 
     // --- [LEVELS]
 
-    auto octave(const float radius, const float texels) const -> float {
-        const float finer = metal::max(metal::log2(level.spread * radius / texels) + 2.0F / 3.0F, 0.0F);
-        const float whole = metal::floor(finer);
+    auto octaves(const float radius, const float texels) const -> float4 {
+        const float4 finer = metal::max(metal::log2(level.spread * radius * scale / texels) + 2.0F / 3.0F, 0.0F);
+        const float4 whole = metal::floor(finer);
         return metal::min(whole + metal::saturate(3.0F * (finer - whole) - 1.0F), level.last);
     }
 
-    auto passed(const float octave) const -> float {
-        const float2 held = metal::clamp(octave - level.level + float2(1.0F, 0.0F), level.hidden, 1.0F);
-        return safe_div(held.y, held.x);
-    }
+    auto arrived(const float4 octave, const float at) const -> float4 { return metal::clamp(octave - at + 1.0F, metal::max(level.hidden, FLT_MIN), 1.0F); }
 
     auto passing(const float radius, const float4 color) const -> Passing {
-        const float even = octave(radius, detail.x);
-        const float goes = passed(even);
+        const float4 octave = octaves(radius, detail.x);
+        const float4 goes = arrived(octave, level.level + 1.0F) / arrived(octave, level.level);
         const auto shaped = [&] {
             const float across = radius * level.texels;
             const float shown = metal::max3(color.r, color.g, color.b) / (M_PI_F * across * across);
-            const float finer = metal::clamp(octave(radius, detail.y) - level.level, level.hidden, 1.0F);
+            const float4 finer = metal::clamp(octaves(radius, detail.y) - level.level, level.hidden, 1.0F);
             return metal::min(metal::mix(goes, finer, metal::saturate(0.5F * metal::log2(shown / faintest_shape))), goes);
         };
-        return {even, goes, goes > level.hidden ? shaped() : goes};
+        return {widest_of(octave), goes, metal::any(goes > level.hidden + FLT_EPSILON) ? shaped() : goes};
     }
 
     // --- [REACH]
@@ -191,7 +196,7 @@ template <typename Opening>
     const bool stands = plane.level.hidden > 0.0F && plane.level.side > 0.0F && plane.level.level == plane.level.last;
     const int2 reach = plane.reach(stands ? metal::max(arriving, wide) : arriving);
     const uint2 span = uint2(2 * reach + 1);
-    const auto shares = collected<level_count>([&](const uint at) { return arriving > wide ? Blurred_levels::enlarged(coarser[at], place).a : 0.0F; });
+    const auto shares = collected<level_count>([&](const uint at) { return arriving > wide ? Blur_level::widest_of(Blurred_levels::enlarged(coarser[at], place)) : 0.0F; });
     const auto taken_before = [&](const float octave) {
         return fold(Steps<level_count>(), 0.0F, [&](const uint at, const float held) { return held + shares[at] * metal::saturate(plane.level.side * (octave - float(at))); });
     };
@@ -205,17 +210,17 @@ template <typename Opening>
             const float near = stands ? metal::max(1.0F - separation / (wide * wide), 0.0F) : 0.0F;
             const bool lands = separation <= radius * radius;
             const auto added = [&]() __attribute__((always_inline)) {
-                const Pupil_light lit = plane.lit(int2(position) + at, found.share);
+                const Pupil_light lit = plane.lit(int2(position) + at, found);
                 const Passing passing = plane.passing(found.radius, lit.light);
-                const float4 share = lands && passing.own < 1.0F ? opening(-float2(at), radius * scale, plane.level.side) : float4(0.0F);
+                const float4 share = lands && metal::any(passing.own < 1.0F) ? opening(-float2(at), radius * scale, plane.level.side) : float4(0.0F);
                 const float4 kept = (1.0F - passing.even) * share;
-                const float shaped = passing.even - passing.own;
+                const float4 shaped = passing.even - passing.own;
                 const float4 band = metal::saturate(1.0F - metal::abs(3.0F * metal::min(radius * plane.level.spread / plane.detail.x, 1.0F) - float4(0.0F, 1.0F, 2.0F, 3.0F)));
                 const auto banded = [&](const float4 value) { return metal::float4x4(band.x * value, band.y * value, band.z * value, band.w * value); };
                 return Arrived{
                     held.light + banded(kept * lit.light),
                     held.share + banded(kept * lit.share),
-                    held.shapes + (shaped > 0.0F ? shaped * left_open(float3(taken_before(passing.octave))) * share.rgb * lit.light.rgb : float3(0.0F)),
+                    held.shapes + (metal::any(shaped > 0.0F) ? left_open(float3(taken_before(passing.octave))) * (shaped * share * lit.light).rgb : float3(0.0F)),
                     held.hidden + Pupil_light{near * passing.even * lit.light, near * passing.even * lit.share}
                 };
             };
@@ -272,9 +277,9 @@ template <typename Opening>
         fold_footprint(Footprint(shading::sample_position(position) * scale, scale), size, metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
             const Blurred_texel found = plane.at(int2(at));
             const auto passed = [&] {
-                const Pupil_light lit = plane.lit(int2(at), found.share);
-                const float weight = area * plane.passing(found.radius, lit.light).own;
-                const float share = weight * lit.share.a;
+                const Pupil_light lit = plane.lit(int2(at), found);
+                const float4 weight = area * plane.passing(found.radius, lit.light).own;
+                const float share = Blur_level::widest_of(weight * lit.share);
                 return held + metal::float2x4(weight * lit.light, float4(share * found.radius, share, 0.0F, 0.0F));
             };
             return found.share > 0.0F ? passed() : held;
@@ -298,7 +303,8 @@ template <typename Opening>
         const int2 at = int2(first + uint2(index % span.x, index / span.x));
         const Blurred_texel found = plane.at(at);
         const float radius = found.radius * plane.level.texels;
-        return radius > held && found.share > 0.0F && plane.passing(found.radius, plane.lit(at, found.share).light).own < 1.0F ? radius : held;
+        const auto stays = [&] { return Blur_level::widest_of(metal::select(float4(0.0F), radius * plane.scale, plane.passing(found.radius, plane.lit(at, found).light).own < 1.0F)); };
+        return radius > held && found.share > 0.0F ? metal::max(held, stays()) : held;
     });
     output.write(float4(widest), position);
 }

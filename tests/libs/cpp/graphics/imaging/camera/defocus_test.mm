@@ -100,11 +100,11 @@ auto on_each_side(const std::vector<std::array<float, 4>>& pixels) -> std::array
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A point out of focus fills a disk of its radius in each color and loses no light", "[gpu][optics]") {
+TEST_CASE("A point fills a disk of its radius in each color, stays a point in one that is in focus, and loses no light", "[gpu][optics]") {
     const auto radius = GENERATE(-0.15F, 0.05F, 0.15F);
     CAPTURE(radius);
     @autoreleasepool {
-        constexpr std::array scales{1.0F, 0.9F, 0.8F};
+        constexpr std::array scales{1.0F, 0.5F, 0.0F};
         constexpr std::uint32_t middle = frame / 2U;
         const Operation_stage stage{frame, frame};
         auto defocus = round_lens();
@@ -122,7 +122,7 @@ TEST_CASE("A point out of focus fills a disk of its radius in each color and los
             CAPTURE(lane);
             const auto found = spot(actual, middle, middle, static_cast<std::size_t>(lane));
             CHECK_THAT(found.light, WithinRel(64.0, 0.01));
-            CHECK_THAT(found.radius, WithinRel(double{scale} * std::abs(double{radius}) * double{frame}, 0.03));
+            CHECK_THAT(found.radius, WithinRel(double{scale} * std::abs(double{radius}) * double{frame}, 0.03) || WithinAbs(0.0, 0.1));
         });
     }
 }
