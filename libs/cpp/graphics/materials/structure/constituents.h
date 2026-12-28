@@ -512,7 +512,7 @@ template <typename Below>
     const Dual<2> resistance = face.hardness.value > 0.0F ? face.hardness : Dual<2>(part.hardness);
     const bool nearest = visible.value > foremost;
     return {
-        .light = light.joined(metal::any(stain < 1.0F) ? part.toned(stain) : part, shown() * covered.value * face.opacity),
+        .light = light.joined(metal::any(stain != 1.0F) ? part.toned(stain) : part, shown() * covered.value * face.opacity),
         .exposed = exposed * (1.0F - covered),
         .rise = rise + visible * face.rise,
         .hardness = hardness + visible * resistance,
