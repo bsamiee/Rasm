@@ -388,7 +388,7 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
     return entry<&Session::widgets>(
         session,
         [object](widgets::State& held, const rhino_rows& receiver) {
-            return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(receiver, widgets::widgets_of(held, found)); });
+            return values::object_of(object).and_then([&](const CRhinoObject& found) { return values::answer(receiver, widgets::widgets_of(held, found)); });
         },
         values::receiver_of(handles));
 }

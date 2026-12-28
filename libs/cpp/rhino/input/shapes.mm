@@ -26,7 +26,6 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.hpp"
 #include "rhino/text.hpp"
-#include "rhino/threads.hpp"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;
@@ -318,7 +317,7 @@ extern "C" rhino_status rhino_shape_get(const rhino_shape_request* request, rhin
     return values::boundary(
         borrowed(answer),
         [](const rhino_shape_request& stated) {
-            return values::require_main_thread().and_then([&] { return values::document_of(stated.document); }).and_then([&](CRhinoDoc& document) {
+            return values::document_of(stated.document).and_then([&](CRhinoDoc& document) {
                 return values::visit_enumerator(stated.kind,
                     Overloaded{
                         [&](magic_enum::enum_constant<rhino_shape_getter_kind_arc>) { return arc(stated, document); },

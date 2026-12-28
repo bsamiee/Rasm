@@ -151,42 +151,36 @@ auto snap_near(CRhinoView& view, const ON_3dPoint& near) -> std::expected<rhino_
 }
 
 extern "C" rhino_status rhino_getter_configure(CRhinoGet* getter, const rhino_getter_settings* settings) noexcept {
-    return values::boundary(
-        [](CRhinoGet& held, const rhino_getter_settings& stated) {
-            return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_getter_flags flags) { return configure(held, stated, flags); });
-        },
+    return values::boundary(values::main_thread_only([](CRhinoGet& held, const rhino_getter_settings& stated) static {
+        return values::flag_set_of(stated.flags).and_then([&](rhino_getter_flags flags) { return configure(held, stated, flags); });
+    }),
         borrowed(getter),
         borrowed(settings));
 }
 
 extern "C" rhino_status rhino_number_option_add(CRhinoGet* getter, const rhino_number_option* option, int32_t* index) noexcept {
-    return values::boundary(
-        borrowed(index),
-        [](CRhinoGet& held, const rhino_number_option& stated) {
-            return values::require_main_thread().and_then([&] {
-                return build_from(
-                    [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
-                        const int added = held.AddCommandOptionNumber(
-                            CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
-                        return require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
-                    },
-                    values::terminated_text(stated.english),
-                    values::terminated_text(stated.localized),
-                    present(stated.value, values::Rhino_error::invalid),
-                    values::enumerator_of(stated.format));
-            });
-        },
+    return values::boundary(borrowed(index),
+        values::main_thread_only([](CRhinoGet& held, const rhino_number_option& stated) static {
+            return build_from(
+                [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
+                    const int added =
+                        held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
+                    return require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
+                },
+                values::terminated_text(stated.english),
+                values::terminated_text(stated.localized),
+                present(stated.value, values::Rhino_error::invalid),
+                values::enumerator_of(stated.format));
+        }),
         borrowed(getter),
         borrowed(option));
 }
 
 extern "C" rhino_status rhino_snap_read(CRhinoGetPoint* _Nullable getter, uint32_t view, rhino_point point, rhino_snap* snap) noexcept {
-    return values::boundary(borrowed(snap), [=] {
-        return values::require_main_thread().and_then([=] {
-            const auto held = borrowed(getter);
-            return held ? snap_of(*held, std::bit_cast<ON_3dPoint>(point)) : build_from(snap_near, values::view_of(view), values::point_of(point));
-        });
-    });
+    return values::boundary(borrowed(snap), values::main_thread_only([=] {
+        const auto held = borrowed(getter);
+        return held ? snap_of(*held, std::bit_cast<ON_3dPoint>(point)) : build_from(snap_near, values::view_of(view), values::point_of(point));
+    }));
 }
 
 // --- [KEYBOARD]
@@ -257,12 +251,12 @@ auto held_keys() -> rhino_key_flags {
 }
 
 extern "C" rhino_status rhino_input_state_read(uint32_t document, rhino_input_state* state) noexcept {
-    return values::boundary(borrowed(state), [document] {
+    return values::boundary(borrowed(state), values::main_thread_only([document] {
         const auto stated = document == CRhinoDoc::NullRuntimeSerialNumber ? std::nullopt : std::optional{document};
-        return values::require_main_thread().and_then([&] { return decode_optional(stated, values::document_of); }).transform([](const auto& held) {
+        return decode_optional(stated, values::document_of).transform([](const auto& held) static {
             return rhino_input_state{.flags = held.transform(input_state).value_or(rhino_input_state_flags_none), .keys = held_keys()};
         });
-    });
+    }));
 }
 
 }

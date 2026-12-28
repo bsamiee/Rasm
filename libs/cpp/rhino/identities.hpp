@@ -18,6 +18,7 @@
 #include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 #include "identities.h"
+#include "threads.hpp"
 
 namespace rhino::values {
 
@@ -56,19 +57,30 @@ private:
 // --- [LOOKUPS]
 
 inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> {
-    return data::outcomes::present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing);
+    return require_main_thread().and_then([serial] { return data::outcomes::present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing); });
+}
+
+inline auto open_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> {
+    return document_of(serial).and_then([](CRhinoDoc& found) static { return data::outcomes::present(found.IsClosing() ? nullptr : &found, Rhino_error::missing); });
 }
 
 inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Rhino_error> {
-    return data::outcomes::present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing);
+    return require_main_thread().and_then([serial] { return data::outcomes::present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing); });
 }
 
 inline auto display_attributes_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, Rhino_error> {
-    return data::outcomes::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(std::bit_cast<ON_UUID>(mode)), Rhino_error::missing);
+    return require_main_thread().and_then([&mode] { return data::outcomes::present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(std::bit_cast<ON_UUID>(mode)), Rhino_error::missing); });
+}
+
+inline auto display_attributes_of(const DisplayAttrsMgrListDesc& description) -> std::expected<std::reference_wrapper<CDisplayPipelineAttributes>, Rhino_error> {
+    return require_main_thread().and_then([&description] { return data::outcomes::present(description.m_pAttrs, Rhino_error::missing); });
 }
 
 inline auto object_of(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Rhino_error> {
-    return data::outcomes::present(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Rhino_error::missing);
+    return require_main_thread().and_then([&object] {
+        return data::outcomes::present(
+            object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Rhino_error::missing);
+    });
 }
 
 inline auto identity_of(const CRhinoObject& object) -> rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rhino_uuid>(object.ModelObjectId())}; }

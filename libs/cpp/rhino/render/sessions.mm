@@ -156,16 +156,15 @@ auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_
 }
 
 extern "C" rhino_status rhino_render_start(uint32_t document, const rhino_render_request* request, rhino_render_launch* result) noexcept {
-    return values::boundary(
-        borrowed(result),
-        [document](const rhino_render_request& asked) {
-            return values::require_main_thread().and_then([] static { return require_rdk(values::Rhino_error::missing); }).and_then([&] {
+    return values::boundary(borrowed(result),
+        values::main_thread_only([document](const rhino_render_request& asked) {
+            return require_rdk(values::Rhino_error::missing).and_then([&] {
                 const auto output = values::enumerator_of(asked.output);
                 return all(values::document_of(document), output).and_then([&] { return renderer_of(std::bit_cast<ON_UUID>(asked.renderer)); }).and_then([&](CRhinoRenderPlugIn& renderer) {
                     return values::document_of(document).and_then([&](CRhinoDoc& doc) { return launched(renderer, doc, *output, asked); });
                 });
             });
-        },
+        }),
         borrowed(request));
 }
 
@@ -290,34 +289,33 @@ auto control(const rhino_uuid& id, IRhRdkRenderSession& session, rhino_render_se
 }
 
 extern "C" rhino_status rhino_render_sessions_read(const rhino_render_session_request* request, rhino_rows sessions) noexcept {
-    return values::boundary(
-        sessions,
-        [](const rhino_render_session_request& asked) static {
-            return values::require_main_thread().and_then([] static { return require_rdk(values::Rhino_error::missing); }).and_then([&asked] { return matching_sessions(asked); });
-        },
+    return values::boundary(sessions,
+        values::main_thread_only([](const rhino_render_session_request& asked) static { return require_rdk(values::Rhino_error::missing).and_then([&asked] { return matching_sessions(asked); }); }),
         borrowed(request));
 }
 
-extern "C" rhino_status rhino_render_session_control(rhino_uuid id, rhino_render_session_command command) noexcept {
-    return values::boundary([id, command] {
-        const auto run = [id](rhino_render_session_command known) { return session_of(id).and_then([&](IRhRdkRenderSession& session) { return control(id, session, known); }); };
-        return values::enumerator_of(command).and_then([&](rhino_render_session_command known) {
-            switch (known) {
-            case rhino_render_session_command_pause:
-            case rhino_render_session_command_resume:
-            case rhino_render_session_command_stop:
-            case rhino_render_session_command_close:
-                return values::require_main_thread().and_then([&] { return run(known); });
-            case rhino_render_session_command_complete:
-            case rhino_render_session_command_cancel:
-            case rhino_render_session_command_fail:
-                return run(known);
-            case rhino_render_session_command_dispose:
-                return values::on_main_thread() ? run(known) : build_from<values::Rhino_error>([&] { values::post([run] { return run(rhino_render_session_command_dispose); }); });
-            }
-            __builtin_verbose_trap("rhino", "session command outside its enumeration");
-        });
+auto control_session(const rhino_uuid& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error> {
+    const auto run = [id](rhino_render_session_command known) { return session_of(id).and_then([&](IRhRdkRenderSession& session) { return control(id, session, known); }); };
+    return values::enumerator_of(command).and_then([&](rhino_render_session_command known) {
+        switch (known) {
+        case rhino_render_session_command_pause:
+        case rhino_render_session_command_resume:
+        case rhino_render_session_command_stop:
+        case rhino_render_session_command_close:
+            return values::require_main_thread().and_then([&] { return run(known); });
+        case rhino_render_session_command_complete:
+        case rhino_render_session_command_cancel:
+        case rhino_render_session_command_fail:
+            return run(known);
+        case rhino_render_session_command_dispose:
+            return values::on_main_thread() ? run(known) : build_from<values::Rhino_error>([&] { values::post([run] { return run(rhino_render_session_command_dispose); }); });
+        }
+        __builtin_verbose_trap("rhino", "session command outside its enumeration");
     });
+}
+
+extern "C" rhino_status rhino_render_session_control(rhino_uuid id, rhino_render_session_command command) noexcept {
+    return values::boundary([&id, command] { return control_session(id, command); });
 }
 
 // --- [WINDOWS]
@@ -368,18 +366,16 @@ extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhin
     return values::boundary(
         borrowed(session),
         [=](const rhino_render_view& given) {
-            return all(values::require_main_thread(), require(width > 0 && height > 0, values::Rhino_error::out_of_range)).and_then([&] {
-                return build_from(
-                    [&](const CRhinoDoc& doc, const ON_3dmView& camera) {
-                        return open_session(doc, ON_nil_uuid, camera, {width, height}).transform([](auto owned) static {
-                            const auto id = owned.get();
-                            owned.release();
-                            return std::bit_cast<rhino_uuid>(id);
-                        });
-                    },
-                    values::document_of(document),
-                    view_of(given));
-            });
+            return build_from(
+                [&](const CRhinoDoc& doc, const ON_3dmView& camera) {
+                    return open_session(doc, ON_nil_uuid, camera, {width, height}).transform([](auto owned) static {
+                        const auto id = owned.get();
+                        owned.release();
+                        return std::bit_cast<rhino_uuid>(id);
+                    });
+                },
+                values::document_of(document),
+                require(width > 0 && height > 0, values::Rhino_error::out_of_range).and_then([&given] { return view_of(given); }));
         },
         borrowed(view));
 }

@@ -22,6 +22,7 @@
 
 #include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
+#include "displays.hpp"
 #include "frames.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "rhino/errors.hpp"
@@ -143,9 +144,8 @@ auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth
 // --- [PASSES]
 
 auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
-    rhino_frame frame{};
     rhino_frame_pass pass{};
-    return values::outcome_of(rhino_frame_read(&pipeline, ON_ZERO_TOLERANCE, true, &frame, &pass, {})).and_then([&] {
+    return read_frame(pipeline, ON_ZERO_TOLERANCE, true, pass).and_then([&](const rhino_frame& frame) {
         return draw(Pass{
             .encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder,
             .format =

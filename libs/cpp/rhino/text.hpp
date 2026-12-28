@@ -51,7 +51,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto view_of(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
+inline auto wide_view(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
 
 template <auto Convert, typename To, typename From, typename Allocate>
 auto transcode_text(std::span<const From> input, Allocate allocate) {
@@ -96,7 +96,7 @@ inline auto Text_rows::try_units(std::wstring_view text) -> std::expected<std::s
     });
 }
 
-inline auto Text_rows::try_units(const ON_wString& text) -> std::expected<std::span<const std::uint16_t>, Rhino_error> { return try_units(view_of(text)); }
+inline auto Text_rows::try_units(const ON_wString& text) -> std::expected<std::span<const std::uint16_t>, Rhino_error> { return try_units(wide_view(text)); }
 
 inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
     return elements_of(text.units, text.count).and_then([](std::span<const std::uint16_t> units) static {
@@ -114,7 +114,7 @@ inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino
 
 inline auto terminated_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
     return wide_text(text).and_then(
-        [](ON_wString decoded) static { return data::outcomes::filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !view_of(value).contains(L'\0'); }); });
+        [](ON_wString decoded) static { return data::outcomes::filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !wide_view(value).contains(L'\0'); }); });
 }
 
 inline auto optional_text(const rhino_text& text) -> std::expected<std::optional<ON_wString>, Rhino_error> {

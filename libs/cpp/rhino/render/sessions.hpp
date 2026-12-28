@@ -19,6 +19,7 @@
 
 #include "data/outcomes/requirements.hpp"
 #include "realtime.h"
+#include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -52,8 +53,12 @@ inline constexpr bool matching_flags = std::cmp_equal(flag_mask<Encoded>, flag_m
 
 // --- [SESSIONS]
 
+auto control_session(const rhino_uuid& id, rhino_render_session_command command) -> std::expected<void, values::Rhino_error>;
+
 struct Dispose_session {
-    static auto operator()(const ON_UUID& session) noexcept -> void { rhino_render_session_control(std::bit_cast<rhino_uuid>(session), rhino_render_session_command_dispose); }
+    static auto operator()(const ON_UUID& session) noexcept -> void {
+        values::contain([&session] { return control_session(std::bit_cast<rhino_uuid>(session), rhino_render_session_command_dispose); });
+    }
 };
 
 class Display_updates {

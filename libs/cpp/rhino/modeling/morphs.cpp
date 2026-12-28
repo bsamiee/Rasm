@@ -508,17 +508,16 @@ extern "C" rhino_status rhino_morph_control_create(const rhino_control_definitio
 
 extern "C" rhino_status rhino_morph_control_read(const ON_Geometry* geometry, rhino_rows control, rhino_rows guides) noexcept {
     return values::boundary(
-        [](const ON_Geometry& lent, const rhino_rows& receiver, const rhino_rows& pair) static {
+        [&guides](const ON_Geometry& lent, const rhino_rows& receiver) {
             const auto held = borrowed(ON_MorphControl::Cast(&lent));
-            return held ? read_control(*held, receiver, pair) : values::as<ON_NurbsCage>(lent).and_then([&](const ON_NurbsCage& cage) {
+            return held ? read_control(*held, receiver, guides) : values::as<ON_NurbsCage>(lent).and_then([&](const ON_NurbsCage& cage) {
                 return frame_of(cage).and_then([&cage](const ON_Xform& world_to_parameter) { return read_cage(cage, world_to_parameter); }).and_then([&](const Lattice& lattice) {
-                    return answer_cage({}, lattice, receiver, pair);
+                    return answer_cage({}, lattice, receiver, guides);
                 });
             });
         },
         borrowed(geometry),
-        values::receiver_of(control),
-        values::receiver_of(guides));
+        values::receiver_of(control));
 }
 
 }

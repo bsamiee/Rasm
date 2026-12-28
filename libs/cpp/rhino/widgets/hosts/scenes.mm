@@ -33,7 +33,6 @@
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/document/documents.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -827,7 +826,7 @@ auto add_conduit(Scene& display, std::span<const rhino_handle> lists, const rhin
     const auto lookup = each(lists, [&display](rhino_handle list) { return all(display.lists.find(list)); });
     const auto document = spec.document == CRhinoDoc::NullRuntimeSerialNumber ? all<values::Rhino_error>() : all(values::document_of(spec.document));
     auto views = all(lookup, document).and_then([&] { return values::elements_of(spec.viewports, spec.viewport_count); }).and_then([&](auto ids) {
-        return traverse(ids, std::bind_front(viewport::resolve_viewport, spec.document));
+        return traverse(ids, [&spec](const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error> { return viewport::viewport_in(spec.document, id); });
     });
     return build_from(
         [&](const auto& viewports, Conduit_settings ready) {
@@ -917,12 +916,12 @@ auto read_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhin
                                                                     });
                                                                 },
                                                                 state.lists.copy(handle),
-                                                                viewport::resolve_viewport(document, viewport));
+                                                                viewport::viewport_in(document, viewport));
 }
 
 auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport) -> std::expected<rhino_display_presentation, values::Rhino_error> {
     return build_from(
-        [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::resolve_viewport(document, viewport));
+        [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::viewport_in(document, viewport));
 }
 
 // --- [RELEASE]
@@ -1013,11 +1012,11 @@ auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::ex
 
 extern "C" rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible) noexcept {
     return values::boundary(
-        borrowed(visible), [=] { return document::document_at(document).transform([=](const CRhinoDoc& doc) { return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected); }); });
+        borrowed(visible), [=] { return values::document_of(document).transform([=](const CRhinoDoc& doc) { return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected); }); });
 }
 
 extern "C" rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected) noexcept {
-    return values::boundary([=] { return document::document_at(document).transform([=](const CRhinoDoc& doc) { RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected); }); });
+    return values::boundary([=] { return values::document_of(document).transform([=](const CRhinoDoc& doc) { RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected); }); });
 }
 
 }

@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 
@@ -10,7 +9,6 @@
 #include "rhino/identities.h"
 #include "rhino/slot_map.hpp"
 
-class CRhinoDoc;
 class CRhinoObject;
 class ON_3dmObjectAttributes;
 class ON_Geometry;
@@ -43,8 +41,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto document_at(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error>;
-auto object_at(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error>;
 auto object_from(const ON_Geometry& geometry, std::optional<const CRhinoObject&> original, std::optional<const ON_3dmObjectAttributes&> attributes)
     -> std::expected<std::unique_ptr<CRhinoObject>, values::Rhino_error>;
 

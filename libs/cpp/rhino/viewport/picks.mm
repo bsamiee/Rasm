@@ -306,14 +306,11 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
 }
 
 extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids) noexcept {
-    return values::boundary(ids, [view, region] {
-        return values::require_main_thread().and_then([view] { return values::view_of(view); }).and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); });
-    });
+    return values::boundary(ids, [view, region] { return values::view_of(view).and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); }); });
 }
 
 extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count) noexcept {
-    return values::boundary(
-        [=] { return values::require_main_thread().and_then([=] { return build_from(read_hits, values::view_of(view), values::elements_of(points, count), values::elements_of(hits, count)); }); });
+    return values::boundary([=] { return build_from(read_hits, values::view_of(view), values::elements_of(points, count), values::elements_of(hits, count)); });
 }
 
 // --- [CLIPPING]
@@ -346,7 +343,7 @@ auto set_clipping(CRhinoPickContext& context, const CRhinoViewport& viewport) ->
 namespace {
 
 auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, values::Rhino_error> {
-    return values::require_main_thread().and_then([&] { return values::view_of(request.view); }).and_then([&](CRhinoView& view) {
+    return values::view_of(request.view).and_then([&](CRhinoView& view) {
         const auto count = static_cast<int>(request.count);
         const auto contains = [count](int index) { return index >= 0 && index < count; };
         const auto candidate = [document = view.DocumentRuntimeSerialNumber()](const rhino_object_component& row) {
