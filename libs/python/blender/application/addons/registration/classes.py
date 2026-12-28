@@ -14,8 +14,7 @@ from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import class_name
-from rasm.addons.settings.definitions import annotated_subclass, group_target, property_definitions
-from rasm.addons.settings.forms import hosted
+from rasm.addons.settings.definitions import annotated_subclass, group_target, hosted, property_definitions
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import operator_type
 from rasm.records.faults import completed, Fault, Outcome

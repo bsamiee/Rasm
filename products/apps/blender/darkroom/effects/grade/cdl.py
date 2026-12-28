@@ -11,10 +11,10 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.baking import extension, Writing
 from rasm.compositing.color.luts import reloaded

@@ -15,14 +15,14 @@ from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.gizmos import Gizmo, GizmoGroup, point_handle, TargetHandler
-from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
 from rasm.addons.theme import display_color, Metrics
 from rasm.datablocks.evaluation.arrays import frame_delta
 from rasm.datablocks.rna.conditions import Condition, Equals

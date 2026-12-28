@@ -6,7 +6,6 @@ from typing import Final
 import bpy
 from expression import option
 
-from rasm.addons.image_editor.quads import PickPoint, rectangle_picker
 from rasm.addons.keymaps import Chord, MouseButton
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
@@ -15,6 +14,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
+from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.conditions import JobRunning

@@ -286,7 +286,7 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
     # --- [SURROUNDINGS]
 
     def openness(
-        self, scene: MeshScene, asked: Openness, window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, detail: float = 0.0, progress: Progress | None = None
+        self, scene: "MeshScene", asked: Openness, window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, detail: float = 0.0, progress: Progress | None = None
     ) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
         """Measures how far the directions asked for are open.
 
@@ -301,7 +301,7 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
 
     def lines(
         self,
-        scene: MeshScene,
+        scene: "MeshScene",
         lines: MeshLines,
         window: tuple[int, int, int, int] | None = None,
         /,
@@ -319,7 +319,7 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
         return self._measured(call(self.handle, scene.handle, body, rectangle, lines.handle, reach, _Vector(*up), *_asked(progress), ctypes.byref(stated)), made)
 
     def water(
-        self, drainage: MeshDrainage, window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, error: float = 0.005, detail: float = 0.0, progress: Progress | None = None
+        self, drainage: "MeshDrainage", window: tuple[int, int, int, int] | None = None, /, *, body: int = 0, error: float = 0.005, detail: float = 0.0, progress: Progress | None = None
     ) -> Outcome[Water]:
         """Reads the water on a body under each texel, `error` the greatest error of the splash as a depth."""
         rectangle, shape = self._window(window)
@@ -330,12 +330,12 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
 
     # --- [CHANGES]
 
-    def openness_changes(self, before: MeshScene, after: MeshScene, asked: Openness, /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
+    def openness_changes(self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
         """Lists the `WINDOW` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
         stated = _openness(asked)
         return self._changes(lambda *rows: self.library.mesh_openness_changes_find(self.handle, before.handle, after.handle, body, ctypes.byref(stated), *rows))
 
-    def water_changes(self, before: MeshDrainage, after: MeshDrainage, /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
+    def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, body: int = 0) -> Outcome[NDArray[numpy.void]]:
         """Lists the `WINDOW` rows in which the water on a body differs between two drainages."""
         return self._changes(lambda *rows: self.library.mesh_drainage_changes_find(self.handle, before.handle, after.handle, body, *rows))
 

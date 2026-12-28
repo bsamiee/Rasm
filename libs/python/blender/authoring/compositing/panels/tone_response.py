@@ -17,10 +17,9 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, RoundedRect
-from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
-from rasm.addons.image_editor.viewers import image_editors, image_shown
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import Property
@@ -29,6 +28,7 @@ from rasm.addons.menus import Append
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics
 from rasm.compositing.color.luts import Sampling

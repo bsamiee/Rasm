@@ -19,14 +19,14 @@ from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Content, Layout, separator
 from rasm.addons.layout.properties import Property
-from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import Baking, extension, Writing
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor

@@ -16,8 +16,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
-from rasm.addons.drawing.state import depth_tested
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect

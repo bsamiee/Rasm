@@ -17,11 +17,11 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
-from rasm.addons.image_editor.viewers import reveal_render, shown_image
+from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.previews import PreviewKey, PREVIEWS
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import EditorState
+from rasm.addons.screens.image_editor import reveal_render, shown_image
 from rasm.datablocks.ids.blocks import remove_ids, rename_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName

@@ -9,7 +9,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.viewers import image_editors
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.data_paths import DataPath
@@ -23,6 +22,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
+from rasm.addons.screens.image_editor import image_editors
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member

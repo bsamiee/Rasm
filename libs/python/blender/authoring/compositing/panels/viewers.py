@@ -12,8 +12,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.quads import PickPoint, rectangle_picker
-from rasm.addons.image_editor.viewers import shown_image
 from rasm.addons.layout.buttons import Button
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
@@ -23,6 +21,8 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.arrangements import EditorState
+from rasm.addons.screens.image_editor import shown_image
+from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.compositing.effects.entries import EXECUTING, Named
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import VIEWER

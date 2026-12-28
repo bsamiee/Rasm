@@ -10,7 +10,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import reconciling
+from rasm.addons.settings.definitions import reconciling
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
 from rasm.datablocks.ids.references import IdReference

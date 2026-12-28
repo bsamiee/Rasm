@@ -27,8 +27,7 @@ from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.text import TextRecord
+from rasm.addons.settings.attachments import Attachment, TextRecord
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member

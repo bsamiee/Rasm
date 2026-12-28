@@ -14,11 +14,11 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import HandlerTrigger, Overlay
-from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, shown_image
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown, shown_image
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.theme import Metrics
 from rasm.datablocks.ids.ownership import Ownership, Persistence

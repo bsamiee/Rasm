@@ -26,8 +26,7 @@ from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import hook_draw
 from rasm.addons.settings.attachments import attached_property
-from rasm.addons.settings.definitions import property_definitions, replaced_keywords
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import property_definitions, PropertyCallbacks, replaced_keywords
 from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.rna.conditions import Condition

@@ -17,9 +17,9 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.image_editor.viewers import image_editors
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import image_editors
 from rasm.datablocks.ids.references import IdReference
 from rasm.image_data.color.management import working_space
 from rasm.rasters.analysis.metering import Samples

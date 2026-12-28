@@ -26,8 +26,8 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
+from rasm.addons.settings.attachments import TextRecord
 from rasm.addons.settings.preferences import Preference
-from rasm.addons.settings.text import TextRecord
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write

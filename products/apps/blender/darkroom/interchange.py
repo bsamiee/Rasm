@@ -12,7 +12,7 @@ from expression import Error
 
 from rasm.addons.layout.buttons import Button
 from rasm.addons.menus import Append
-from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.interchange.files import export_collection, import_file

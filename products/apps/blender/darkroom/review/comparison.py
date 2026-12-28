@@ -12,11 +12,11 @@ import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawTrigger
-from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaRef, EditorArea
+from rasm.addons.screens.image_editor import image_rect
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.inputs import entered, entry_value, snapshot
 from rasm.compositing.effects.installation import CompositorEffect

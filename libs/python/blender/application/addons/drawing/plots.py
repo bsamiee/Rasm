@@ -10,8 +10,8 @@ import msgspec
 import numpy
 
 from rasm.addons.drawing.canvas import Canvas, RoundedRect
-from rasm.addons.drawing.geometry import Geometry
-from rasm.addons.drawing.state import mapped
+from rasm.addons.drawing.framebuffer import mapped
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.rectangles import Rect
 from rasm.addons.theme import Color, display_color, Spacing
 

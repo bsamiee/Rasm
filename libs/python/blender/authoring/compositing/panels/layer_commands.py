@@ -15,10 +15,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Invoke, Operator, OperatorType, with_service
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.compositing.effects.inputs import captured, defaulted, rebased, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry

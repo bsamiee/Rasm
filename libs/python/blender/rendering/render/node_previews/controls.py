@@ -24,7 +24,7 @@ from rasm.addons.layout.items import Content
 from rasm.addons.layout.properties import Property
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.menus import Append
-from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel

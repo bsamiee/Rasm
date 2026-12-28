@@ -25,7 +25,7 @@ from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declaration, Declarations, Gathering
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.settings.forms import scoped_form
+from rasm.addons.settings.definitions import scoped_form
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed

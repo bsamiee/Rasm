@@ -11,7 +11,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, Report
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT

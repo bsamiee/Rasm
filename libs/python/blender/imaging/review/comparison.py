@@ -12,14 +12,11 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
-from rasm.addons.drawing.shaders import Shader
+from rasm.addons.drawing.shaders import Geometry, Shader
 from rasm.addons.drawing.text import Shadow
 from rasm.addons.gizmos import GizmoGroup, point_handle, TargetHandler
 from rasm.addons.icons import Icon
-from rasm.addons.image_editor.quads import HANDLE_SCALE
-from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown
 from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.properties import Property
@@ -27,6 +24,8 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
+from rasm.addons.screens.quads import HANDLE_SCALE
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.theme import display_color, hdr_active, Metrics
 from rasm.datablocks.rna.conditions import Condition

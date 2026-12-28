@@ -8,7 +8,7 @@ import gpu
 import msgspec
 
 from rasm.addons.drawing.canvas import Canvas, RoundedRect
-from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.textures import TexelEncoding
 from rasm.addons.rectangles import Rect
 from rasm.addons.theme import CLEAR, display_color, Spacing

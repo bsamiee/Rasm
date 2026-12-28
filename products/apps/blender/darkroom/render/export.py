@@ -17,13 +17,13 @@ from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import snd
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.viewers import image_shown
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.text import Label, Line
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.panels import Panel, Subpanel
+from rasm.addons.screens.image_editor import image_shown
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document

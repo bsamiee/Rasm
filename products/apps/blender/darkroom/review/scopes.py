@@ -14,7 +14,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
-from rasm.addons.image_editor.viewers import draw_masks, image_editors, image_shown, shown_image
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import properties
@@ -26,6 +25,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import draw_masks, image_editors, image_shown, shown_image
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.theme import Color, Metrics, Spacing

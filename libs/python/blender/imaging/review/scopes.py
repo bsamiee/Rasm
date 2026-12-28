@@ -17,14 +17,14 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.drawing.plots import GridLines, Plot, PlotLabel
-from rasm.addons.image_editor.viewers import image_editors, image_shown
+from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.theme import Color
 from rasm.datablocks.rna.conditions import Condition
 from rasm.image_data.color.management import display_view

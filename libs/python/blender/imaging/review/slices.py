@@ -23,7 +23,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, RoundedRect, Widget
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger, triggered
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal, Tick
@@ -32,6 +31,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.rectangles import HitMap, Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.addons.screens.image_editor import image_rect
 from rasm.addons.theme import CLEAR, display_color, Metrics
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

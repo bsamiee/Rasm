@@ -20,13 +20,12 @@ from rasm.addons.layout.properties import icon_view, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.file_browser import OpenFiles, SaveFile
-from rasm.addons.operators.file_handlers import FileHandler
+from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import Entry

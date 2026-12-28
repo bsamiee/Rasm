@@ -11,12 +11,11 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.offscreen import Offscreen
 from rasm.addons.drawing.overlays import Overlay
-from rasm.addons.drawing.state import depth_tested
-from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.rectangles import Rect
+from rasm.addons.screens.image_editor import image_rect
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
 from rasm.datablocks.rna.writes import write

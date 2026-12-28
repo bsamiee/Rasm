@@ -16,9 +16,9 @@ from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.properties import Property
 from rasm.addons.lists import UIList
 from rasm.addons.menus import Append
+from rasm.addons.operators.dialogs import ScopeForm
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.operators.scopes import ScopeForm
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call

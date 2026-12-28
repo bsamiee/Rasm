@@ -15,9 +15,9 @@ import scipy
 
 from rasm.addons.addon import Addon
 from rasm.addons.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
-from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.rectangles import Rect
+from rasm.addons.screens.image_editor import image_rect
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect

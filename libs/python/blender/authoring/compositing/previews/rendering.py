@@ -16,8 +16,8 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.icons import PreviewKey
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.previews import PreviewKey
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.inputs import captured, restored, snapshot, valued
 from rasm.compositing.effects.installation import CompositorEffect

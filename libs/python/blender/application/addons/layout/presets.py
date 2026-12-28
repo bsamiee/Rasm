@@ -22,13 +22,13 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Draw, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.registries import PresetPath
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import file_label, Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped

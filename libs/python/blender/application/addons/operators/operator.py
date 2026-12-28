@@ -17,8 +17,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.settings.forms import hosted_annotations, PropertyCallbacks, scoped_form, with_callbacks
+from rasm.addons.settings.definitions import hosted_annotations, property_definitions, PropertyCallbacks, scoped_form, with_callbacks
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value

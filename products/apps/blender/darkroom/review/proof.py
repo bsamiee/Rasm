@@ -19,7 +19,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.textures import uploaded
-from rasm.addons.image_editor.viewers import draw_masks, image_editors
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import properties
 from rasm.addons.layout.text import Label, Line
@@ -28,6 +27,7 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.image_editor import draw_masks, image_editors
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Color, Metrics
 from rasm.datablocks.rna.enums import enum_items

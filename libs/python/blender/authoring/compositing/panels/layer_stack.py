@@ -29,7 +29,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel, Popover
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks, Update
+from rasm.addons.settings.definitions import PropertyCallbacks, Update
 from rasm.addons.settings.presets import Preset
 from rasm.addons.theme import CLEAR
 from rasm.compositing.effects.inputs import captured, input_sockets, interface_input

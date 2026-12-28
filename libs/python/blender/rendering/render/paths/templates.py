@@ -22,7 +22,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.settings.forms import Update
+from rasm.addons.settings.definitions import Update
 from rasm.addons.settings.presets import Preset
 from rasm.blend_files.session import BlendFile
 from rasm.datablocks.errors import BlenderReason

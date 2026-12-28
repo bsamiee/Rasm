@@ -19,13 +19,13 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
 from rasm.addons.drawing.offscreen import Offscreen, OFFSCREENS
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
-from rasm.addons.image_editor.quads import QuadEdit, QuadHandles
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.addons.screens.quads import QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.compositing.color.luts import Sampling

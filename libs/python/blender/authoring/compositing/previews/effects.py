@@ -13,9 +13,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.operators.operator import Draw
-from rasm.addons.previews import PreviewKey, PREVIEWS
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.theme import Metrics
 from rasm.compositing.effects.records import EffectScale

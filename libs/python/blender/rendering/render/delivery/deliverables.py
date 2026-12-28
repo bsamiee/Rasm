@@ -26,9 +26,8 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.attachments import Attachment, TextRecord
 from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.settings.text import TextRecord
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection

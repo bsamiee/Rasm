@@ -24,7 +24,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.installation import CompositorEffect

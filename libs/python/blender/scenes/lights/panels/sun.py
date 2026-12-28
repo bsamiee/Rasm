@@ -24,7 +24,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import reconciling
+from rasm.addons.settings.definitions import reconciling
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import enum_items
