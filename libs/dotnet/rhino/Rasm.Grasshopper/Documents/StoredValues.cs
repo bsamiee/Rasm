@@ -1,6 +1,10 @@
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
 using Grasshopper2.Undo;
+using Rasm.Editing;
+using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -45,6 +49,8 @@ public static class StoredValues {
         public Preference<T> Preference<T>(StoredValueKey<T> key, T fallback, Nomen nomen) where T : notnull
             => RhinoCommon.Settings.Preference.Of(IO.lift(() => owner.Held(key, fallback)),
                 value => owner.Revise(key, fallback, _ => Fin.Succ(value), ("Set", nomen.Name)), Some(owner.Changed(key)));
+
+        public Fin<StateSource<TState>> Source<TState>(Func<Port, Option<Site>>? focus = null) where TState : notnull => ObjectState.Of<TState>(owner, focus);
 
         internal T Held<T>(StoredValueKey<T> key, T fallback) where T : notnull
             => key.Read(Text(owner.CustomValues, key)).ToOption().Bind(static opened => opened.Present).IfNone(fallback);

@@ -75,7 +75,7 @@ public static class EditorCommands {
         => from target in IO.lift(() => Optional(Editor.Instance?.Canvas).Filter(canvas => canvas.AllowedActions.AllowObjectMenu
                && owner.Document is { } document && ReferenceEquals(canvas.Document, document) && ReferenceEquals(document.Objects.Find(owner.InstanceId), owner)))
            from added in target.Traverse(canvas =>
-               from hit in IO.lift(() => CanvasEvents.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content)))
+               from hit in IO.lift(() => CanvasOperations.Pick(owner, canvas.Map(Mouse.Position, CoordinateSystem.Screen, CoordinateSystem.Content)))
                from registrations in IO.lift(() => s_panels.GetValue(canvas, static _ => Atom(Seq<PanelCommands>())))
                from appended in Contributed(registrations, hit).MapM(command => Appended(canvas, panel, command, hit))
                select unit).As()
@@ -137,7 +137,7 @@ public static class EditorCommands {
                IO.lift(() => host.Items.Insert(Conversions.Present(host.Items.IndexOf(host.Help)).IfNone(host.Items.Count), menu)),
                _ => IO.lift(() => host.Items.Remove(menu)).Map(unit))
            let publish = changed.SwapIO(static before => !before).Map(unit)
-           from watched in CanvasEvents.Follow(canvas, publish)
+           from watched in CanvasOperations.Follow(canvas, publish)
            select unit;
 
     private static IO<Unit> Contextual(Canvas canvas, Seq<CanvasCommand> commands, PopulateContextMenuEventArgs args)

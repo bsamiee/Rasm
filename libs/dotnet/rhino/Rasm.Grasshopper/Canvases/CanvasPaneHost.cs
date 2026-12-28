@@ -23,47 +23,6 @@ namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<Canvas, Document, StateSource<TState>> State) where TState : notnull {
-    public Func<Document, HashMap<Key, Guid>> Targets { get; init; } = static _ => [];
-    public Option<Key> LayoutKey { get; init; }
-    public required TimeProvider Clock { get; init; }
-
-    public IO<Unit> Attach(Canvas canvas) => canvas.InDocument(document => Opened(canvas, document));
-
-    private IO<Unit> Opened(Canvas canvas, Document document)
-        => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(Clock)))
-           from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
-           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, Targets, fonts)))
-           from covered in host.Cover
-           from appearance in host.Appearance
-           from source in IO.lift(() => Bound(canvas, document, State(canvas, document)))
-           from store in Scopes.Acquired(Editing.Store.Open(source, appearance.Format))
-           from layout in Layout
-           from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
-           from watched in host.Watch
-           select unit;
-
-    private IO<StateSource<SessionLayout>> Layout
-        => IO.lift(() => (
-                from key in LayoutKey
-                from node in SettingsNode.Current.ToOption()
-                select Preference.Stored<SessionLayout>(node, key).Map(stored => Pinned(stored.IfNone(Fallback)), static layout => Some(Pinned(layout))).State)
-            .IfNone(() => StateSource.Held(Fallback)));
-
-    private SessionLayout Fallback => Pinned(Interface.InitialLayout);
-
-    private static SessionLayout Pinned(SessionLayout layout) => layout with { Panel = PanelState.Undocked };
-
-    private static StateSource<TState> Bound(Canvas canvas, Document document, StateSource<TState> source) {
-        IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
-        return source with {
-            Targets = (active >> source.Targets).OnMainThread,
-            Write = commit => (active >> source.Write(commit)).OnMainThread,
-            Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
-        };
-    }
-}
-
 internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
@@ -73,6 +32,40 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
     private bool OwnsDocument => ReferenceEquals(canvas.Document, document);
     private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
     private bool Moving => _motion.Value.IsSome || Interacting;
+
+    // --- [OPENING]
+
+    internal static IO<Unit> Opened<TState>(Canvas canvas, Document document, Interface<TState> declaration, StateSource<TState> state, TimeProvider clock,
+        Func<Document, HashMap<Key, Guid>> targets, Option<Key> layoutKey) where TState : notnull
+        => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(clock)))
+           from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
+           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, targets, fonts)))
+           from covered in host.Cover
+           from appearance in host.Appearance
+           from store in Scopes.Acquired(Editing.Store.Open(Bound(canvas, document, state), appearance.Format))
+           from layout in IO.lift(() => Layout(Pinned(declaration.InitialLayout), layoutKey))
+           from session in Scopes.Acquired(declaration.Open(host, store, layout, clock))
+           from watched in host.Watch
+           select unit;
+
+    private static StateSource<SessionLayout> Layout(SessionLayout fallback, Option<Key> layoutKey)
+        => (from key in layoutKey
+            from node in SettingsNode.Current.ToOption()
+            select Preference.Stored<SessionLayout>(node, key).Map(stored => Pinned(stored.IfNone(fallback)), static layout => Some(Pinned(layout))).State)
+            .IfNone(() => StateSource.Held(fallback));
+
+    private static SessionLayout Pinned(SessionLayout layout) => layout with { Panel = PanelState.Undocked };
+
+    private static StateSource<TState> Bound<TState>(Canvas canvas, Document document, StateSource<TState> source) where TState : notnull {
+        IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
+        return source with {
+            Targets = (active >> source.Targets).OnMainThread,
+            Write = commit => (active >> source.Write(commit)).OnMainThread,
+            Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
+        };
+    }
+
+    // --- [STAGE]
 
     public IO<Stage> Stage => docked.Stage.Map(Staged);
 
@@ -114,7 +107,7 @@ internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Documen
            from watched in (
                from appeared in CanvasAppearance.Watch(canvas).Within(_ => when(OwnsDocument,
                    Appearance.Bind(appearance => _answer(new HostSignal.Appeared(appearance))).Map(unit) >> restage).As())
-               from modified in CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
+               from modified in CanvasOperations.ModelChanged(canvas, document).PerTurn().Within(_ => restage)
                from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
                    .Within(_ => moved)

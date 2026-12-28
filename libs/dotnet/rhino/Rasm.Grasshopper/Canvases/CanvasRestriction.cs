@@ -1,6 +1,7 @@
+using System.Linq.Expressions;
+using System.Reflection;
 using Eto.Forms;
 using Grasshopper2.Doc;
-using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
@@ -12,54 +13,14 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class CanvasAllowance {
-    public static readonly CanvasAllowance Drag = new(static actions => actions.AllowDrag, static (actions, allowed) => ignore(actions.AllowDrag = allowed));
-    public static readonly CanvasAllowance SelectWire = new(static actions => actions.AlloWireSelect, static (actions, allowed) => ignore(actions.AlloWireSelect = allowed));
-    public static readonly CanvasAllowance SelectObject = new(static actions => actions.AllowObjectSelect, static (actions, allowed) => ignore(actions.AllowObjectSelect = allowed));
-    public static readonly CanvasAllowance MakeWire = new(static actions => actions.AllowMakeWire, static (actions, allowed) => ignore(actions.AllowMakeWire = allowed));
-    public static readonly CanvasAllowance DeleteWire = new(static actions => actions.AllowDeleteWire, static (actions, allowed) => ignore(actions.AllowDeleteWire = allowed));
-    public static readonly CanvasAllowance ModifyWire = new(static actions => actions.AllowModifyWire, static (actions, allowed) => ignore(actions.AllowModifyWire = allowed));
-    public static readonly CanvasAllowance MakeObject = new(static actions => actions.AllowMakeObject, static (actions, allowed) => ignore(actions.AllowMakeObject = allowed));
-    public static readonly CanvasAllowance DeleteObject = new(static actions => actions.AllowDeleteObject, static (actions, allowed) => ignore(actions.AllowDeleteObject = allowed));
-    public static readonly CanvasAllowance ObjectResponse = new(static actions => actions.AllowObjectResponse, static (actions, allowed) => ignore(actions.AllowObjectResponse = allowed));
-    public static readonly CanvasAllowance DropFile = new(static actions => actions.AllowDropFile, static (actions, allowed) => ignore(actions.AllowDropFile = allowed));
-    public static readonly CanvasAllowance WireMenu = new(static actions => actions.AllowWireMenu, static (actions, allowed) => ignore(actions.AllowWireMenu = allowed));
-    public static readonly CanvasAllowance ObjectMenu = new(static actions => actions.AllowObjectMenu, static (actions, allowed) => ignore(actions.AllowObjectMenu = allowed));
-    public static readonly CanvasAllowance CanvasMenu = new(static actions => actions.AllowCanvasMenu, static (actions, allowed) => ignore(actions.AllowCanvasMenu = allowed));
-
-    [UseDelegateFromConstructor]
-    internal partial bool Allowed(CanvasActions actions);
-
-    [UseDelegateFromConstructor]
-    internal partial Unit Set(CanvasActions actions, bool allowed);
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class CanvasPermissions {
-    extension(Canvas canvas) {
-        public IO<Unit> Deny(params Seq<CanvasAllowance> allowances)
-            => Scopes.Attached(allowances.IsEmpty ? unitIO : Restricted(canvas, toHashSet(allowances))).OnMainThread;
-
-        public IO<Unit> FilterWires(Func<IParameter, IParameter, bool> allowed, Func<IParameter, IParameter, bool> kept)
-            => Scopes.Attached(
-                from actions in IO.lift(() => canvas.AllowedActions)
-                let making = Optional(actions.MakeWireFilter)
-                let deleting = Optional(actions.DeleteWireFilter)
-                from made in Scopes.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
-                    wire => Session.Run(IO.lift(() => making.ForAll(prior => prior(wire)) && allowed(wire.source, wire.target))).IfFail(alternative: false))
-                from guarded in Scopes.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
-                    wire => Session.Run(IO.lift(() => deleting.Exists(prior => prior(wire)) || kept(wire.source, wire.target))).IfFail(alternative: true))
-                from restricted in Restricted(canvas, toHashSet(Seq(CanvasAllowance.ModifyWire, CanvasAllowance.WireMenu)))
-                select unit).OnMainThread;
-    }
-
-    private static IO<Unit> Restricted(Canvas canvas, HashSet<CanvasAllowance> denied)
+internal static class CanvasRestriction {
+    internal static IO<Unit> Of(Canvas canvas, Seq<Expression<Func<CanvasActions, bool>>> denied)
         => from actions in IO.lift(() => canvas.AllowedActions)
-           from barred in denied.ToSeq().MapM(permission => Scopes.Changed(() => permission.Allowed(actions), value => permission.Set(actions, value), value: false))
+           from permissions in IO.lift(() => denied.Traverse(static Fin<PropertyInfo> (permission) => permission.Body is MemberExpression { Member: PropertyInfo { CanWrite: true } property }
+               ? property : Fault.Of(RhinoReason.Unsupported, permission)).As())
+           from barred in toSeq(permissions.Distinct()).MapM(property => Scopes.Changed(() => property.GetValue(actions) is true, value => property.SetValue(actions, value), value: false))
            from objects in unless(actions.AllowObjectSelect, Scopes.Changed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, value: false)
                >> Scopes.Changed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, value: false)).As()
            from wires in unless(actions.AllowObjectSelect && actions.AlloWireSelect,

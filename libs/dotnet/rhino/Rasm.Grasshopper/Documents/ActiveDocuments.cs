@@ -56,7 +56,7 @@ public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Gr
            from closing in HostEvent.Of<CancelEventArgs>(handler => editor.Closing += handler, handler => editor.Closing -= handler).Within(_ => emit, Delivery.Posted)
            from closed in HostEvent.Of<EventArgs>(handler => editor.Closed += handler, handler => editor.Closed -= handler).Within(_ => refresh, Delivery.Posted)
            from resized in HostEvent.Of<EventArgs>(handler => editor.WindowStateChanged += handler, handler => editor.WindowStateChanged -= handler).Within(_ => emit)
-           from canvas in CanvasEvents.DocumentChanged(editor.Canvas).Within(_ => refresh)
+           from canvas in CanvasOperations.DocumentChanged(editor.Canvas).Within(_ => refresh)
            from changed in HostEvent.Of<DocumentBagEventArgs>(handler => editor.Documents.Changed += handler, handler => editor.Documents.Changed -= handler).Within(_ => refresh)
            from modified in HostEvent.Of<DocumentModifiedEventArgs>(
                handler => editor.Documents.DocumentModified += handler, handler => editor.Documents.DocumentModified -= handler).Within(_ => emit)

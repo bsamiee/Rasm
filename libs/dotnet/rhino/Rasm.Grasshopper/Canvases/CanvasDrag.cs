@@ -45,7 +45,7 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
             let cancel = IO.lift(() => capture.Cancel() is Response.Release)
                 .Bind(released => when(released, IO.lift(() => control.PopFocus(target)).Map(unit)).As())
             from cancelled in Scopes.Released(cancel.OnMainThread)
-            from switched in Optional(control as Canvas).Traverse(canvas => CanvasEvents.DocumentChanged(canvas).Within(_ => cancel)).As()
+            from switched in Optional(control as Canvas).Traverse(canvas => CanvasOperations.DocumentChanged(canvas).Within(_ => cancel)).As()
             from lost in HostEvent.Of<EventArgs>(handler => control.LostFocus += handler, handler => control.LostFocus -= handler).Within(_ => cancel)
             select unit).OnMainThread;
 

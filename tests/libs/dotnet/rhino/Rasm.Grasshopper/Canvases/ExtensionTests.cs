@@ -47,7 +47,7 @@ public sealed class ExtensionTests {
             let theme = new GrasshopperTheme("Cycle") {
                 Layers = [skin => skin.Set(side, Colors.Red), skin => skin.Inherit(face, side), skin => skin.Inherit(side, face)],
             }
-            from refused in (canvas.Deny(CanvasAllowance.SelectObject) >> canvas.Float(floating) >> theme.Scoped(canvas)).Bracket().Try().Run().As()
+            from refused in (canvas.Deny(static actions => actions.AllowObjectSelect) >> canvas.Float(floating) >> theme.Scoped(canvas)).Bracket().Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(theme.Name, Expect.FailedReason(refused, RhinoReason.Invalid).Subject);
                 Assert.Same(lit, canvas.SkinLit);
@@ -64,10 +64,10 @@ public sealed class ExtensionTests {
         => RhinoHost.RunAsync((
             from canvas in use(static () => new Canvas())
             let child = CanvasCommand.Run(new("Pan", "Pan the view"), static _ => unitIO)
-            let menu = CanvasCommand.Group(new("Arrange", "Arrange objects"), child) with { Requires = [CanvasAllowance.Drag] }
+            let menu = CanvasCommand.Group(new("Arrange", "Arrange objects"), child) with { Requires = static actions => actions.AllowDrag }
             let nested = child.Under(menu)
             from denied in (
-                from attached in canvas.Deny(CanvasAllowance.Drag)
+                from attached in canvas.Deny(static actions => actions.AllowDrag)
                 from observed in IO.lift(() => {
                     Assert.False(canvas.AllowedActions.AllowDrag);
                     Assert.Equal((false, false, true), (menu.Available(canvas, None), nested.Available(canvas, None), child.Available(canvas, None)));

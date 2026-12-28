@@ -1,11 +1,8 @@
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
-using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Flex;
-using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
@@ -17,13 +14,10 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 internal sealed class Counter : IDefined<ObjectDefinition> {
-    internal static ConditionalWeakTable<IDocumentObject, CanvasObjectScope<int>> Controls { get; } = [];
+    internal static StoredValueKey<int> Count { get; } = new(nameof(Count));
 
     public static ObjectDefinition Definition { get; } = new CanvasObjectDefinition<int>(
-        new(0x33498a29, 0x89b0, 0x4b94, 0xb9, 0x76, 0xb7, 0x6d, 0xb5, 0x3b, 0x93, 0x82), 5, static scope => {
-            Controls.AddOrUpdate(scope.Owner, scope);
-            return new Body();
-        });
+        new(0x33498a29, 0x89b0, 0x4b94, 0xb9, 0x76, 0xb7, 0x6d, 0xb5, 0x3b, 0x93, 0x82), Count, 5);
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -91,27 +85,24 @@ public sealed class GestureTests {
             from document in GrasshopperHost.Inert
             let counter = new CanvasObjectHost<Counter, int>()
             from placed in document.Edit(("Place", nameof(Counter)), DocumentEdit.Place(counter, PointF.Empty))
-            from scope in IO.lift(() => {
-                counter.Attributes.Layout(Shape.Default);
-                Assert.True(Counter.Controls.TryGetValue(counter, out CanvasObjectScope<int>? control));
-                return Assert.IsType<CanvasObjectScope<int>>(control);
-            })
+            let source = counter.Source<int>().ThrowIfFail()
+            let stored = source.Targets.Map(static targets => Assert.Single(targets).Value)
             let name = new VerbNoun("Increase", nameof(Counter))
             let first = Guid.NewGuid()
             let second = Guid.NewGuid()
-            from started in scope.Update(name, static value => value + 3, first)
-            from moved in scope.Update(name, static value => value * 2, first)
-            from changed in scope.Update(name, static value => value + 7, second)
-            from unchanged in scope.Update(name, static value => value, Guid.NewGuid())
+            from started in counter.Modify(Counter.Count, static value => Some(value.IfNone(5) + 3), name, first)
+            from moved in counter.Modify(Counter.Count, static value => value.Map(static count => count * 2), name, first)
+            from changed in counter.Modify(Counter.Count, static value => value.Map(static count => count + 7), name, second)
+            from unchanged in counter.Modify(Counter.Count, static value => value, name, Guid.NewGuid())
             let newest = document.Undo.FirstUndo.Record.Name
             from undone in IO.lift(document.Undo.Undo)
-            from prior in scope.State.Read
+            from prior in stored
             from reversed in IO.lift(document.Undo.Undo)
-            from initial in scope.State.Read
+            from initial in stored
             from replayed in IO.lift(document.Undo.Redo)
-            from intermediate in scope.State.Read
+            from intermediate in stored
             from redone in IO.lift(document.Undo.Redo)
-            from final in scope.State.Read
+            from final in stored
             from observed in IO.lift(() => {
                 Assert.Equal((name.Verbs, name.Nouns), (newest.Verbs, newest.Nouns));
                 Assert.Equal((16, 5, 16, 23), (prior, initial, intermediate, final));
