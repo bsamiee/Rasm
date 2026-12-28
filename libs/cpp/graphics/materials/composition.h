@@ -259,6 +259,7 @@ inline auto material_contribution::lanes() const -> bool4 {
             const auto own = front;
             const auto solid = area;
             const auto open = area;
+            const auto porous = area;
             const auto fired = area;
             const auto deeper = area;
             const auto gathered = area;
@@ -384,17 +385,19 @@ MEANING("One property stated without a second surface, an identity by its name")
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto weighed = [&](const float x, const float y) { return Mixture::of(share.value, {first.surface.opacity * x, second.surface.opacity * y}); };
         const auto held_by = [&](const float x, const float y) {
-            const float whole = metal::mix(x, y, share.value);
+            const float whole = (1.0F - share.value) * x + share.value * y;
             const auto carried_share = [&] {
-                const float rate = x * y / (whole * whole);
+                const float rate = (x / whole) * (y / whole);
                 return share.mapped(y * share.value / whole, rate, 2.0F * rate * (x - y) / whole);
             };
-            return whole > FLT_MIN ? carried_share() : share;
+            return [weight = whole > FLT_MIN ? carried_share() : share](const auto a, const auto b) { return mixed_by(a, b, weight); };
         };
         const Mixture heated = weighed(float(first.heat > 0.0F), float(second.heat > 0.0F));
         const auto area = [&](const auto x, const auto y) { return mixed_by(x, y, share); };
-        const auto solid = [filled = held_by(first.surface.opacity, second.surface.opacity)](const auto x, const auto y) { return mixed_by(x, y, filled); };
-        const auto open = [holding = held_by(first.pores.value, second.pores.value)](const auto x, const auto y) { return mixed_by(x, y, holding); };
+        const auto solid = held_by(first.surface.opacity, second.surface.opacity);
+        const float2 openings(first.opened().value, second.opened().value);
+        const auto open = held_by(openings.x, openings.y);
+        const auto porous = held_by(first.pores.value, second.pores.value);
         const auto front = [later = first.dominated_by(second.surface, share.value)](const auto x, const auto y) { return later ? y : x; };
         const auto own = front;
         const auto fired = [&](const float x, const float y) { return heated.mean(x, y); };
@@ -424,7 +427,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             &Surface_state::coat>(phase_mixed(first.surface, second.surface, share.value),
             around,
             first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
-            area(first.cells, second.cells),
+            held_by(1.0F - openings.x, 1.0F - openings.y)(first.cells, second.cells),
             area(first.pore_light, second.pore_light),
             first.color_ior_beside(second.color_ior, second.pores.value, share.value),
             Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),

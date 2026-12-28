@@ -80,9 +80,9 @@
     HELD(coat_height, 92U, 1, (0.0F), area, Dual<2>, coat, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the outermost surface, loose matter and clear coats included, equal to height where nothing lies on top")) \
     SEEN(coat_slope, 93U, 2, (0.0F, 0.0F), area, coat.slope, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Rise of the outermost surface per meter to the right and down")) \
     SEEN(coat_slope_variance, 95U, 1, (0.0F), area, coat.slope_variance(), PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Mean squared length of the slope the outermost surface hides, both axes together")) \
-    HELD(pores, 96U, 1, (0.0F), area, Dual<2>, pores, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Open share of the substance")) \
+    HELD(pores, 96U, 1, (0.0F), area, Dual<2>, pores, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Porosity of the substance, including fine cells that hold moisture")) \
     HELD(pore_depth, 97U, 1, (0.0F), open, Dual<2>, pore_depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the open pores reach below the face")) \
-    HELD(moisture, 98U, 1, (0.0F), open, Filtered, moisture, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores holding water")) \
+    HELD(moisture, 98U, 1, (0.0F), porous, Filtered, moisture, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores holding water")) \
     HELD(hardness, 99U, 1, (0.3F), solid, Dual<2>, hardness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hardness on the scale of Mohs over 10")) \
     HELD(oxide, 100U, 1, (0.0F), area, float, oxide, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of corrosion")) \
     HELD(deposit, 101U, 1, (0.0F), area, float, deposit, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under settled matter")) \
@@ -152,7 +152,8 @@
     SEEN(cavity, 187U, 1, (0.0F), front, held.cavity, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the gas between panes, 0 for one pane")) \
     SEEN(drop_slope, 188U, 2, (0.0F, 0.0F), front, float2(held.drop_slope), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Slope of liquid on the far face of the cavity")) \
     SEEN(front_glass, 190U, 1, (0.0F), front, held.front_glass, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Thickness of the pane before the cavity")) \
-    SEEN(drop_index, 191U, 1, (1.0F), front, held.drop_index, PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of liquid on the far face of the cavity"))
+    SEEN(drop_index, 191U, 1, (1.0F), front, held.drop_index, PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of liquid on the far face of the cavity")) \
+    SEEN(open_pores, 192U, 1, (0.0F), area, held.opened().value, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face open to a filler, excluding fine cells"))
 
 #define MATERIAL_DERIVED(DERIVED) \
     DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
@@ -190,6 +191,7 @@ typedef enum material_transform : uint32_t {
 typedef struct material_texel {
     shading_surface_properties surface;
     MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
+    float reserved[3];
 } material_texel;
 
 typedef struct material_highlight {
@@ -413,9 +415,10 @@ static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
         const auto area = [&](const auto a, const auto b) { return metal::mix(a, b, share); };
         const auto summed = [](const float a, const float b) { return a + b; };
         const auto deeper = [&](const float2 a, const float2 b) { return (1.0F - share) * a.x < share * b.x ? b : a; };
-        const auto carried = [&](const float a, const float b) { return Mixture::of(share, {a, b}); };
-        const auto open = [porous = carried(mean.pores, next.pores)](const float a, const float b) { return porous.mean(a, b); };
-        const auto gathered = [grains = carried(mean.loose, next.loose)](const float3 a, const float3 b) { return grains.mean(a, b); };
+        const auto carried = [&](const float a, const float b) { return [weight = Mixture::of(share, {a, b})](const auto x, const auto y) { return weight.mean(x, y); }; };
+        const auto open = carried(mean.open_pores, next.open_pores);
+        const auto porous = carried(mean.pores, next.pores);
+        const auto gathered = carried(mean.loose, next.loose);
         const auto fired = [heated = Mixture::of(0.5F, {fired_area, hot})](const float a, const float b) { return heated.mean(a, b); };
         const auto solid = area;
         const auto own = area;
