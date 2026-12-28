@@ -338,7 +338,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         Dried_matter{},
         [&](const Dried_matter before, const Boolean_element<2> spill) { return dried(before, spill.radius * (1.0F + stray - metal::length(spill.local.value())), spill.radius); },
         [&](const Dried_matter before, const Dried_matter after, const Boolean_level level) -> Dried_matter {
-            const float share = -expm1(-level.share);
+            const float share = 1.0F - level.bare();
             return {
                 before.kept * metal::mix(1.0F, after.kept, level.seen),
                 before.left + metal::mix(share * strength, after.left, level.seen),

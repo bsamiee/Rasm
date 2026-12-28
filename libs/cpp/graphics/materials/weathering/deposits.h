@@ -252,7 +252,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         branch(seed, 2U),
         1.0F,
         speck,
-        [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
+        [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(sieve.bare(M_LN2_F), drawn_clear, sieve.seen); });
     const Strand_sample hairs = lint.sampled<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * metal::mix(1.0F, hairs.clear, left);
     const Surface_state dusted = held.strewn(layer.depth, matter.tone(layer).grains(), 1.0F - open, matter.porosity);
