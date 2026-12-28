@@ -155,7 +155,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     const float caliper = pulp.weight / (cellulose_density * (1.0F - open));
 
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
-    const Strand_sample web = furnish(run);
+    const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
     const Dual<2> fibers = web.area() - shading::removed_share(furnish.density);
     const auto clouds = clouded(at, pulp.floc, flocculation, branch(seed, 0U));
     const auto grain = tooth > 0.0F ? clouded(at, felt, woolen, branch(seed, 1U))[0] * tooth : Dual<2>();

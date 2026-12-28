@@ -659,7 +659,7 @@ inline auto material_sueding::brushed(const Surface_state held) const -> Surface
     const Surface_state napped = nap(held);
     const auto raised = [&] {
         const Strand_guide lie = straight_guide(held.stock, nap.direction);
-        const Strand_sample found = fibers(matting * nap.clump > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
+        const Strand_sample found = fibers.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
         const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));
         return napped.raised(found.height).with<&Surface_state::surface, &Surface_state::local_visibility>(roughened(napped.surface, found.spread, held.stock), napped.local_visibility * lit);
     };
@@ -682,7 +682,7 @@ inline auto material_hide::over(const Surface_state held, const Finish finish) c
     const Dual<2> pixel = pelt_span(hairs.along, hairs.across, skin.at);
     const Crease_relief bent = folds.formed() ? sample_creases(folds, bent_at, 1.0F, pixel) : Crease_relief{};
     const Crease_relief cells = grain.formed() ? sample_creases(grain, bent_at, skin.width, pixel) : Crease_relief{};
-    const Strand_sample healed = scars({skin.along, skin.across, false});
+    const Strand_sample healed = scars.sampled<4U * material_strand_visits>(Strand_guide{skin.along, skin.across, false});
     const Dual<2> clear = 1.0F - healed.area();
     const Dual<2> left = clear * (1.0F - sueding.sanding);
     const Dual<2> exposed = max(max(bent.openness, cells.openness), hairs.openness) * clear;
