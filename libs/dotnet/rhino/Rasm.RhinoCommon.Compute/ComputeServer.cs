@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -117,7 +118,17 @@ public sealed class ComputeServer(Uri endpoint) {
                from room in Requests.Match(
                    Some: static count => IO.pure(count),
                    None: () => units.Count > 1 ? ActiveChildren | @catch(static error => !error.IsCancellation, static _ => IO.pure(1)) : IO.pure(1))
-               from met in atomIO(Seq<ComputeRequirements>())
+               from scope in IO.env
+               let known = new ConcurrentDictionary<ComputeRequirements, Lazy<Task<Unit>>>()
+               let met = fun((ComputeRequirements wanted) => IO.liftAsync<Unit>(async () => {
+                   Lazy<Task<Unit>> held = known.GetOrAdd(wanted, need => new Lazy<Task<Unit>>(() => Meets(need).RunAsync(scope).AsTask()));
+                   try {
+                       return await held.Value.ConfigureAwait(false);
+                   } catch {
+                       _ = known.TryRemove(new KeyValuePair<ComputeRequirements, Lazy<Task<Unit>>>(wanted, held));
+                       throw;
+                   }
+               }))
                from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
                select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
 
@@ -127,7 +138,7 @@ public sealed class ComputeServer(Uri endpoint) {
         }
     }
 
-    private IO<Seq<(int Index, Fin<Answer> Held)>> Settled(Seq<(int Index, Request Asked)> unit, Atom<Seq<ComputeRequirements>> met)
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Settled(Seq<(int Index, Request Asked)> unit, Func<ComputeRequirements, IO<Unit>> met)
         => from posts in IO.lift(() => unit.Map(static row => (row.Index, Post: Posted(row.Index, row.Asked))).Strict())
            let ready = posts.Choose(static row => row.Post.ToOption()).Strict()
            let refused = posts.Choose(static row => row.Post.Match(Succ: static _ => Option<Fin<Answer>>.None, Fail: static error => Some<Fin<Answer>>(error)).Map(held => (row.Index, Held: held)))
@@ -156,23 +167,20 @@ public sealed class ComputeServer(Uri endpoint) {
               select Some(Encoding.UTF8.GetString(json));
     }
 
-    private IO<Seq<(int Index, Fin<Answer> Held)>> Sent(Seq<Post> posts, Atom<Seq<ComputeRequirements>> met) {
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Sent(Seq<Post> posts, Func<ComputeRequirements, IO<Unit>> met) {
         Request asked = posts[0].Asked;
         ComputeRequirements wanted = asked.Wanted(posts.Max(static post => post.Rhino));
         string address = asked.Address(posts.Count > 1);
         byte[] json = posts is [var only] ? only.Json : Joined(posts);
-        return (from held in met.ValueIO
-                from fit in held.Exists(known => known == wanted) ? unitIO : Meets(wanted).Bind(_ => met.SwapIO(known => known.Add(wanted))).Map(static _ => unit)
+        return (from fit in met(wanted)
                 from reply in Exchanged(HttpMethod.Post, address, json, posts[0].Label)
-                from whole in asked.Shortens && reply.Status is HttpStatusCode.BadRequest
+                select reply).Bind(reply => asked.Shortens && reply.Status is HttpStatusCode.BadRequest
                     ? IO.lift(() => asked.Encode(asked.RhinoVersion, arg2: true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
-                    : IO.pure(reply)
-                from answers in Divided(posts, whole, met)
-                select answers)
+                    : IO.pure(reply)).Bind(whole => Divided(posts, whole, met))
             | @catch(static error => !error.IsCancellation, error => IO.pure(posts.Map(post => (post.Index, Fin.Fail<Answer>(error))).Strict()));
     }
 
-    private IO<Seq<(int Index, Fin<Answer> Held)>> Divided(Seq<Post> posts, Reply reply, Atom<Seq<ComputeRequirements>> met)
+    private IO<Seq<(int Index, Fin<Answer> Held)>> Divided(Seq<Post> posts, Reply reply, Func<ComputeRequirements, IO<Unit>> met)
         => (reply.Accepted ? reply.Json : reply.Refusal, posts) switch {
             (var answer, [var only]) => IO.pure(Seq((only.Index, answer.Map(json => new Answer(json, reply.Timing)).MapFail(error => only.Asked.Explained(reply).IfNone(error))))),
             (Fin<JsonElement>.Succ({ ValueKind: JsonValueKind.Array } answers), _) when answers.GetArrayLength() == posts.Count =>

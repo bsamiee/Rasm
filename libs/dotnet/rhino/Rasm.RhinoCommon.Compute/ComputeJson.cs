@@ -15,6 +15,10 @@ namespace Rasm.RhinoCommon.Compute;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[JsonSerializable(typeof(GrasshopperItem))]
+[JsonSerializable(typeof(TreeWire))]
+internal sealed partial class GrasshopperJson : JsonSerializerContext;
+
 file sealed class NumberJson : JsonConverter<double> {
     public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Known(reader.GetDouble());
 
@@ -53,17 +57,17 @@ internal static class ComputeJson {
         [typeof(Arc)] = [nameof(Arc.Plane), nameof(Arc.Radius), nameof(Arc.AngleDomain)],
     }.ToFrozenDictionary();
 
-    private static readonly ConcurrentDictionary<int, JsonSerializerOptions> s_options = new();
+    private static readonly ConcurrentDictionary<int, Lazy<JsonSerializerOptions>> s_options = new();
 
     private static JsonSerializerOptions Options(int rhinoVersion)
-        => s_options.GetOrAdd(rhinoVersion, static version => new JsonSerializerOptions {
+        => s_options.GetOrAdd(rhinoVersion, static version => new Lazy<JsonSerializerOptions>(() => new JsonSerializerOptions {
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             PropertyNameCaseInsensitive = true,
             RespectNullableAnnotations = true,
             RespectRequiredConstructorParameters = true,
-            TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver { Modifiers = { KeepSettable } }),
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(GrasshopperJson.Default, LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver { Modifiers = { KeepSettable } }),
             Converters = { new NumberJson(), new ArchiveJson(), new ObjectJson(version) },
-        });
+        })).Value;
 
     private static void KeepSettable(JsonTypeInfo info) {
         (Seq<JsonPropertyInfo> settable, Seq<JsonPropertyInfo> derived) = info.Type.IsValueType && string.Equals(info.Type.Namespace, typeof(Point3d).Namespace, StringComparison.Ordinal)
