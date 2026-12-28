@@ -150,8 +150,9 @@ typedef struct SUBJECT(form) imaging_warp_waves {
 
 typedef struct imaging_warp_turbulence {
     imaging_warp_map map;
-    field_noise noise MEANING("In short sides from the middle of the picture, up along the second axis. It stands still, and its origin moves it");
+    field_noise noise MEANING("In short sides from the middle of the picture, up along the second axis");
     packed_float2 amount MEANING("Farthest the noise moves a point, in short sides right and down");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time at which the noise moves the picture");
 } imaging_warp_turbulence;
 
 typedef struct SUBJECT(form) imaging_warp_edges {
@@ -194,7 +195,7 @@ typedef struct imaging_warp_face {
 static_assert(sizeof(imaging_warp_map) == 20U && alignof(imaging_warp_map) == 4U && sizeof(imaging_warp_rows) == 24U);
 static_assert(
     sizeof(imaging_warp_homography) == 84U && sizeof(imaging_warp_lens) == 180U && sizeof(imaging_warp_picture) == 128U && sizeof(imaging_warp_motion) == 72U && sizeof(imaging_warp_polar) == 88U);
-static_assert(sizeof(imaging_warp_waves) == 96U && sizeof(imaging_warp_turbulence) == sizeof(field_noise) + 28U && sizeof(imaging_warp_edges) == 32U);
+static_assert(sizeof(imaging_warp_waves) == 96U && sizeof(imaging_warp_turbulence) == sizeof(field_noise) + 32U && sizeof(imaging_warp_edges) == 32U);
 static_assert(sizeof(imaging_warp_ripple) == 32U && sizeof(imaging_warp_pole) == 24U && sizeof(imaging_warp_face) == 128U);
 static_assert(__builtin_offsetof(imaging_warp_picture, plane) == 24U && __builtin_offsetof(imaging_warp_picture, shift) == 116U && __builtin_offsetof(imaging_warp_motion, field) == 32U);
 
@@ -486,7 +487,7 @@ static inline auto warp_moved(const imaging_warp_waves waves, const Warp_site si
 static inline auto warp_moved(const imaging_warp_turbulence& turbulence, const Warp_site site) -> Warp_point {
     const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
-    const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
+    const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)}, turbulence.time);
     const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
     const float2 first = pair(0U);
     const float2 level = noise.swing() > 0.0F ? 2.0F * first - 1.0F : first - pair(2U);

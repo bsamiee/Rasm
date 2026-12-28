@@ -566,6 +566,17 @@ auto seen_to(const Seen_sky& sky, float highest) -> float {
     return sky.clouds.reach > 0.0F ? sky.clouds.reach : horizon();
 }
 
+auto timed_deck(const effect_cloud_deck& deck, float time) -> effect_cloud_deck {
+    const auto moving = [](const field_noise& field) static { return field.evolution != 0.0F || field.drift.x != 0.0F || field.drift.y != 0.0F || field.drift.z != 0.0F; };
+    const auto timed = [&] {
+        auto now = deck;
+        auto& density = now.noise.density;
+        density.time = moving(density.noise) || (density.bend_reach != 0.0F && moving(density.bend)) ? time : 0.0F;
+        return now;
+    };
+    return deck.body == effect_cloud_body_noise ? timed() : deck;
+}
+
 auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
     constexpr auto finest = 50.0F;
     const auto decks = sky.decks();
@@ -583,7 +594,7 @@ auto rows_of(const Seen_sky& sky) -> std::vector<Cloud_row> {
         const auto& life = deck.life;
         const bool lives = life.growing > 0.0F || life.lasting > 0.0F || life.staggered > 0.0F || life.begun != 0.0F;
         return Cloud_row{
-            .deck = deck,
+            .deck = timed_deck(deck, sky.time),
             .heights = {held.least, held.most},
             .travel = {carried.x - sky.eye.x, carried.y - sky.eye.y},
             .carried = carried,
@@ -658,6 +669,7 @@ auto places_of(Plan& plan, const Seen_sky& sky, std::size_t index, Cloud_row row
         row.travel = {};
         row.carried = {};
         row.shaded = {};
+        row.deck = timed_deck(row.deck, 0.0F);
         row.time = held.moving != 0U ? sky.time : 0.0F;
         row.boiled = 0.0F;
         row.deck.wind = {};

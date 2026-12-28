@@ -90,7 +90,7 @@ internal import simd
             vortex_radius: Float(vortex?.radius ?? 0), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
             vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(clamping: vortex?.arms ?? 1),
             envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(contrast),
-            threshold_offset: Float(threshold - 0.5), bank: matter.bank)
+            threshold_offset: Float(threshold - 0.5), bank: matter.bank, time: Float(frame.context.time))
         let record = imaging_density_picture(paint: paint, cover: Float(opacity), matter: density, frame: placed, sun: .init(sun))
         let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }]))
         return EffectDraw(record, payload: RecordRows(bytes: ink.bytes + shine.bytes))

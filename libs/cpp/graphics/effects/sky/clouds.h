@@ -121,7 +121,7 @@ typedef struct SUBJECT(form) effect_cloud_volume {
 } effect_cloud_volume;
 
 typedef struct SUBJECT(pattern) effect_cloud_noise {
-    imaging_noise_density density MEANING("Noise over places of its own, one place to each scale in meters");
+    imaging_noise_density density MEANING("Noise over places of its own, one place to each scale in meters, with time set by the scene");
     float scale PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Meters to one place of the noise") USUAL(500.0F, 200000.0F);
     float softness PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance over which density rises from half to full") USUAL(50.0F, 1000.0F);
     uint32_t upright PARAMETER(parameter_unit_one, 0, 1, "1 to stand its picture up along height, 0 to lay it over the ground, where a vortex turns like a storm");
@@ -226,8 +226,8 @@ static_assert(sizeof(effect_cloud_volume) == 40U && sizeof(effect_cloud_noise) =
               && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
-static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 332U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == sizeof(effect_cloud_noise) + 28U
-              && __builtin_offsetof(effect_cloud_deck, paint) == sizeof(effect_cloud_noise) + 180U);
+static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 328U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == sizeof(effect_cloud_noise) + 24U
+              && __builtin_offsetof(effect_cloud_deck, paint) == sizeof(effect_cloud_noise) + 176U);
 
 #ifndef __METAL_VERSION__
 

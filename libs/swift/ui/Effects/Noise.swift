@@ -52,17 +52,22 @@ public import SwiftUI
     public var dimensions: Int32 = 3
     public var drift: CGSize = .zero
     public var changesPerSecond: Double = 0
+    public var period: Double = 0
 
     internal var isMoving: Bool { drift != .zero || changesPerSecond != 0 }
 
     internal func layout(cell: CGSize, time: Double, seed: shading_random_seed = .init()) -> field_noise {
-        let turned = changesPerSecond * time
+        let turned = period > 0 ? 0 : changesPerSecond * time
+        let travel = period > 0 ? sin(2 * .pi * time / period) * period / (2 * .pi) : time
         let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))
         let unit = basis.unit
         var source = field_noise()
-        source.wavelength = .init(x: unit * length.x, y: dimensions > 1 ? unit * length.y : 0, z: dimensions > 2 ? unit * length.x : 0)
+        source.wavelength = .init(x: unit * length.x, y: dimensions > 1 ? unit * length.y : 0, z: dimensions > 2 && (period <= 0 || changesPerSecond == 0) ? unit * length.x : 0)
         source.place.origin = .init(
-            x: Float(Double(drift.width) * time), y: Float(Double(drift.height) * time), z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
+            x: Float(Double(drift.width) * travel), y: Float(Double(drift.height) * travel),
+            z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
+        source.period = Float(max(period, 0))
+        source.evolution = period > 0 ? Float(abs(changesPerSecond)) : 0
         source.seed = seed.hashed
         source.octaves = octaves.layout
         source.distortion = distortion

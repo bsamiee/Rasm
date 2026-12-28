@@ -42,7 +42,7 @@ typedef struct SUBJECT(form) imaging_density_transfer {
 } imaging_density_transfer;
 
 typedef struct SUBJECT(form) imaging_noise_density {
-    field_noise noise MEANING("It stands still, and its origin moves it");
+    field_noise noise MEANING("Density at each place and time");
     field_noise bend MEANING("Noise that moves the places the first is read at");
     packed_float2 lean PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Places the matter is carried along x and z for each it stands higher, as wind shears smoke") USUAL(-2.0F, 2.0F);
     float bend_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest a place moves, 0 for none");
@@ -55,6 +55,7 @@ typedef struct SUBJECT(form) imaging_noise_density {
     float contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the noise around its mean");
     float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Level of the noise that takes half density, over its mean");
     float bank PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Height at which the matter has thinned to nothing, 0 to leave it whole");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the matter, its bend and the shadow it casts");
 #ifdef __METAL_VERSION__
     auto operator()(const float3 place, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
     auto shaded(const struct Density_sample& here, const float3 toward) const -> float;
@@ -71,7 +72,7 @@ typedef struct imaging_density_picture {
 
 static_assert(sizeof(imaging_density_transfer) == 72U && alignof(imaging_density_transfer) == 8U && __builtin_offsetof(imaging_density_transfer, toward) == 32U);
 static_assert(
-    sizeof(imaging_noise_density) == 2U * sizeof(field_noise) + 56U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 2U * sizeof(field_noise) + 32U);
+    sizeof(imaging_noise_density) == 2U * sizeof(field_noise) + 60U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 2U * sizeof(field_noise) + 32U);
 static_assert(alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 76U
               && __builtin_offsetof(imaging_density_picture, frame) == 76U + sizeof(imaging_noise_density) && __builtin_offsetof(imaging_density_picture, sun) == 100U + sizeof(imaging_noise_density));
 
@@ -190,7 +191,7 @@ template <typename Table>
         const auto stepped = [&](const float2 step) { return metal::any(step != 0.0F) ? carried(step) - center : float3(0.0F); };
         const Surface_location still{center, stepped(pixel[0]), stepped(pixel[1])};
         const auto bent = [&]() {
-            const auto pulled = [&](const uint axis) { return with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)).share(Field_site(still)); };
+            const auto pulled = [&](const uint axis) { return with<&field_noise::seed>(bend, branch(bend.seed, 1U + axis)).share(Field_site(still, time)); };
             const Dual<2> across = pulled(0U);
             const Dual<2> up = pulled(1U);
             return Surface_location{
@@ -200,7 +201,7 @@ template <typename Table>
             };
         };
         const Surface_location here = bend_reach != 0.0F ? bent() : still;
-        const Dual<2> level = noise.share(Field_site(here));
+        const Dual<2> level = noise.share(Field_site(here, time));
         const float inside = metal::saturate(1.0F - metal::length(place * float3(envelope)));
         const float middle = metal::fma(level.value - 0.5F - threshold_offset, contrast, 0.5F) - (1.0F - inside * inside);
         const float density = density_share(middle, contrast * metal::sqrt(12.0F * level.variance + metal::length_squared(level.slope)));
@@ -210,7 +211,7 @@ template <typename Table>
 }
 
 inline auto imaging_noise_density::shaded(const Density_sample& here, const float3 toward) const -> float {
-    const auto rise = [&] { return contrast * (noise.share(Field_site(with<&Surface_location::point>(here.place, here.place.point + toward))).value - here.level); };
+    const auto rise = [&] { return contrast * (noise.share(Field_site(with<&Surface_location::point>(here.place, here.place.point + toward), time)).value - here.level); };
     return here.kept > 0.0F && metal::any(toward != 0.0F) ? rise() : 0.0F;
 }
 

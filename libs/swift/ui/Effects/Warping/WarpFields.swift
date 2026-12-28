@@ -148,7 +148,8 @@ extension Warp {
         public var drivers: EffectDriver { noise.isMoving ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = imaging_warp_turbulence(map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: shading_random_seed(seed: seed, stream: "turbulence")), amount: amount)
+            let field = noise.layout(cell: cell, time: frame.context.time, seed: shading_random_seed(seed: seed, stream: "turbulence"))
+            let record = imaging_warp_turbulence(map: .init(), noise: field, amount: amount, time: Float(frame.context.time))
             return [WarpMap(record)]
         }
     }
