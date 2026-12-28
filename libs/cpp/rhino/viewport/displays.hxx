@@ -111,6 +111,7 @@ struct Side {
 struct Offscreen_shot {
     std::reference_wrapper<const ON_Viewport> camera;
     std::reference_wrapper<const CDisplayPipelineAttributes> attributes;
+    std::optional<CRhinoDisplayPipeline&> parent{};
     std::optional<const ObjectArray&> subjects{};
     std::span<const ON_PlaneEquation> sections{};
     std::optional<const ON_3dmView&> focus{};

@@ -73,6 +73,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
     [Description("Dots per inch written to a picture file, which give it its size on paper")]
     public Option<double> Density { get; init; }
 
+    [Description("Mode of the picture. A renderer runs on its own pipeline and leaves the view in its current mode")]
     public Option<Guid> Mode { get; init; }
 
     [Description("Draws an edited mode with any camera. Outside native capture the draft is registered in memory only until the picture is taken. An owner names the plug-in whose mode is edited")]
@@ -130,7 +131,6 @@ public sealed record ViewportCapture(ViewportSet Views) {
                from sized in cameras.Traverse(camera => Pixels.Map(size => camera.Sized(size)).IfNone(camera)).As()
                select (Cameras: sized, Mode: mode)))
            from renders in DisplayModes.With(stated.Mode, static mode => IO.lift(() => DisplayModes.HostsRenderer(mode)))
-           from held in when(renders, DisplayModes.Of(doc, view).Held(stated.Mode)).As()
            select (stated.Cameras, stated.Mode, renders);
 
     [SupportedOSPlatform("macos")]

@@ -70,16 +70,16 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ARayTracedCaptureRendersTheSamplesAskedForAndGivesTheViewItsOwnModeBack() {
+    public async Task ARayTracedCaptureRendersTheSamplesAskedForWhileTheViewStaysShaded() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(120, 80))
             from read in Seq(1, 64).MapM(samples => new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.RaytracedId, Samples = Some(samples) }
-                .Whole(doc, static tile => tile.Light(static (light, taken) => (Variation: Variation(light.ToArray()), Samples: taken))))
+                .Whole(doc, tile => tile.Light((light, taken) => (Variation: Variation(light.ToArray()), Samples: taken, Mode: Viewports.Mode(staged.View.ActiveViewport)))))
             from compared in IO.lift(() => {
                 Assert.Equal(Seq(Some(1), Some(64)), read.Map(static row => row.Samples));
                 Assert.True(read[0].Variation > read[1].Variation, $"One sample varies by {read[0].Variation}, 64 samples by {read[1].Variation}");
-                Assert.Equal(Some(DisplayModeDescription.ShadedId), Viewports.Mode(staged.View.ActiveViewport));
+                Assert.All(read, static row => Assert.Equal(Some(DisplayModeDescription.ShadedId), row.Mode));
             }).OnMainThread
             select unit));
 
