@@ -168,8 +168,9 @@ auto joined(const imaging_color_work& work, const std::vector<Step>& steps) -> P
 // --- [REACH]
 
 auto covered(const imaging_color_work& work, const scheduling_request& request) -> Covered {
-    const auto shared = [&](std::size_t axis, std::uint32_t shown) { return work.extent[axis] != 0U ? std::min(work.extent[axis], shown) : shown; };
-    return {.across = shared(0UZ, request.width), .down = shared(1UZ, request.height), .slices = shared(2UZ, work.slices)};
+    const auto shared = [](std::uint32_t extent, std::uint32_t shown) static { return extent != 0U ? std::min(extent, shown) : shown; };
+    const auto& [width, height, slices] = work.extent;
+    return {.across = shared(width, request.width), .down = shared(height, request.height), .slices = shared(slices, work.slices)};
 }
 
 // --- [REFUSALS]
