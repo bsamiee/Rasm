@@ -283,7 +283,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
         path = Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr") if self.folder and saved and not private else None
         before = number - scene.frame_step
-        starts = not self.keeps or before < 0 or not self._runs(before)
+        starts = not self.keeps or not self._runs(before)
 
         def missing(gap: int) -> Outcome[Option[Prepared]]:
             """Leaves a preview as it is. A final render without the effect would pass for finished."""
@@ -367,8 +367,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         def fitting(stored: _Stored | None, settings: ContentHash) -> Outcome[_Stored | None]:
             if stored is None or not stored.state.path.is_file() or stored.source.settings != settings:
                 return Ok(None)
-            stepped = stored.source.after is None or stored.source.after[0] == number - stage.scene.frame_step
-            same = stepped and (numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage))
+            same = numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage)
             return stored.gap(None).map(lambda gap: stored if same and gap is None else None)
 
         return combined(_Stored.find(path.with_stem(f"{number:04}")), self._settings(stage, number)).bind(fitting)
@@ -384,8 +383,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Hashes what every machine reads alike of a frame by its number."""
         numbers = {key: 0.0 for key, part in controls(self.content) if isinstance(part.value, float | tuple)}
         plain = msgspec.structs.astuple(replace_controls(self.content, numbers))
+        timing = (rate(stage.scene), stage.scene.frame_step) if self.keeps else rate(stage.scene)
         return accumulated(map(_file_hash, self.files)).map(
-            lambda files: content_hash(type(self), plain, number, tuple(raster.shape for raster in stage.rasters), rate(stage.scene), files, arrays=tuple(stage.pictures.values()))
+            lambda files: content_hash(type(self), plain, number, tuple(raster.shape for raster in stage.rasters), timing, files, arrays=tuple(stage.pictures.values()))
         )
 
     def _numbers(self, stage: Stage, /) -> tuple[float, ...]:

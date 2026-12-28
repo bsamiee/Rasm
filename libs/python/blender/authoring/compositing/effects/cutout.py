@@ -103,7 +103,7 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
     @override
     def requested(self) -> PassRequest | None:
         entity = self.matte.entity
-        return None if entity is None else PassRequest(passes=entity.matte_passes.passes, layer=self.view_layer or None, precise=True)
+        return None if entity is None else msgspec.structs.replace(entity.matte_passes, layer=self.view_layer or None, precise=True)
 
     @property
     @override
