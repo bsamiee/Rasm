@@ -57,9 +57,9 @@ extension ActionStep {
                 case .proven(.unchanged): nil
                 case .proven, .pressing, .answered, .uncertain, .opening: .accessibility
                 }
-            let attempts = report?[case: \.failure].flatMap { failure in route.map { [StepOutcome.Attempt(route: $0.kind, failure: failure)] } } ?? []
+            let observed = AutomationError([prepared.planned.observationFailure, confirmed.observationFailure, report?[case: \.failure]])
             return StepOutcome(
-                proof: confirmed.proof, frame: prepared.planned.frame, route: route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried + attempts,
+                proof: confirmed.proof, frame: prepared.planned.frame, route: route, inputDelivery: confirmed.inputDelivery, tried: prepared.planned.tried + confirmed.tried, observationFailure: observed,
                 activation: confirmed.activation ?? prepared.activation, scrolled: report?[case: \.success] ?? prepared.revealed, resolved: prepared.resolution, evidence: confirmed.evidence,
                 openedContainer: prepared.openedContainer, restored: AutomationError([prepared.planned.restored, confirmed.restored, prepared.unrestored]))
         }
@@ -105,7 +105,7 @@ extension ActionStep {
                         case (_, false): await acceptedOutcome(activation: prepared.activation, amid: changes)
                         }
                     return switch changed {
-                    case .failure(let error): observed.with { $0.tried.append(.accessibility(AutomationError(error))) }
+                    case .failure(let error): observed.with { $0.observationFailure = AutomationError([$0.observationFailure, AutomationError(error)]) }
                     case .success: observed
                     }
                 })
@@ -291,10 +291,15 @@ extension ActionStep {
                         case nil: ()
                         }
                     })
-                let (proof, arrival): (Result<StepOutcome, AutomationError>, Result<Bool, AutomationError>?) =
+                func failed(_ failure: AutomationError) -> StepOutcome {
+                    StepOutcome(proof: .unanswered, tried: [.init(route: route.kind, failure: failure)])
+                }
+                let (confirmed, arrival): (StepOutcome, Result<Bool, AutomationError>?) =
                     switch posted.proof {
-                    case .success(let reply): (reply.0, reply.1)
-                    case .failure(let error): (.failure(error), nil)
+                    case .failure(let error): (failed(error), nil)
+                    case .success((.failure(.dropRefused), let receipt)): (failed(.dropRefused), receipt)
+                    case .success((.failure(let error), let receipt)): (StepOutcome(proof: .unanswered, observationFailure: error), receipt)
+                    case .success((.success(let outcome), let receipt)): (outcome, receipt)
                     }
                 let released: [AutomationError] =
                     switch (retireLifted, inputs.first) {
@@ -309,17 +314,11 @@ extension ActionStep {
                     }
                 }
                 let restoration: [AutomationError?] = [posted.restored] + released.map(Optional.some)
-                let deliveryAttempts = [captureFailure, arrival?[case: \.failure]].compactMap(\.self).map { StepOutcome.Attempt(route: route.kind, failure: $0) }
-                let confirmed: StepOutcome =
-                    switch proof {
-                    case .success(let answer): answer
-                    case .failure(let failure): StepOutcome(proof: .unanswered, tried: [.init(route: route.kind, failure: failure)])
-                    }
                 return confirmed.with { outcome in
                     outcome.proof = outcome.proof == .posted && receipt.processReceipt ? .delivered : outcome.proof
                     outcome.route = route
                     outcome.inputDelivery = receipt
-                    outcome.tried = deliveryAttempts + outcome.tried
+                    outcome.observationFailure = AutomationError([outcome.observationFailure, captureFailure, arrival?[case: \.failure]])
                     outcome.restored = AutomationError([outcome.restored] + restoration)
                 }
             }
@@ -347,7 +346,7 @@ extension ActionStep {
                     })
                 {
                 case .success(let activation): posted.with { outcome in outcome.activation = activation }
-                case .failure(let failure): posted.with { outcome in outcome.tried.append(StepOutcome.Attempt(route: route.kind, failure: failure)) }
+                case .failure(let failure): posted.with { $0.observationFailure = AutomationError([$0.observationFailure, failure]) }
                 }
             }
             return switch summoning {

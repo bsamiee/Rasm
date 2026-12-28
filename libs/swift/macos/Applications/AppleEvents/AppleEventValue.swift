@@ -199,12 +199,16 @@ extension AppleEventValue {
             case DescType(typeSInt64): Self.exactNumber(Int64.self, from: descriptor)
             case DescType(typeUInt64): Self.exactNumber(UInt64.self, from: descriptor)
             case DescType(typeSInt16), DescType(typeUInt16), DescType(typeSInt32), DescType(typeUInt32), DescType(typeIEEE32BitFloatingPoint), DescType(typeIEEE64BitFloatingPoint),
-                DescType(type128BitFloatingPoint), DescType(typeDecimalStruct), DescType(typeFixed), DescType(typeLongFixed):
+                DescType(typeFixed):
                 descriptor.coerce(toDescriptorType: DescType(typeIEEE64BitFloatingPoint)).flatMap { real in real.doubleValue.isFinite ? Self.number(real.doubleValue) : nil }
+            case DescType(type128BitFloatingPoint), DescType(typeDecimalStruct), DescType(typeLongFixed): nil
             case DescType(typeChar), DescType(typeCString), DescType(typePString), DescType(typeUnicodeText), DescType(typeUTF8Text), DescType(typeUTF16ExternalRepresentation),
                 DescType(typeStyledText), DescType(typeIntlText):
                 descriptor.stringValue.map(Self.text)
-            case DescType(typeAEList): .list((1..<descriptor.numberOfItems + 1).compactMap(descriptor.atIndex).map { item in Self(item, in: dictionary, depth: depth + 1) })
+            case DescType(typeAEList):
+                let count = descriptor.numberOfItems
+                let items = (1..<count + 1).compactMap(descriptor.atIndex)
+                items.count == count ? .list(items.map { item in Self(item, in: dictionary, depth: depth + 1) }) : nil
             case DescType(typeType), DescType(typeKeyword): .type(ScriptingDictionary.name(of: descriptor.typeCodeValue, in: [dictionary.types, dictionary.properties]))
             case DescType(typeEnumerated): .enumerator(ScriptingDictionary.name(of: descriptor.enumCodeValue, in: [dictionary.enumerators]))
             case DescType(typeAbsoluteOrdinal): Self.ordinal(descriptor)
@@ -224,7 +228,7 @@ extension AppleEventValue {
         Ordinal.allCases.first { ordinal in ordinal.traits.type == descriptor.descriptorType && ordinal.traits.code == descriptor.enumCodeValue }.map { ordinal in .text(ordinal.rawValue) }
     }
 
-    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self {
+    private static func specifierValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
         let desired = descriptor.forKeyword(AEKeyword(keyAEDesiredClass)).map { desired in ScriptingDictionary.name(of: desired.typeCodeValue, in: [dictionary.types, dictionary.properties]) }
         let form = descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } }
         return switch (desired, form, descriptor.forKeyword(AEKeyword(keyAEKeyData)), descriptor.forKeyword(AEKeyword(keyAEContainer))) {
@@ -244,16 +248,22 @@ extension AppleEventValue {
         return data.bytes.loadUnaligned(fromByteOffset: data.count == MemoryLayout<Value>.size ? 0 : nil, as: Value.self).flatMap { integer in Double(exactly: integer) }.map(Self.number)
     }
 
-    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self {
+    private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
         let scope = dictionary.scope(descriptor.forKeyword(AEKeyword(pClass))?.typeCodeValue ?? descriptor.descriptorType)
         let user = descriptor.forKeyword(AEKeyword(keyASUserRecordFields))
-        let keyed: [(String, Self)] = (1..<descriptor.numberOfItems + 1).filter { index in descriptor.keywordForDescriptor(at: index) != AEKeyword(keyASUserRecordFields) }.compactMap { index in
-            descriptor.atIndex(index).map { value in (ScriptingDictionary.name(of: descriptor.keywordForDescriptor(at: index), in: scope), Self(value, in: dictionary, depth: depth + 1)) }
-        }
-        let labelled: [(String, Self)] = stride(from: 1, to: user?.numberOfItems ?? 0, by: 2).compactMap { index in
+        let labels = user?.numberOfItems ?? 0
+        let labelled: [(String, Self)] = stride(from: 1, to: labels, by: 2).compactMap { index in
             (user?.atIndex(index)?.stringValue).flatMap { label in user?.atIndex(index + 1).map { value in (label, Self(value, in: dictionary, depth: depth + 1)) } }
         }
-        return .record(type: descriptor.descriptorType, fields: Dictionary(keyed + labelled) { first, _ in first })
+        let names = Set(labelled.map(\.0))
+        let keywords = (1..<descriptor.numberOfItems + 1).map { index in (index, descriptor.keywordForDescriptor(at: index)) }.filter { $0.1 != AEKeyword(keyASUserRecordFields) }
+        let keyed: [(String, Self)] = keywords.compactMap { index, keyword in
+            let name = ScriptingDictionary.name(of: keyword, in: scope)
+            return descriptor.atIndex(index).map { value in (names.contains(name) ? keyword.codeString : name, Self(value, in: dictionary, depth: depth + 1)) }
+        }
+        let fields = keyed + labelled
+        guard labelled.count * 2 == labels, keyed.count == keywords.count, Set(fields.map(\.0)).count == fields.count else { return nil }
+        return .record(type: descriptor.descriptorType, fields: Dictionary(uniqueKeysWithValues: fields))
     }
 
     // --- [ENCODING]

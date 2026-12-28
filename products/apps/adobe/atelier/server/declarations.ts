@@ -21,14 +21,14 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
     make: Effect.gen(function* () {
         const server = yield* Server;
         const catalogs = yield* Cache.makeWith(
-            Effect.fnUntraced(function* ({ host, href }: { readonly host: string; readonly href?: string; readonly release?: string }) {
+            Effect.fnUntraced(function* ({ host, href }: { readonly host: string; readonly href: string | undefined; readonly release: string | undefined }) {
                 const { declarations } = yield* Effect.fromOption(Record.get(HOSTS, host));
                 return yield* declarations(href === undefined ? undefined : { url: new URL(href) });
             }),
-            { capacity: 16, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
+            { capacity: Record.size(HOSTS), timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
         );
         const catalogOf = (host: string, application?: typeof ApplicationCatalog.Application.Type) =>
-            Cache.get(catalogs, { host, ...Option.getOrUndefined(Option.fromUndefinedOr(application).pipe(Option.map(({ url, build, version }) => ({ href: url.href, ...Record.getSomes({ release: Option.orElse(build, () => version) }) })))) });
+            Cache.get(catalogs, { host, href: application?.url.href, release: application === undefined ? undefined : Option.getOrUndefined(Option.orElse(application.build, () => application.version)) });
         return {
             index: (host: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.map(catalogOf(host, application), Struct.get('index')),
             declaration: (host: string, name: string, application?: typeof ApplicationCatalog.Application.Type) => Effect.flatMap(catalogOf(host, application), (catalog) => catalog.declaration(name)),

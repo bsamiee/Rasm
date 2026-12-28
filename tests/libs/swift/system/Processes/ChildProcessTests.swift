@@ -146,7 +146,11 @@ private func readFirstLine(of script: String, then leave: @escaping @Sendable (S
     @Test func reportsCancellationInPlaceOfTheSignalThatEndedItsChild() async throws {
         let (started, start) = AsyncStream<Void>.makeStream()
         let child = Task {
-            await Result { () async throws(ProcessError) in try await shell("echo ready; exec sleep 60").lines { lines async throws(ProcessError) in try await lines.forEach { _ in start.yield() } } }
+            await Result { () async throws(ProcessError) in
+                try await shell("echo ready; exec sleep 60").run { _, pipes async throws(ProcessError) in
+                    try await ProcessError.catching { try await pipes.standardOutput.forEach { _ in start.yield() } }
+                }
+            }
         }
         _ = await started.first { _ in true }
         child.cancel()

@@ -3,7 +3,7 @@ import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Config, Effect, type FileSystem, Option, type Path, Predicate, Record } from 'effect';
+import { Array, Config, Effect, type FileSystem, Option, type Path, Predicate } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { products } from '#/products';

@@ -25,7 +25,7 @@ const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const REQUESTS = {
-    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters'] },
+    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters', 'within'] },
     close: { by: 'action:"close"', reads: ['application', 'quitMode', 'wait'] },
     list: { by: 'action:"list" without application', reads: ['documents', 'installed'] },
     describe: { by: 'application alone', reads: ['application'] },
@@ -195,6 +195,7 @@ const applications = Tool.make('applications', {
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
         openParameters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
+        within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for launch and document delivery' }))),
         quitMode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits before it answers with the application still running, 30000 when absent' }))),
     }).check(
@@ -261,6 +262,7 @@ const InspectParameters = Schema.Struct({
 });
 const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
     input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
+const queryLocation = { ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) };
 const inspect = Tool.make('inspect', {
     description: 'Reads or searches the target interface, locates an element at a point, or inspects a bounded macOS Accessibility hierarchy',
     parameters: InspectParameters.check(
@@ -279,11 +281,9 @@ const inspect = Tool.make('inspect', {
     ),
     success: Schema.Struct({
         tree,
-        inspection: Schema.optionalKey(
-            InterfaceQuery.Results.fields.inspection.schema.mapFields((fields) => ({ ...Struct.omit(fields, ['xml']), ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) })),
-        ),
-        query: Schema.Struct(Struct.pick(InterfaceQuery.Results.fields, ['matches', 'visited', 'limits'])).pipe(Schema.optionalKey),
-        parameterized: InterfaceQuery.Results.fields.parameterized,
+        inspection: InterfaceQuery.Results.fields.inspection.schema.mapFields((fields) => ({ ...Struct.omit(fields, ['xml']), ...queryLocation })).pipe(Schema.optionalKey),
+        query: Schema.Struct({ ...Struct.pick(InterfaceQuery.Results.fields, ['matches']), ...queryLocation }).pipe(Schema.optionalKey),
+        parameterized: InterfaceQuery.Results.fields.parameterized.schema.mapFields(Struct.assign(queryLocation)).pipe(Schema.optionalKey),
         items: ShownElement.pipe(Schema.Array, Schema.optionalKey),
         remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(RememberedItem)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: InterfaceElement.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
@@ -346,7 +346,7 @@ const act = Tool.make('act', {
 );
 const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
-    parameters: Schema.Struct({ code: Schema.String }),
+    parameters: Schema.Struct({ code: Schema.String, within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for script discovery and execution' }))) }),
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault(Action.WrittenFiles, [], { decode: 'absent' }), released: Schema.optionalKey(AutomationError.Thrown) }),
     ...toolOptions,
 }).annotate(Tool.OpenWorld, false);

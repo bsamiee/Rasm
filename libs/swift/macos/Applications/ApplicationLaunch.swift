@@ -59,8 +59,10 @@ extension Installation {
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
         let existing = try await runningInstances
+        let configured = !configuration.arguments.isEmpty || !configuration.environment.isEmpty || configuration.architecture != CPU_TYPE_ANY
         let reusesInstance = try reusesInstance(
-            of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: !configuration.arguments.isEmpty || !configuration.environment.isEmpty)
+            of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: configured)
+        configuration.createsNewApplicationInstance = configuration.createsNewApplicationInstance || configured
         let restoration: OSType? =
             switch !reusesInstance && documents.isEmpty && configuration.appleEvent == nil ? stateRestoration : .system {
             case .system: nil

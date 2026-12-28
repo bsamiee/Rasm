@@ -187,6 +187,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
         fileprivate static let required: [Self] = [
             Self(name: "open", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenDocuments), parameters: [.direct(([.primitive(.file)], true))]),
+            Self(name: "open URL", eventClass: AEEventClass(kAEInternetSuite), eventID: AEEventID(kAEISGetURL), parameters: [.direct(([.primitive(.text)], false))]),
             Self(name: "print", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEPrintDocuments), parameters: [.direct(([.primitive(.file)], true))]),
             Self(name: "reopen", eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication), parameters: []),
             Self(

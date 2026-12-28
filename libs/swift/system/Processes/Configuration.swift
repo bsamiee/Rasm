@@ -55,21 +55,9 @@ extension Configuration {
         let output = try OutputPipe()
         let error = try OutputPipe()
         let (stdout, stderr) = (output.reader, error.reader)
-        return try await execute(input: input, output: output.destination(), error: error.destination(), accepting: accepts, end: nil) { execution async throws(ProcessError) in
-            defer {
-                await stdout.close()
-                await stderr.close()
-            }
-            async let _ = Self.finishPipes([stdout, stderr], when: execution.processIdentifier)
-            return try await body(execution, (stdout.chunks, stderr.chunks))
+        return try await execute(input: input, output: output.destination(), error: error.destination(), accepting: accepts, pipes: [stdout, stderr]) { execution async throws(ProcessError) in
+            try await body(execution, (stdout.chunks, stderr.chunks))
         }
-    }
-
-    private static func finishPipes(_ pipes: [ChunkReader], when child: ProcessIdentifier) async {
-        do throws(Errno) {
-            _ = try await TerminationStatus.pending(for: child)
-            pipes.forEach { pipe in pipe.finish() }
-        } catch .canceled {} catch { pipes.forEach { pipe in pipe.finish(throwing: error) } }
     }
 
     @discardableResult public func run<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
@@ -77,23 +65,27 @@ extension Configuration {
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
         try ProcessError.checkCancellation()
-        return try await execute(input: input, output: output, error: error, accepting: accepts, end: nil, body: body)
+        return try await execute(input: input, output: output, error: error, accepting: accepts, body: body)
     }
 
     private func execute<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
-        input: Input, output: Output, error: ErrorOutput, accepting accepts: (TerminationStatus) -> Bool, end: Deferred<Void, Never>?,
+        input: Input, output: Output, error: ErrorOutput, accepting accepts: (TerminationStatus) -> Bool, end: Deferred<Void, Never>? = nil, pipes: [ChunkReader] = [],
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
     ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
         var accepted: Bool?
         let outcome = await Result { () async throws(ProcessError) in
             try await ProcessError.catching {
                 try await Subprocess.run(self, input: input, output: output, error: error) { execution in
+                    let group = platformOptions.processGroupID.map { $0 == 0 } ?? platformOptions.createSession
+                    let watch = TerminationStatus.observe(execution.processIdentifier, group: group, finishing: pipes)
+                    defer { watch?.end() }
                     let result = await Result { () async throws(ProcessError) in try await body(execution) }
+                    await withTaskCancellationShield { await pipes.async.forEach { pipe in await pipe.close() } }
                     let stopped = switch result {
                     case .success: end?.isResolved == false
                     case .failure: true
                     }
-                    accepted = try await execution.finish(using: platformOptions, stopped: stopped, drained: end?.isResolved == true, accepting: accepts)
+                    accepted = try await execution.finish(using: platformOptions.teardownSequence, stopped: stopped, streaming: end == nil, group: watch?.group, accepting: accepts)
                     return try result.get()
                 }
             }
@@ -110,25 +102,23 @@ extension Configuration {
 }
 
 extension Execution {
-    fileprivate func finish(using options: PlatformOptions, stopped: Bool, drained: Bool, accepting accepts: (TerminationStatus) -> Bool) async throws(ProcessError) -> Bool? {
-        let ownsGroup = options.processGroupID.map { $0 == 0 } ?? options.createSession
-        let openStream = !drained && (Output.self == SequenceOutput.self || Error.self == SequenceOutput.self)
-        let shouldStop = !Task.isCancelled && (stopped || (ownsGroup && openStream))
-        return try await ProcessError.catching {
-            let running = try shouldStop && TerminationStatus.pendingNow(for: processIdentifier) == nil
-            switch (ownsGroup, running) {
-            case (false, false): return nil
-            case (false, true):
-                await teardown(using: options.teardownSequence)
-                return nil
-            case (true, true): await teardown(using: options.teardownSequence)
-            case (true, false): try await (self as? Execution<CustomWriteInput, Output, Error>)?.standardInputWriter.finish()
-            }
-            let status = try await withTaskCancellationShield { try await TerminationStatus.pending(for: processIdentifier) }
+    fileprivate func finish(
+        using teardown: [TeardownStep], stopped: Bool, streaming: Bool, group: Deferred<TerminationStatus, Errno>?, accepting accepts: (TerminationStatus) -> Bool
+    ) async throws(any Swift::Error) -> Bool? {
+        let openStream = group != nil && streaming && (Output.self == SequenceOutput.self || Error.self == SequenceOutput.self)
+        let stopping = try !Task.isCancelled && (stopped || openStream) && TerminationStatus.pending(for: processIdentifier) == nil
+        switch stopping {
+        case true: await self.teardown(using: teardown)
+        case false: try await (self as? Execution<CustomWriteInput, Output, Error>)?.standardInputWriter.finish()
+        }
+        switch group {
+        case nil: return nil
+        case let exit?:
+            let status = try await withTaskCancellationShield { try await (exit.outcome() ?? .failure(.canceled)).get() }
             let accepted = !stopped && !Task.isCancelled && accepts(status)
-            switch accepted && !running {
-            case true: return true
-            case false:
+            switch stopping || !accepted {
+            case false: return true
+            case true:
                 do throws(SubprocessError) { try send(signal: .kill, toProcessGroup: true) } catch where error.underlyingError == .noSuchProcess {}
                 return accepted
             }

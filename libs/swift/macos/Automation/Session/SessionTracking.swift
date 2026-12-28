@@ -762,14 +762,31 @@ extension ApplicationSession {
     }
 
     @concurrent public nonisolated func execute(
+        command: String?, arguments: [String: AppleEventValue] = [:], within deadline: Duration? = nil
+    ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
+        let query: ScriptingDictionary.Command.Query =
+            switch (command, command.flatMap(ScriptingDictionary.Command.Query.init(eventCode:))) {
+            case (_, let query?): query
+            case (nil, nil): .script
+            case (.some, nil): throw .event(.invalidData)
+            }
+        return try await execute(query, arguments: arguments, within: deadline)
+    }
+
+    @concurrent public nonisolated func execute(
         _ query: ScriptingDictionary.Command.Query = .script, arguments: [String: AppleEventValue] = [:], within deadline: Duration? = nil
     ) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
-        let expires = deadline.map { ContinuousClock.now.advanced(by: $0) }
+        let limit = deadline ?? policy.foregroundHoldLimit
+        let expires = ContinuousClock.now.advanced(by: limit)
         try await requireOpen()
-        let (dictionary, command) = try await AutomationError.catching { try await dictionaries.command(query, taking: Set(arguments.keys), of: instance, by: expires) }
+        let (dictionary, command) = try await AutomationError.catching {
+            try await dictionaries.command(query, taking: Set(arguments.keys), of: instance, prompting: true, by: expires)
+        }
         func status(prompting: Bool) async throws(AutomationError) -> Permission.Status {
             try await requireOpen()
-            return try await AutomationError.catching { try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting) }
+            return try await AutomationError.catching {
+                try await instance.automationStatus(eventClass: command.eventClass, eventID: command.eventID, prompting: prompting, by: expires)
+            }
         }
         switch try await status(prompting: false) {
         case .notDetermined:
@@ -779,7 +796,7 @@ extension ApplicationSession {
         case .granted, .denied, .restricted: ()
         }
         let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
-            try await foregroundGrant.holding(excluding: { [instance] in instance.application.isEqual($0) }) { () async throws(AutomationError) in
+            try await foregroundGrant.holding(excluding: { [instance] in instance.isAlive && instance.application.isEqual($0) }) { () async throws(AutomationError) in
                 try await requireOpen()
                 return try await AutomationError.catching { try await dictionary.send(command, arguments, to: instance, by: expires) }
             }

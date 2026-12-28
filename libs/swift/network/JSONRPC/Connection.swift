@@ -133,7 +133,7 @@ public final class Connection<Failure: Error>: Service {
                 }, end: { ending in reply.resolve(with: .failure(ending)) })
             defer { abandon(id) }
             return try await wire.clock.expiring(after: limit ?? wire.timeout) { () async throws(JSONRPCError) in
-                try await self.send(.call(id: id, method: method.name, params: params), receiving: reader)
+                try await self.send(Message.call(id: id, method: method.name, params: params), receiving: reader)
                 return try await reply.value()
             }
         }
@@ -162,7 +162,7 @@ public final class Connection<Failure: Error>: Service {
         }
         try await converting { () async throws(JSONRPCError) in
             try await wire.clock.expiring(after: wire.timeout) { () async throws(JSONRPCError) in
-                try await self.send(.call(id: id, method: method.name, params: params), receiving: reader)
+                try await self.send(Message.call(id: id, method: method.name, params: params), receiving: reader)
             }
         }
         return try await consume(stream)

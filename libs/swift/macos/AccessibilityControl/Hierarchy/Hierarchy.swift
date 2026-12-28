@@ -440,7 +440,13 @@ private struct HierarchyReader: Sendable {
             default: nil
             }
         }
-        let error = answer[case: \.failure] ?? recovered.error ?? pageError
+        let retainedError: AccessibilityError? = projection.fields.firstNonNil { name in
+            switch retained[name] {
+            case .some where recovering.contains(name): observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit)
+            default: nil
+            }
+        }
+        let error = answer[case: \.failure] ?? recovered.error ?? pageError ?? retainedError
         return Sample(
             fields: fields, actionNames: offered, descriptionResults: descriptions, parameterizedAttributeNames: parameters?.map { Array($0.prefix(arrayLimit)) }, source: source, error: error,
             hasOmittedAttributes: projection.truncated, hasOmittedDetails: overflow || decoding.truncated || previous?.hasOmittedDetails == true,

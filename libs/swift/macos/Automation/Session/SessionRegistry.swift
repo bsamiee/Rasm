@@ -111,9 +111,7 @@ public actor SessionRegistry {
                                 status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
                                 statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)),
                             language: followed.language)
-                    case (let counted?, nil) where followed.state.exited == nil:
-                        .init(state: .running(counted), language: followed.language)
-                    case (nil, _), (_, nil): followed
+                            case (nil, _), (_, nil): followed
                     }
                 }
             }
@@ -211,7 +209,7 @@ public actor SessionRegistry {
                     uniqueKeys: instances,
                     values: read.map { instance, input -> InstanceState in
                         let observed = counts?.observed[instance.process]
-                        let statusItems = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
+                        let statusItems: Result<Int, AutomationError>? = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
                         let status: InstanceState.Activity.Status =
                             switch input.isPending {
                             case .success(true): .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state })
@@ -229,7 +227,6 @@ public actor SessionRegistry {
         }
 
         mutating func recordWatchFailure(_ failure: AutomationError) { watchFailure = failure }
-
     }
 
     private static let applicationChanges = WindowServerNotification.windows.union([.activeSpaceChanged, .applicationUnresponsive, .applicationResponsive])
@@ -244,11 +241,9 @@ public actor SessionRegistry {
     private let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
     nonisolated let dictionaries: ScriptingDictionaries
-    private let refused: [AutomationError]
-
-    private init(
-        connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy, refused: [AutomationError]
-    ) { (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused) }
+    private init(connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy) {
+        (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy) = (connection, tables, foregroundGrant, dictionaries, policy)
+    }
 
     // --- [LIFECYCLE]
 
@@ -261,8 +256,11 @@ public actor SessionRegistry {
                 throw .system(error)
             }
         }
-        let requested: [Permission] = policy.accessibility == .allApplications ? [.accessibility, .screenCapture] : [.screenCapture]
-        let missing = await Permission.request(requested).map(AutomationError.init)
+        let missing: [PrivacyError] =
+            switch policy.accessibility {
+            case .allApplications: await Permission.request([.accessibility])
+            case .attachedApplications: []
+            }
         let stale = Result { () throws(AutomationError) in
             try AutomationError.catching {
                 try (tables.ifPresent { try FileManager.default.contentsOfDirectory(at: tables, includingPropertiesForKeys: nil) } ?? []).filter { table in
@@ -291,7 +289,7 @@ public actor SessionRegistry {
                 case let value?: throw .invalidValue(.number(value))
                 case nil: try AutomationError.catching { try ServerConnection(accessibility: .init(messagingTimeout: policy.messagingTimeout)) }
                 }
-            }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy, refused: missing + recovered)
+            }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy)
         let stop = AsyncStream<Void>.makeStream()
         async let managing: Void = withTaskCancellationShield { await registry.run(until: stop.stream) }
         let outcome = await withTaskCancellationHandler {
@@ -350,8 +348,20 @@ public actor SessionRegistry {
 
     // --- [SCRIPTING]
 
-    public nonisolated func scriptingDictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
-        try await AutomationError.catching { try await dictionaries.dictionary(of: installation) }
+    public nonisolated func scriptingDictionary(
+        of installation: Installation, instance selected: ProcessInstance? = nil, prompting: Bool = false, within limit: Duration? = nil
+    ) async throws(AutomationError) -> ScriptingDictionary {
+        let deadline = ContinuousClock.now.advanced(by: limit ?? foregroundGrant.limit)
+        switch selected {
+        case let process?:
+            let app = try instance(process, matching: { $0 == installation.identifier })
+            switch installation.runs(app.application) {
+            case true: return try await AutomationError.catching { try await dictionaries.dictionary(of: app, prompting: prompting, by: deadline) }
+            case false: throw .absent
+            }
+        case nil where prompting: throw .event(.invalidData)
+        case nil: return try await AutomationError.catching { try await dictionaries.dictionary(of: installation, by: deadline) }
+        }
     }
 
     // --- [SESSIONS]
