@@ -1064,13 +1064,11 @@ struct Writer {
                 const auto measure = follower.response.measure;
                 return at.list != 0U && (number == 0U || laid[number - 1U].stage != constant_field)
                            ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow a field_value")
-                       : whole && reads.reader != 0U ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
-                       : once && reads.uneven != 0U  ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
-                       : measure == field_measure_piece
-                           ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")
-                       : measure == field_measure_area && reads.reader != 0U
-                           ? refuse("has a knot at a share of the surface, measured before there is one", reads.reader, "the surface or its pieces")
-                           : std::expected<std::uint32_t, Refusal>{number};
+                       : whole && reads.reader != 0U                         ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
+                       : once && reads.uneven != 0U                          ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
+                       : measure == field_measure_piece                      ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")
+                       : measure == field_measure_area && reads.reader != 0U ? refuse("has a knot at a share of the surface, measured before there is one", reads.reader, "the surface or its pieces")
+                                                                             : std::expected<std::uint32_t, Refusal>{number};
             };
             const auto keep = [&](std::uint32_t number) {
                 return knots(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const std::vector<field_knot>& rows) {

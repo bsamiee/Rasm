@@ -475,7 +475,8 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
         return control.rows == 0U ? std::span{plan.record} : row();
     };
     const auto number = [&](const field_member& held) { return stored_at<std::uint32_t>(plan.record, held.offset); };
-    const bool in_piece = std::ranges::any_of(members_of(type, field_member_kind_basis), [&](const field_member& held) { return number(held) == field_basis_stock || number(held) == field_basis_piece; });
+    const bool in_piece =
+        std::ranges::any_of(members_of(type, field_member_kind_basis), [&](const field_member& held) { return number(held) == field_basis_stock || number(held) == field_basis_piece; });
     const auto reach_of = [&](const field_control& control) {
         const auto lays = [&](const field_member& held) { return control.rows == 0U && control.offset - held.offset < held.size; };
         const bool laid = control.reach == field_reach_piece || std::ranges::any_of(members_of(type, field_member_kind_laid), lays);
@@ -715,8 +716,8 @@ struct Lowering {
                 .place = places[reading],
                 .flags = static_cast<field_step_flags>((linked ? field_step_flags_linked : field_step_flags_none)
                                                        | (asked                        ? field_step_flags_none
-                                                          : once == field_reach_piece ? field_step_flags_piece
-                                                                                      : field_step_flags_whole)),
+                                                           : once == field_reach_piece ? field_step_flags_piece
+                                                                                       : field_step_flags_whole)),
                 .own = static_cast<std::uint16_t>(own.size()),
                 .followers = static_cast<std::uint16_t>(followers.size()),
                 .result = result != results.end() ? static_cast<std::uint32_t>(std::ranges::distance(results.begin(), result)) + 1U : 0U
