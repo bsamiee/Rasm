@@ -328,6 +328,19 @@ auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::re
     });
 }
 
+auto links_in(const CRhinoDoc& doc) -> std::vector<rhino_history_link> {
+    CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
+    std::vector<rhino_history_link> links;
+    std::ranges::for_each(values::objects_in(objects), [&links](const CRhinoObject& object) {
+        ON_SimpleArray<ON_UUID> antecedents;
+        std::ranges::for_each(borrowed(object.HistoryRecord()), [&antecedents](const CRhinoHistoryRecord& record) { record.GetAntecedents(antecedents); });
+        links.append_range(antecedents | std::views::transform([&object](const ON_UUID& id) {
+            return rhino_history_link{.antecedent = std::bit_cast<rhino_uuid>(id), .descendant = values::identity_of(object).id, .reference = object.IsReference(), .reserved = {}};
+        }));
+    });
+    return links;
+}
+
 template <typename Element,
     std::expected<void, values::Rhino_error> (*Read)(const Value_slot&, const rhino_rows&),
     std::expected<void, values::Rhino_error> (*Write)(CRhinoHistory&, int, std::span<const Element>, std::int32_t&)>
@@ -384,6 +397,11 @@ extern "C" rhino_status rhino_history_values_write(CRhinoHistory* history, rhino
         },
         borrowed(history),
         values::cleared(refused, -1));
+}
+
+extern "C" rhino_status rhino_history_links_read(uint32_t document, rhino_rows links) noexcept {
+    return values::boundary([document](const rhino_rows& receiver) { return document_at(document).transform([&receiver](const CRhinoDoc& doc) { values::deliver(receiver, links_in(doc)); }); },
+        values::receiver_of(links));
 }
 
 extern "C" rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation) noexcept {
