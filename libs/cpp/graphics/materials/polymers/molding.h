@@ -63,8 +63,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_mold_component_rows components MEANING("Gates that feed the cavity, pins that push the part out and cores that leave holes, in any order");
     material_mold_ribs ribs;
     float wall PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the wall") USUAL(0.001F, 0.004F);
-    float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.05F, "Length the plastic loses as it cools") USUAL(0.002F, 0.025F);
-    float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss the holding pressure made up");
+    float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.3F, "Share of the extra plastic over a rib the face sinks by as it freezes, 0.07 for ABS and 0.09 for polystyrene after a short hold") USUAL(0.05F, 0.15F);
+    float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss a longer hold fed in, near 0.8 for twice the time");
     float warp PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the part from flat") USUAL(0.0F, 0.002F);
     float span PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance over which it bows") USUAL(0.05F, 0.6F);
     float freezing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Travel over which the cooling front comes to copy 0.37 of the relief of the mold, 0 where pressure pressed it in everywhere")
@@ -144,7 +144,7 @@ struct Melt_fronts {
     const auto sunken = [&] {
         const Repeating_guide standing = straight_guide(at, ribs.turn, float2(ribs.pitch, 0.0F), held.period);
         const float excess = 0.25F * ribs.thickness * ribs.thickness / wall;
-        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (-3.0F * shrinkage * (1.0F - packing) * excess);
+        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (-shrinkage * (1.0F - packing) * excess);
     };
 
     // --- [SKIN]
