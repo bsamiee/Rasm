@@ -139,17 +139,12 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     __neg__ = partialmethod(_combined, "MULTIPLY", -1.0)
     __abs__ = partialmethod(_combined, "ABSOLUTE")
 
-    def __and__(self, other: Input[bool], /) -> "Expr":
-        """Holds where both conditions do."""
-        return Expr.of(bpy.types.FunctionNodeBooleanMath, self, other, socket_type=bpy.types.NodeSocketBool, operation="AND")
+    def _holding(self, operation: "rna_enums.NodeBooleanMathItems", /, *others: Input[bool]) -> "Expr":
+        return Expr.of(bpy.types.FunctionNodeBooleanMath, self, *others, socket_type=bpy.types.NodeSocketBool, operation=operation)
 
-    def __or__(self, other: Input[bool], /) -> "Expr":
-        """Holds where either condition does."""
-        return Expr.of(bpy.types.FunctionNodeBooleanMath, self, other, socket_type=bpy.types.NodeSocketBool, operation="OR")
-
-    def __invert__(self) -> "Expr":
-        """Holds where this condition does not."""
-        return Expr.of(bpy.types.FunctionNodeBooleanMath, self, socket_type=bpy.types.NodeSocketBool, operation="NOT")
+    __and__ = partialmethod(_holding, "AND")
+    __or__ = partialmethod(_holding, "OR")
+    __invert__ = partialmethod(_holding, "NOT")
 
     def __matmul__(self, other: Input, /) -> "Expr":
         """Applies this matrix to a point, or after another matrix, as `mathutils.Matrix` does."""
