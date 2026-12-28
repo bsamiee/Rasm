@@ -85,6 +85,10 @@ typedef struct SUBJECT(tone) Film_process {
 
 // --- [PASSES]
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_constant : uint32_t {
+    imaging_film_constant_moved MEANING("1 where the exposure reads a spectrum at the places of a frame, which then follows its settings")
+} imaging_film_constant;
+
 typedef struct Film_spread {
     packed_float4 deviation MEANING("Deviation in pixels over which each layer spreads, 0 for one that stays");
     float halo MEANING("Share of the light a lens throws into a second, wider spread");

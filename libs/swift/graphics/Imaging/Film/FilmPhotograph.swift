@@ -17,15 +17,9 @@ public import ShadingLayout
         return .bytes(head + rows.joined())
     }
 
-    fileprivate func withRecord<Value>(_ body: (Film_wear) -> Value) -> Value {
-        marks.withUnsafeBufferPointer { marks in
-            events.withUnsafeBufferPointer { events in
-                points.withUnsafeBufferPointer { points in
-                    unsafe body(
-                        Film_wear(marks: marks.baseAddress, mark_count: marks.count, events: events.baseAddress, event_count: events.count, points: points.baseAddress, point_count: points.count))
-                }
-            }
-        }
+    fileprivate func record(in arena: RecordArena) -> Film_wear {
+        unsafe Film_wear(
+            marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
     }
 }
 
@@ -36,8 +30,8 @@ public import ShadingLayout
         public var damage: Film_damage? = nil
         public var wear: FilmWear = .init()
 
-        fileprivate func withRecord<Value>(_ body: (Film_strip) -> Value) -> Value {
-            unsafe damage.withPointer { damage in unsafe wear.withRecord { wear in unsafe body(Film_strip(grain: .init(grain), reel: reel, damage: damage, wear: wear)) } }
+        fileprivate func record(in arena: RecordArena) -> Film_strip {
+            unsafe Film_strip(grain: .init(grain), reel: reel, damage: arena.list([damage].compactMap(\.self)), wear: wear.record(in: arena))
         }
     }
 
@@ -45,9 +39,7 @@ public import ShadingLayout
         public var gate: Film_gate? = nil
         public var wear: FilmWear = .init()
 
-        fileprivate func withRecord<Value>(_ body: (Film_passage) -> Value) -> Value {
-            unsafe gate.withPointer { gate in unsafe wear.withRecord { wear in unsafe body(Film_passage(gate: gate, wear: wear)) } }
-        }
+        fileprivate func record(in arena: RecordArena) -> Film_passage { unsafe Film_passage(gate: arena.list([gate].compactMap(\.self)), wear: wear.record(in: arena)) }
     }
 
     public var process: Film_process = .tungsten
@@ -58,6 +50,7 @@ public import ShadingLayout
     public var stop: imaging_film_stop? = nil
     public var burn: Imaging_film_burn? = nil
     public var origin: metal_grid_origin = .init()
+    public var straight: Bool = false
     public var frame: SIMD2<UInt32> = .zero
     public var finish: Film_finish = .init(color: 1)
     public var camera: Strip = .init()
@@ -81,34 +74,30 @@ public import ShadingLayout
     ) -> Pass.Plan {
         let held = pictures.mapValues { picture in Pass.Plan.Resource?.some(.texture(picture)) }
         return Pass.Plan(size: size, reading: held.merging(reading) { _, given in given }, writing: writing, making: making, stream: stream, library: .imaging) { request, storage, bytes, refusal in
-            unsafe withRecord(after: before) { record in withUnsafePointer(to: record) { record in unsafe imaging_film_plan(record, request, storage, bytes, refusal) } }
-        }
-    }
-
-    private func withRecord<Value>(after before: Double, _ body: (Film_photograph) -> Value) -> Value {
-        unsafe camera.withRecord { camera in
-            unsafe print.withRecord { print in
-                unsafe taking.withRecord { taking in
-                    unsafe showing.withRecord { showing in
-                        unsafe stop.withPointer { stop in
-                            unsafe burn.withPointer { burn in
-                                leaks.withUnsafeBufferPointer { leaks in
-                                    unsafe body(
-                                        Film_photograph(
-                                            process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, stop: stop, burn: burn, before: before, origin: origin,
-                                            width: frame.x, height: frame.y, finish: finish, camera: camera, print: print, print_gauge: printGauge, taking: taking, showing: showing,
-                                            leaks: leaks.baseAddress, leak_count: leaks.count))
-                                }
-                            }
-                        }
-                    }
-                }
+            let arena = RecordArena()
+            let photograph = unsafe Film_photograph(
+                process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, stop: arena.list([stop].compactMap(\.self)), burn: arena.list([burn].compactMap(\.self)),
+                before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish, camera: camera.record(in: arena), print: print.record(in: arena),
+                print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena), leaks: arena.list(leaks), leak_count: leaks.count)
+            return unsafe withExtendedLifetime(arena) {
+                unsafe withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) }
             }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Imaging_film_burning {
+    public func passes(from picture: any MTLTexture, into light: any MTLTexture, following stream: Pass.Plan.Stream? = nil) -> [Pass] {
+        [.plan(plan(reading: [.picture: .texture(picture)], writing: [.transmitted: .texture(light)], stream: stream))]
+    }
+
+    public func plan(
+        reading: [imaging_film_burn_role: Pass.Plan.Resource?], writing: [imaging_film_burn_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_burn_role> = [],
+        stream: Pass.Plan.Stream? = nil
+    ) -> Pass.Plan { Pass.Plan(imaging_film_burn_plan, self, reading: reading, writing: writing, making: making, stream: stream, library: .imaging) }
+}
 
 extension Film_stage {
     public init(_ stock: Film_stock) {
@@ -125,17 +114,8 @@ extension Film_process {
 
 extension Picture_grain {
     public init(_ film: Film_stage, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: Int32 = 0) {
-        let place = Film_frame(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin)
+        let place = Film_frame(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin, motion: .init())
         self.init(scan: .init(), grain: .init(frame: place, amount: .init(amount), crystals: film_crystals(film)), chroma: chroma)
-    }
-}
-
-extension Optional where Wrapped: BitwiseCopyable {
-    fileprivate func withPointer<Value>(_ body: (UnsafePointer<Wrapped>?) -> Value) -> Value {
-        switch self {
-        case let held?: withUnsafePointer(to: held) { pointer in unsafe body(pointer) }
-        case nil: unsafe body(nil)
-        }
     }
 }
 

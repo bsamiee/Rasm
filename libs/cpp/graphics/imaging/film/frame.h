@@ -29,6 +29,11 @@ struct Film_picture {
 };
 #endif
 
+typedef struct imaging_film_motion {
+    packed_float2 shift MEANING("Um across and down the picture by which the film lies off its place in the gate");
+    float reduction MEANING("Share by which the film is seen smaller there, as it stands off the plane in focus");
+} imaging_film_motion;
+
 typedef struct SUBJECT(form) Film_frame {
     Film_gauge gauge;
     film_stage_code stage MEANING("Film the frame lies on, the one in the camera or its print");
@@ -36,12 +41,16 @@ typedef struct SUBJECT(form) Film_frame {
     uint32_t reel MEANING("Strip the frame belongs to. Another number gives other marks, grain and motion");
     float pixel PARAMETER(parameter_unit_micrometer, 0.05F, 500.0F, "Width of a pixel on the film") USUAL(1.0F, 25.0F);
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
+    imaging_film_motion motion SUPPLIED("How the film lies under these pixels where a gate has moved it, 0 for film that lies straight");
 
 #ifdef __METAL_VERSION__
     static constexpr constant float darkest = 3.2F;
     static constexpr constant float contrast = 3.0F;
 
-    auto gate(float2 place) const -> float2;
+    auto straight() const -> Film_frame;
+    MEANING("Pixels from the corner of the frame to the film under a place") auto cells(float2 place) const -> float2;
+    MEANING("Um from the middle of the frame to the film under a place") auto point(float2 place) const -> float2;
+    MEANING("The same from the middle of the frame that has come to lie there") auto passing(float2 place) const -> float2;
     auto texel(float2 point) const -> float2;
     auto strip(float2 point, float period, int first = 0) const -> Film_place;
     auto after(int first, float2 point) const -> float2;
@@ -70,9 +79,9 @@ typedef struct SUBJECT(form) imaging_film_stop {
     float settling PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time in which that creep slows to 37 percent. It rests where it ends and does not come back") USUAL(0.2F, 5.0F);
 } imaging_film_stop;
 
-static_assert(sizeof(imaging_film_stop) == 16U && alignof(imaging_film_stop) == 4U);
+static_assert(sizeof(imaging_film_stop) == 16U && sizeof(imaging_film_motion) == 12U && alignof(imaging_film_motion) == 4U);
 static_assert(sizeof(Film_gauge) == 20U && alignof(Film_gauge) == 4U);
-static_assert(sizeof(Film_frame) == 44U && alignof(Film_frame) == 4U);
+static_assert(sizeof(Film_frame) == 56U && alignof(Film_frame) == 4U);
 static_assert(sizeof(Film_span) == 12U && alignof(Film_span) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -116,7 +125,13 @@ static inline Film_frame film_frame_shown(const Film_gauge gauge, const uint32_t
     const float pixel = gauge.picture.x / (float)width;
     const packed_float2 picture = {gauge.picture.x, pixel * (float)height};
     const Film_frame shown = {
-        .gauge = imaging_film_gauge_covering(gauge, picture), .stage = film_stage_code_print, .index = film_frame_index(gauge, seconds), .reel = 0U, .pixel = pixel, .origin = {0U, 0U}
+        .gauge = imaging_film_gauge_covering(gauge, picture),
+        .stage = film_stage_code_print,
+        .index = film_frame_index(gauge, seconds),
+        .reel = 0U,
+        .pixel = pixel,
+        .origin = {0U, 0U},
+        .motion = {.shift = {0.0F, 0.0F}, .reduction = 0.0F}
     };
     return shown;
 }
@@ -131,7 +146,8 @@ static inline Film_frame imaging_film_frame_printed(const Film_frame negative, c
         .index = negative.index,
         .reel = negative.reel,
         .pixel = enlargement * negative.pixel,
-        .origin = negative.origin
+        .origin = negative.origin,
+        .motion = {.shift = {enlargement * negative.motion.shift.x, enlargement * negative.motion.shift.y}, .reduction = negative.motion.reduction}
     };
     return printed;
 }
@@ -141,9 +157,25 @@ static inline Film_frame imaging_film_frame_printed(const Film_frame negative, c
 
 #ifdef __METAL_VERSION__
 
-inline auto Film_frame::gate(const float2 place) const -> float2 { return (place + float2(float(origin.x), float(origin.y))) * pixel - 0.5F * float2(gauge.picture); }
+inline auto Film_frame::straight() const -> Film_frame { return with<&Film_frame::motion>(*this, imaging_film_motion{}); }
 
-inline auto Film_frame::texel(const float2 point) const -> float2 { return (point + 0.5F * float2(gauge.picture)) / pixel - float2(float(origin.x), float(origin.y)); }
+inline auto Film_frame::cells(const float2 place) const -> float2 {
+    const float2 aside = 0.5F * motion.reduction * float2(gauge.picture) + float2(motion.shift);
+    return (place + float2(float(origin.x), float(origin.y))) * (1.0F + motion.reduction) - aside / pixel;
+}
+
+inline auto Film_frame::point(const float2 place) const -> float2 { return cells(place) * pixel - 0.5F * float2(gauge.picture); }
+
+inline auto Film_frame::passing(const float2 place) const -> float2 {
+    const metal::float2x2 axes = rotation(gauge.travel);
+    const float2 film = axes * point(place);
+    const float passed = metal::rint(film.y / gauge.pitch) - metal::rint((axes * straight().point(place)).y / gauge.pitch);
+    return metal::transpose(axes) * float2(film.x, film.y - gauge.pitch * passed);
+}
+
+inline auto Film_frame::texel(const float2 point) const -> float2 {
+    return ((point + float2(motion.shift)) / (1.0F + motion.reduction) + 0.5F * float2(gauge.picture)) / pixel - float2(float(origin.x), float(origin.y));
+}
 
 inline auto Film_frame::strip(const float2 point, const float period, const int first) const -> Film_place {
     constexpr float parts = 256.0F;
