@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using LanguageExt.UnsafeValueAccess;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -21,7 +22,7 @@ internal static class Lenses {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
-                lens = pass.Lens.Map(static held => new imaging_lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(imaging_lens)) with {
+                lens = pass.Lens.Map(static held => new imaging_lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).ValueUnsafe() with {
                     pupil = pass.Pupil.Parameters(),
                     glass = pass.Glass.Parameters(),
                     widest = pass.Widest,
