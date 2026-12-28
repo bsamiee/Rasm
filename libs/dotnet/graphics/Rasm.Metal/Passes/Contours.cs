@@ -6,6 +6,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
@@ -98,19 +99,10 @@ internal static class Contours {
     private static Option<MPSImage> Guide<TMarks>(Seq<(ContourMarks Marks, MPSImage Guide)> guides) where TMarks : ContourMarks
         => guides.Find(static held => held.Marks is TMarks).Map(static held => held.Guide);
 
-    internal static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought) {
-        imaging_distance_transform transform = sought with { across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, texel_size = Vector2.One };
-        (int width, int height) = (target.Extent.Width, target.Extent.Height);
-        return from valid in IO.lift(Fault.Unless(int.Max(width, height) <= short.MaxValue, ImagingReason.Range, target.Extent))
-               from storage in target.Scope.Rented((nuint)DistanceTypes.imaging_distance_bytes(transform, (uint)width, (uint)height))
-               from swept in Threads(ShaderFunction.ImagingDistanceRows, storage, mask, height, (int)DistanceTypes.imaging_distance_sets(transform))
-               from crossed in Threads(ShaderFunction.ImagingDistanceColumns, storage, mask, width, (int)DistanceTypes.imaging_distance_sets(transform))
-               from sites in target.Scope.Scratch(target.Extent, format: Labels)
-               from labeled in Threads(ShaderFunction.ImagingDistanceSites, storage, sites, width, height)
-               select sites;
-
-        IO<Unit> Threads(ShaderFunction function, IMTLBuffer storage, MPSImage image, int columns, int rows)
-            => (new KernelRecord(function) with { Grid = KernelGrid.Threads(columns, rows), Buffers = [new BufferRange(storage), KernelRecord.Rows(transform)] })
-                .Encode(target.Scope.Stream, [Some(image.Texture)]);
-    }
+    internal static IO<MPSTemporaryImage> Sites(Target target, MPSImage mask, imaging_distance_transform sought)
+        => from sites in target.Scope.Scratch(target.Extent, format: Labels)
+           from found in target.Scope.Record(
+               nameof(Planners.imaging_distance_plan), _ => sought with { across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, texel_size = Vector2.One }, target.Extent,
+               ((uint)imaging_distance_role.sites, sites), [((uint)imaging_distance_role.mask, Some(mask))])
+           select sites;
 }

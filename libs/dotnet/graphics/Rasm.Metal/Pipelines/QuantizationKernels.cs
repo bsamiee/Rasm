@@ -35,9 +35,9 @@ internal static class QuantizationKernels {
             max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength, curve = Curve(new Transfer.Linear()),
         });
         return (from entries in palette.Source switch {
-                    PaletteSource.Reduced reduced => Reduced(scope, input, reduced.Count),
-                    PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
-                }
+            PaletteSource.Reduced reduced => Reduced(scope, input, reduced.Count),
+            PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
+        }
                 let colors = (long)entries.Width * (long)entries.Height
                 from held in IO.lift(Fault.Unless(colors <= (long)(record.GroupBytes > 0 ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
                 from written in scope.Dispatch(record, destination, [input, entries])

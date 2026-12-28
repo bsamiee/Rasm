@@ -424,40 +424,14 @@ internal static class Filtering {
                 select inked).Bracket();
     }
 
-    private static IO<Unit> Guide(Target target, ImageFilter.Guided guided) {
-        bool colored = guided.Color > 0f;
-        int reduction = guided.Downsample.IfNone(guided.Radius switch { >= 16 => 4, >= 8 => 2, _ => 1 });
-        (int moments, int lines) = (guided.Scalar, colored) switch { (true, true) => (4, 1), (true, false) => (2, 1), (false, true) => (7, 4), (false, false) => (3, 2) };
-        KernelRecord record = KernelRecord.Of(new Imaging_guided {
-            guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
-            tolerance = guided.Tolerance * guided.Tolerance, radius = (uint)((guided.Radius - 1) / int.Max(reduction, 1) + 1),
-        });
-        return (from valid in IO.lift(Fault.Unless(
-                    guided.Radius > 0 && reduction > 0 && guided.Tolerance is > 0f and < float.PositiveInfinity && guided.Tolerance * guided.Tolerance > 0f
-                        && guided.Color is >= 0f and < float.PositiveInfinity && guided.Black is >= 0f and < float.PositiveInfinity, ImagingReason.Range, guided))
-                from guide in target.Scope.Image(guided.Guide)
-                from weights in guided.Weights.Traverse(target.Read).As()
-                from grid in IO.lift(PixelExtent.Validated((target.Extent.Width - 1) / reduction + 1, (target.Extent.Height - 1) / reduction + 1))
-                from held in target.Scope.Scratch(grid, 4 * moments)
-                from prepared in target.Scope.Dispatch(Kernel(ShaderFunction.ImagingGuidedMoments) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) }, held, [Some(target.Source), Some(guide), weights])
-                from across in Averaged(grid, held, moments, down: false)
-                from fitted in Averaged(grid, across, lines, down: true, fits: true)
-                from smoothed in Averaged(grid, fitted, lines, down: false)
-                from finished in Averaged(grid, smoothed, lines, down: true)
-                from restored in target.Dispatch(Kernel(ShaderFunction.ImagingGuided), [guide, finished])
-                select restored).Bracket();
-
-        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, int written, bool down, bool fits = false)
-            => target.Scope.Chain(grid, prior, (input, output) => target.Scope.Dispatch(
-                Kernel(ShaderFunction.ImagingGuidedAverage, down, fits) with { Grid = KernelGrid.Threads(grid.Width, grid.Height) },
-                output, [input]), channels: 4 * written);
-
-        KernelRecord Kernel(ShaderFunction function, bool down = false, bool fits = false)
-            => record.Called(function) with {
-                Constants = [
-                    ((int)imaging_guided_constant.scalar, guided.Scalar.Flag), ((int)imaging_guided_constant.colored, colored.Flag),
-                    ((int)imaging_guided_constant.column, down.Flag), ((int)imaging_guided_constant.fitted, fits.Flag),
-                ],
-            };
-    }
+    private static IO<Unit> Guide(Target target, ImageFilter.Guided guided)
+        => from guide in target.Scope.Image(guided.Guide)
+           from weights in guided.Weights.Traverse(target.Read).As()
+           from smoothed in target.Scope.Record(nameof(Planners.imaging_guided_filter_plan), _ => new imaging_guided_filter {
+               guide = new Guide_measure { light = new Light_weights { rgb = guided.Working.Luminance }, color = guided.Color, black = guided.Black },
+               tolerance = guided.Tolerance, radius = (uint)guided.Radius, reduction = (uint)guided.Downsample.IfNone(0), scalar = guided.Scalar.Flag,
+           }, target.Extent, ((uint)imaging_guided_role.smoothed, target.Destination), [
+               ((uint)imaging_guided_role.picture, Some(target.Source)), ((uint)imaging_guided_role.guide, Some(guide)), ((uint)imaging_guided_role.weights, weights),
+           ])
+           select smoothed;
 }
