@@ -7,7 +7,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/charts/columns.h"
+#include "graphics/charts/frame.h"
 #include "graphics/shading/value_scale.h"
 }
 

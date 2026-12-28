@@ -18,9 +18,8 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/charts/bins.h"
+#include "graphics/charts/cells.h"
 #include "graphics/charts/frame.h"
-#include "graphics/charts/scaled.h"
 #include "graphics/shading/value_scale.h"
 }
 

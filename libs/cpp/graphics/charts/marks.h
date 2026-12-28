@@ -1,11 +1,9 @@
 #pragma once
 
-#include "bins.h"
-#include "columns.h"
+#include "cells.h"
 #include "frame.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "scaled.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
