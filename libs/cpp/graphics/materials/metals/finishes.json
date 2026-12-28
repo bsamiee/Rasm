@@ -36,7 +36,7 @@
         "roll_ground": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "waves": ["sheet", "buffed"],
-            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.0849, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0 },
+            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.0849, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0, "bridging": 0.05 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
             "roughness": 0.2,
             "mottle": 0.1,
@@ -77,6 +77,17 @@
         },
         "gas_pores": { "tool": { "share": 1.0 }, "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "mottle": 0.15, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.35, "etch": 0.05 },
         "hot_dipped": { "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "tool": { "share": 1.0 }, "roughness": 0.2, "mottle_size": 0.02, "etch": 1.0, "seed": 41 },
+        "fish_roe": {
+            "source": "V&A O39085, sword guard, Japan about 1750: joined pebbles 0.6 to 0.7 mm wide, no flat land between and no two alike. Height assumed",
+            "tool": { "share": 1.0 },
+            "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0007, "least": 0.85, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
+            "roughness": 0.2,
+            "mottle_size": 0.01,
+            "haze": 0.1,
+            "haze_spread": 0.3,
+            "etch": 0.1,
+            "seed": 42
+        },
         "radial": {
             "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.113, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "share": 1.0, "removal": 1e-5, "bridging": 0.02 },
             "roughness": 0.16,

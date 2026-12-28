@@ -1,32 +1,278 @@
 {
     "material_tarnish": {
-        "fresh": { "matter": "cuprite", "thickness": 0.0012, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 1 },
-        "handled": { "dulling": 0.2, "matter": "cuprite", "age": 2.0, "thickness": 0.022, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2 },
-        "patinated_copper": { "matter": { "base": "brochantite", "burial": 0.0002 }, "age": 60.0, "thickness": 6.0, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 9 },
-        "brass": { "matter": "brass_oxide", "thickness": 0.0016, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 3 },
-        "aged_brass": { "dulling": 0.22, "matter": "brass_oxide", "age": 6.0, "thickness": 0.026, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4 },
-        "passive_titanium": { "matter": { "fresh": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "aged": { "color": [0.8, 0.8, 0.8], "roughness": 0.3 }, "scattering": 100.0, "ior": 2.35 }, "thickness": 0.005, "spread": 0.05, "size": 0.08, "seed": 6 },
-        "anodic_blue": { "base": "passive_titanium", "thickness": 0.046 },
-        "silver": { "dulling": 0.22, "matter": "acanthite", "age": 2.0, "thickness": 0.014, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5 },
-        "blued": { "matter": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 }, "thickness": 0.064, "spread": 0.07, "size": 0.12, "seed": 7 },
-        "straw": { "matter": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 }, "thickness": 0.026, "spread": 0.4, "size": 0.06, "seed": 8 }
+        "fresh": {
+            "matter": "cuprite",
+            "thickness": 0.0012,
+            "spread": 0.24,
+            "size": 0.12,
+            "rubbed": 0.0008,
+            "seed": 1
+        },
+        "handled": {
+            "dulling": 0.2,
+            "matter": "cuprite",
+            "age": 2.0,
+            "thickness": 0.022,
+            "spread": 0.5,
+            "size": 0.09,
+            "rubbed": 0.0002,
+            "seed": 2
+        },
+        "patinated_copper": {
+            "matter": {
+                "base": "brochantite",
+                "burial": 0.0002
+            },
+            "age": 60.0,
+            "thickness": 6.0,
+            "spread": 0.5,
+            "size": 0.09,
+            "rubbed": 0.0002,
+            "seed": 9
+        },
+        "brass": {
+            "matter": "brass_oxide",
+            "thickness": 0.0016,
+            "spread": 0.24,
+            "size": 0.12,
+            "rubbed": 0.0008,
+            "seed": 3
+        },
+        "aged_brass": {
+            "dulling": 0.22,
+            "matter": "brass_oxide",
+            "age": 6.0,
+            "thickness": 0.026,
+            "spread": 0.5,
+            "size": 0.09,
+            "rubbed": 0.0002,
+            "seed": 4
+        },
+        "passive_titanium": {
+            "matter": {
+                "fresh": {
+                    "color": [
+                        0.8,
+                        0.8,
+                        0.8
+                    ],
+                    "roughness": 0.3
+                },
+                "aged": {
+                    "color": [
+                        0.8,
+                        0.8,
+                        0.8
+                    ],
+                    "roughness": 0.3
+                },
+                "scattering": 100.0,
+                "ior": 2.35
+            },
+            "thickness": 0.005,
+            "spread": 0.05,
+            "size": 0.08,
+            "seed": 6
+        },
+        "anodic_blue": {
+            "source": "1.6 to 2.1 nm a volt on pickled titanium in three baths, PMC13027551 table 4, so near 25 V",
+            "base": "passive_titanium",
+            "thickness": 0.046
+        },
+        "silver": {
+            "dulling": 0.22,
+            "matter": "acanthite",
+            "age": 2.0,
+            "thickness": 0.014,
+            "spread": 0.7,
+            "size": 0.07,
+            "rubbed": 0.00015,
+            "seed": 5
+        },
+        "blued": {
+            "matter": {
+                "fresh": {
+                    "color": [
+                        0.07,
+                        0.07,
+                        0.075
+                    ],
+                    "roughness": 0.4
+                },
+                "aged": {
+                    "color": [
+                        0.07,
+                        0.07,
+                        0.075
+                    ],
+                    "roughness": 0.4
+                },
+                "scattering": 200000.0,
+                "ior": 2.42
+            },
+            "thickness": 0.064,
+            "spread": 0.07,
+            "size": 0.12,
+            "seed": 7
+        },
+        "straw": {
+            "matter": {
+                "fresh": {
+                    "color": [
+                        0.07,
+                        0.07,
+                        0.075
+                    ],
+                    "roughness": 0.4
+                },
+                "aged": {
+                    "color": [
+                        0.07,
+                        0.07,
+                        0.075
+                    ],
+                    "roughness": 0.4
+                },
+                "scattering": 200000.0,
+                "ior": 2.42
+            },
+            "thickness": 0.026,
+            "spread": 0.4,
+            "size": 0.06,
+            "seed": 8
+        },
+        "shakudo": {
+            "source": "V&A O39085: blue-black on polished copper with a little gold, read from one photograph in unknown light. Thickness assumed",
+            "matter": {
+                "fresh": {
+                    "color": [
+                        0.036,
+                        0.04,
+                        0.053
+                    ],
+                    "roughness": 0.1
+                },
+                "aged": {
+                    "color": [
+                        0.036,
+                        0.04,
+                        0.053
+                    ],
+                    "roughness": 0.1
+                },
+                "scattering": 300000.0,
+                "ior": 2.7
+            },
+            "thickness": 1.0,
+            "spread": 0.1,
+            "size": 0.03,
+            "seed": 11
+        },
+        "shibuichi": {
+            "source": "Assumed: the gray of copper with a quarter silver",
+            "matter": {
+                "fresh": {
+                    "color": [
+                        0.2,
+                        0.2,
+                        0.19
+                    ],
+                    "roughness": 0.14
+                },
+                "aged": {
+                    "color": [
+                        0.2,
+                        0.2,
+                        0.19
+                    ],
+                    "roughness": 0.14
+                },
+                "scattering": 300000.0,
+                "ior": 2.7
+            },
+            "thickness": 1.0,
+            "spread": 0.12,
+            "size": 0.03,
+            "seed": 12
+        }
     },
     "material_alloy": {
-        "aluminum": { "metal": "conductor_aluminium" },
-        "brass": { "metal": "conductor_brass_70_30" },
-        "bronze": { "metal": "conductor_brass_90_10" },
-        "carbon_steel": { "metal": "conductor_iron" },
-        "chromium": { "metal": "conductor_chromium" },
-        "copper": { "metal": "conductor_copper" },
-        "gold": { "metal": "conductor_gold" },
-        "iron": { "metal": "conductor_iron" },
-        "nickel": { "metal": "conductor_nickel" },
-        "silver": { "metal": "conductor_silver" },
-        "stainless_steel": { "metal": "conductor_austenitic_steel" },
-        "ferritic_steel": { "metal": "conductor_ferritic_steel" },
-        "titanium": { "metal": "conductor_titanium_evaporated" },
-        "zinc": { "metal": "conductor_zinc" }
+        "aluminum": {
+            "metal": "conductor_aluminium"
+        },
+        "brass": {
+            "metal": "conductor_brass_70_30"
+        },
+        "bronze": {
+            "metal": "conductor_brass_90_10"
+        },
+        "carbon_steel": {
+            "metal": "conductor_iron"
+        },
+        "chromium": {
+            "metal": "conductor_chromium"
+        },
+        "copper": {
+            "metal": "conductor_copper"
+        },
+        "gold": {
+            "metal": "conductor_gold"
+        },
+        "iron": {
+            "metal": "conductor_iron"
+        },
+        "nickel": {
+            "metal": "conductor_nickel"
+        },
+        "silver": {
+            "metal": "conductor_silver"
+        },
+        "stainless_steel": {
+            "metal": "conductor_austenitic_steel"
+        },
+        "ferritic_steel": {
+            "metal": "conductor_ferritic_steel"
+        },
+        "titanium": {
+            "metal": "conductor_titanium_evaporated"
+        },
+        "zinc": {
+            "metal": "conductor_zinc"
+        }
     },
-    "material_scratches": { "ticks": { "strokes": { "length": 0.005, "length_spread": 1.0, "width": 6e-5, "width_spread": 1.2, "depth": -2e-6, "depth_spread": 1.2, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 0.0004, "density_spread": 1.5, "taper": 0.6, "displaced": 0.6, "seed": 1 } } },
-    "material_fingerprints": { "carried": { "extent": [0.015, 0.02], "ridge": 0.00048, "spacing": 0.12, "share": 0.2, "direction": 1.5708, "disorder": 0.6, "slide": 0.4, "roughness": 0.34, "seed": 4 } }
+    "material_scratches": {
+        "ticks": {
+            "strokes": {
+                "length": 0.005,
+                "length_spread": 1.0,
+                "width": 6e-05,
+                "width_spread": 1.2,
+                "depth": -2e-06,
+                "depth_spread": 1.2,
+                "curvature_spread": 60.0,
+                "orientation_spread": 3.1416,
+                "density": 0.0004,
+                "density_spread": 1.5,
+                "taper": 0.6,
+                "displaced": 0.6,
+                "seed": 1
+            }
+        }
+    },
+    "material_fingerprints": {
+        "carried": {
+            "extent": [
+                0.015,
+                0.02
+            ],
+            "ridge": 0.00048,
+            "spacing": 0.12,
+            "share": 0.2,
+            "direction": 1.5708,
+            "disorder": 0.6,
+            "slide": 0.4,
+            "roughness": 0.34,
+            "seed": 4
+        }
+    }
 }
