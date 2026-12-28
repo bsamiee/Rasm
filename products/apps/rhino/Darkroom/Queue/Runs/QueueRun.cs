@@ -350,7 +350,7 @@ internal static partial class QueueRun {
             }).Find(start => start > now).Map(start => start - now);
         });
 
-    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => ProcessEnvironment.Key(Some(activities.Name), name));
+    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => TraceEnvironment.Key(Some(activities.Name), name));
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);

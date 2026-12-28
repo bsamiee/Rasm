@@ -24,10 +24,10 @@ public sealed class OpenTelemetryTests {
     [Fact]
     public void AnyProgramNameYieldsAPortableTraceParentVariableThatAnotherPassLeavesUnchanged()
         => Gen.String.Sample(static program => {
-            string variable = ProcessEnvironment.Key(Some(program), "traceparent");
+            string variable = TraceEnvironment.Key(Some(program), "traceparent");
 
             Assert.Matches("^(?:[A-Z_][A-Z0-9_]*)?_TRACEPARENT$", variable);
-            Assert.Equal(variable, ProcessEnvironment.Key(None, variable));
+            Assert.Equal(variable, TraceEnvironment.Key(None, variable));
         });
 
     [Fact]
