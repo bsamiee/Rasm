@@ -154,7 +154,7 @@ struct Shape_identity {
 };
 
 template <typename Carried>
-static inline auto carried_share(const Carried held, const float share, const float2) -> Carried {
+[[gnu::always_inline]] static inline auto carried_share(const Carried held, const float share, const float2) -> Carried {
     return share * held;
 }
 
@@ -545,7 +545,7 @@ static inline auto shape_inverted(const Shape_sample<Number> shape) -> Shape_sam
 }
 
 template <typename Number>
-static inline auto shape_union(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
+[[gnu::always_inline]] static inline auto shape_union(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
     const auto plain = [](const Shape_sample<Number> shape) { return Shape_sample<float>{primal(shape.distance), shape.width, shape.gap}; };
     const Number distance = smooth_minimum(first.distance, second.distance, smoothing);
     const float lowered = smoothing > 0.0F && primal(distance) < INFINITY ? primal(min(first.distance, second.distance)) - primal(distance) : 0.0F;
@@ -554,12 +554,12 @@ static inline auto shape_union(const Shape_sample<Number> first, const Shape_sam
 }
 
 template <typename Number>
-static inline auto shape_difference(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
+[[gnu::always_inline]] static inline auto shape_difference(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
     return shape_inverted(shape_union(shape_inverted(first), second, smoothing));
 }
 
 template <typename Number>
-static inline auto shape_intersection(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
+[[gnu::always_inline]] static inline auto shape_intersection(const Shape_sample<Number> first, const Shape_sample<Number> second, const float smoothing) -> Shape_sample<Number> {
     return shape_inverted(shape_union(shape_inverted(first), shape_inverted(second), smoothing));
 }
 
@@ -571,7 +571,7 @@ static inline auto passed_between(const Dual<N> from, const Dual<N> to, const fl
 }
 
 template <typename Number>
-static inline auto shape_morph(const Shape_sample<Number> first, const Shape_sample<Number> second, const float progress) -> Shape_sample<Number> {
+[[gnu::always_inline]] static inline auto shape_morph(const Shape_sample<Number> first, const Shape_sample<Number> second, const float progress) -> Shape_sample<Number> {
 #pragma METAL fp math_mode(safe)
     const auto passed = [=](const auto from, const auto to) { return metal::isinf(primal(from)) ? from : metal::isinf(primal(to)) ? to : passed_between(from, to, progress); };
     const bool open = first.width == 0.0F || second.width == 0.0F;
@@ -620,7 +620,7 @@ struct Uncarried {
 };
 
 template <typename Number, typename Pictures = No_pictures>
-static inline auto shape_composed(const metal_field_instruction_parameters instruction,
+[[gnu::always_inline]] static inline auto shape_composed(const metal_field_instruction_parameters instruction,
     const Number x,
     const Number y,
     const Shape_sample<Number> top,
@@ -689,7 +689,7 @@ static inline auto shape_repeat(const metal_field_instruction_parameters instruc
 }
 
 template <typename Number>
-static inline auto shape_share(const metal_field_instruction_parameters instruction, const Shape_sample<Number> top, const Shape_sample<Number> below) -> Number {
+[[gnu::always_inline]] static inline auto shape_share(const metal_field_instruction_parameters instruction, const Shape_sample<Number> top, const Shape_sample<Number> below) -> Number {
     const float amount = instruction.first.x;
     const auto met = [&]() -> Number {
         const Number lead = below.distance - top.distance;

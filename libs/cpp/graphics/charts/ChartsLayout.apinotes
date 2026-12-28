@@ -17,3 +17,4 @@ Functions:
     - { Name: chart_series_runs, SwiftName: 'getter:chart_buckets.runs(self:)' }
     - { Name: chart_series_path, SwiftName: 'chart_buckets.path(self:of:)' }
     - { Name: chart_page_view, SwiftName: 'chart_page.view(self:nearest:)' }
+    - { Name: chart_flow_arrows_over, SwiftName: 'chart_flow.arrows(self:width:height:)' }

@@ -1,7 +1,43 @@
+internal import Algorithms
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+final class SurfaceMemory: Sendable {
+    private let held = Mutex<(any MTLHeap)?>(nil)
+
+    func textures(_ descriptors: [MTLTextureDescriptor], on device: any MTLDevice) throws(RenderingError) -> [any MTLTexture] {
+        let sizes = descriptors.map { descriptor in device.heapTextureSizeAndAlign(descriptor: descriptor) }
+        let ends = sizes.reductions(0) { end, size in (end + size.align - 1) / size.align * size.align + size.size }
+        let heap = try self.heap(holding: ends[sizes.count], on: device)
+        return try zip(descriptors, zip(sizes, ends.dropFirst())).map { descriptor, place throws(RenderingError) in
+            switch heap.makeTexture(descriptor: descriptor, offset: place.1 - place.0.size) {
+            case let texture?: return texture
+            case nil: throw .unavailable(.texture(width: descriptor.width, height: descriptor.height))
+            }
+        }
+    }
+
+    private func heap(holding bytes: Int, on device: any MTLDevice) throws(RenderingError) -> any MTLHeap {
+        try held.withLock { held throws(RenderingError) in
+            switch held {
+            case let heap? where (heap.size / 4)...heap.size ~= bytes: return heap
+            case nil, .some:
+                let descriptor = MTLHeapDescriptor()
+                (descriptor.type, descriptor.storageMode, descriptor.size) = (.placement, .private, held == nil ? bytes : bytes + bytes / 4)
+                switch device.makeHeap(descriptor: descriptor) {
+                case let heap?:
+                    heap.label = "Viewport.Surfaces"
+                    held = heap
+                    return heap
+                case nil: throw .unavailable(.heap(bytes: descriptor.size))
+                }
+            }
+        }
+    }
+}
 
 struct SurfacePlanes: Sendable {
     let positions: any MTLTexture
@@ -10,22 +46,24 @@ struct SurfacePlanes: Sendable {
     let depth: any MTLTexture
     private let counts: any MTLTexture
 
-    init(width: Int, height: Int, storage: MTLStorageMode = .private, on device: any MTLDevice) throws(RenderingError) {
-        func plane(_ format: MTLPixelFormat, _ label: String, usage: MTLTextureUsage = [.renderTarget, .shaderRead], storage: MTLStorageMode) throws(RenderingError) -> any MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-            (descriptor.usage, descriptor.storageMode) = (usage, storage)
-            return try device.texture(descriptor, label: "Viewport.\(label)")
-        }
-        positions = try plane(.rgba32Float, "Positions", storage: storage)
-        normals = try plane(.rgba16Float, "Normals", storage: storage)
-        identities = try plane(.rg32Uint, "Identities", storage: storage)
-        depth = try plane(.depth32Float, "Depth", storage: .private)
-        counts = try plane(.rgba32Uint, "Counts", usage: .renderTarget, storage: .memoryless)
+    init(_ planes: [any MTLTexture], on device: any MTLDevice) throws(RenderingError) {
+        (positions, normals, identities, depth) = (planes[0], planes[1], planes[2], planes[3])
+        counts = try device.texture(Self.descriptor(.rgba32Uint, width: planes[0].width, height: planes[0].height, usage: .renderTarget, storage: .memoryless), label: "Viewport.Counts")
     }
 
-    var kept: [any MTLAllocation] { [positions, normals, identities, depth] }
+    static func descriptors(width: Int, height: Int, storage: MTLStorageMode = .private) -> [MTLTextureDescriptor] {
+        [MTLPixelFormat.rgba32Float, .rgba16Float, .rg32Uint].map { format in descriptor(format, width: width, height: height, storage: storage) } + [descriptor(.depth32Float, width: width, height: height)]
+    }
 
-    func descriptor(counting: Bool, empty: Float) -> sending MTL4RenderPassDescriptor {
+    static func descriptor(
+        _ format: MTLPixelFormat, width: Int, height: Int, usage: MTLTextureUsage = [.renderTarget, .shaderRead], storage: MTLStorageMode = .private
+    ) -> MTLTextureDescriptor {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = (usage, storage)
+        return descriptor
+    }
+
+    func pass(counting: Bool, empty: Float) -> sending MTL4RenderPassDescriptor {
         let descriptor = MTL4RenderPassDescriptor()
         let targets = [(positions, MTLStoreAction.store), (normals, .store), (identities, .store)] + (counting ? [(counts, .dontCare)] : [])
         targets.enumerated().forEach { index, target in

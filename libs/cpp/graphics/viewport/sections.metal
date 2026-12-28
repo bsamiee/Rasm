@@ -10,6 +10,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool notched [[function_constant(viewport_section_constant_notched)]];
+constant bool colored [[function_constant(viewport_section_constant_colored)]];
+constant bool writes_color = is_function_constant_defined(colored) && colored;
 
 constexpr constant uint section_ways = viewport_section_curve_vertices / 3U;
 constexpr constant float4 out_of_sight(2.0F, 2.0F, 2.0F, 1.0F);
@@ -34,6 +36,7 @@ struct Surface_vertex {
     float planes [[clip_distance]][viewport_section_most_planes];
     float3 world [[user(world)]];
     float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
@@ -41,6 +44,7 @@ struct Surface_varying {
     float4 position [[position]];
     float3 world [[user(world)]];
     float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
@@ -52,12 +56,14 @@ struct Surface_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
+    float4 color [[color(4), function_constant(writes_color)]];
 };
 
 struct Filled_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
+    float4 color [[color(4), function_constant(writes_color)]];
     float depth [[depth(any)]];
 };
 
@@ -203,9 +209,9 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
         const float3 point = ray.origin + plane.hit(ray) * ray.direction;
         const float4 clip = view.projection * float4(point, 1.0F);
         const device viewport_body& body = bodies[filling - 1U];
-        return {float4(point, 1.0F), float4(plane.normal(), 0.0F), viewport_identity_packed({body.object, body.cut_material, held.w}), clip.z / clip.w};
+        return {float4(point, 1.0F), float4(plane.normal(), 0.0F), viewport_identity_packed({body.object, body.cut_material, held.w}), float4(1.0F), clip.z / clip.w};
     };
-    return filling > 0U ? filled() : Filled_planes{float4(0.0F), float4(0.0F), uint2(0U), section.camera.depth.empty};
+    return filling > 0U ? filled() : Filled_planes{float4(0.0F), float4(0.0F), uint2(0U), float4(0.0F), section.camera.depth.empty};
 }
 
 // --- [SURFACES]
@@ -226,10 +232,11 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
             {clearance(0U), clearance(1U), clearance(2U), clearance(3U), clearance(4U), clearance(5U), clearance(6U), clearance(7U)},
             world,
             safe_normalize(placement.facing * viewport::corner_normal(body, vertex_number)),
+            viewport::corner_color(body, vertex_number),
             number
         };
     };
-    return viewport::draws(body, vertex_number / 3U) ? placed() : Surface_vertex{out_of_sight, {}, float3(0.0F), float3(0.0F), number};
+    return viewport::draws(body, vertex_number / 3U) ? placed() : Surface_vertex{out_of_sight, {}, float3(0.0F), float3(0.0F), float4(0.0F), number};
 }
 
 [[fragment]] Surface_planes viewport_surface_fragment(const Surface_varying in [[stage_in]],
@@ -239,5 +246,5 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const device viewport_body* const bodies [[buffer(1)]]) {
     const bool removed = notched && viewport::taken(section, in.world, notched);
     removed ? metal::discard_fragment() : void();
-    return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(viewport::identity_of(bodies[in.body], triangle))};
+    return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(viewport::identity_of(bodies[in.body], triangle)), in.color};
 }

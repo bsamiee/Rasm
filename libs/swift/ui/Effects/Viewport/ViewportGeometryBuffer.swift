@@ -52,7 +52,7 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
         let (projected, length): (Bool, (SIMD3<Float>, SIMD3<Float>) -> Float) =
             switch arc.projection {
             case nil: (false, { a, b in simd_distance(a, b) })
-            case let (clipFromScene, pixels)?:
+            case (let clipFromScene, let pixels)?:
                 (
                     true,
                     { a, b in
@@ -88,17 +88,6 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
             let ((start, end), (lower, upper)) = sample
             return Self(start: start, end: end, arc: lower...upper, projectedArc: projected, edgeID: edgeID &+ UInt32(truncatingIfNeeded: index))
         }
-    }
-}
-
-public struct ViewportMeshVertex: BitwiseCopyable, Sendable {
-    private let record: shader_mesh_vertex
-
-    public init(position: SIMD3<Float>, normal: SIMD3<Float>, color: SIMD4<Float>, objectID: UInt32 = .max) {
-        let direction: SIMD3<Float> = simd_clamp(simd_normalize(normal), SIMD3(repeating: -1), SIMD3(repeating: 1))
-        let steps = SIMD3<Int32>((direction * 511).rounded(.toNearestOrEven))
-        let lanes = SIMD3<UInt32>(truncatingIfNeeded: steps) & 0x3FF
-        record = shader_mesh_vertex(position: packed_float3(position), object: objectID, color: SIMD4<Float16>(color), normal: lanes.x | lanes.y << 10 | lanes.z << 20)
     }
 }
 

@@ -59,7 +59,7 @@ struct Surface_location {
         return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
     }
 
-    auto footprint(const metal::float3x3 bend) const -> Dual<2> {
+    auto pixel() const -> Dual<2> {
         const float width = footprint();
         const float scale = safe_div(1.0F, width);
         const float3 x = dx * scale;
@@ -67,8 +67,7 @@ struct Surface_location {
         const float2 axis = safe_normalize(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)));
         const float3 across = (1.0F + axis.x) * x + axis.y * y;
         const float3 down = (1.0F - axis.x) * y + axis.y * x;
-        const metal::float3x3 change = curvature + bend;
-        const auto rate = [&](const int i) { return metal::dot(across, change[i]) + metal::dot(down, change[i + 1]); };
+        const auto rate = [&](const int i) { return metal::dot(across, curvature[i]) + metal::dot(down, curvature[i + 1]); };
         return {width, 0.5F * float2(rate(0), rate(1))};
     }
 

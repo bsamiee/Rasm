@@ -30,7 +30,7 @@ struct PickedSamples {
         let identity: viewport_identity
     }
 
-    static let density = 5
+    static let density = 9
 
     let side: Int
     private let names: [UInt32?]
@@ -50,7 +50,7 @@ struct PickedSamples {
 
     private static func texels<Value: BitwiseCopyable>(of texture: any MTLTexture, _ empty: Value) -> [Value] {
         var texels = [Value](repeating: empty, count: texture.width * texture.height)
-        texels.withUnsafeMutableBytes { bytes in
+        _ = texels.withUnsafeMutableBytes { bytes in
             unsafe bytes.baseAddress.map { start in
                 unsafe texture.getBytes(
                     start, bytesPerRow: MemoryLayout<Value>.stride * texture.width, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
@@ -131,7 +131,10 @@ extension ModelScene {
             switch try Camera(pose, width: width, height: height, from: bodies, showing: draws).cropped(to: corner, size: share) {
             case nil: throw .unmet(.parameters)
             case let camera?:
-                let planes = try [0, 1].map { _ throws(RenderingError) in try SurfacePlanes(width: side, height: side, storage: .shared, on: device) }
+                let planes = try [0, 1].map { _ throws(RenderingError) in
+                    let textures = try SurfacePlanes.descriptors(width: side, height: side, storage: .shared).map { descriptor throws(RenderingError) in try device.texture(descriptor, label: "Viewport.Picked") }
+                    return try SurfacePlanes(textures, on: device)
+                }
                 let submission = try await Self.ring(on: device).submit(label: "Viewport.Picking") { graph throws(RenderingError) in
                     let drawing = try ModelDrawing(draws, of: bodies, in: buffer, from: camera, cut: style.section, width: side, height: side, graph: &graph)
                     try graph.encode([drawing.surfaces(into: planes[0], on: device), drawing.layer(0, into: planes[1], on: device)], label: "Viewport.Picking")

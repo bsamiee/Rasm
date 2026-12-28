@@ -51,7 +51,7 @@ struct ModelBodies: Sendable {
                 case (.empty, _): .none
                 }
             let row = viewport_body(
-                positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: 0, x: across, y: up, z: toward,
+                positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: 0, colors: 0, x: across, y: up, z: toward,
                 origin: start, object: member.firstPart + part.id, material: member.material, cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part.triangles.count))
             return (row, part.bounds.transformed(by: object.transform))
         }

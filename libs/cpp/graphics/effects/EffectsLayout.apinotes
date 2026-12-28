@@ -17,7 +17,6 @@ Tags:
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
-    - { Name: shader_scatter_shape, EnumKind: CFClosedEnum }
     - { Name: shader_comparison_mode, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
 Enumerators:

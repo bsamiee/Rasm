@@ -126,7 +126,7 @@ struct Worked_metal {
     constexpr float finest = 1.0e-7F;
     constexpr float patch_stretch = 3.0F;
     const Worked_face contact = tool.over(met.relief, at, seed, film, 1.0F, period);
-    const Striking blows = fold(Steps<material_mark_causes>(dents.count), Striking{}, [&](const uint index, const Striking held) -> Striking {
+    const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking held) -> Striking {
         const device material_marks& cause = dents.first[index];
         const float narrowing = metal::exp2(cause.stretch);
         const float deep = metal::abs(cause.depth) * cause.size / narrowing;

@@ -76,6 +76,16 @@
             "crossings": [{ "name": "twill", "first": "uprights", "second": "crosses", "over": 2, "under": 2, "step": 1 }],
             "seed": 2
         },
+        "splint_seat": {
+            "source": "Ash splint in a herringbone of two over two, as on a ladder back chair. The gap is an estimate",
+            "cords": [{ "name": "splint", "base": "ash_splint" }],
+            "ways": [
+                { "name": "uprights", "cord": "splint", "direction": 1.5708, "pitch": 0.0168, "crimp": 0.5 },
+                { "name": "crosses", "cord": "splint", "pitch": 0.0168, "crimp": 0.5 }
+            ],
+            "crossings": [{ "name": "twill", "first": "uprights", "second": "crosses", "over": 2, "under": 2, "step": 1 }],
+            "seed": 5
+        },
         "tatami": {
             "source": "4,000 to 5,000 rushes in a mat of 1.91 m, kusaka-tatami.com/knowledge/structure/mat, over pairs of warps 1.4 cm apart. The warps are an estimate",
             "cords": [

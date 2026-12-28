@@ -70,6 +70,20 @@ TEST_CASE("Every point of a frame falls into one cell, square or hexagonal", "[g
     });
 }
 
+TEST_CASE("Cells keep their places while a chart pans, and when a far origin moves by a power of 2") {
+    const auto over_time = [](float lowest) static {
+        const chart_frame frame{.across = value_scale_between(lowest, lowest + 1000), .up = value_scale_between(0, 1), .extent = {390, 100}, .sweep = 1};
+        return chart_lattice_over(frame, 13, chart_cell_hexagonal);
+    };
+    const auto moved = GENERATE(170.0F, -1024.0F, 4096.0F);
+    CAPTURE(moved);
+    const auto resting = over_time(0);
+    const float pair = 2 * (resting.across.highest - resting.across.lowest) / static_cast<float>(resting.columns);
+    const float pairs = (over_time(moved).across.lowest - resting.across.lowest) / pair;
+    CHECK_THAT(pairs, Catch::Matchers::WithinAbs(std::round(pairs), 1e-2));
+    CHECK_THAT(1024 / pair, Catch::Matchers::WithinAbs(std::round(1024 / pair), 1e-3));
+}
+
 TEST_CASE("The cell under a point is the hexagon whose middle is nearest") {
     const auto lattice = over(17, chart_cell_hexagonal);
     const float width = (value_scale_value(lattice.across, 1) - value_scale_value(lattice.across, 0)) / static_cast<float>(lattice.columns);

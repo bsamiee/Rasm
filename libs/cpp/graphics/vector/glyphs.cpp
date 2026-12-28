@@ -116,7 +116,7 @@ auto records(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) 
 
 template <typename Item, typename Held>
 auto beyond(std::span<Held> held, std::size_t count) noexcept -> std::span<Item> {
-    return {reinterpret_cast<Item*>(held.data() + held.size()), count};
+    return {static_cast<Item*>(__builtin_assume_aligned(held.data() + held.size(), alignof(Item))), count};
 }
 
 #pragma clang unsafe_buffer_usage end

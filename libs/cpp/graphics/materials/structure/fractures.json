@@ -175,30 +175,12 @@
             "filling": "iron_stain"
         },
         "weathered_crazing": { "base": "stained_crazing", "network": { "sheets": 1, "ratio": 0.45, "segment": 0.02, "step": 0.00042, "branches": 2, "branch_angle": 0.48, "branch_length": 0.28 }, "motion": { "curl": 0.00035, "curl_reach": 0.0015 }, "filling": "calcified_stain" },
-        "desiccation": {
-            "network": {
-                "walls": { "amplitude": 0.00539, "wavelength": 0.12, "hurst": 0.75, "ductility": 0.6 },
-                "spacing": 0.2,
-                "length": 0.2,
-                "depth": 0.03,
-                "closing": 0.5,
-                "turn": 0.9,
-                "spread": 0.7,
-                "bend": 0.5,
-                "share": 1.0,
-                "aperture": 0.016,
-                "aperture_spread": 0.25,
-                "scaling": 0.6,
-                "finest": 0.1,
-                "division": 0.6,
-                "maturity": 0.55,
-                "rounding": 0.05,
-                "seed": 2
-            },
-            "motion": { "curl": 0.004, "curl_reach": 0.014 },
-            "filling": "settled_silt",
-            "chips": { "base": "crumbled_lip", "size": 0.008, "gathering": 0.004 }
-        },
-        "settlement": { "base": "joints", "network": { "walls": { "amplitude": 0.00502, "wavelength": 0.12 }, "depth": 0.2, "step": 0.002, "segment": 0.125 }, "motion": { "slip": 1.0, "rotation": 0.012 }, "filling": "settled_silt", "chips": { "size": 0.02 } }
+        "settlement": {
+            "base": "joints",
+            "network": { "walls": { "amplitude": 0.006, "wavelength": 0.4 }, "spacing": 3.0, "length": 5.0, "depth": 0.2, "turn": 0.2, "aperture": 0.004, "finest": 0.0, "taper": 0.5, "flare": 0.6 },
+            "motion": { "offset": 0.006 },
+            "filling": { "base": "settled_silt", "open": 0.7 },
+            "chips": { "size": 0.02 }
+        }
     }
 }

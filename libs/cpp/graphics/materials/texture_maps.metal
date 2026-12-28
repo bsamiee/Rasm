@@ -1,7 +1,7 @@
-#include "program.h"
+#include "forming.h"
 #include "texture_maps.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_FIELD_STAGE(material_texture);
-MATERIAL_FIELD_STAGE(material_displacement);
+MATERIAL_STAGE(material_texture);
+MATERIAL_STAGE(material_displacement);

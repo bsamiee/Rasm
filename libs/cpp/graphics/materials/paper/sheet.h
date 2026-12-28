@@ -113,7 +113,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     constexpr float cellulose_density = 1500.0F;
     constexpr float flocculation = 0.15F;
     const Surface_location at = held.stock;
-    const Strand_guide run = straight_guide(at, pulp.grain);
+    const Strand_guide run = straight_guide(at, pulp.grain, held.period);
     const float open = (1.0F - pulp.density / cellulose_density) * metal::sqrt(1.0F - pulp.beating);
     const float caliper = pulp.weight / (cellulose_density * (1.0F - open));
 

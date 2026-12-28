@@ -26,11 +26,24 @@ typedef struct simulation_fuel {
     float soot_growth PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly soot forms in hot fuel");
     float soot_burning PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly oxygen burns hot soot away");
     float gas_absorption PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Heat radiated by the gas without soot") USUAL(0.0F, 5.0F);
+    float mixing PARAMETER(parameter_unit_one,
+        0.0F,
+        10.0F,
+        "Time fuel and air that lie unevenly in a cell take to mix before they burn, over the turn of an eddy as wide as the cell. It keeps a flame as tall on coarse cells as on fine ones. 0 burns "
+        "them "
+        "as they meet") USUAL(0.5F, 2.0F);
+    float weight PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Weight of the fuel gas over that of air, 0.55 for methane and 1.5 for propane. 0 for as heavy as air") USUAL(0.07F, 5.0F);
 } simulation_fuel;
 
-static_assert(sizeof(simulation_fuel) == 40U && alignof(simulation_fuel) == 4U);
+static_assert(sizeof(simulation_fuel) == 48U && alignof(simulation_fuel) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float simulation_fuel_lightness(const simulation_fuel fuel) { return fuel.weight > 0.0F ? 1.0F / fuel.weight - 1.0F : 0.0F; }
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Burning {
     Matter matter;
@@ -45,7 +58,7 @@ static inline auto radiated(const float temperature, const float loss, const flo
     return metal::max(cooled, metal::min(temperature, surroundings));
 }
 
-static inline auto burned(const simulation_fuel fuel, const Gas gas, const Matter held, const float interval) -> Burning {
+static inline auto burned(const simulation_fuel fuel, const Gas gas, const Matter held, const float interval, const float delay) -> Burning {
     constexpr float soot_reference_temperature = 2000.0F;
     constexpr float soot_reference_absorption = 1232.4F;
     constexpr float soot_absorption_rise = 4.8e-4F;
@@ -54,7 +67,7 @@ static inline auto burned(const simulation_fuel fuel, const Gas gas, const Matte
     const float before = air.temperature + held.excess;
     const float lit = metal::min(1.0F, metal::exp(fuel.activation * (1.0F / fuel.ignition - 1.0F / before))) * interval;
     const float oxygen = metal::max(0.0F, metal::fma(-fuel.oxygen, held.products, air.oxygen * (1.0F - held.fuel - held.products)));
-    const float spent = metal::min(held.fuel, safe_div(oxygen, fuel.oxygen, held.fuel)) * -expm1(-fuel.rate * lit);
+    const float spent = metal::min(held.fuel, safe_div(oxygen, fuel.oxygen, held.fuel)) * -expm1(-fuel.rate * lit / metal::fma(delay, fuel.rate * lit / interval, 1.0F));
     const float remaining = held.fuel - spent;
     const float hot = before + fuel.heat / fuel.heat_capacity * spent;
     const float volume = gas.volume(held);

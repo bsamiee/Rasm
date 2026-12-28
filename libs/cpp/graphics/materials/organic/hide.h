@@ -168,7 +168,7 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
 inline auto material_buffing::brushed(const Surface_state held) const -> Surface_state {
     const Surface_state napped = nap(held);
     const auto raised = [&] {
-        const Strand_guide lie = straight_guide(held.stock, nap.direction);
+        const Strand_guide lie = straight_guide(held.stock, nap.direction, held.period);
         const Strand_sample found =
             fibers.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? lie.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : lie);
         const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));

@@ -68,7 +68,7 @@ typedef struct material_blisters {
     float mouth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius a broken one opened to");
     float burst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lifted places that broke open");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const metal::float3x3 bend, const uint seed) const -> Layer_loss;
+    auto operator()(const Surface_location at, const uint seed) const -> Layer_loss;
 #endif
 } material_blisters;
 
@@ -121,7 +121,7 @@ typedef struct ROLE(wear, 0.5F) material_rind {
 
 // --- [BLISTERS]
 
-inline auto material_blisters::operator()(const Surface_location at, const metal::float3x3 bend, const uint seed) const -> Layer_loss {
+inline auto material_blisters::operator()(const Surface_location at, const uint seed) const -> Layer_loss {
     struct Raised {
         Dual<2> inside = INFINITY;
         Dual<2> lift;
@@ -129,7 +129,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
     };
 
     constexpr float narrowest = 0.5F;
-    const Dual<2> pixel = at.footprint(bend);
+    const Dual<2> pixel = at.pixel();
     const auto ragged = [&] {
         const auto places = unit_fields(at, radius, brownian, branch(seed, 1U));
         const Dual<2> jagged = places[0] + pixel.mapped(0.0F, places.field.blur_rate.x * places.scale);
@@ -138,10 +138,8 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
     const Dual<2> opened = mouth * burst > 0.0F ? ragged() : Dual<2>();
     const float slope = rise / radius;
     const auto lifted = [&](const Raised held, const Boolean_element<2> place) {
-        const auto local = Dual_vector<2, 2>::made([&](const int axis) {
-            const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
-            return with<&Dual<2>::curvature>(place.local[axis], curvature * (1.0F / place.radius));
-        });
+        const auto curved = at.coordinates();
+        const auto local = Dual_vector<2, 2>::made([&](const int axis) { return with<&Dual<2>::curvature>(place.local[axis], curved[axis].curvature * (1.0F / place.radius)); });
         const Dual<2> square = length_squared(local);
         const Dual<2> dome = max(1.0F - square, 0.0F);
         const Dual<2> opening = opened * metal::mix(narrowest, 1.0F, place.draw.y);

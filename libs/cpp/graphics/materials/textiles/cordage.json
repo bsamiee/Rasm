@@ -143,11 +143,12 @@
             "breaking": "splintered"
         },
         "bamboo_strip": {
-            "source": "The section is an estimate",
+            "source": "Split bamboo, flat on both faces. The section is an estimate",
             "strand": {
                 "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
                 "color": [0.6, 0.42, 0.21],
                 "diameter": 0.0022,
+                "fullness": 6.0,
                 "unevenness": 0.03,
                 "reach": 0.1,
                 "drift": 5.3,
@@ -156,6 +157,22 @@
             },
             "compression": 0.85,
             "breaking": "splintered"
+        },
+        "ash_splint": {
+            "source": "Splint pounded from a log of ash, 16 mm wide and 0.8 mm thick. Sizes and color are estimates",
+            "strand": {
+                "fiber": { "diameter": 0.0003, "roughness": 0.42, "ior": 1.53, "disorder": 0.015, "mottle": 0.1, "relief": 0.06, "clumping": 0.6, "tuft": 2.0, "run": 400.0, "roundness": 0.35 },
+                "color": [0.58, 0.42, 0.24],
+                "diameter": 0.00358,
+                "fullness": 10.0,
+                "unevenness": 0.04,
+                "reach": 0.15,
+                "drift": 5.3,
+                "shade": 0.1,
+                "wander": 0.03
+            },
+            "compression": 0.95,
+            "breaking": { "base": "splintered", "recoil": 0.001, "fray": 0.008 }
         },
         "rush": {
             "source": "Igusa of 1 mm, tatamize.com/tatamiseikatunosusume/tatmiomotenosyurui",

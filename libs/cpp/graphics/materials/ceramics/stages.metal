@@ -1,7 +1,7 @@
 #include "fired_clay.h"
 #include "glazing.h"
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

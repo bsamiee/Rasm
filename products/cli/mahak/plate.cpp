@@ -1,15 +1,13 @@
 #include <algorithm>
 
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 #undef MATERIAL_STAGE
-#undef MATERIAL_FIELD_STAGE
-#undef MATERIAL_JOIN
-#define MATERIAL_STAGE(stage)
-#define MATERIAL_FIELD_STAGE(stage)
-#define MATERIAL_JOIN(stage)
+#undef MATERIAL_LOSS
+#define MATERIAL_STAGE(...)
+#define MATERIAL_LOSS(...)
 
 #include "presets.h"
 

@@ -1,7 +1,7 @@
 #include "aging.h"
 #include "compounds.h"
 #include "foams.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "mold_finish.h"
 #include "molding.h"
@@ -24,6 +24,6 @@ MATERIAL_STAGE(material_granules);
 MATERIAL_STAGE(material_printing);
 MATERIAL_STAGE(material_sheeting);
 MATERIAL_STAGE(material_register);
-MATERIAL_JOIN(material_press_plate);
+MATERIAL_STAGE(material_press_plate);
 MATERIAL_STAGE(material_tire_face);
 MATERIAL_SPACINGS(material_sheeting);

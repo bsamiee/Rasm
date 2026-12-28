@@ -28,6 +28,7 @@
         "sandblast": { "base": "first_grind", "removal": 0.0008, "reference": 0.3, "bridging": 0.0, "pad": 0.1, "grit": 80.0, "hardness": 0.9, "tearing": 0.0, "scratches": 0.0, "seed": 8 },
         "water_jet": { "removal": 0.0004, "reference": 0.3, "selectivity": 1.7, "pad": 0.05, "unevenness": 0.25, "roughness": 0.5, "seed": 9 },
         "acid": { "removal": 0.0003, "reference": 0.3, "selectivity": 4.0, "pad": 0.4, "unevenness": 0.2, "roughness": 0.55, "seed": 10, "source": "Assumed: lime dissolves, quartz stays" },
+        "stripper": { "removal": 0.0001, "roughness": 0.5, "source": "Authored, for a coat that is peeled or dissolved and leaves what lies below as it was" },
         "foot_traffic": {
             "removal": 2e-6,
             "reference": 0.3,
@@ -59,6 +60,7 @@
         "sandblasted": { "passes": ["sandblast"], "load": 1.0 },
         "water_jetted": { "passes": ["water_jet"], "load": 1.0 },
         "acid_etched": { "passes": ["acid"], "load": 1.0 },
+        "stripped": { "passes": ["stripper"], "load": 1.0 },
         "trodden": { "passes": ["foot_traffic"], "load": 1.0, "years": 25.0 },
         "worn_threshold": { "passes": [{ "base": "foot_traffic", "removal": 4e-5 }], "load": 1.0, "years": 100.0 },
         "driven": { "passes": ["tires"], "load": 1.0, "years": 20.0 }

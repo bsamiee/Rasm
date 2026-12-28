@@ -166,17 +166,19 @@ static inline chart_scaled chart_scaled_over(const value_scale scale, const uint
     return scaled;
 }
 
-MEANING("Cells of about a wanted size along one scale. Their edges stay at the same values while the chart pans")
+MEANING("Cells of about a wanted size along one scale, so many of which repeat together. That many divide a power of 2, so their edges stay at the same values while the chart pans, and "
+        "when its origin moves by such a power")
 
-static inline chart_run chart_run_over(const value_scale scale, const float extent, const float size, const float padding) {
+static inline chart_run chart_run_over(const value_scale scale, const float extent, const float size, const float together) {
     const float low = value_scale_coordinate(scale, scale.lowest);
     const float high = value_scale_coordinate(scale, scale.highest);
-    const float wanted = __builtin_fabsf(high - low) * size / __builtin_fabsf(extent);
-    const float power = __builtin_exp2f(__builtin_floorf(__builtin_log2f(wanted)));
-    const float digits = 256.0F;
-    const float step = power * __builtin_floorf(wanted / power * digits + 0.5F) / digits;
-    const float first = (__builtin_floorf(__builtin_fminf(low, high) / (2.0F * step)) - 0.5F * padding) * 2.0F;
-    const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / step) + padding;
+    const float span = __builtin_fabsf(high - low);
+    const float whole = __builtin_exp2f(__builtin_ceilf(__builtin_log2f(span) - 0x1p-10F));
+    const float parts = __builtin_floorf(whole * __builtin_fabsf(extent) / (span * size * together) + 0.5F);
+    const float step = whole / (together * __builtin_fmaxf(parts, 1.0F));
+    const float beyond = together - 1.0F;
+    const float first = (__builtin_floorf(__builtin_fminf(low, high) / (together * step)) - beyond) * together;
+    const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / step) + 2.0F * beyond;
     const float start = value_scale_at_coordinate(scale, (low < high ? first : last) * step);
     const float end = value_scale_at_coordinate(scale, (low < high ? last : first) * step);
     const chart_run run = {.scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer}, .count = (uint32_t)(last - first)};
@@ -186,9 +188,9 @@ static inline chart_run chart_run_over(const value_scale scale, const float exte
 MEANING("Cells laid over the whole of a rectangular frame, each about so many pixels wide")
 
 static inline chart_lattice chart_lattice_over(const chart_frame frame, const float size, const chart_cell cell) {
-    const float padding = cell == chart_cell_hexagonal ? 2.0F : 0.0F;
-    const chart_run across = chart_run_over(frame.across, frame.extent.x, size, padding);
-    const chart_run up = chart_run_over(frame.up, frame.extent.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, padding);
+    const float together = cell == chart_cell_hexagonal ? 2.0F : 1.0F;
+    const chart_run across = chart_run_over(frame.across, frame.extent.x, size, together);
+    const chart_run up = chart_run_over(frame.up, frame.extent.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, together);
     const chart_lattice lattice = {.across = across.scale, .up = up.scale, .columns = across.count, .rows = up.count, .cell = cell};
     return lattice;
 }

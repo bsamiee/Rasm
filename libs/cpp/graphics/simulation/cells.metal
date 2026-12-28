@@ -27,7 +27,8 @@
     const float3 middle = grid.center(int3(index));
     const auto below = [&](const uint axis) { return middle - 0.5F * float3(axis_unit(axis)) * grid.spacing; };
     const Met met = fold(Steps<simulation_most_bodies>(standing.bodies), Met{float4(0.0F), float3(0.0F), float3(0.0F), float3(0.0F), 0.0F}, [&](const uint at, const Met held) {
-        const simulation_body body = bodies[at];
+        const simulation_body stated = bodies[at];
+        const simulation_body body = stated.openness > 0.0F ? stated : with<&simulation_body::shape>(stated, resolved_shape(stated.shape, grid));
         const float4 share(along_axes([&](const uint axis) { return occupied(body.shape, below(axis), width); }), occupied(body.shape, middle, width));
         const auto passing = [&](const uint axis) { return (float3(body.velocity) + metal::cross(float3(body.spin), below(axis) - float3(body.shape.center)))[axis]; };
         const float3 deep = metal::select(float3(INFINITY), 2.0F * float3(body.shape.extent), grid.cells > 1);

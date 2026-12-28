@@ -126,7 +126,7 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
         strayed.uneven(3, at).standard.without_unresolved_variance(),
         breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, lowered), lie.gathered) : lie.gathered,
         neck > 0.0F ? 1.0F - smoothstep(nape, nape + neck, lengthwise) : Dual<2>(),
-        laid.footprint(metal::float3x3(0.0F))
+        laid.pixel()
     };
 }
 

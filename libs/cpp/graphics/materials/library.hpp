@@ -29,7 +29,6 @@
 #include "graphics/scheduling/schedule.hpp"
 #include "loss.h"
 #include "materials.h"
-#include "program.h"
 #include "records.hpp"
 #include "spacings.hpp"
 #include "stage.h"

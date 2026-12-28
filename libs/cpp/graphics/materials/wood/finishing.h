@@ -73,16 +73,17 @@ typedef struct ROLE(finish, 0.5F) material_charring {
 } material_charring;
 
 typedef struct ROLE(wear, 1.0F) material_greying {
-    packed_float3 color COLOR("Color of the cellulose sun and rain leave behind");
+    packed_float3 color COLOR("Color of the pale cellulose sun and rain leave, before any mildew");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its loose fibers") USUAL(0.6F, 1.0F);
     packed_float3 browned COLOR("Color of wood the sun reached and no rain washed, as under an eave");
     packed_float3 mildew COLOR("Color of the mildew in open wood");
-    float mildew_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wood mildew takes");
+    float mildew_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the washed wood mildew darkens once it has settled, soft wood more") USUAL(0.0F, 0.3F);
     material_rays checks MEANING("Cracks that open along the rays as the face dries, on fresh wood too");
     float opening PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth of a check over its width") USUAL(1.0F, 10.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time outdoors, no longer than since the face was laid") USUAL(0.0F, 50.0F);
     float lifetime PARAMETER(parameter_unit_year, 0.01F, 1000.0F, "Time in which wood open to the whole sky and turned to the sun keeps 1/e of its lignin") USUAL(0.2F, 3.0F);
-    float washing PARAMETER(parameter_unit_year, 0.01F, 1000.0F, "Time in which open rain leaves 1/e of what the sun browned") USUAL(0.2F, 3.0F);
+    float washing PARAMETER(parameter_unit_year, 0.01F, 1000.0F, "Time in which open rain leaves 1/e of what the sun browned") USUAL(0.05F, 3.0F);
+    float settling PARAMETER(parameter_unit_year, 0.01F, 1000.0F, "Time in which mildew takes hold of the washed wood and turns it gray, little of it showing in the first half") USUAL(0.5F, 5.0F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of the gray fibers, the brown under them reaching some 8 times deeper") USUAL(0.0001F, 0.0003F);
     float erosion PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth one year of sun and rain takes off the softest wood, the grain standing up as ridges") USUAL(0.0F, 0.00015F);
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);
@@ -115,6 +116,7 @@ struct Weathered_wood {
     Dual<2> cloud MEANING("How much more of the weather this place took than its board");
     Dual<2> browned MEANING("Share of its lignin the sun broke down");
     Dual<2> washed MEANING("Share of its color the rain then took");
+    float settled MEANING("Share of its mildew that has grown");
     Dual<2> eroded MEANING("Meters worn off");
     Lumen_sample check MEANING("Cracks along the rays");
 };
@@ -183,7 +185,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 [[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held, const Fractured crack) const -> Dual<2> {
     const auto opened = [&] {
         const Dual<2> closed = metal::isfinite(crack.edge.value) ? 1.0F - crack.within(crack.opening) : Dual<2>(1.0F);
-        return crown * crack.influence(reach) + slotted(split(), crack, crack.stock.footprint(metal::float3x3(0.0F)), 1.0F).depth - crack.lift(motion, closed) - crack.settled * closed;
+        return crown * crack.influence(reach) + slotted(split(), crack, crack.stock.pixel(), 1.0F).depth - crack.lift(motion, closed) - crack.settled * closed;
     };
     const Dual<2> fallen = crack.presence.value + crack.unseen.value > 0.0F ? opened() : Dual<2>();
     return (Wood_sample::met(held).softness() * depth + fallen) * degree;
@@ -208,7 +210,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(own * (1.0F + browning * heated), black, coal); });
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
             toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
-        const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.footprint(metal::float3x3(0.0F)), 1.0F).light : 1.0F;
+        const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.pixel(), 1.0F).light : 1.0F;
         const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
         return Wood_sample::celled(toned, firm, wood.pore)
             .with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility>(face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, light, degree));
@@ -226,6 +228,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 
 [[gnu::always_inline]] inline auto material_greying::met(const Surface_state held) const -> Weathered_wood {
     constexpr float standing = 0.8F;
+    constexpr float lateness = 4.0F;
     const Wood_sample wood = Wood_sample::met(held);
     const Surface_location grain = wood.grain.location();
     const uint field = branch(held.element, 3U);
@@ -236,7 +239,10 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const float rain = held.surroundings.rain;
     const float coal = charcoal(held.heat);
     const Dual<2> spent = -expm1(sunned * safe_div(-1.0F, lifetime)) * (1.0F - coal);
-    return {wood, cloud, spent, spent * -expm1(elapsed * safe_div(-rain, washing)), soft * sunned * (erosion * rain * (1.0F - standing * coal)), rays_cut(checks, wood.grain, branch(field, 2U))};
+    const float settled = -expm1(-metal::powr(elapsed.value * safe_div(rain, settling), lateness));
+    return {
+        wood, cloud, spent, spent * -expm1(elapsed * safe_div(-rain, washing)), settled, soft * sunned * (erosion * rain * (1.0F - standing * coal)), rays_cut(checks, wood.grain, branch(field, 2U))
+    };
 }
 
 [[gnu::always_inline]] inline auto material_greying::lost(const Surface_state held) const -> Dual<2> {
@@ -250,9 +256,9 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Weathered_wood aged = met(held);
     const float reached = metal::max(held.surroundings.worn.value, 0.0F) / metal::max(depth, finest);
     const float open = metal::saturate(aged.check.share.value);
-    const float brown = aged.browned.value * metal::exp(-reached / deeper);
     const float gray = aged.washed.value * metal::exp(-reached);
-    const float damp = metal::saturate(mildew_share * (2.0F * aged.wood.softness().value + aged.cloud.value) + aged.wood.pore.share.value + open);
+    const float brown = safe_div(metal::max(aged.browned.value * metal::exp(-reached / deeper) - gray, 0.0F), 1.0F - gray);
+    const float damp = metal::saturate(aged.settled * (mildew_share * (0.5F + aged.wood.softness().value + aged.cloud.value) + aged.wood.pore.share.value) + open);
     const Band_spectrum sheltered = Pigment::from(float3(browned)).absorption;
     const Band_spectrum silver = mix(Pigment::from(float3(color)), Pigment::from(float3(mildew)), damp).absorption;
     const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(mix(own, sheltered, brown), silver, metal::max(gray, open)); });

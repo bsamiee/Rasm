@@ -213,7 +213,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const auto silvered = [&] { return phase_mixed(clear, submerged(metallic_beneath(dielectric_surface(), float3(metal), roughness, 0.0F), body, roughness, mass), metallizing); };
         const auto sheet = metallizing > 0.0F ? silvered() : clear;
 
-        const Dual<2> rise = pulls.relief(straight_guide(own, 0.0F)) + woven * print_through + left * wound.layers + wound.ridge + pillow + bridge + tents.rise;
+        const Dual<2> rise = pulls.relief(straight_guide(own, 0.0F).closing(strip.width > 0.0F ? Pattern_period{} : held.period, rotation(strip.direction))) + woven * print_through + left * wound.layers + wound.ridge + pillow + bridge + tents.rise;
         const Dual<2> bed = loose > 0U ? rise : held.height * (1.0F - flattening);
         const Dual<2> face = loose > 0U ? rise : max(held.coat * ((1.0F - flattening) * following), bed) + rise;
         const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(sheet, bed, face, max(held.edge, edge)) >> folding;

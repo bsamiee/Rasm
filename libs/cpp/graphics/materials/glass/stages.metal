@@ -2,7 +2,7 @@
 #include "edge.h"
 #include "fluorescence.h"
 #include "glazing.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "mirror.h"
 #include "sheet.h"
 #include "temper.h"

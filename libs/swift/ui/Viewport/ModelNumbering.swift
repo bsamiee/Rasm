@@ -67,7 +67,7 @@ final class ModelNumbering: Equatable, Sendable {
         let lists = slots.map { numbers in numbers.adjacentPairs().allSatisfy { former, latter in latter == former &+ 1 } ? [] : numbers }
         let starts = lists.map(\.count).reductions(0, +)
         let listed = lists.flatMap(\.self)
-        let materials = try listed.isEmpty ? nil : device.buffer(copying: listed.span, label: "Viewport.Materials")
+        let materials: (any MTLBuffer)? = try listed.isEmpty ? nil : device.buffer(copying: listed.span, label: "Viewport.Materials")
 
         self.naming = naming
         self.materials = materials

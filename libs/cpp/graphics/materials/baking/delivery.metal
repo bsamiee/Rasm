@@ -1,5 +1,4 @@
 #include "delivery.h"
-#include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/kernel.h"

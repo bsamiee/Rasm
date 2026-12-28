@@ -34,12 +34,11 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_finish", "base": "rolled" },
-            { "stage": "material_corrosion", "base": "pitted_rust", "age": 4.0, "name": "old_steel" },
+            { "stage": "material_corrosion", "base": "pitted_rust", "age": 4.0 },
             { "stage": "material_coating", "base": "enamel", "film": { "colorants": [{ "pigment": "pigment_yellow_ochre", "share": 0.25 }], "roughness": 0.63 }, "loss": { "dose": 6.0 } },
             {
                 "stage": "material_coating",
                 "base": "enamel",
-                "name": "blue_enamel",
                 "film": {
                     "colorants": [
                         { "pigment": "pigment_phthalo_blue", "share": 0.128 },
@@ -65,32 +64,28 @@
                 "loss": { "dose": 2.0, "fronts": { "preference": { "shade": -1.2, "runoff": 1.2 }, "seed": 71 }, "rolling": 0.00025 }
             },
             {
-                "stage": "material_stripping",
-                "with": "blue_enamel",
-                "depth": 0.00027,
-                "share": {
+                "stage": "material_abrasion",
+                "passes": [{ "base": "stripper", "removal": 0.00027 }],
+                "load": {
                     "field": { "stage": "field_noise", "domain": { "wavelength": 0.16, "seed": { "seed": 78 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
                     "knots": [
                         [0.08, 0],
                         [0.36, 1]
                     ],
                     "blend": "linear"
-                },
-                "polish": 0.16
+                }
             },
             {
-                "stage": "material_stripping",
-                "with": "old_steel",
-                "depth": 0.00042,
-                "share": {
+                "stage": "material_abrasion",
+                "passes": [{ "base": "stripper", "removal": 0.00042 }],
+                "load": {
                     "field": { "stage": "field_noise", "domain": { "wavelength": 0.041, "seed": { "seed": 79 } }, "octaves": { "detail": 3, "roughness": 0.5, "lacunarity": 2 } },
                     "knots": [
                         [0.23, 0],
                         [0.43, 1]
                     ],
                     "blend": "linear"
-                },
-                "polish": 0.13
+                }
             },
             { "stage": "material_weathering", "base": "wall_rain" },
             { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }

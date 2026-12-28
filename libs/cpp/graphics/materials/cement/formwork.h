@@ -231,7 +231,7 @@ inline auto material_lifts::laid(const Surface_location at, const Pattern_period
         return (cospi(warp) * cospi(weft) * seen + hidden(warp, steepness, seen.value) + hidden(weft, steepness, seen.value)) * (0.5F * crossing);
     };
     const Dual<2> textile = crossing > 0.0F && metal::all(weave > 0.0F) ? woven() : Dual<2>();
-    const Dual<2> wrinkles = folds.active() ? folds.relief(straight_guide(held.site, 0.0F)) : Dual<2>();
+    const Dual<2> wrinkles = folds.active() ? folds.relief(straight_guide(held.site, 0.0F, held.period)) : Dual<2>();
     const Dual<2> lining = boarded ? wood.state.height * metal::sqrt(fresh) : Dual<2>();
     const Dual<2> imprint = (textile + wrinkles - lining) * transfer - pooled * film;
 

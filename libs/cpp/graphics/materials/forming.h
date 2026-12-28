@@ -49,15 +49,6 @@ static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 
 
 #ifdef __METAL_VERSION__
 
-struct Bake_pixel {
-    uint2 pixel;
-    uint index;
-    uint2 stored;
-
-    explicit Bake_pixel(const constant Material_region& region)
-        : pixel{grid_position()}, index{(pixel.y - region.first.y) * region.stride + pixel.x - region.first.x}, stored{region.whole != 0U ? pixel : pixel - uint2(region.first.x, region.first.y)} {}
-};
-
 constant bool material_is_varied [[function_constant(0)]];
 constant bool material_is_carried [[function_constant(1)]];
 constant uint material_absent [[function_constant(2)]];
@@ -118,8 +109,6 @@ struct Material_host {
 
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
-    auto volume(const uint slot) const -> Texture_volume { return textures.volume(slot); }
-
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         switch (basis) {
         case field_basis_site:
@@ -169,9 +158,20 @@ template <auto... Part, typename Stage>
     return own;
 }
 
+template <typename Own>
+[[gnu::always_inline]] static inline auto leaning(const Own own, const int) -> decltype(own().leans()) {
+    return own().leans();
+}
+
+template <typename Own>
+[[gnu::always_inline]] static inline auto leaning(const Own, const long) -> bool {
+    return false;
+}
+
 template <typename Stage, typename Form>
 [[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
-    const uint moves = controls.carried();
+    const bool leans = leaning([&] { return controls.at(~0U, 0.0F); }, 0);
+    const uint moves = leans ? 0U : controls.carried();
     const Carried_relief carried = fold(Steps<field_controls_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
         const uint entry = round - 1U;
         const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();

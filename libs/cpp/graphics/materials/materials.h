@@ -7,7 +7,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "library.h"
-#include "program.h"
 #include "stage.h"
 #include "texel.h"
 

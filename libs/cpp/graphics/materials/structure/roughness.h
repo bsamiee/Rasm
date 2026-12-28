@@ -80,7 +80,7 @@ static inline auto rough(const Surface_location at, const float3 wavelength, con
 template <uint Octaves>
 inline auto material_roughness::fields(const Surface_location at, const uint seed, const float smoothing, const float3 origin) const -> Self_affine_fields {
     const auto axes = lay_axes(direction, stretch);
-    return self_affine_fields<Octaves>(axes * at, metal::float3x3(0.0F), wavelength, hurst, ductility, seed, metal::max(finest, finest_relief), smoothing, axes * origin);
+    return self_affine_fields<Octaves>(axes * at, wavelength, hurst, ductility, seed, metal::max(finest, finest_relief), smoothing, axes * origin);
 }
 
 inline auto material_roughness::operator()(const Surface_location at, const uint seed) const -> Dual<2> { return active() ? skewed(fields(at, seed)[0], skew) * amplitude : Dual<2>(); }

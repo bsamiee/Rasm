@@ -60,6 +60,7 @@ struct Sheet {
     float opacity;
     bool turned{};
     float aside{};
+    std::optional<std::array<float, 3>> painted{};
 };
 
 struct Subject {
@@ -85,6 +86,13 @@ constexpr auto with(viewport_layers layers, auto change) -> viewport_layers {
 auto drawn(const Image& image, const Subject& subject) -> std::vector<std::array<float, 4>> {
     const auto positions = checked(image.gpu.upload(std::to_array<packed_float3>({{.x = -1, .y = -1, .z = 0}, {.x = 1, .y = -1, .z = 0}, {.x = -1, .y = 1, .z = 0}, {.x = 1, .y = 1, .z = 0}})));
     const auto triangles = checked(image.gpu.upload(std::to_array<std::uint32_t>({0, 1, 3, 0, 3, 2})));
+    const auto paint = [&](const Sheet& sheet) {
+        const auto [red, green, blue] = sheet.painted.value_or(std::array{1.0F, 1.0F, 1.0F});
+        return checked(image.gpu.upload(std::vector(6UZ, packed_float4{.x = red, .y = green, .z = blue, .w = 1})));
+    };
+    const auto painted = subject.sheets | std::views::transform(paint) | std::ranges::to<std::vector>();
+    std::vector<id<MTLAllocation>> reached{positions, triangles};
+    reached.append_range(painted);
     const auto body = [&](std::uint32_t at) {
         const auto& sheet = subject.sheets[at];
         const float way = sheet.turned ? -1.0F : 1.0F;
@@ -95,6 +103,7 @@ auto drawn(const Image& image, const Subject& subject) -> std::vector<std::array
             .slots = 0,
             .materials = 0,
             .parts = 0,
+            .colors = sheet.painted ? painted[at].gpuAddress : 0U,
             .x = {.x = way, .y = 0, .z = 0},
             .y = {.x = 0, .y = 1, .z = 0},
             .z = {.x = 0, .y = 0, .z = way},
@@ -141,7 +150,7 @@ auto drawn(const Image& image, const Subject& subject) -> std::vector<std::array
                 .targets = writing(false),
                 .vertex_count = 6U,
                 .instance_count = count,
-                .indirect_resources = {positions, triangles},
+                .indirect_resources = reached,
                 .constants = {{.index = viewport_section_constant_notched, .value = false}}},
             {.vertex_entry = "viewport_fullscreen_vertex", .fragment_entry = "viewport_layers_resolve", .fragment_buffers = {{.index = 2, .buffer = layers}}, .targets = writing(true)}
         }
@@ -173,6 +182,10 @@ TEST_CASE("Surfaces laid over a picture show in the order they stand, by their o
             .sheets = {{.depth = 2, .color = green, .opacity = 0.1F}, {.depth = 4, .color = green, .opacity = 0.1F, .turned = true}},
             .layers = with(plain, [](viewport_layers& layers) static { layers.stain = 2; }),
             .expected = over(times(over(picture, green, 0.1F), green), green, 0.1F)},
+        {.name = "one painted at its corners",
+            .sheets = {{.depth = 2, .color = green, .opacity = 0.5F, .painted = std::array{0.5F, 0.25F, 1.0F}}},
+            .layers = plain,
+            .expected = over(picture, times(green, {0.5F, 0.25F, 1.0F}), 0.5F)},
         {.name = "one that fades behind the scene",
             .sheets = {{.depth = 5, .color = red, .opacity = 0.8F}},
             .layers = with(plain,

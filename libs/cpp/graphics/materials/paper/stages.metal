@@ -1,6 +1,6 @@
 #include "aging.h"
 #include "finishing.h"
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
 #include "impression.h"
 #include "marbling.h"
@@ -18,4 +18,4 @@ MATERIAL_STAGE(material_impression);
 MATERIAL_STAGE(material_cockling);
 MATERIAL_STAGE(material_paper_aging);
 MATERIAL_STAGE(material_foxing);
-MATERIAL_JOIN(material_mounting);
+MATERIAL_STAGE(material_mounting);

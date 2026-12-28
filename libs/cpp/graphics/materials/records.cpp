@@ -82,14 +82,7 @@ auto cases_of(const material_parameter& parameter) -> std::vector<std::string> {
     return listed_names(viewed(parameter.cases, parameter.case_count), [](const material_case& held) static { return held.name; });
 }
 
-auto shown(const glz::generic& value) -> std::string {
-    const auto whole = value.dump().value_or(std::string{});
-    return whole.size() > 64U ? whole.substr(0U, 61U) + "..." : whole;
-}
-
 auto quoted(std::string_view text) -> std::string { return glz::write_json(text).value_or(std::string{}); }
-
-auto is_name(std::string_view text) -> bool { return !text.empty() && !text.contains('.') && !text.contains('[') && !text.contains(']'); }
 
 // --- [DEFINITIONS]
 
@@ -110,26 +103,26 @@ auto entry_size(const material_parameter& parameter, const Definition* _Nullable
 
 auto members(const Definition& definition) { return std::views::zip(definition.parameters, definition.parts); }
 
-auto blank_value(const material_parameter& parameter, const Definition* _Nullable part) -> Value {
-    switch (parameter.kind) {
+auto shape_of(material_parameter_kind kind) -> decltype(Value::held) {
+    switch (kind) {
     case material_parameter_kind_number:
     case material_parameter_kind_color:
     case material_parameter_kind_choice:
     case material_parameter_kind_entry:
     case material_parameter_kind_surface:
     case material_parameter_kind_word:
-        return {.held = std::vector<Control>(std::max(1U, parameter.count))};
+        return std::vector<Control>{};
     case material_parameter_kind_part:
     case material_parameter_kind_rows:
-        return {.held = is_list(parameter) ? std::vector<Record>{} : std::vector{blank(*part)}};
+        return std::vector<Record>{};
     case material_parameter_kind_picture:
-        return {.held = Picture{}};
+        return Picture{};
     case material_parameter_kind_guide:
-        return {.held = Guide{}};
+        return Guide{};
     case material_parameter_kind_response:
-        return {.held = Response{}};
+        return Response{};
     case material_parameter_kind_field:
-        return {.held = Source{}};
+        return Source{};
     }
     __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
 }
@@ -206,17 +199,37 @@ auto knots_json(const material_parameter& parameter, const Response& response, s
            | std::ranges::to<glz::generic::array_t>();
 }
 
+auto response(const field_response& held) -> Response {
+    return {
+        .knots = viewed(held.knots.first, held.knots.count) | std::views::transform([](const field_knot& knot) static {
+            return Knot{.at = knot.at, .value = {double{knot.value.x}, double{knot.value.y}, double{knot.value.z}, double{knot.value.w}}};
+        }) | std::ranges::to<std::vector>(),
+        .blend = held.blend,
+        .measure = held.measure,
+    };
+}
+
+auto response_json(const material_parameter& parameter, const Response& held, std::uint32_t lanes) -> glz::generic::object_t {
+    glz::generic::object_t made{};
+    made["knots"] = knots_json(parameter, held, lanes);
+    made["blend"] = glz::generic(name_of(held.blend));
+    made["measure"] = glz::generic(name_of(held.measure));
+    return made;
+}
+
+auto follower_json(const material_parameter& parameter, const Follower& follower) -> glz::generic::object_t {
+    auto made = response_json(parameter, follower.response, follower.lanes);
+    made["field"] = source_json(follower.source);
+    made["lane"] = glz::generic(name_of(follower.lane));
+    made["reach"] = glz::generic(name_of(follower.reach));
+    return made;
+}
+
 auto control_json(const material_parameter& parameter, const Control& held) -> glz::generic {
     const auto followed = [&](const Follower& follower) {
         std::array<double, 4U> numbers{};
         std::ranges::copy(held.lanes | std::views::drop(follower.first) | std::views::take(follower.lanes), numbers.begin());
-        glz::generic::object_t made{};
-        made["field"] = source_json(follower.source);
-        made["knots"] = knots_json(parameter, follower.response, follower.lanes);
-        made["blend"] = glz::generic(name_of(follower.response.blend));
-        made["measure"] = glz::generic(name_of(follower.response.measure));
-        made["lane"] = glz::generic(name_of(follower.lane));
-        made["reach"] = glz::generic(name_of(follower.reach));
+        auto made = follower_json(parameter, follower);
         made["value"] = lanes_json(parameter, numbers, follower.lanes);
         made["follows"] = glz::generic(follower.follows);
         return glz::generic(std::move(made));
@@ -258,22 +271,13 @@ auto value_json(const material_parameter& parameter, const Value& value) -> glz:
                               return glz::generic(std::move(made));
                           },
                           [&](const Guide& held) {
-                              glz::generic::object_t made{};
+                              auto made = response_json(parameter, held.response, std::max(1U, parameter.lanes));
                               made["field"] = source_json(held.source);
-                              made["knots"] = knots_json(parameter, held.response, std::max(1U, parameter.lanes));
-                              made["blend"] = glz::generic(name_of(held.response.blend));
-                              made["measure"] = glz::generic(name_of(held.response.measure));
                               made["lane"] = glz::generic(name_of(held.lane));
                               made["extent"] = glz::generic(glz::generic::array_t{glz::generic(held.extent[0]), glz::generic(held.extent[1])});
                               return glz::generic(std::move(made));
                           },
-                          [&](const Response& held) {
-                              glz::generic::object_t made{};
-                              made["knots"] = knots_json(parameter, held, std::max(1U, parameter.lanes));
-                              made["blend"] = glz::generic(name_of(held.blend));
-                              made["measure"] = glz::generic(name_of(held.measure));
-                              return glz::generic(std::move(made));
-                          },
+                          [&](const Response& held) { return glz::generic(response_json(parameter, held, std::max(1U, parameter.lanes))); },
                           [](const Source& held) static { return source_json(held); }
                       },
         value.held);
@@ -530,21 +534,47 @@ auto choose(Enum& held, const glz::generic& value, const std::string& place) -> 
     const auto* const text = value.get_if<std::string>();
     const auto found = text != nullptr ? case_of<Enum>(*text) : std::nullopt;
     held = found.value_or(held);
-    return found ? std::expected<void, Refusal>{}
-                 : refused(material_refusal_unknown, place, std::format("is {}. {}", shown(value), offered(text != nullptr ? *text : std::string{}, case_names<Enum>())));
+    return found ? accepted() : refused(material_refusal_unknown, place, std::format("is {}. {}", shown(value), offered(text != nullptr ? *text : std::string{}, case_names<Enum>())));
 }
 
 auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
     const auto* const text = value.get_if<std::string>();
     held = text != nullptr ? *text : std::string{};
-    return text != nullptr || value.is_null() ? std::expected<void, Refusal>{} : refused(material_refusal_unfit, place, std::format("is {}, no text", shown(value)));
+    return text != nullptr || value.is_null() ? accepted() : refused(material_refusal_unfit, place, std::format("is {}, no text", shown(value)));
 }
 
 auto write_name(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
     return write_text(held, value, place).and_then([&] {
-        return value.is_null() || is_name(held) ? std::expected<void, Refusal>{}
-                                                : refused(material_refusal_unfit, place, std::format("is {}. A name has no dot or bracket and is not empty", shown(value)));
+        return value.is_null() || is_name(held) ? accepted() : refused(material_refusal_unfit, place, std::format("is {}. A name has no dot or bracket and is not empty", shown(value)));
     });
+}
+
+template <typename Entry>
+auto change_list(std::vector<Entry>& held, const glz::generic::object_t& changes, const std::string& place, const std::string& inserted, std::size_t most, auto name, const Entry& fresh, auto read)
+    -> std::expected<void, Refusal> {
+    return each(changes, [&](const auto& row) -> std::expected<void, Refusal> {
+        const auto at = joined(place, row.first);
+        const auto named = std::ranges::find(held, row.first, name);
+        const auto index = named != held.end() ? std::optional{static_cast<std::size_t>(named - held.begin())} : index_of(row.first);
+        const bool inside = index && *index < held.size();
+        const bool grows = index && *index <= held.size() && (*index == held.size() || inserted == at);
+        const auto spot = held.begin() + static_cast<std::ptrdiff_t>(std::min(index.value_or(0U), held.size()));
+        const auto add = [&] {
+            auto entry = fresh;
+            return read(entry, row.second, at, held.size()).transform([&] { held.insert(spot, std::move(entry)); });
+        };
+        return row.second.is_null() && inside ? accepted().transform([&] { held.erase(spot); })
+               : grows && held.size() == most ? refused(material_refusal_outside, at, std::format("is one more than the {} that fit", most), {0.0, static_cast<double>(most)})
+               : grows                        ? add()
+               : inside                       ? read(*spot, row.second, at, *index)
+                                              : refused(material_refusal_absent, at, std::format("is no entry of {}. {}", held.size(), offered(row.first, listed_names(held, name))));
+    });
+}
+
+template <typename Held>
+auto restored(Held& held, const Held* _Nullable usual, const std::string& place) -> std::expected<void, Refusal> {
+    held = usual != nullptr ? *usual : held;
+    return usual != nullptr ? accepted() : refused(material_refusal_absent, place, "stands on no preset to return to");
 }
 
 auto write_knots(Response& held, const material_parameter& parameter, std::uint32_t lanes, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
@@ -563,35 +593,22 @@ auto write_knots(Response& held, const material_parameter& parameter, std::uint3
         held.knots.clear();
         return each(std::views::indices(rows->size()), [&](std::size_t index) { return knot((*rows)[index], indexed(place, index)).transform([&](const Knot& made) { held.knots.push_back(made); }); });
     };
-    const auto change = [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto& [token, item] = row;
-        const auto index = index_of(token);
-        const auto at = joined(place, token);
-        const auto erase = [&] {
-            held.knots.erase(held.knots.begin() + static_cast<std::ptrdiff_t>(*index));
-            return std::expected<void, Refusal>{};
-        };
-        const auto write = [&] {
-            return knot(item, at).transform([&](const Knot& made) {
-                held.knots.resize(std::max(held.knots.size(), *index + 1U));
-                held.knots[*index] = made;
-            });
-        };
-        return !index || *index > held.knots.size() || (item.is_null() && *index == held.knots.size()) ? refused(material_refusal_absent, at, std::format("is no knot of {}", held.knots.size()))
-               : item.is_null()                                                                        ? erase()
-                                                                                                       : write();
-    };
-    const auto cleared = [&] {
-        held.knots.clear();
-        return std::expected<void, Refusal>{};
-    };
-    const auto outcome = value.is_null()      ? cleared()
+    const auto change = [&](Knot& into, const glz::generic& item, const std::string& at, std::size_t) { return knot(item, at).transform([&](const Knot& made) { into = made; }); };
+    const auto unnamed = [](const Knot&) static { return std::string{}; };
+    const auto outcome = value.is_null()      ? accepted().transform([&] { held.knots.clear(); })
                          : rows != nullptr    ? replaced()
-                         : changes != nullptr ? each(*changes, change)
+                         : changes != nullptr ? change_list(held.knots, *changes, place, {}, std::size_t{field_rows_limit}, unnamed, Knot{}, change)
                                               : refused(material_refusal_unfit, place, std::format("is {}, no list of knots", shown(value)));
-    return outcome.and_then([&] {
-        return std::ranges::is_sorted(held.knots, {}, &Knot::at) ? std::expected<void, Refusal>{} : refused(material_refusal_unfit, place, "is out of order. Knots rise by the value of their field");
-    });
+    return outcome.and_then(
+        [&] { return std::ranges::is_sorted(held.knots, {}, &Knot::at) ? accepted() : refused(material_refusal_unfit, place, "is out of order. Knots rise by the value of their field"); });
+}
+
+auto write_response(Response& held, const material_parameter& parameter, std::uint32_t lanes, std::string_view word, const glz::generic& value, const std::string& at)
+    -> std::optional<std::expected<void, Refusal>> {
+    return word == "knots"     ? std::optional{write_knots(held, parameter, lanes, value, at)}
+           : word == "blend"   ? std::optional{choose(held.blend, value, at)}
+           : word == "measure" ? std::optional{choose(held.measure, value, at)}
+                               : std::nullopt;
 }
 
 auto spelled(const Definition& part, const glz::generic& value) -> std::optional<glz::generic> {
@@ -622,7 +639,7 @@ struct Record_decoder {
         const auto* const name = value.get_if<std::string>();
         const auto named = [&] {
             held = {.name = *name};
-            return name->empty() || is_name(*name) ? std::expected<void, Refusal>{} : refused(material_refusal_unfit, place, std::format("is {}, no name of a field", shown(value)));
+            return name->empty() || is_name(*name) ? accepted() : refused(material_refusal_unfit, place, std::format("is {}, no name of a field", shown(value)));
         };
         const auto placed = [&] {
             const bool fresh = member(value, "stage").has_value();
@@ -653,27 +670,25 @@ struct Record_decoder {
                 next.follows = !stated.contains("follows");
                 return source(next.source, value, at);
             };
-            const auto end = [&] {
-                ended = true;
-                return std::expected<void, Refusal>{};
-            };
+            const auto end = [&] { return accepted().transform([&] { ended = true; }); };
             const auto hold = [&] {
                 return lanes_of(parameter, value, lanes, at).transform([&](const std::array<double, 4U>& kept) { std::ranges::copy(kept | std::views::take(lanes), numbers.begin() + first); });
             };
             const auto turn = [&] -> std::expected<void, Refusal> {
                 const auto* const on = value.get_if<bool>();
                 next.follows = on != nullptr ? *on : next.follows;
-                return on != nullptr ? std::expected<void, Refusal>{} : refused(material_refusal_unfit, at, std::format("is {}, neither true nor false", shown(value)));
+                return on != nullptr ? accepted() : refused(material_refusal_unfit, at, std::format("is {}, neither true nor false", shown(value)));
             };
-            return word == "field"     ? value.is_null() ? end() : drive()
-                   : word == "knots"   ? write_knots(next.response, parameter, lanes, value, at)
-                   : word == "blend"   ? choose(next.response.blend, value, at)
-                   : word == "measure" ? choose(next.response.measure, value, at)
-                   : word == "lane"    ? choose(next.lane, value, at)
-                   : word == "reach"   ? choose(next.reach, value, at)
-                   : word == "value"   ? hold()
-                   : word == "follows" ? turn()
-                                       : refused(material_refusal_unknown, at, "is no part of a control. Fits: field, knots, blend, measure, lane, reach, value, follows");
+            const auto own = [&] {
+                return word == "field"     ? value.is_null() ? end() : drive()
+                       : word == "lane"    ? choose(next.lane, value, at)
+                       : word == "reach"   ? choose(next.reach, value, at)
+                       : word == "value"   ? hold()
+                       : word == "follows" ? turn()
+                                           : refused(material_refusal_unknown, at, "is no part of a control. Fits: field, knots, blend, measure, lane, reach, value, follows");
+            };
+            const auto answered = write_response(next.response, parameter, lanes, word, value, at);
+            return answered ? *answered : own();
         };
         return each(stated, key).and_then([&] -> std::expected<void, Refusal> {
             const bool sourced = !next.source.name.empty() || !next.source.own.empty();
@@ -685,7 +700,7 @@ struct Record_decoder {
                 held.lanes = numbers;
                 std::ranges::for_each(held.lanes | std::views::drop(first) | std::views::take(sourced && !stated.contains("value") ? lanes : 0U),
                     [&](double& lane) { lane = fits(parameter, lane) && is_case(parameter, lane) ? lane : nearest(parameter, lane); });
-                return std::expected<void, Refusal>{};
+                return accepted();
             };
             return sourced || ended || only_number ? keep() : refused(material_refusal_unfit, place, "names no field to follow");
         });
@@ -715,14 +730,7 @@ struct Record_decoder {
             };
             return index && *index < parameter.lanes ? inside() : refused(material_refusal_absent, at, std::format("is no lane of {}", parameter.lanes));
         };
-        const auto restore = [&] {
-            held = standing != nullptr ? *standing : held;
-            return standing != nullptr ? std::expected<void, Refusal>{} : refused(material_refusal_absent, place, "stands on no preset to return to");
-        };
-        const auto name = [&] {
-            held = {.name = *text};
-            return std::expected<void, Refusal>{};
-        };
+        const auto name = [&] { return accepted().transform([&] { held = {.name = *text}; }); };
         const auto pass = [&] {
             glz::generic::object_t named{};
             named["field"] = value;
@@ -731,7 +739,7 @@ struct Record_decoder {
         const bool names = parameter.kind == material_parameter_kind_entry || parameter.kind == material_parameter_kind_surface || parameter.kind == material_parameter_kind_word;
         const bool lanes_changed = object != nullptr && !object->empty() && object->begin()->first.starts_with('[');
         const bool complete = row != nullptr && (row->size() == parameter.lanes || (parameter.kind == material_parameter_kind_color && row->size() + 1U == parameter.lanes));
-        return value.is_null()                                                                   ? restore()
+        return value.is_null()                                                                   ? restored(held, standing, place)
                : names && text != nullptr                                                        ? name()
                : names && object != nullptr && member(value, "value") && !member(value, "field") ? control(held, parameter, *member(value, "value"), place, standing)
                : names && object != nullptr                                                      ? refused(material_refusal_unfit, place, "names something and follows no field")
@@ -756,12 +764,8 @@ struct Record_decoder {
             held.assign(held.size(), Control{});
             return each(std::views::indices(row->size()), [&](std::size_t index) { return element(index, (*row)[index], indexed(place, index)); });
         };
-        const auto restore = [&] {
-            held = usual != nullptr ? *usual : held;
-            return usual != nullptr ? std::expected<void, Refusal>{} : refused(material_refusal_absent, place, "stands on no preset to return to");
-        };
         return parameter.count == 0U ? control(held.front(), parameter, value, place, usual != nullptr ? &usual->front() : nullptr)
-               : value.is_null()     ? restore()
+               : value.is_null()     ? restored(held, usual, place)
                : row != nullptr      ? replaced()
                : object != nullptr   ? each(*object, [&](const auto& item) { return element(index_of(item.first), item.second, joined(place, item.first)); })
                                      : refused(material_refusal_unfit, place, std::format("is {}, no list of {}", shown(value), held.size()));
@@ -784,10 +788,8 @@ struct Record_decoder {
         const auto* const object = value.get_if<glz::generic::object_t>();
         const auto key = [&](const auto& row) {
             const auto at = joined(place, row.first);
-            return row.first == "knots"     ? write_knots(held, parameter, std::max(1U, parameter.lanes), row.second, at)
-                   : row.first == "blend"   ? choose(held.blend, row.second, at)
-                   : row.first == "measure" ? choose(held.measure, row.second, at)
-                                            : refused(material_refusal_unknown, at, "is no part of a response. Fits: knots, blend, measure");
+            const auto answered = write_response(held, parameter, std::max(1U, parameter.lanes), row.first, row.second, at);
+            return answered ? *answered : refused(material_refusal_unknown, at, "is no part of a response. Fits: knots, blend, measure");
         };
         return object != nullptr ? each(*object, key) : write_knots(held, parameter, std::max(1U, parameter.lanes), value, place);
     }
@@ -800,17 +802,18 @@ struct Record_decoder {
         };
         const auto drive = [&](const glz::generic& item, const std::string& at) {
             held.source = item.is_null() ? Source{} : held.source;
-            return item.is_null() ? std::expected<void, Refusal>{} : source(held.source, item, at);
+            return item.is_null() ? accepted() : source(held.source, item, at);
         };
         const auto key = [&](const auto& row) {
             const auto at = joined(place, row.first);
-            return row.first == "field"     ? drive(row.second, at)
-                   : row.first == "lane"    ? choose(held.lane, row.second, at)
-                   : row.first == "extent"  ? extent(row.second, at)
-                   : row.first == "knots"   ? write_knots(held.response, parameter, std::max(1U, parameter.lanes), row.second, at)
-                   : row.first == "blend"   ? choose(held.response.blend, row.second, at)
-                   : row.first == "measure" ? choose(held.response.measure, row.second, at)
-                                            : refused(material_refusal_unknown, at, "is no part of a guide. Fits: field, knots, blend, measure, lane, extent");
+            const auto own = [&] {
+                return row.first == "field"    ? drive(row.second, at)
+                       : row.first == "lane"   ? choose(held.lane, row.second, at)
+                       : row.first == "extent" ? extent(row.second, at)
+                                               : refused(material_refusal_unknown, at, "is no part of a guide. Fits: field, knots, blend, measure, lane, extent");
+            };
+            const auto answered = write_response(held.response, parameter, std::max(1U, parameter.lanes), row.first, row.second, at);
+            return answered ? *answered : own();
         };
         const auto constant = [&] {
             return lanes_of(parameter, value, std::max(1U, parameter.lanes), place).transform([&](const std::array<double, 4U>& kept) { held = {.response = {.knots = {{.value = kept}}}}; });
@@ -830,10 +833,6 @@ struct Record_decoder {
         const auto* const row = value.get_if<glz::generic::array_t>();
         const auto* const object = value.get_if<glz::generic::object_t>();
         const auto stands = [&](const Record& entry, std::size_t index)->const Record* _Nullable { return usual != nullptr ? entry_of(*usual, entry, index) : nullptr; };
-        const auto free = [&](const std::string& name, std::size_t index, const std::string& at) {
-            const bool taken = !name.empty() && std::ranges::any_of(std::views::indices(held.size()), [&](std::size_t other) { return other != index && held[other].name == name; });
-            return taken ? refused(material_refusal_repeated, at, std::format("is named {} twice", quoted(name))) : std::expected<void, Refusal>{};
-        };
         const auto replaced = [&] {
             const auto before = std::exchange(held, {});
             return each(std::views::indices(row->size()), [&](std::size_t index) {
@@ -842,47 +841,30 @@ struct Record_decoder {
                 const auto same = std::ranges::find_if(before, [&](const Record& entry) { return !name.empty() && entry.name == name; });
                 const auto at = name.empty() ? indexed(place, index) : joined(place, name);
                 auto entry = same != before.end() ? *same : blank(part);
-                return record(entry, item, at, stands(entry, index)).and_then([&] {
-                    held.push_back(std::move(entry));
-                    return free(held.back().name, index, at);
-                });
+                return record(entry, item, at, stands(entry, index)).transform([&] { held.push_back(std::move(entry)); });
             });
         };
-        const auto change = [&](const auto& item) -> std::expected<void, Refusal> {
-            const auto at = joined(place, item.first);
-            const auto named = std::ranges::find(held, item.first, &Record::name);
-            const auto index = named != held.end() ? std::optional{static_cast<std::size_t>(named - held.begin())} : index_of(item.first);
-            const bool inside = index && *index < held.size();
-            const bool inserts = decoder.inserted == at && index && *index <= held.size();
-            const bool grows = inserts || (index && *index == held.size());
-            const auto erase = [&] {
-                held.erase(held.begin() + static_cast<std::ptrdiff_t>(*index));
-                owner.stated = true;
-                return std::expected<void, Refusal>{};
-            };
-            const auto add = [&] {
-                auto entry = blank(part);
-                return record(entry, item.second, at, nullptr).and_then([&] {
-                    held.insert(held.begin() + static_cast<std::ptrdiff_t>(*index), std::move(entry));
-                    owner.stated = true;
-                    return free(held[*index].name, *index, at);
-                });
-            };
-            return item.second.is_null() && inside ? erase()
-                   : grows && held.size() == most  ? refused(material_refusal_outside, at, std::format("is one more than the {} that fit", most), {0.0, static_cast<double>(most)})
-                   : grows                         ? add()
-                   : inside                        ? record(held[*index], item.second, at, stands(held[*index], *index)).and_then([&] { return free(held[*index].name, *index, at); })
-                                                   : refused(material_refusal_absent, at, std::format("is no entry of {}. {}", held.size(), offered(item.first, listed_names(held, &Record::name))));
+        const auto read = [&](Record& entry, const glz::generic& item, const std::string& at, std::size_t index) {
+            return record(entry, item, at, index < held.size() ? stands(entry, index) : nullptr);
         };
-        const auto restore = [&] {
-            held = usual != nullptr ? *usual : held;
-            return usual != nullptr ? std::expected<void, Refusal>{} : refused(material_refusal_absent, place, "stands on no preset to return to");
+        const auto change = [&] {
+            const auto before = listed_names(held, &Record::name);
+            return change_list(held, *object, place, decoder.inserted, most, &Record::name, blank(part), read).transform([&] {
+                owner.stated = owner.stated || before != listed_names(held, &Record::name);
+            });
         };
-        return value.is_null()                        ? restore()
-               : row != nullptr && row->size() > most ? refused(material_refusal_outside, place, std::format("has {} entries and {} fit", row->size(), most), {0.0, static_cast<double>(most)})
-               : row != nullptr                       ? replaced()
-               : object != nullptr                    ? each(*object, change)
-                                                      : refused(material_refusal_unfit, place, std::format("is {}, no list of {}", shown(value), part.name));
+        const auto distinct = [&] {
+            const auto named = held | std::views::transform(&Record::name) | std::views::filter([](const std::string& name) static { return !name.empty(); }) | std::ranges::to<std::vector>();
+            const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return std::ranges::count(named, name) > 1; });
+            return twice == named.end() ? accepted() : refused(material_refusal_repeated, joined(place, *twice), std::format("is named {} twice", quoted(*twice)));
+        };
+        const auto outcome = value.is_null() ? restored(held, usual, place)
+                             : row != nullptr && row->size() > most
+                                 ? refused(material_refusal_outside, place, std::format("has {} entries and {} fit", row->size(), most), {0.0, static_cast<double>(most)})
+                             : row != nullptr    ? replaced()
+                             : object != nullptr ? change()
+                                                 : refused(material_refusal_unfit, place, std::format("is {}, no list of {}", shown(value), part.name));
+        return outcome.and_then(distinct);
     }
 
     // --- [RECORDS]
@@ -893,10 +875,7 @@ struct Record_decoder {
         const bool inner = part != nullptr && object != nullptr;
         const auto slot = [&]<typename Slot>(Slot& own, auto write) {
             const auto* const usual = standing != nullptr ? std::get_if<Slot>(&standing->held) : nullptr;
-            const auto restore = [&] {
-                own = usual != nullptr ? *usual : Slot{};
-                return std::expected<void, Refusal>{};
-            };
+            const auto restore = [&] { return accepted().transform([&] { own = usual != nullptr ? *usual : Slot{}; }); };
             return stated.is_null() ? restore() : write(own);
         };
         const auto outcome =
@@ -931,13 +910,10 @@ struct Record_decoder {
                 held = *found;
                 held.name = std::move(kept);
                 std::ranges::for_each(borrowed(standing != nullptr && standing->base == held.base ? standing : nullptr), [&](const Record& usual) { state_changes(held, usual); });
-                return std::expected<void, Refusal>{};
+                return accepted();
             };
-            const auto leave = [&] {
-                held.base.clear();
-                return std::expected<void, Refusal>{};
-            };
-            return !preset                                                   ? std::expected<void, Refusal>{}
+            const auto leave = [&] { return accepted().transform([&] { held.base.clear(); }); };
+            return !preset                                                   ? accepted()
                    : preset->is_null() || (name != nullptr && name->empty()) ? leave()
                    : found                                                   ? lay()
                                                                              : refused(material_refusal_unknown,
@@ -961,10 +937,10 @@ struct Record_decoder {
                 };
                 const auto kind = [&] {
                     return text_in(glz::generic(*object), "stage") == definition.name
-                               ? std::expected<void, Refusal>{}
+                               ? accepted()
                                : refused(material_refusal_unfit, place, std::format("holds a {}, and {} was written", definition.name, shown(row.second)));
                 };
-                return row.first == "base" || row.first == "stated"                  ? std::expected<void, Refusal>{}
+                return row.first == "base" || row.first == "stated"                  ? accepted()
                        : row.first == "stage"                                        ? kind()
                        : row.first == "name"                                         ? write_name(held.name, row.second, at)
                        : row.first == "source"                                       ? write_text(held.source, row.second, at)
@@ -995,9 +971,7 @@ struct Record_decoder {
         };
         const auto restore = [&] {
             auto name = held.name;
-            held = standing != nullptr ? *standing : held;
-            held.name = std::move(name);
-            return standing != nullptr ? std::expected<void, Refusal>{} : refused(material_refusal_absent, place, "stands on no preset to return to");
+            return restored(held, standing, place).transform([&] { held.name = std::move(name); });
         };
         return stated.is_null()    ? restore()
                : object == nullptr ? refused(material_refusal_unfit, place, std::format("is {}, neither a preset of {} nor its controls", shown(stated), definition.name))
@@ -1050,7 +1024,7 @@ struct Writer {
                                                 place,
                                                 std::format("is {}{}, outside {} to {}", printed_number(value), unit, printed_number(parameter.least), printed_number(parameter.most)),
                                                 {parameter.least, parameter.most})
-                                          : std::expected<void, Refusal>{};
+                                          : accepted();
     }
 
     auto control(const Control& held, const material_parameter& parameter, const std::string& place, const Address& at, const Row& row, const Scope& scope) -> std::expected<void, Refusal> {
@@ -1070,11 +1044,11 @@ struct Writer {
                        : parameter.kind == material_parameter_kind_word  ? std::expected<std::uint32_t, Refusal>{word_number(held.name)}
                                                                          : entry();
             };
-            return limited ? number().transform([&](std::uint32_t found) { write(0U, found); }) : std::expected<void, Refusal>{};
+            return limited ? number().transform([&](std::uint32_t found) { write(0U, found); }) : accepted();
         };
         const auto lane = [&](std::uint32_t index) {
             write(index, held.lanes[index]);
-            return limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place) : std::expected<void, Refusal>{};
+            return limited ? allowed(parameter, held.lanes[index], parameter.lanes > 1U ? indexed(place, index) : place) : accepted();
         };
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
@@ -1127,7 +1101,7 @@ struct Writer {
                     const bool empty =
                         parameter.count > 0U && one.name.empty() && one.followers.empty() && std::ranges::all_of(one.lanes, [](double value) static { return std::is_eq(value <=> 0.0); });
                     return empty
-                               ? std::expected<void, Refusal>{}
+                               ? accepted()
                                : control(
                                      one, parameter, is_list(parameter) ? indexed(spot, number) : spot, {.list = own.list, .offset = own.offset + number * entry_size(parameter, nullptr)}, row, scope);
                 });
@@ -1152,7 +1126,7 @@ struct Writer {
                 const auto& text = made.texts.emplace_back(slot.path);
                 put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
                 made.pictures.push_back({.place = spot, .at = own});
-                return std::expected<void, Refusal>{};
+                return accepted();
             };
             const auto guide = [&](const Guide& slot) {
                 const bool driven = limited && (!slot.source.name.empty() || !slot.source.own.empty());
@@ -1282,31 +1256,19 @@ struct Listed_reader {
                 return source(driven).transform(
                     [&](Source from) { keep(Guide{.source = std::move(from), .response = std::move(answer), .lane = case_of<field_lane>(text_in(driven, "lane")).value_or(field_lane_x)}); });
             };
-            const auto plain = [&](auto held) {
-                keep(std::move(held));
-                return std::expected<void, Refusal>{};
-            };
-            switch (parameter.kind) {
-            case material_parameter_kind_number:
-            case material_parameter_kind_color:
-            case material_parameter_kind_choice:
-            case material_parameter_kind_entry:
-            case material_parameter_kind_surface:
-            case material_parameter_kind_word:
-                return controls();
-            case material_parameter_kind_part:
-                return parts();
-            case material_parameter_kind_rows:
-                return rows();
-            case material_parameter_kind_picture:
-                return plain(Picture{.path = std::string{text_in(pictures, path)}, .content = case_of<field_picture_content>(text_in(driven, "content")).value_or(field_picture_content{})});
-            case material_parameter_kind_guide:
-                return guide();
-            case material_parameter_kind_response:
-                return plain(response(member(responses, path).value_or(none)));
-            case material_parameter_kind_field:
-                return source(driven).transform([&](Source from) { keep(std::move(from)); });
-            }
+            return std::visit(Overloaded{
+                                  [&](std::vector<Control>) { return controls(); },
+                                  [&](std::vector<Record>) { return parameter.kind == material_parameter_kind_rows ? rows() : parts(); },
+                                  [&](Picture slot) {
+                                      slot.path = text_in(pictures, path);
+                                      slot.content = case_of<field_picture_content>(text_in(driven, "content")).value_or(slot.content);
+                                      return accepted().transform([&] { keep(std::move(slot)); });
+                                  },
+                                  [&](Guide) { return guide(); },
+                                  [&](Response) { return accepted().transform([&] { keep(response(member(responses, path).value_or(none))); }); },
+                                  [&](Source) { return source(driven).transform([&](Source from) { keep(std::move(from)); }); }
+                              },
+                shape_of(parameter.kind));
         };
         return each(members(definition), read).transform([&] { return std::move(made); });
     }
@@ -1414,6 +1376,23 @@ auto offered(std::string_view wanted, std::vector<std::string> names) -> std::st
     return names.size() > longest_offer ? closest() : listed("Fits");
 }
 
+// --- [LISTS]
+
+auto shown(const glz::generic& value) -> std::string {
+    const auto whole = value.dump().value_or(std::string{});
+    return whole.size() > 64U ? whole.substr(0U, 61U) + "..." : whole;
+}
+
+auto is_name(std::string_view text) -> bool { return !text.empty() && !text.contains('.') && !text.contains('[') && !text.contains(']'); }
+
+// --- [NODES]
+
+auto name_in(const material_node& node) -> std::string {
+    const auto rows = viewed(node.entries, node.entry_count);
+    const auto whole = std::ranges::find_if(rows, [](const material_entry& row) static { return *row.place == '\0' && row.name != nullptr; });
+    return whole != rows.end() ? std::string{whole->name} : std::string{};
+}
+
 // --- [DECODER]
 
 auto Decoder::record(Record& held, const glz::generic& value, const std::string& place, const Record* _Nullable standing) const -> std::expected<void, Refusal> {
@@ -1433,7 +1412,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
             const bool alone = std::ranges::all_of(*object, [](const auto& row) static { return row.first == "stage" || row.first == "name" || row.first == "on" || row.first == "with"; });
             const auto usual = alone && !definition->presets.empty() ? preset_record(catalog, *definition, definition->presets.front().name) : std::nullopt;
             held = {.record = usual.value_or(blank(*definition))};
-            return std::expected<void, Refusal>{};
+            return accepted();
         };
         return definition && usable(*definition) ? lay()
                                                  : refused(material_refusal_unknown,
@@ -1446,13 +1425,10 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
     };
     const auto input = [&](std::optional<Input>& into, const glz::generic& stated, const std::string& at) -> std::expected<void, Refusal> {
         const auto* const name = stated.get_if<std::string>();
-        const auto reset = [&] {
-            into.reset();
-            return std::expected<void, Refusal>{};
-        };
+        const auto reset = [&] { return accepted().transform([&] { into.reset(); }); };
         const auto named = [&] {
             into = Input{.surface = *name};
-            return is_name(*name) ? std::expected<void, Refusal>{} : refused(material_refusal_unfit, at, std::format("is {}, no name of a surface", shown(stated)));
+            return is_name(*name) ? accepted() : refused(material_refusal_unfit, at, std::format("is {}, no name of a surface", shown(stated)));
         };
         const auto branch = [&] {
             auto next = into && into->surface.empty() ? *into : Input{};
@@ -1464,10 +1440,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
     const auto handed = [&](const glz::generic& stated, const std::string& at) -> std::expected<void, Refusal> {
         const auto* const rows = stated.get_if<glz::generic::object_t>();
         const auto one = [&](const auto& row) -> std::expected<void, Refusal> {
-            const auto drop = [&] {
-                held.handed.erase(row.first);
-                return std::expected<void, Refusal>{};
-            };
+            const auto drop = [&] { return accepted().transform([&] { held.handed.erase(row.first); }); };
             return row.second.is_null() ? drop() : Record_decoder{*this}.source(held.handed[row.first], row.second, joined(at, row.first));
         };
         return rows != nullptr ? each(*rows, one) : refused(material_refusal_unfit, at, std::format("is {}, no fields for the chain", shown(stated)));
@@ -1483,10 +1456,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
                    : row.first == "field" ? write_text(held.repeat.field, row.second, spot)
                                           : refused(material_refusal_unknown, spot, "is no part of a repeat. Fits: times, field");
         };
-        const auto once = [&] {
-            held.repeat = {};
-            return std::expected<void, Refusal>{};
-        };
+        const auto once = [&] { return accepted().transform([&] { held.repeat = {}; }); };
         const auto* const object_held = stated.get_if<glz::generic::object_t>();
         return stated.is_null() ? once() : object_held != nullptr ? each(*object_held, key) : count(stated, at);
     };
@@ -1500,13 +1470,13 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
                    : row.first == "repeat" && laid       ? repeated(row.second, at)
                    : row.first == "name" && laid         ? write_name(held.record.name, row.second, at)
                    : laid && row.first != "chain"        ? refused(material_refusal_unknown, at, "is no part of a laid chain. Fits: chain, on, fields, repeat, name")
-                                                         : std::expected<void, Refusal>{};
+                                                         : accepted();
         };
         const auto rest = [&] {
             glz::generic::object_t kept{};
             std::ranges::for_each(*object | std::views::filter([this](const auto& row) { return !std::ranges::contains(std::span{step_words}.first(fields_only ? 2U : 4U), row.first); }),
                 [&](const auto& row) { kept[row.first] = row.second; });
-            return laid || kept.empty() ? std::expected<void, Refusal>{} : record(held.record, glz::generic(std::move(kept)), place, nullptr);
+            return laid || kept.empty() ? accepted() : record(held.record, glz::generic(std::move(kept)), place, nullptr);
         };
         return each(*object, own).and_then(rest);
     };
@@ -1515,7 +1485,7 @@ auto Decoder::step(Step& held, const glz::generic& value, const std::string& pla
                ? refused(material_refusal_unfit, place, std::format("names no {}", fields_only ? "field type in stage" : "stage or chain"))
                : (stage      ? begin()
                      : chain ? begin_chain()
-                             : std::expected<void, Refusal>{})
+                             : accepted())
                      .and_then(change);
 }
 
@@ -1526,96 +1496,34 @@ auto Decoder::steps(std::vector<Step>& held, const glz::generic& value, const st
         std::vector<Step> made{};
         return each(std::views::indices(rows->size()), [&](std::size_t index) { return step(made.emplace_back(), (*rows)[index], indexed(place, index)); }).transform([&] { held = std::move(made); });
     };
-    const auto change = [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto at = joined(place, row.first);
-        const auto named = std::ranges::find_if(held, [&](const Step& one) { return one.record.name == row.first; });
-        const auto index = named != held.end() ? std::optional{static_cast<std::size_t>(named - held.begin())} : index_of(row.first);
-        const bool inside = index && *index < held.size();
-        const bool grows = index && *index <= held.size() && (*index == held.size() || inserted == at);
-        const auto erase = [&] {
-            held.erase(held.begin() + static_cast<std::ptrdiff_t>(*index));
-            return std::expected<void, Refusal>{};
-        };
-        const auto add = [&] {
-            Step made{};
-            return step(made, row.second, at).transform([&] { held.insert(held.begin() + static_cast<std::ptrdiff_t>(*index), std::move(made)); });
-        };
-        return row.second.is_null() && inside ? erase()
-               : grows                        ? add()
-               : inside                       ? step(held[*index], row.second, at)
-                                              : refused(material_refusal_absent,
-                                                    at,
-                                                    std::format("is no stage of {}. {}", held.size(), offered(row.first, listed_names(held, [](const Step& one) static { return one.record.name; }))));
-    };
-    const auto clear = [&] {
-        held.clear();
-        return std::expected<void, Refusal>{};
-    };
-    return value.is_null()     ? clear()
+    const auto name = [](const Step& one) static { return one.record.name; };
+    const auto read = [&](Step& into, const glz::generic& item, const std::string& at, std::size_t) { return step(into, item, at); };
+    return value.is_null()     ? accepted().transform([&] { held.clear(); })
            : rows != nullptr   ? replaced()
-           : object != nullptr ? each(*object, change)
+           : object != nullptr ? change_list(held, *object, place, inserted, std::numeric_limits<std::size_t>::max(), name, Step{}, read)
                                : refused(material_refusal_unfit, place, std::format("is {}, no list of stages", shown(value)));
-}
-
-auto Decoder::named_steps(std::map<std::string, Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
-    const auto* const object = value.get_if<glz::generic::object_t>();
-    const auto change = [&](const auto& row) -> std::expected<void, Refusal> {
-        const auto at = joined(place, row.first);
-        const auto known = held.find(row.first);
-        const auto erase = [&] {
-            held.erase(known);
-            return std::expected<void, Refusal>{};
-        };
-        const auto write = [&] {
-            auto next = known != held.end() ? known->second : Step{};
-            return step(next, row.second, at).transform([&] {
-                next.record.name.clear();
-                held.insert_or_assign(row.first, std::move(next));
-            });
-        };
-        const auto names = [&] { return listed_names(held, [](const auto& item) static { return item.first; }); };
-        return !is_name(row.first)                                   ? refused(material_refusal_unfit, at, "is no name. A name has no dot or bracket and is not empty")
-               : known == held.end() && !member(row.second, "stage") ? refused(material_refusal_absent, at, std::format("is no field. {}", offered(row.first, names())))
-               : row.second.is_null()                                ? erase()
-                                                                     : write();
-    };
-    return object != nullptr ? each(*object, change) : refused(material_refusal_unfit, place, std::format("is {}, no object of named fields", shown(value)));
 }
 
 // --- [IMPORTER]
 
 auto Importer::source(std::uint32_t number, const std::string& at) const -> std::expected<Source, Refusal> {
     const auto field = [&] -> const material_node& { return fields[number - 1U]; };
-    const auto named = [&] {
-        const auto own = viewed(field().entries, field().entry_count);
-        const auto whole = std::ranges::find_if(own, [](const material_entry& entry) static { return *entry.place == '\0' && entry.name != nullptr; });
-        return whole != own.end() ? std::string{whole->name} : std::string{};
-    };
     const auto placed = [&] {
         const Importer before{.catalog = catalog, .fields = fields.first(number - 1U), .surface = surface};
         return before.step(field(), at).transform([](Step made) static { return Source{.own = {std::move(made)}}; });
     };
     const auto known = fields.size() + added.size();
-    return number == 0U             ? std::expected<Source, Refusal>{Source{}}
-           : number > known         ? refused(material_refusal_absent, at, std::format("counts field {} of {}", number, known))
-           : number > fields.size() ? std::expected<Source, Refusal>{Source{.name = added[number - fields.size() - 1U]}}
-           : named().empty()        ? placed()
-                                    : std::expected<Source, Refusal>{Source{.name = named()}};
+    return number == 0U               ? std::expected<Source, Refusal>{Source{}}
+           : number > known           ? refused(material_refusal_absent, at, std::format("counts field {} of {}", number, known))
+           : number > fields.size()   ? std::expected<Source, Refusal>{Source{.name = added[number - fields.size() - 1U]}}
+           : name_in(field()).empty() ? placed()
+                                      : std::expected<Source, Refusal>{Source{.name = name_in(field())}};
 }
 
 auto Importer::step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal> {
     const auto definition = catalog.get().record(node.stage);
     const auto entries = viewed(node.entries, node.entry_count);
     const auto text = [](const char* _Nullable held) static { return std::string{held != nullptr ? held : ""}; };
-    const auto response = [](const field_response& held) static {
-        return Response{
-            .knots = viewed(held.knots.first, held.knots.count) | std::views::transform([](const field_knot& knot) static {
-                return Knot{.at = knot.at, .value = {double{knot.value.x}, double{knot.value.y}, double{knot.value.z}, double{knot.value.w}}};
-            }) | std::ranges::to<std::vector>(),
-            .blend = held.blend,
-            .measure = held.measure,
-        };
-    };
     const auto tree = [&](this const auto& self, const Definition& of, std::span<const std::byte> bytes, const std::string& path) -> std::expected<Record, Refusal> {
         const auto entry = std::ranges::find_if(entries, [&](const material_entry& held) { return path == held.place; });
         Record made{.definition = &of};
@@ -1648,16 +1556,11 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                     one.lanes[0] = one.name.empty() ? one.lanes[0] : 0.0;
                     return one;
                 }) | std::ranges::to<std::vector>());
-                return std::expected<void, Refusal>{};
+                return accepted();
             };
             const auto rows = [&] {
                 const auto count = std::size_t{got<std::uint32_t>(own.subspan(sizeof(void*)))};
                 return records(viewed(static_cast<const std::byte*>(got<const void*>(own)), count * part->size), count);
-            };
-            const auto picture = [&] {
-                const auto slot = got<field_picture_slot>(own);
-                keep(Picture{.path = text(slot.path), .content = slot.content, .texture = slot.texture});
-                return std::expected<void, Refusal>{};
             };
             const auto guide = [&] {
                 const auto slot = got<material_guide>(own);
@@ -1665,31 +1568,18 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                     keep(Guide{.source = std::move(from), .response = response(slot.response), .lane = slot.lane, .extent = {double{slot.extent.x}, double{slot.extent.y}}});
                 });
             };
-            const auto answer = [&] {
-                keep(response(got<field_response>(own)));
-                return std::expected<void, Refusal>{};
-            };
-            switch (parameter.kind) {
-            case material_parameter_kind_number:
-            case material_parameter_kind_color:
-            case material_parameter_kind_choice:
-            case material_parameter_kind_entry:
-            case material_parameter_kind_surface:
-            case material_parameter_kind_word:
-                return controls();
-            case material_parameter_kind_part:
-                return records(own, std::max(1U, parameter.count));
-            case material_parameter_kind_rows:
-                return rows();
-            case material_parameter_kind_picture:
-                return picture();
-            case material_parameter_kind_guide:
-                return guide();
-            case material_parameter_kind_response:
-                return answer();
-            case material_parameter_kind_field:
-                return source(got<std::uint32_t>(own), joined(place, at)).transform([&](Source from) { keep(std::move(from)); });
-            }
+            return std::visit(Overloaded{
+                                  [&](std::vector<Control>) { return controls(); },
+                                  [&](std::vector<Record>) { return parameter.kind == material_parameter_kind_rows ? rows() : records(own, std::max(1U, parameter.count)); },
+                                  [&](Picture) {
+                                      const auto slot = got<field_picture_slot>(own);
+                                      return accepted().transform([&] { keep(Picture{.path = text(slot.path), .content = slot.content, .texture = slot.texture}); });
+                                  },
+                                  [&](Guide) { return guide(); },
+                                  [&](Response) { return accepted().transform([&] { keep(response(got<field_response>(own))); }); },
+                                  [&](Source) { return source(got<std::uint32_t>(own), joined(place, at)).transform([&](Source from) { keep(std::move(from)); }); }
+                              },
+                shape_of(parameter.kind));
         };
         return each(members(of), read).transform([&] { return std::move(made); });
     };
@@ -1709,7 +1599,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                 .lanes = control.lanes,
                 .follows = follows,
             });
-            return taken ? refused(material_refusal_repeated, at, "follows a field on a lane that follows one already") : std::expected<void, Refusal>{};
+            return taken ? refused(material_refusal_repeated, at, "follows a field on a lane that follows one already") : accepted();
         };
         return !lane || control.lanes == 0U || lane->index + control.lanes > Control{}.lanes.size()
                    ? refused(material_refusal_absent, at, std::format("addresses no lanes of one control of {}", node.stage))
@@ -1783,7 +1673,14 @@ auto blank(const Definition& definition) -> Record {
         .definition = &definition,
         .values = members(definition) | std::views::transform([](const auto& row) static {
             const auto& [parameter, part] = row;
-            return blank_value(parameter, part);
+            auto held = shape_of(parameter.kind);
+            std::visit(Overloaded{
+                           [&](std::vector<Control>& controls) { controls.resize(std::max(1U, parameter.count)); },
+                           [&](std::vector<Record>& parts) { parts.resize(is_list(parameter) ? 0U : 1U, is_list(parameter) ? Record{} : blank(*part)); },
+                           passed
+                       },
+                held);
+            return Value{.held = std::move(held)};
         }) | std::ranges::to<std::vector>(),
     };
 }
@@ -1859,18 +1756,7 @@ auto json_of(const Step& step) -> glz::generic {
 }
 
 auto json_of(const field_control& control, const Source& source) -> glz::generic {
-    const auto knots = viewed(control.response.knots.first, control.response.knots.count) | std::views::transform([&](const field_knot& knot) {
-        const std::array value{double{knot.value.x}, double{knot.value.y}, double{knot.value.z}, double{knot.value.w}};
-        return glz::generic(glz::generic::array_t{glz::generic(double{knot.at}), lanes_json({}, value, control.lanes)});
-    }) | std::ranges::to<glz::generic::array_t>();
-    glz::generic::object_t made{};
-    made["field"] = source_json(source);
-    made["knots"] = glz::generic(knots);
-    made["blend"] = glz::generic(name_of(control.response.blend));
-    made["measure"] = glz::generic(name_of(control.response.measure));
-    made["lane"] = glz::generic(name_of(control.lane));
-    made["reach"] = glz::generic(name_of(control.reach));
-    return made;
+    return glz::generic(follower_json({}, {.source = source, .response = response(control.response), .lane = control.lane, .reach = control.reach, .lanes = control.lanes}));
 }
 
 auto text_of(const glz::generic& value) -> std::string { return printed(value, 0U); }

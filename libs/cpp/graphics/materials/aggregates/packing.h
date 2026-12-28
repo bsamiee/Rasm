@@ -878,7 +878,7 @@ template <bool Pores, typename Finish, typename... Around>
     const Surface_location at = exposure.section(cast_face);
     const float3 normal = at.normal();
     const float3 area = metal::cross(at.dx, at.dy);
-    const Dual<2> pixel = at.footprint(metal::float3x3(0.0F));
+    const Dual<2> pixel = at.pixel();
     const Dual<2> half_pixel = 0.5F * pixel;
     const auto location = [&](const Dual<2>& elevation) { return at.moved(normal, elevation); };
     const Surface_location cut = location(level);

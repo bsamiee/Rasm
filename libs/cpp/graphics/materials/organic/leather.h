@@ -96,7 +96,7 @@ inline auto material_scuffing::operator()(const Surface_state held) const -> Sur
         const Dual<2> loaded = standing + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
         const Dual<2> gone = patches(loaded, share, fraying);
         const auto frayed = [&] {
-            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F));
+            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F, held.period));
             const float3 color(corium);
             const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), fuzz));
             const float lit = metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value);

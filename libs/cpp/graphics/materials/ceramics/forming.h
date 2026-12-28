@@ -127,7 +127,7 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
                 const float own = normal_quantile(unit_draws(int2(as_type<int>(stream), 0), seed)).x;
                 return exp((rough<1U>(held.stock, run, 1.0F, branch(stream, 2U)) + own) * (M_SQRT1_2_F * mark.pressure)) * face;
             };
-            return before + mark.strands.relief(straight_guide(held.stock, 0.0F).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
+            return before + mark.strands.relief(straight_guide(held.stock, 0.0F, held.period).steered(path)) * (mark.pressure > 0.0F ? weighed() : face);
         };
         return touched(mark.faces) ? drawn() : before;
     });
