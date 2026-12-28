@@ -22,7 +22,8 @@
 #include "paint.h"
 
 constant bool paint_flakes_stated [[function_constant(imaging_paint_constant_flakes)]];
-constant bool paint_flakes = is_function_constant_defined(paint_flakes_stated) && paint_flakes_stated;
+
+static inline auto paint_flakes() -> bool { return is_function_constant_defined(paint_flakes_stated) && paint_flakes_stated; }
 
 namespace {
 
@@ -138,10 +139,10 @@ struct Paint_ground {
         const float diameter = grain();
         const float span = metal::max(pixel, diameter);
         const float density = safe_div(facing.w, M_PI_4_F * diameter * diameter);
-        const shading::Glints glints{point, metal::float2x2(span), shading::Flakes::of(density, width)};
+        const graphics::shading::Glints glints{point, metal::float2x2(span), graphics::shading::Flakes::of(density, width)};
         const auto mirror = [&](const float cosine) {
-            const float3 halfway = metal::normalize(float3(0.0F, 0.0F, 1.0F) + light.direction()) * shading::basis(float3(-slope, 1.0F));
-            const float flash = glints(shading::Microfacets::rough(width).distribution(halfway), halfway, light.spread);
+            const float3 halfway = metal::normalize(float3(0.0F, 0.0F, 1.0F) + light.direction()) * graphics::shading::basis(float3(-slope, 1.0F));
+            const float flash = glints(graphics::shading::Microfacets::rough(width).distribution(halfway), halfway, light.spread);
             const float refracted = metal::sqrt(1.0F - (1.0F - cosine * cosine) / (print_binder_index * print_binder_index));
             const float angle = 2.0F * metal::saturate((1.0F - refracted) / (1.0F - least_binder_cosine));
             return flash * metal::mix(middle.rgb, angle < 1.0F ? facing.rgb : edge.rgb, metal::abs(angle - 1.0F));
@@ -240,7 +241,7 @@ struct Paints {
                 ground.middle * beneath + grains.middle * among
             };
         };
-        return paint_flakes ? flecked() : Paint_ground{body.over(ground.diffuse)};
+        return paint_flakes() ? flecked() : Paint_ground{body.over(ground.diffuse)};
     }
 
     auto over(const Paint_film amounts, const Paint_ground ground, const float index, const float2 point = 0.0F, const float pixel = 0.0F) const -> Paint_ground {
@@ -313,7 +314,7 @@ struct Wet_paint {
 
 inline auto paint_ground(const metal::texture2d_array<float, metal::access::read> ground, const uint2 at) -> Paint_ground {
     const Band_spectrum diffuse{ground.read(at, 0U), ground.read(at, 1U)};
-    return paint_flakes && ground.get_array_size() > 2U ? Paint_ground{diffuse, ground.read(at, 2U), ground.read(at, 3U), ground.read(at, 4U)} : Paint_ground{diffuse};
+    return paint_flakes() && ground.get_array_size() > 2U ? Paint_ground{diffuse, ground.read(at, 2U), ground.read(at, 3U), ground.read(at, 4U)} : Paint_ground{diffuse};
 }
 
 inline auto write_ground(const metal::texture2d_array<float, metal::access::write> output, const Paint_ground seen, const uint2 at) -> void {
@@ -324,7 +325,7 @@ inline auto write_ground(const metal::texture2d_array<float, metal::access::writ
         output.write(seen.edge, at, 3U);
         output.write(seen.middle, at, 4U);
     };
-    paint_flakes ? flakes() : void();
+    paint_flakes() ? flakes() : void();
 }
 
 // --- [RUNS]
@@ -417,7 +418,9 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const shading_pigment_share colorant{paint.body, 1.0F, grind};
         return Pigment::from(colorant, palette.binder, paint.share) * (1.0F / micrometers);
     };
-    const auto opacity = [&](const imaging_paint_pigment paint) { return paint_flakes && paint.metal.cover > 0.0F ? -log1p(-metal::min(paint.metal.cover, 1.0F - FLT_EPSILON)) / paint.grain : 0.0F; };
+    const auto opacity = [&](const imaging_paint_pigment paint) {
+        return paint_flakes() && paint.metal.cover > 0.0F ? -log1p(-metal::min(paint.metal.cover, 1.0F - FLT_EPSILON)) / paint.grain : 0.0F;
+    };
     const auto behavior = [&](const uint index) {
         const imaging_paint_pigment paint = palette.pigments[index];
         const Pigment body = optics(index);
@@ -453,7 +456,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
                  : at.y >= imaging_paint_limit_pigments ? (at.x < imaging_paint_table_columns ? lanes() : float4(0.0F))
                  : at.y >= palette.count                ? float4(0.0F)
                  : at.x < imaging_paint_column_grains   ? bands()
-                 : paint_flakes                         ? flakes()
+                 : paint_flakes()                       ? flakes()
                                                         : float4(0.0F),
         at);
 }
@@ -1378,7 +1381,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Painted held = Painted::of(painting, at);
     const float depth = paints.depth(held.film());
     Painted{{}, {}, held.height + depth, 0.0F, 0.0F, paints.roughness(depth, held.roughness)}.write(output, at);
-    write_ground(under, paints.over(held.film(), paint_ground(ground, at), paints.binder(), shading::sample_position(at) * (sheet.pixel * micrometers), sheet.pixel * micrometers), at);
+    write_ground(under, paints.over(held.film(), paint_ground(ground, at), paints.binder(), graphics::shading::sample_position(at) * (sheet.pixel * micrometers), sheet.pixel * micrometers), at);
 }
 
 // --- [PICTURE]
@@ -1410,7 +1413,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float shining = metal::smoothstep(driest, 20.0F * driest, held.water);
     const float binder = paints.binder();
     const float pixel = micrometers * sheet.pixel;
-    const float2 point = shading::sample_position(at) * pixel;
+    const float2 point = graphics::shading::sample_position(at) * pixel;
     const Paint_ground face = paints.over(film, paint_ground(ground, at), metal::mix(binder, metal::max(binder, water_index), shining), point, pixel);
     const float3 color = face.diffuse.color();
     const float2 slope = height_slope(height) / (micrometers * sheet.pixel);
@@ -1420,7 +1423,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float reflected = dielectric_fresnel(1.0F, binder);
     const auto lit = [&] {
         const float3 base = light(color, slope, float4(float3(reflected), roughness));
-        const float3 glints = paint_flakes && face.facing.w > 0.0F ? face.lit(light, slope, point, pixel) : float3(0.0F);
+        const float3 glints = paint_flakes() && face.facing.w > 0.0F ? face.lit(light, slope, point, pixel) : float3(0.0F);
         return float4((base + glints) * alpha, alpha);
     };
     const auto unlit = [&] {
