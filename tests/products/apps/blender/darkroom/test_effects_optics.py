@@ -217,7 +217,7 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
 
     flare_entry = place_effect(camera_scene, flares_mod.lens_flare)
     settled(inputs.entered(addon, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
+    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).ABSENT)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -226,7 +226,7 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     cam_data.type = "ORTHO"
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
-    settled(inputs.entered(addon, flare_entry, {"source_object": target, "source_reading": "Direction"}))
+    settled(inputs.entered(addon, flare_entry, {"source_object": target, "source_kind": "Sun"}))
     refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
 
     cam_data.type = "PANO"
