@@ -222,7 +222,7 @@ public sealed record FilmGate(
     [property: Description("Deviation of the picture across the film")][property: Range(0d, 1e-3d)] UnitsNet.Length Across,
     [property: Description("Deviation of the picture along the film")][property: Range(0d, 1e-3d)] UnitsNet.Length Along) {
     public static FilmGate Default { get; } = new(FromMicrometers(6), FromMicrometers(6)) {
-        Opening = 0.97f, Corner = FromMillimeters(0.4), Edge = FromMicrometers(25), Jump = FromMicrometers(4), Breathing = FromMicrometers(20),
+        Opening = 0.97f, Corner = FromMillimeters(0.4), Edge = FromMicrometers(120), Jump = FromMicrometers(4), Breathing = FromMicrometers(20),
     };
     public static FilmGate Still { get; } = new(default, default);
 

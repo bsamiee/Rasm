@@ -302,7 +302,7 @@ PRESET Film_gate film_gate_projector = {
     .marking = {.amount = 1.0F, .lamp = {0.6F, 0.4F}, .defocus = 0.3F},
     .opening = 0.97F,
     .corner = 400.0F,
-    .edge = 25.0F,
+    .edge = 120.0F,
     .weave = {6.0F, 6.0F},
     .pace = 3.0F,
     .jump = 4.0F,
