@@ -6,12 +6,13 @@ using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.Storage.Digests;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class MaterialForming : IDesignForming {
+public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
 
     // --- [MAPS]
 
@@ -35,6 +36,10 @@ public sealed class MaterialForming : IDesignForming {
             select written).Bracket();
 
     internal static MaterialDomain.Tile Repeat(MaterialFinish finish, PixelExtent extent) => new(extent) { Width = Some(finish.Formed) };
+
+    // --- [PREVIEW]
+
+    public IO<ISurfacePainter> Painter(RhinoDoc document) => MaterialPainter.Open(document, clock);
 
     // --- [PICTURES]
 

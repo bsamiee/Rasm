@@ -3,6 +3,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -34,4 +35,7 @@ public interface IDesignForming {
 
     [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
     IO<Unit> Write(MaterialFinish finish, int texels, Stream stream);
+
+    [Description("What a preview hands surfaces to. It draws a design from the pixels each view shows")]
+    IO<ISurfacePainter> Painter(RhinoDoc document);
 }
