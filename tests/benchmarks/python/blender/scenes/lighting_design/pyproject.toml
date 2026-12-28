@@ -1,0 +1,12 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-lighting-design"
+version = "0.1.0"
+
+dependencies = [
+    "numpy",
+    "pytest",
+    "rasm-lighting-design",
+    "rasm-testing[arrays]",
+]
