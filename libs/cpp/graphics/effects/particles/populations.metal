@@ -55,15 +55,12 @@ template <typename Store>
 [[gnu::always_inline]] static inline auto emitted(const population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
     const float across = 0.5F * emission.tile;
     const Population_view view{.at = float2(emission.origin) + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
-    const auto owned = [&](const uint held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+    const auto owned = [&](const uint held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) {
         const bool inside = metal::all(-offset >= -across && -offset < across);
         return inside ? (store(held, element, lattice), held + 1U) : held;
     };
-    const auto walked = [&] {
-        const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
-        return population_fold(emission.population, view, reach, followed_elements(fields, emission), followed_clusters(fields, emission), 0U, owned);
-    };
-    return cell.z <= scatter_strata(emission.population.elements) ? walked() : 0U;
+    const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
+    return Population{emission.population}.fold(view, reach, followed_elements(fields, emission), followed_clusters(fields, emission), 0U, owned);
 }
 
 static inline auto thread_place(constant population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
@@ -74,7 +71,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
 
 [[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const device uchar* const fields [[buffer(2)]]) {
     const uint3 cell = grid_index();
-    counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const uint, const Scattered, const Scatter_lattice) {});
+    counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const uint, const Scatter_element, const Scatter_lattice) {});
 }
 
 [[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
@@ -83,12 +80,11 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const device uint* const starts [[buffer(3)]],
     const device uchar* const fields [[buffer(4)]]) {
     const uint3 cell = grid_index();
-    const metal_scatter_parameters scatter = emission.population.elements;
+    const Scatter scatter(emission.population.elements);
     const auto read = followed_elements(fields, emission);
     const uint first = starts[thread_place(emission, cell)];
-    emitted(emission, fields, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
-        each(Steps<1>(uint(first + rank < draw.capacity)),
-            [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
+    emitted(emission, fields, cell, [&](const uint rank, const Scatter_element element, const Scatter_lattice lattice) {
+        each(Steps<1>(uint(first + rank < draw.capacity)), [&](const uint) { elements[first + rank] = stored(element, scatter.attitude(element, read), lattice); });
     });
 }
 
@@ -98,7 +94,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const device uchar* const fields [[buffer(3)]]) {
     const uint index = grid_index().x;
     const auto crowded = [&] {
-        return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, followed_elements(fields, emission), followed_clusters(fields, emission));
+        return Population{emission.population}.crowds(scattered(elements[index]), emission.clearance, emission.contact, followed_elements(fields, emission), followed_clusters(fields, emission));
     };
     each(Steps<1>(uint(index < metal::min(draw.count, draw.capacity) && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }
@@ -114,7 +110,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     constexpr uint span = 2U * uint(around) + 1U;
     const auto drawn = [&] {
         const float2 offset = unit_draws(int4(int2(position), 0, 0), relaxation.seed).xy - 0.5F;
-        return float4(offset, even_rank(0.5F, int3(int2(position), 0), relaxation.seed, 1.0F), 1.0F);
+        return float4(offset, Scatter::even_rank(0.5F, int3(int2(position), 0), relaxation.seed, 1.0F), 1.0F);
     };
     const auto relaxed = [&] {
         const float4 held = sites.read(position);
@@ -142,7 +138,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const auto placed = [&] {
         const population_sprite look = drawing.drawn;
         const population_element element = elements[index];
-        const Scattered held = scattered(element);
+        const Scatter_element held = scattered(element);
         const Sprite stamp{look, nullptr, pixel_length(look.frame)};
         const metal::float3x2 frame = transform(look.frame);
         const metal::float2x2 pixels = inverted(metal::float2x2(frame[0], frame[1]));

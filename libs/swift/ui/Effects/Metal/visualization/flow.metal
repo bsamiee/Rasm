@@ -23,7 +23,7 @@ struct Flow_emitter {
             const float short_side = metal::min(spray.extent.x, spray.extent.y);
             const float2 point = (random.xy - 0.5F) * spray.extent / short_side;
             const float rank = unit_draws(key, seeded(placement.seed)).w;
-            const Scattered element = scatter_element(Scatter_population(placement), point, rank, 0.5F / short_side, scatter_followed(fields, spray.extent, placement.time));
+            const Scatter_element element = Scatter(placement).element(point, rank, 0.5F / short_side, scatter_followed(fields, spray.extent, placement.time));
             const float2 site = 0.5F + element.site * short_side / spray.extent;
             const float gain = metal::all(site >= 0.0F) && metal::all(site <= 1.0F) ? element.gain * element.share : 0.0F;
             return shader_flow_particle{site, age, life, element.size * short_side, gain, generation, 0U};

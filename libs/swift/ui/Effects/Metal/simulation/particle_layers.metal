@@ -185,20 +185,20 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const uint last = head.x;
     const bool empty = head.y == 0U;
     const auto birth = [&](const uint phase) __attribute__((always_inline)) -> shader_ribbon_sample {
-        const Scatter_population elements(starts);
+        const Scatter elements(starts);
         const float2 viewport = bounds.viewport;
         const float side = metal::min(viewport.x, viewport.y);
         const float2 half_extent = 0.5F * viewport / side;
         const float rank = unit_draws(index, settings.y, phase).x;
         const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(starts.levels) - 1);
-        const Scatter_lattice lattice = scatter_lattice(starts, level);
+        const Scatter_lattice lattice = elements.lattice(level);
         const float2 minimum = metal::ceil((-half_extent - lattice.origin) / lattice.cell - 0.5F);
         const float2 maximum = metal::floor((half_extent - lattice.origin) / lattice.cell - 0.5F);
         const uint2 cells = uint2(metal::max(1.0F, maximum - minimum + 1.0F));
         const ulong slots = ulong(cells.x) * ulong(cells.y);
         const ulong slot = ((ulong(index) * slots) / settings.z + branch(settings.y, phase)) % slots;
         const int2 cell = int2(minimum) + int2(uint2(uint(slot % cells.x), uint(slot / cells.x)));
-        const Scattered element = scatter_element(elements, lattice, cell, 0.0F, scatter_followed(fields, span, starts.time));
+        const Scatter_element element = elements.element(lattice, cell, 0.0F, scatter_followed(fields, span, starts.time));
         const float2 uv = element.site * side / viewport + 0.5F;
         const float gain = metal::all(uv >= 0.0F && uv < 1.0F) ? element.gain * element.share : 0.0F;
         const float3 position = bounds.minimum.xyz + float3(uv, element.draw.w) * bounds.extent.xyz;

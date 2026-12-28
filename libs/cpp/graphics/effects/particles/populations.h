@@ -161,7 +161,7 @@ static inline auto unpacked_turn(const uint bits) -> float4 {
     return widest == 0U ? float4(largest, rest) : widest == 1U ? float4(rest.x, largest, rest.yz) : widest == 2U ? float4(rest.xy, largest, rest.z) : float4(rest, largest);
 }
 
-static inline auto stored(const Scattered element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
+static inline auto stored(const Scatter_element element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
     return {
         {metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)},
         packed_turn(attitude),
@@ -177,7 +177,7 @@ static inline auto stored(const Scattered element, const float4 attitude, const 
     };
 }
 
-static inline auto scattered(const population_element element) -> Scattered {
+static inline auto scattered(const population_element element) -> Scatter_element {
     return {
         float4(metal::unpack_unorm2x16_to_float(element.draw[0]), metal::unpack_unorm2x16_to_float(element.draw[1])),
         float2(element.site),
@@ -193,7 +193,7 @@ static inline auto scattered(const population_element element) -> Scattered {
 // --- [SPRITES]
 
 struct Stamp {
-    Scattered element;
+    Scatter_element element;
     float4 attitude;
     float2 offset;
     float scale;
@@ -248,16 +248,16 @@ struct Sprite {
 
     auto carried(const Stamp placed) const -> Stamp { return with<&Stamp::offset>(placed, placed.offset - swayed(placed.element.site)); }
 
-    [[gnu::always_inline]] auto filled(const metal_scatter_parameters elements) const -> float {
-        return lensed() ? 1.0F : metal::max(scatter_facing(elements), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
+    [[gnu::always_inline]] auto filled(const Scatter elements) const -> float {
+        return lensed() ? 1.0F : metal::max(elements.facing(), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
     }
 
-    auto framed(const Scattered element, const float limit) const -> bool {
+    auto framed(const Scatter_element element, const float limit) const -> bool {
         const metal::float3x2 within = transform(drawn.within);
         return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * (metal::abs(within[0]) + metal::abs(within[1])) <= 0.5F);
     }
 
-    auto outer_size(const Scattered element) const -> float { return metal::max(element.size, pixel); }
+    auto outer_size(const Scatter_element element) const -> float { return metal::max(element.size, pixel); }
 
     auto disc(const float2 local, const float size) const -> Shape_sample<float> { return {metal::length(local) - size, INFINITY}; }
 
@@ -294,7 +294,7 @@ struct Sprite {
         return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
     }
 
-    auto spread(const Scattered element, const float2 offset, const float scale) const -> float4 {
+    auto spread(const Scatter_element element, const float2 offset, const float scale) const -> float4 {
         const float nearer = metal::powr(metal::max(drawn.lens.spread, 1.0F), -element.draw.y);
         const float core = element.size * nearer;
         const float radius = core + drawn.lens.defocus * metal::abs(scale * nearer - drawn.lens.focus);
@@ -313,7 +313,7 @@ struct Sprite {
 
     auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? source_over(held, front) : metal::max(held, front); }
 
-    auto stamped(const Scattered element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
+    auto stamped(const Scatter_element element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
         const float4 over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
         const float4 lit(over.rgb * element.gain, over.a * (1.0F - drawn.additivity));
         return drawn.style.inverted == 0U ? lit : float4(1.0F - cover.x, cover.y, 0.0F, 0.0F) * metal::saturate(element.gain * element.share);
@@ -406,7 +406,7 @@ struct Stamps {
         each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
         return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {
             const uint at = place(rank);
-            const Scattered element = latest[at].element;
+            const Scatter_element element = latest[at].element;
             return sprite.laid(held, sprite.stamped(element, covers[at], tint(element.draw.x), ink));
         });
     }
@@ -423,28 +423,26 @@ template <uint Most = metal_population_budget, typename Read, typename Read_clus
         float4 color;
     };
 
-    const Scatter_population drawn(elements);
+    const Scatter drawn(elements);
     const auto mean = [&](const Scatter_lattice level) __attribute__((always_inline)) {
-        return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
+        return Average{drawn.moments(level), drawn.tint(level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
     };
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
         const Scatter_numbers there = read(elements, at);
         const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
         const float side = values.x * lattice.scale;
-        const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
+        const float cover = -expm1(-M_PI_F * stamp.filled(drawn) * count * seen.moments.x * side * side);
         return source_over(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
     const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};
     const auto walked = [&](const auto paint) __attribute__((always_inline)) {
-        const auto near = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
+        const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
             const float limit = stamp.reach(element.size, lattice.scale);
-            const auto stamped = [&]() __attribute__((always_inline)) {
-                return paint(held, Stamp{element, scatter_attitude(elements, element, scatter_stream(elements, read, element.site)), offset, lattice.scale});
-            };
+            const auto stamped = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, drawn.attitude(element, read), offset, lattice.scale}); };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
-        return population_fold<Most>(population, view, reach, read, read_cluster, float4(0.0F), near, mean, averaged);
+        return Population{population}.fold<Most>(view, reach, read, read_cluster, float4(0.0F), near, mean, averaged);
     };
     const auto simply = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });
