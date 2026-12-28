@@ -84,13 +84,14 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 cell = shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
+    const Screen_mark mark = screen.mark;
     const auto pictured = [&](const float2 at) {
-        const float2 place = at / float2(screen.mark.size) + 0.5F;
+        const float2 place = at / float2(mark.size) + 0.5F;
         const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
         return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
                       : 1.0F + metal::length(at);
     };
-    const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark_growth(screen.mark, at); }) : marks_order(screen, cell, pictured);
+    const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark.reached(at); }) : marks_order(screen, cell, pictured);
     output.write(float4(order), position);
 }
 

@@ -71,7 +71,9 @@ auto highest(const Print_job& job) -> float {
     const float crushed = paper.crushing.count > 0U ? paper.crushing.slope * paper.crushing.size : 0.0F;
     const float waved = 2.0F * std::ranges::fold_left(laid(sheet.waves) | std::views::transform(&Paper_waves::height), 0.0F, std::plus{});
     const float marked = tallest(laid(sheet.marks) | std::views::transform(&Paper_marks::height));
-    return curled + creased + lipped + fastened + crushed + waved + marked + paper.plate_mark.depth + paper.burn.flake_lift + (stock.grade.weight / stock.grade.density);
+    const float inked =
+        tallest(job.plates | std::views::transform([](const Print_plate& plate) static { return (plate.press.film * (1.0F - plate.press.absorbed)) + std::max(-plate.press.bite, 0.0F); }));
+    return curled + creased + lipped + fastened + crushed + waved + marked + inked + paper.plate_mark.depth + paper.burn.flake_lift + (stock.grade.weight / stock.grade.density);
 }
 
 auto shown_whole(const Print_job& job, const Sheet_view& view) -> bool {
