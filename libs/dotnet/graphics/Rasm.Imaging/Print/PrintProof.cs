@@ -195,7 +195,7 @@ public sealed partial record PrintProof {
             Process = Process with {
                 Stock = Process.Stock with {
                     Tooth = Process.Stock.Tooth with { Height = Length.Zero, Mark = Length.Zero },
-                    Formation = 0f,
+                    Grade = Process.Stock.Grade with { Formation = 0f },
                     Flecks = Process.Stock.Flecks with { Scattered = new() },
                 },
             },

@@ -56,9 +56,8 @@ public sealed record Halftone(
         return from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f, ImagingReason.Range, (Size, ruling))
                let print = followed with {
                    Head = new(),
-                   Sheet = WholeSheet.Flat with {
-                       Paper = WholeSheet.Flat.Paper with { SizeWidth = Length.FromMeters(whole.X), SizeHeight = Length.FromMeters(whole.Y), Light = new() { TowardNear = 1f, Ambient = 1f } },
-                   },
+                   Light = new() { TowardNear = 1f, Ambient = 1f },
+                   Sheet = WholeSheet.Flat with { Paper = WholeSheet.Flat.Paper with { SizeWidth = Length.FromMeters(whole.X), SizeHeight = Length.FromMeters(whole.Y) } },
                }
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(PrintedSheet.Of(input, context, texel, print), context)
                select sheet;
