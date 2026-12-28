@@ -86,7 +86,7 @@ extension Workload {
         Self("8-lamps") { stage in
             let lamps = (0..<8).map { index in
                 let angle = Float(index) * .pi / 4
-                return Relighting_lamp(place: .init(x: cos(angle), y: sin(angle), z: 0.7), range: 0, radiance: .init(x: 0.9, y: 0.85, z: 0.8), angular_radius: 0.08, shadow_distance: 0.5, rim: 0.2)
+                return Relighting_lamp(.distant(toward: SIMD3(cos(angle), sin(angle), 0.7), irradiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08), shadowDistance: 0.5, rim: 0.2)
             }
             return try Relight(depth: await stage.depths(), camera: stage.camera(), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02, roughness: 0.4)
         }.shows(light: 0.2...6, detail: 0.2...6, changed: 0.8...1)
