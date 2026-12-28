@@ -178,9 +178,9 @@ internal sealed record FieldControls {
         Bound<T> bound = (from linked in link
                           where linked.Layout.Linked.Contains(source.Key)
                           select source.Focused(static value => Some(value), linked.Numbers.Linked, source.Domain, source.Restored)).IfNone(source) with {
-                              Presets = source.Presets + presets,
-                              Actions = source.Actions + Actions,
-                          };
+            Presets = source.Presets + presets,
+            Actions = source.Actions + Actions,
+        };
         bool masked = TextField.Masked(bound.Domain, kind);
         View drawn = custom.Match(
             Some: draw => draw(bound),

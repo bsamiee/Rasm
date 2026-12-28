@@ -65,9 +65,9 @@ internal static class PrintRows {
             Actions = status.Actions<Seq<PlannedFile.Print>>(workspace, plan, error, Some(file)).Add(Row.Run<Seq<PlannedFile.Print>>(
                 Wording.Write(LocalText.Culture, beside ? "Files.Proof.TakeOut" : "Files.Proof.Compare"), _ => OutputProof.Beside.Toggle(workspace, plan, file))),
         }.Styled(picture: from stack in preview
-                  from cover in target.Cover(stack, layers)
-                  select (ItemPicture)new ItemPicture.Drawn(ProofImages.Displayed(
-                      ProofImages.Print(workspace.Document, file, stack, cover), file.DisplayName, ProofImages.Mapping(target, cover))));
+                          from cover in target.Cover(stack, layers)
+                          select (ItemPicture)new ItemPicture.Drawn(ProofImages.Displayed(
+                              ProofImages.Print(workspace.Document, file, stack, cover), file.DisplayName, ProofImages.Mapping(target, cover))));
     }
 
     private static Option<string> Count(string key, int count)
