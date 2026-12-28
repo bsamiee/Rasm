@@ -7,7 +7,6 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
 internal import Encoding
-internal import IdentifiedCollections
 internal import Interface
 internal import SwiftUI
 internal import Tagged
