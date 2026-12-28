@@ -33,7 +33,7 @@ constexpr constant float wall_density = 1.54F;
 constexpr constant float densest_tissue = 1.1F;
 constexpr constant float cellulose_index = 1.53F;
 constexpr constant float vessel_element = 0.0005F;
-constexpr constant float tapered = 5.0F / 6.0F;
+constexpr constant float taper_factor = 5.0F / 6.0F;
 constexpr constant float mean_sunk = 4.0F * M_1_PI_F / 3.0F;
 constexpr constant float light_spread = 2.5F;
 constexpr constant float end_absorption = 2.0F;
@@ -70,7 +70,7 @@ typedef struct SUBJECT(pattern) material_vessels {
 #ifdef __METAL_VERSION__
     auto cell() const -> float { return element > 0.0F ? element : vessel_element; }
 
-    auto closed() const -> float { return run > 0.0F ? 1.0F - (1.0F - plugged) * tapered : 0.0F; }
+    auto closed() const -> float { return run > 0.0F ? 1.0F - (1.0F - plugged) * taper_factor : 0.0F; }
 
     auto pitch() const -> float { return metal::sqrt(safe_div(1.0e-6F, crowding, INFINITY)); }
 
