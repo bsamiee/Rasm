@@ -70,6 +70,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
 
+    public override IPresets? PresetsWeak => this.IsGenericInCluster ? null : base.PresetsWeak;
+
     protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
         => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));
 
@@ -255,6 +257,8 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     public T Fallback => s_definition.Fallback;
 
     public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
+
+    public override IPresets? PresetsWeak => this.IsGenericInCluster ? null : base.PresetsWeak;
 
     protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
         => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));

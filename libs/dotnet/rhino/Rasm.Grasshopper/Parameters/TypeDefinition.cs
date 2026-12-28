@@ -79,7 +79,8 @@ public abstract record TypeDefinition(Guid Id) {
     internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Assistant<T>().Map(static assistant => assistant.Definition);
 
     internal static string Explained<T>(string? info) where T : notnull
-        => string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([]));
+        => Conversions.Present(string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([])))
+            .IfNone(static () => Naming.Format<T>(casing: Prose.GrammarCasing.Upper));
 
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
