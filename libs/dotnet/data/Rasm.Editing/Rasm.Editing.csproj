@@ -19,6 +19,7 @@
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="SuperLinq" />
+        <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />

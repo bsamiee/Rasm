@@ -292,36 +292,6 @@ public sealed record Scale(Notation Notation) {
     }
 }
 
-public closed record ScaleCurve {
-    public sealed record Linear : ScaleCurve;
-
-    public sealed record Log(double Base = 10d) : ScaleCurve;
-
-    public sealed record SymmetricLog(double Threshold) : ScaleCurve;
-
-    public sealed record Power(double Exponent) : ScaleCurve;
-
-    public sealed record Periodic(double Period) : ScaleCurve;
-
-    public double Warped(double value)
-        => this switch {
-            Linear or Periodic => value,
-            Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix } => double.Log(value, radix),
-            SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold } => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
-            Power { Exponent: > 0d and < double.PositiveInfinity and var exponent } => double.CopySign(double.Pow(double.Abs(value), exponent), value),
-            Log or SymmetricLog or Power => double.NaN,
-        };
-
-    public double Unwarped(double warped)
-        => this switch {
-            Linear or Periodic => warped,
-            Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix } => double.Pow(radix, warped),
-            SymmetricLog { Threshold: > 0d and < double.PositiveInfinity and var threshold } => double.CopySign(threshold * SpecialFunctions.Expm1(double.Abs(warped)), warped),
-            Power { Exponent: > 0d and < double.PositiveInfinity and var exponent } => double.CopySign(double.Pow(double.Abs(warped), 1d / exponent), warped),
-            Log or SymmetricLog or Power => double.NaN,
-        };
-}
-
 [SmartEnum]
 public sealed partial class Gear {
     public static readonly Gear Fine = new(factor: 0.1);
