@@ -82,7 +82,7 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
     const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F));
     const float open = metal::exp(-load * (1.0F - specks)) * bare * hairs.clear;
-    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
+    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, held.pores)
         .raised(hairs.height + held.surroundings.loose)
         .with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - open));
 }
@@ -114,7 +114,7 @@ inline auto material_fingerprints::operator()(const Surface_state held) const ->
         touched,
         [&](const float over, const float drawn, const Boolean_level sieve) { return metal::max(over, drawn * sieve.seen + 0.5F * (1.0F - unevenness) * sieve.covered().value); });
     const auto grease = with<&metal_surface_properties::roughness>(held.surface, metal::max(roughness, held.surface.roughness));
-    return held.replaced(grease, pressed, held.constituent).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent);
+    return held.replaced(grease, pressed, held.constituent, held.pores).replaced(beneath(grease, float3(color)), hiding * pressed, held.constituent, held.pores);
 }
 
 #endif

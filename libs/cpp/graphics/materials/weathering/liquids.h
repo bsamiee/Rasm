@@ -45,7 +45,7 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
     float contact PARAMETER(parameter_unit_radian, 0.0F, 1.57F, "Angle its edge meets the ground at");
     float capillary PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height surface tension lifts its edge over, 0.0027 for water");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height above the level that pores draw it to") USUAL(0.0F, 0.1F);
-    float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground's light that passes through its pores, which a liquid darkens");
+    float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground's volume that is open to the liquid, where the ground itself states less");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face");
     uint32_t seed MEANING("Draw of the waves");
     STAGE
@@ -89,15 +89,21 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto clouded(const material_constituent body, const float depth) -> float {
+    const float3 absorption = 2.0F * float3(body.absorption);
+    const float3 scattering = shading::two_stream_scattering * (1.0F - body.asymmetry) * float3(body.scattering);
+    const float3 seen = safe_div(kubelka_munk_reflectance(absorption * depth, scattering * depth, float3(0.0F)), kubelka_munk_reflectance(absorption, scattering));
+    return metal::dot(seen, float3(1.0F / 3.0F));
+}
+
 static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
     const material_constituent body = liquid.solved();
     const float3 absorption = 2.0F * float3(body.absorption);
     const float3 scattering = shading::two_stream_scattering * (1.0F - body.asymmetry) * float3(body.scattering);
     const float3 deep = kubelka_munk_reflectance(absorption, scattering);
-    const float hidden = metal::dot(safe_div(kubelka_munk_reflectance(absorption * depth, scattering * depth, float3(0.0F)), deep), float3(1.0F / 3.0F));
     const float index = refractive_index(body.ior, body.dispersion)({float4(photopic_wavelength), 0.0F}).x;
     const auto beheld = [&](const metal_surface_properties below, const float3 passed) { return overlaid(below, passed, index, roughness, depth); };
-    return phase_mixed(beheld(bed, metal::exp(-absorption * depth)), beheld(dielectric_surface(deep, 1.0F), float3(1.0F)), hidden);
+    return phase_mixed(beheld(bed, metal::exp(-absorption * depth)), beheld(dielectric_surface(deep, 1.0F), float3(1.0F)), clouded(body, depth));
 }
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
@@ -154,14 +160,20 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Dual<2> depth = max(standing + waves, film);
     const bool flooded = standing.value > film;
     const Dual<2> damp = flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise));
-    const Surface_state soaked = held.with<&Surface_state::surface, &Surface_state::moisture>(
-        porosity * damp.value > 0.0F ? wetted(held.surface, porosity, damp.value, body.index()) : held.surface, max(held.moisture.field(), damp));
+    const auto imbibed = [&] {
+        return held.with<&Surface_state::pores, &Surface_state::moisture, &Surface_state::moisture_ior>(
+            max(held.pores, porosity), max(held.moisture.field(), damp), damp.value > held.moisture.value ? body.index() : held.moisture_ior);
+    };
+    const Surface_state soaked = damp.value > 0.0F ? imbibed() : held;
     const auto poured = [&] {
         const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + waves, held.coat + film);
-        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat>(
-            phase_mixed(soaked.surface, liquid, metal::max(float(film > 0.0F), coverage(-depth).value)), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top);
+        const float cover = metal::max(float(film > 0.0F), coverage(-depth).value);
+        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
+            flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
+            top,
+            soaked.pores * (1.0F - cover * clouded(body.solved(), depth.value)));
         return foam(wet, standing);
     };
     return depth.value > 0.0F ? poured() : soaked;

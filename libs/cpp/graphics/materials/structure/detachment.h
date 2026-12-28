@@ -281,7 +281,7 @@ inline auto material_rind::over(const Surface_state held, const Dual<2> formed, 
     const Dual<2> gap = metal::isfinite(crack.edge.value) ? crack.within(crack.opening) * gone.crazed : Dual<2>();
     const Dual<2> kept = formed * (1.0F - gone.share) * (1.0F - gap);
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
-    return held.replaced(skin, kept, held.constituent).raised((loss.profile(gone, thickness) + gone.lift) * kept);
+    return held.replaced(skin, kept, held.constituent, held.pores).raised((loss.profile(gone, thickness) + gone.lift) * kept);
 }
 
 inline auto material_rind::operator()(const Surface_state held) const -> Surface_state { return over(held); }

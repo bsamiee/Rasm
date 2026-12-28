@@ -92,7 +92,7 @@ typedef struct ROLE(substance, 1.0F) material_timber {
     const auto rounded = [&] {
         const Dual<2> beyond = planed.grain.growth - wood.stem.radius;
         const Dual<2> outside = beyond - rind_thickness;
-        const Surface_state barked = made.state.replaced(dielectric_surface(float3(rind), rind_roughness), coverage(-beyond), material_wood_rind);
+        const Surface_state barked = made.state.replaced(dielectric_surface(float3(rind), rind_roughness), coverage(-beyond), material_wood_rind, soaked.state.pores);
         return barked.with<&Surface_state::surface, &Surface_state::edge>(
             with<&metal_surface_properties::opacity>(barked.surface, barked.surface.opacity * coverage(outside).value), max(barked.edge, outside));
     };

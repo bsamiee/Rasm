@@ -130,7 +130,7 @@ static_assert(sizeof(material_leaks) == 464U);
         const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
         const Dual<2> depth = max(load * thickness - held.surroundings.worn, 0.0F);
         const Deposit layer{depth, elapsed, {}, depth.value};
-        const Surface_state coated = held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent);
+        const Surface_state coated = held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent, held.pores);
         const Surface_state dried = layer.laid(coated, matter, 1.0F);
         const auto wetting = [&] {
             const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);

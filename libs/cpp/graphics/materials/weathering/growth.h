@@ -368,16 +368,14 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
     const Deposit skin = thickness > 0.0F ? grow_crust(crust, fronts, held, since, even) : even;
     const material_deposit toned = hem > 0.0F ? matter.hemmed(margin, coverage(body.inside - hem).value) : matter;
-    const float wet = soaking * progress.value;
     const auto bleached = [&] {
         return with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(held.surface.base.rgb, float3(1.0F - fading * progress.value)), held.surface.base.a));
     };
-    const metal_surface_properties dry = fading > 0.0F ? bleached() : held.surface;
-    const metal_surface_properties host = wet * held.pores.value > 0.0F ? wetted(dry, held.pores.value, wet, matter.ior) : dry;
+    const metal_surface_properties host = fading > 0.0F ? bleached() : held.surface;
     const Deposit seen = skin.worn(held.surroundings.worn);
     const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
     const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
-    const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, territory.constituent);
+    const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, territory.constituent, stained_host.pores);
     const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const float covered_years = metal::min(held.age, opened);
     const Surface_state grown =
@@ -387,7 +385,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         const Dual<2> loose = held.surroundings.loose + fallen;
         const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
         const auto crumbs = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(matter.dried.color), 1.0F), 1.0F);
-        return grown.replaced(crumbs, saturated_share(fallen * matter.scattering), grown.constituent)
+        return grown.replaced(crumbs, saturated_share(fallen * matter.scattering), grown.constituent, matter.porosity)
             .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(grown.surroundings, loose, mixed), grown.coat + fallen);
     };
     return remains > 0.0F ? shed() : grown;

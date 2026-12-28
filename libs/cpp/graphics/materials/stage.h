@@ -11,6 +11,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #include "texel.h"
 #endif
 
@@ -223,7 +224,8 @@ struct Surface_state {
     Dual<2> gap;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Dual<2> pores;
-    Differential moisture;
+    Differential moisture MEANING("Share of the pores that holds liquid. The surface keeps its dry color, and the texel takes the wet one from here");
+    float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
     float oxide;
     float deposit;
     float wear;
@@ -267,8 +269,9 @@ struct Surface_state {
 
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
-    [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind) const -> Surface_state {
-        return with<&Surface_state::surface, &Surface_state::constituent>(phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent);
+    [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, mix(pores, open, share));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -347,15 +350,16 @@ template <typename Stage>
     const auto base = metric_relief(held.site, held.height);
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const bool visible = coverage * held.surface.opacity > 0.0F;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior) : held.surface;
+    const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };
     const auto halves = [&](const uint key) { return float2(named(key & 0xFFFFU), named(key >> 16U)); };
     const auto near = [](const float distance) { return metal::min(distance, FLT_MAX); };
-    const float3 spread(held.surface.subsurface_radius.rgb);
-    const float reach = held.surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
+    const float3 spread(surface.subsurface_radius.rgb);
+    const float reach = surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
     const Surface_piece piece = held.pieces.finest();
     return {
-        .surface = held.surface,
+        .surface = surface,
         .height = held.height.value,
         .slope = base.slope,
         .slope_variance = base.slope_variance(),
