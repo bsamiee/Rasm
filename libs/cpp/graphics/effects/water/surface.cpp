@@ -92,7 +92,7 @@ auto planned(const effect_water_scene& scene, const scheduling_request& request)
         shown.lamps = nullptr;
         const auto waves = layered(effect_water_role_waves, effect_water_band_planes * scene.bands.count);
         const auto ripples = plan.supplied(effect_water_role_ripples, {.kind = scheduling_resource_kind_volume});
-        const auto lamp = thrown_by(scene, waves != Resource::none || (ripples != Resource::none && scene.gathering.size > 0.0F));
+        const auto lamp = thrown_by(scene, plan.holds(effect_water_role_gathered) || waves != Resource::none || (ripples != Resource::none && scene.gathering.size > 0.0F));
         const Record lamps{borrowed(scene.lamps, scene.lamp_count)};
         const auto net = gathered(plan, shown, lamps, lamp, waves, ripples);
         plan.output({.function = "effect_water_drawn", .weight = static_cast<float>(scene.steps * scene.bands.count + 1U)},

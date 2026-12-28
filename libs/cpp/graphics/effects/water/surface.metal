@@ -122,7 +122,7 @@ struct Water_depths {
         });
     }
 
-    auto along(const float3 start, const float3 heading, const float length, const float2 aside) const -> Transported<> {
+    auto along(const float3 start, const float3 heading, const float length, const float2 aside, const float2 spread) const -> Transported<> {
         constexpr float opaque = 6.0F;
         constexpr float farthest = 1e4F;
         const Medium<> body{float3(water->look.absorption), float3(0.0F)};
@@ -130,7 +130,8 @@ struct Water_depths {
         const auto scattered = [&](const Medium<>, const Segment<> segment) {
             const float3 point = start + heading * segment.place;
             const float under = metal::max(water->level + surface.raised(point.xz - aside, segment.width).y - point.y, 0.0F);
-            return body.absorption * (M_2_PI_F * float3(water->look.color)) * arriving(point, under, heading, segment.width) * segment.attenuated();
+            const float width = metal::fma(spread.y, segment.place, spread.x);
+            return body.absorption * (M_2_PI_F * float3(water->look.color)) * arriving(point, under, heading, width) * segment.attenuated();
         };
         return transported(Ray_path{{0.0F, reach}}, shading_medium_march{water->samples, 0U, 2.0F, 0.0F}, float2(0.5F), [&](const float, const float) { return body; }, scattered);
     }
@@ -318,12 +319,16 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
         const auto below = [&](const float3 heading) {
             const bool falls = heading.y < 0.0F;
             const float length = falls ? metal::max(point.y - water.level + bed, 0.0F) / metal::max(-heading.y, grazing) : INFINITY;
+            const float width = metal::fma(spread.y, length, footprint);
             const auto shown = [&] {
                 const float2 found = picture.place(camera_pixel(picture.seen, float4(point + length * heading, 1.0F)));
                 const bool sunk = Scene_picture::holds(found) && picture.standing(found) >= camera_pixel(picture.seen, float4(point, 1.0F)).depth;
-                return depths.standing(sunk ? picture.shown(found, 0.0F, spread.y).rgb : own.rgb, point + length * heading, bed, footprint);
+                return depths.standing(sunk ? picture.shown(found, 0.0F, spread.y).rgb : own.rgb, point + length * heading, bed, width);
             };
-            return depths.along(point, heading, length, aside).over(!falls ? float3(0.0F) : stands && own.a > 0.0F ? shown() : depths.floored(point + length * heading, bed, footprint));
+            return depths.along(point, heading, length, aside, float2(footprint, spread.y))
+                .over(!falls                   ? float3(0.0F)
+                      : stands && own.a > 0.0F ? shown()
+                                               : depths.floored(point + length * heading, bed, width));
         };
         const auto surfaced = [&] {
             const Water_relief relief = surface.relief(origin, footprint);
@@ -360,7 +365,7 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
             const float length = metal::min(meeting.met ? meeting.at : INFINITY, standing);
             const float3 ground = sight.origin + standing * sight.direction;
             const float width = metal::fma(spread.y, standing, spread.x);
-            return depths.along(sight.origin, sight.direction, length, float2(0.0F))
+            return depths.along(sight.origin, sight.direction, length, float2(0.0F), spread)
                 .over(meeting.met    ? surfaced()
                       : own.a > 0.0F ? depths.standing(own.rgb, ground, bed, width)
                                      : depths.floored(ground, bed, width));
