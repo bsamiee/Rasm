@@ -92,7 +92,11 @@ public sealed record SelectiveColor(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorTransform.HueRange held = new(Range, GradingStyle.Linear, context.Working);
         ColorTransform.HueRange graded = held with {
-            Shift = (float)Shift.Revolutions, Saturation = Saturation, Gain = float.Exp2(Exposure), Density = Density, Tint = Tint.Map(context.Working.Linear).IfNone(Vector4.Zero),
+            Shift = (float)Shift.Revolutions,
+            Saturation = Saturation,
+            Gain = float.Exp2(Exposure),
+            Density = Density,
+            Tint = Tint.Map(context.Working.Linear).IfNone(Vector4.Zero),
         };
         Seq<ColorTransform> steps = [
             .. Isolated && Range.Width != Vector3.PositiveInfinity ? Seq<ColorTransform>(held with { Isolated = true }) : [],
