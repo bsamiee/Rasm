@@ -3,7 +3,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: BitwiseCopyable {}
+public protocol FieldRecord: BitwiseCopyable, Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 

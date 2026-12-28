@@ -61,7 +61,6 @@ INSTANTIATE_EFFECT(effect_layer_bleed);
 INSTANTIATE_EFFECT(effect_background_points);
 INSTANTIATE_EFFECT(effect_background_ornament);
 INSTANTIATE_EFFECT(imaging_density_picture);
-INSTANTIATE_EFFECT(imaging_ornament_picture);
 INSTANTIATE_EFFECT(effect_background_studio);
 INSTANTIATE_EFFECT(effect_background_curtains);
 INSTANTIATE_EFFECT(effect_background_silk);

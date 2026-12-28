@@ -69,9 +69,10 @@ typedef struct imaging_density_picture {
 } imaging_density_picture;
 
 static_assert(sizeof(imaging_density_transfer) == 72U && alignof(imaging_density_transfer) == 8U && __builtin_offsetof(imaging_density_transfer, toward) == 32U);
-static_assert(sizeof(imaging_noise_density) == 416U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 392U);
-static_assert(sizeof(imaging_density_picture) == 528U && alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 76U
-              && __builtin_offsetof(imaging_density_picture, frame) == 492U && __builtin_offsetof(imaging_density_picture, sun) == 516U);
+static_assert(
+    sizeof(imaging_noise_density) == 2U * sizeof(field_noise) + 56U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 2U * sizeof(field_noise) + 32U);
+static_assert(alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 76U
+              && __builtin_offsetof(imaging_density_picture, frame) == 76U + sizeof(imaging_noise_density) && __builtin_offsetof(imaging_density_picture, sun) == 100U + sizeof(imaging_noise_density));
 
 #ifndef __METAL_VERSION__
 

@@ -27,21 +27,3 @@ extension imaging_density_picture {
         }
     }
 }
-
-extension imaging_ornament_picture {
-    public func plan(
-        laying courses: imaging_courses, coloring colors: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], on canvas: imaging_canvas = .pixels,
-        into shown: any MTLTexture
-    ) -> Pass.Plan {
-        Pass.Plan(reading: pictures.followed(from: imaging_ornament_role.followed, beside: [.colors: colors]), writing: [.shown: .texture(shown)], library: .imaging) {
-            request, storage, size, refusal in
-            unsafe fields.withUnsafeBytes { chain in
-                unsafe withUnsafePointer(to: courses) { courses in
-                    unsafe withUnsafePointer(to: imaging_ornament(picture: self, canvas: canvas, design: nil, courses: courses, fields: chain.isEmpty ? nil : chain.baseAddress)) { ornament in
-                        unsafe imaging_ornament_plan(ornament, request, storage, size, refusal)
-                    }
-                }
-            }
-        }
-    }
-}

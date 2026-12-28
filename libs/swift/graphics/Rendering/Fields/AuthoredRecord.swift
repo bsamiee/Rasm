@@ -160,3 +160,8 @@ extension field_knot_rows: @unsafe FieldRows {}
 extension field_section_corner_rows: @unsafe FieldRows {}
 extension field_touch_rows: @unsafe FieldRows {}
 extension field_waypoint_rows: @unsafe FieldRows {}
+extension shading_ornament_arc_rows: @unsafe FieldRows {}
+extension shading_ornament_choice_rows: @unsafe FieldRows {}
+extension shading_ornament_corner_rows: @unsafe FieldRows {}
+extension shading_ornament_join_rows: @unsafe FieldRows {}
+extension shading_ornament_tile_rows: @unsafe FieldRows {}

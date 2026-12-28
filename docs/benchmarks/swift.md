@@ -151,7 +151,7 @@ Each case group names the production change that turns it red and the metric tha
 - `WindowLayout` `fill-free-space`: `largestEmptyRect` searches linearly in place of `partitioningIndex` (`instructions`)
 - `WindowLayout` `swipe-strip`: `geometry(reusing:)` solves its columns again for each offset, or `retaining` rebuilds unchanged ones (`instructions`)
 - `WindowLayout` `drag-window`: `TilePlacement.filling` solves the areas of a container once per child (`instructions`)
-- `Backgrounds` `Ornament.encode`: `OrnamentDesign.rows` builds its rows again for each frame (`encode_ns`)
+- `Backgrounds` `Ornament.encode`: `Ornament.Pattern.rows` builds its rows again for each frame (`encode_ns`)
 - `Backgrounds` every scene: a background loops to its limit at every count of points, curtains, strands or ridges (`gpu_ns`)
 - `Backgrounds` `NoiseField.encode`: `imaging_density_step` works out a bend, a vortex or a sun the field has none of (`gpu_ns`)
 - `Camera` `Defocus.encode`: `imaging_defocus_plan` gathers its widest reach where the picture is sharp (`gpu_ns`)
