@@ -89,10 +89,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                     from cleared in row.Material.MappingChannel.Traverse(channel => TexturePlacement.Cleared(doc, design.Name, [owner], channel)).As()
                     from assigned in Target(owner.Id, row.Row.Faces).Assign(doc, new StoredMaterial(design))
                     select unit)
-                from used in Contents.Used(doc)
-                from removed in Contents.Remove(doc, toSeq(held.Map(static row => row.Material).DistinctBy(static material => material.Id)).Filter(material => !used.Contains(material.Id))
-                    .Map<RenderContent>(static material => material).Strict())
-                select removed)).As()
+                from removed in Contents.Purge(doc, RenderContentKind.Material, Some(held.Map(static row => row.Material.Id).Distinct().Strict()))
+                select unit)).As()
             select held.Count).Bracket().OnMainThread;
 
     private static MaterialTarget Target(Guid owner, Seq<ComponentIndex> faces)
