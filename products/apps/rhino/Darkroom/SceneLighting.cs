@@ -314,7 +314,7 @@ internal static class SceneLighting {
 
     // --- [COMMAND]
 
-    internal static CommandDefinition Command { get; } = new("DarkroomLight", static run => {
+    internal static CommandDefinition Command => new("DarkroomLight", static run => {
         RhinoDoc doc = run.Document;
         Seq<(string Verb, IO<Unit> Work)> verbs = [
             .. Additions(doc).Map(group => (group.Verb, GradeCommands.Chosen(doc, $"SceneLight.{group.Verb}", group.Offered, static row => row.Title).Bind(static row => row.Add))),
