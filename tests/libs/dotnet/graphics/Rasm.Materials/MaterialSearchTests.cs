@@ -1,6 +1,5 @@
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Testing;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 using Xunit;

@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Materials.Tests;

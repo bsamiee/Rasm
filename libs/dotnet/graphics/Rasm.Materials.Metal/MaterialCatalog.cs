@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Text;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Analysis;
-using Rasm.Metal;
 
 namespace Rasm.Materials.Metal;
 
