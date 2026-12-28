@@ -220,8 +220,8 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
             let settings = display.resolved(configuration, budget: budget, isFocused: isFocused, enlarges: enlarges)
             let scale = unsafe window?.backingScaleFactor ?? 1
             let share = configuration.resolution(for: content.cadence.resolved(in: budget), budget: budget)
-            let whole = CGSize(width: (bounds.width * scale).rounded(.up), height: (bounds.height * scale).rounded(.up))
-            let drawn = CGSize(width: (whole.width * share).rounded(.up), height: (whole.height * share).rounded(.up))
+            let whole = bounds.size.surfacePixels(at: scale)
+            let drawn = whole.surfacePixels(at: share)
             let pixels = settings.upscaling == .spatial ? whole : drawn
             CATransaction.begin()
             CATransaction.setDisableActions(true)

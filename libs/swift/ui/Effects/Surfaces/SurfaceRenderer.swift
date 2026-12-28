@@ -66,6 +66,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         let presentation: CFTimeInterval
         let clock: EffectClock
         let context: EffectContext
+        let pixels: CGSize
         let attempt: SurfaceAttempt
     }
 
@@ -184,11 +185,15 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             link.isPaused = !hasRoom || run != nil && current.demand.cadence != .display
             let (clock, step) = current.clock.showing(at: presentation, isRunning: !active.budget.isPaused)
             let timing = EffectContext.FrameTiming(presentationTimestamp: presentation, submissionDeadline: deadline, elapsed: step, nominalInterval: active.interval)
-            let context = active.context.with { shown in
-                (shown.time, shown.destination, shown.frameTiming) = ((active.clock ?? clock).time(at: presentation), active.configuration.attachmentColorSpace, timing)
-            }
             return run.map { run in
-                Draft(run: run, snapshot: active, drawable: drawable, presentation: presentation, clock: clock, context: context, attempt: current.demand.begin(at: CACurrentMediaTime()))
+                let share = active.content.cadence == .demand ? active.configuration.resolution(for: .demand, budget: active.budget, overrun: current.demand.previewOverrun) : 1
+                let pixels = active.drawn.surfacePixels(at: share)
+                let context = active.context.with { shown in
+                    (shown.time, shown.destination, shown.frameTiming) = ((active.clock ?? clock).time(at: presentation), active.configuration.attachmentColorSpace, timing)
+                    shown.pixelLength = pixels == active.drawn ? active.context.pixelLength : active.context.pixelLength * active.drawn.width / pixels.width
+                }
+                return Draft(
+                    run: run, snapshot: active, drawable: drawable, presentation: presentation, clock: clock, context: context, pixels: pixels, attempt: current.demand.begin(at: CACurrentMediaTime()))
             }
         }
         draft.map(draw)
@@ -200,13 +205,17 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         do throws(RenderingError) {
             let renderer = try Renderer.shared(for: ring.device)
             let whole = renderer.frame(for: draft.drawable.texture, at: time, on: ring)
-            let size = MTLSize(width: Int(active.drawn.width), height: Int(active.drawn.height), depth: 1)
-            let target = active.extent == active.drawn ? whole.target : try whole.history(Target.scene, size: size)
-            let points = active.drawn.applying(CGAffineTransform(scaleX: draft.context.pixelLength, y: draft.context.pixelLength))
-            let frame = EffectFrame(size: points, context: draft.context, budget: active.budget)
+            let size = MTLSize(width: Int(draft.pixels.width), height: Int(draft.pixels.height), depth: 1)
+            let target = active.extent == draft.pixels ? whole.target : try whole.history(Target.scene, size: size)
+            let frame = EffectFrame(size: draft.context.size(of: target), context: draft.context, budget: active.budget)
             let drawing = SurfaceDrawing(drawable: draft.drawable, target: target, state: active.content.state, frame: frame, session: draft.run.session, label: settings.label)
             let drawn = try program.make(renderer.frame(for: target, at: time, on: ring), drawing)
-            let enlarged = target === whole.target ? [] : [Pass.upscale(target, to: whole.target, mode: settings.pixels.upscaling)]
+            let enlarged: [Pass] =
+                switch settings.upscaling {
+                case _ where target === whole.target || drawn.isEmpty: []
+                case .spatial: [.upscale(target, to: whole.target, mode: settings.pixels.upscaling)]
+                case .compositor: try ImagePresentation(blend: .disabled).passes(target, into: whole.target)
+                }
             let cleared = settings.emptyFrame == .clear ? [Pass.render(into: whole.target, load: .clear, label: "Clear drawable")] : []
             let passes = drawn.isEmpty ? cleared : drawn + enlarged
             let sent: Renderer.FrameAttempt? =
@@ -256,7 +265,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
 
     private func finish(_ draft: Draft, _ submission: GPUSubmission) {
         let (session, attempt) = (draft.run.session, draft.attempt)
-        let isFinished = !session.takeFrameRequest() && !session.isBehind
+        let isFinished = !session.takeFrameRequest() && !session.isBehind && draft.pixels == draft.snapshot.drawn
         let (isShown, lead) = held.withLock { current -> (Bool, SurfaceFrame?) in
             let isShown = !Task.isCancelled && current.demand.answer(attempt, isShown: true, isFinished: isFinished)
             current.clock = isShown ? draft.clock : current.clock
@@ -309,10 +318,11 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
         case .success(let metrics):
             job.attempt.spend(.seconds(max(0, metrics.gpuTime)))
             let isMended = held.withLock { current -> Bool in
-                current.demand.faults.complete()
+                let duration = max(metrics.gpuTime, job.encoded)
+                current.demand.complete(job.attempt, overrun: duration / current.pacing.interval)
                 let isCurrent = current.demand.isCurrent(job.attempt)
                 var pacing = current.pacing
-                pacing.record(max(metrics.gpuTime, job.encoded), at: CACurrentMediaTime())
+                pacing.record(duration, at: CACurrentMediaTime())
                 let isMended = isCurrent && current.error != nil
                 (current.pacing, current.error) = isCurrent ? (pacing, nil) : (current.pacing, current.error)
                 return isMended

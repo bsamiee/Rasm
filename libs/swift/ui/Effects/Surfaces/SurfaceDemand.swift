@@ -72,6 +72,8 @@ struct SurfaceDemand: Sendable {
     private(set) var encoding: SurfaceAttempt?
     private var revision: UInt64 = 0
     private var answered: (attempt: SurfaceAttempt, isShown: Bool)?
+    private var lastShown: UInt64?
+    private(set) var previewOverrun: Double = 1
     private var drops = 0
     private var isFull = false
 
@@ -133,7 +135,7 @@ struct SurfaceDemand: Sendable {
 
     private mutating func replaceTarget() {
         generation &+= 1
-        (encoding, isFull) = (nil, false)
+        (encoding, isFull, lastShown, previewOverrun) = (nil, false, nil, 1)
         invalidate()
     }
 
@@ -159,7 +161,13 @@ struct SurfaceDemand: Sendable {
         let isAnswer = encoding === attempt && (faults.refusal == nil || !isShown)
         let settles = isAnswer && attempt.revision == revision && (isFinished || cadence != .demand)
         answered = settles ? (attempt, isShown) : answered
+        (lastShown, previewOverrun) = isAnswer && isShown ? (attempt.content, 1) : (lastShown, previewOverrun)
         return isAnswer
+    }
+
+    mutating func complete(_ attempt: SurfaceAttempt, overrun: Double) {
+        faults.complete()
+        previewOverrun = isCurrent(attempt) && cadence == .demand && lastShown != faults.content && attempt.content != faults.content ? overrun : 1
     }
 
     mutating func end(_ attempt: SurfaceAttempt) -> Bool {
