@@ -196,35 +196,37 @@ internal static class Statistics {
     // --- [DIFFERENCE]
 
     private static IO<Unit> Differing(CommandScope scope, Measurement.Difference difference, Sample sample, MPSImage source, MPSImage destination)
-        => IO.lift(source.Dimensions).Bind(size => {
-            PixelExtent analysis = difference.Analysis.Map(size.Fitted).IfNone(size);
-            int width = int.Max(1, int.CreateSaturating(double.Round(difference.Window.Pixels(analysis), MidpointRounding.ToEven)));
-            Imaging_measured error = sample.Read(imaging_reading.difference);
-            ImmutableArray<float> taps = [.. Enumerable.Repeat(1f / width, width)];
-            Seq<ImageFilter.Correlation> box = width is 1 ? [] : [new(width, 1, taps, WrapMode.Clamp), new(1, width, taps, WrapMode.Clamp)];
-            return from area in IO.lift(Window(difference.Interior, analysis))
-                   from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
-                   from texel in IO.lift(PixelExtent.Validated(1, 1))
-                   from rows in IO.lift(PixelExtent.Validated(Columns, 2))
-                   from values in scope.Scratch(size)
-                   from table in scope.Scratch(rows)
-                   from quantile in scope.Scratch(texel)
-                   from measured in scope.Record(sample.Asked([imaging_measurement_role.quantities, imaging_measurement_role.readings, imaging_measurement_role.ranks],
-                       [error, error with { reading = imaging_reading.errors }],
-                       (pins, asked) => Ranked(pins, asked, [(float)difference.Quantile], imaging_ranks_order.first), difference.Reference), size, values, table, quantile)
-                   from scaled in PictureOperations.Resized(scope, values, analysis)
-                   from boxed in box.FoldM(scaled, (held, kernel) =>
-                       from answer in scope.Scratch(analysis)
-                       from weighed in scope.Record(PictureOperations.Correlated(held, [kernel], imaging_correlation_joining.sum), analysis, answer)
-                       select (MPSImage)answer)
-                   from hotspot in scope.Scratch(texel)
-                   from found in scope.Record(Alone(new Sample(boxed, metal_pixel_alpha.premultiplied, sample.Working), Colors(area), Measured_column.peak), analysis, hotspot)
-                   from placed in scope.Copy(destination, [
-                       (hotspot, new Rectangle(0, 0, 1, 1), Point.Empty), (quantile, new Rectangle(0, 0, 1, 1), new Point(1, 0)),
-                       (table, new Rectangle((int)Measured_column.mean, 0, 1, 1), new Point(2, 0)), (table, new Rectangle((int)Measured_column.greatest, 1, 1, 1), new Point(3, 0)),
-                   ])
-                   select placed;
-        });
+        => IO.lift(source.Dimensions).Bind(size => Differing(scope, difference, sample, size, destination));
+
+    private static IO<Unit> Differing(CommandScope scope, Measurement.Difference difference, Sample sample, PixelExtent size, MPSImage destination) {
+        PixelExtent analysis = difference.Analysis.Map(size.Fitted).IfNone(size);
+        int width = int.Max(1, int.CreateSaturating(double.Round(difference.Window.Pixels(analysis), MidpointRounding.ToEven)));
+        Imaging_measured error = sample.Read(imaging_reading.difference);
+        ImmutableArray<float> taps = [.. Enumerable.Repeat(1f / width, width)];
+        Seq<ImageFilter.Correlation> box = width is 1 ? [] : [new(width, 1, taps, WrapMode.Clamp), new(1, width, taps, WrapMode.Clamp)];
+        return from area in IO.lift(Window(difference.Interior, analysis))
+               from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
+               from texel in IO.lift(PixelExtent.Validated(1, 1))
+               from rows in IO.lift(PixelExtent.Validated(Columns, 2))
+               from values in scope.Scratch(size)
+               from table in scope.Scratch(rows)
+               from quantile in scope.Scratch(texel)
+               from measured in scope.Record(sample.Asked([imaging_measurement_role.quantities, imaging_measurement_role.readings, imaging_measurement_role.ranks],
+                   [error, error with { reading = imaging_reading.errors }],
+                   (pins, asked) => Ranked(pins, asked, [(float)difference.Quantile], imaging_ranks_order.first), difference.Reference), size, values, table, quantile)
+               from scaled in PictureOperations.Resized(scope, values, analysis)
+               from boxed in box.FoldM(scaled, (held, kernel) =>
+                   from answer in scope.Scratch(analysis)
+                   from weighed in scope.Record(PictureOperations.Correlated(held, [kernel], imaging_correlation_joining.sum), analysis, answer)
+                   select (MPSImage)answer)
+               from hotspot in scope.Scratch(texel)
+               from found in scope.Record(Alone(new Sample(boxed, metal_pixel_alpha.premultiplied, sample.Working), Colors(area), Measured_column.peak), analysis, hotspot)
+               from placed in scope.Copy(destination, [
+                   (hotspot, new Rectangle(0, 0, 1, 1), Point.Empty), (quantile, new Rectangle(0, 0, 1, 1), new Point(1, 0)),
+                   (table, new Rectangle((int)Measured_column.mean, 0, 1, 1), new Point(2, 0)), (table, new Rectangle((int)Measured_column.greatest, 1, 1, 1), new Point(3, 0)),
+               ])
+               select placed;
+    }
 
     // --- [SCOPES]
 
