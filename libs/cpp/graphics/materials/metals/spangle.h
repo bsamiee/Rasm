@@ -25,7 +25,7 @@ typedef struct ROLE(finish, 0.1F) material_spangle {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"

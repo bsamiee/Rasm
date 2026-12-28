@@ -4,7 +4,6 @@
 #include "edges.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/instantiation.h"

@@ -29,7 +29,6 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

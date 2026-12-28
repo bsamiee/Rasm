@@ -28,8 +28,8 @@ typedef struct material_tooling {
 
 #include "graphics/materials/layouts/matching.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"

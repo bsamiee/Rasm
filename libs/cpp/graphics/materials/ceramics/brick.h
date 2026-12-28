@@ -11,7 +11,6 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"

@@ -147,6 +147,94 @@ template <int L>
     return cell_words(mixed_cell(cell_root(field), as_type<metal::vec<uint, L>>(cell)));
 }
 
+// --- [LATTICES]
+
+template <bool Tiled, int L>
+static inline auto wrapped_cell(const metal::vec<int, L> cell, const metal::vec<int, L> period) -> metal::vec<int, L> {
+    if constexpr (Tiled) {
+        const metal::vec<float, L> size = metal::vec<float, L>(metal::max(period, 1));
+        return metal::select(cell, cell - metal::vec<int, L>(metal::floor((metal::vec<float, L>(cell) + 0.5F) / size) * size), period > 0);
+    } else {
+        return cell;
+    }
+}
+
+template <int Rank>
+struct Lattice {
+    static constexpr constant int rank = Rank;
+    static constexpr constant int lanes = (Rank > 1 ? Rank : 2);
+    metal::vec<int, lanes> cell;
+    metal::vec<float, lanes> origin;
+    metal::vec<float, lanes> local;
+    metal::vec<int, lanes> period;
+
+    static auto at(const metal::vec<float, lanes> point, const metal::vec<int, lanes> cells = metal::vec<int, lanes>(0)) -> Lattice {
+#pragma METAL fp math_mode(safe)
+        const auto finite = lanes_of<lanes, float>([&](const int axis) { return axis < Rank && metal::isfinite(point[axis]) ? point[axis] : 0.0F; });
+        const metal::vec<float, lanes> whole = metal::floor(finite);
+        const auto hash = [&] {
+            return lanes_of<lanes, int>([&](const int axis) {
+                const float prior = cells[axis] > 0 ? coordinate_remainder(whole[axis], float(cells[axis])) : whole[axis];
+                return as_type<int>(wrap_hash_cell<uint>(prior));
+            });
+        };
+        return {metal::all(metal::abs(whole) < 0x1p31F) ? metal::vec<int, lanes>(whole) : hash(), whole, finite - whole, cells};
+    }
+
+    auto shifted(const metal::vec<float, lanes> travel) const -> Lattice {
+#pragma METAL fp math_mode(safe)
+        const Lattice step = at(travel);
+        const metal::vec<float, lanes> sum = local + step.local;
+        const metal::vec<float, lanes> carry = metal::floor(sum);
+        return {neighbor(step.neighbor(metal::vec<int, lanes>(carry))), origin + step.origin + carry, sum - carry, period};
+    }
+
+    template <bool Tiled = false>
+    auto neighbor(const metal::vec<int, lanes> offset) const -> metal::vec<int, lanes> {
+        const metal::vec<int, lanes> near = as_type<metal::vec<int, lanes>>(as_type<metal::vec<uint, lanes>>(cell) + as_type<metal::vec<uint, lanes>>(offset));
+        return wrapped_cell<Tiled>(near, period);
+    }
+
+    template <bool Tiled>
+    auto row(const metal::vec<int, lanes> corner, const uint field) const -> uint4 {
+        constexpr int last = Rank - 1;
+        const auto base = neighbor(corner);
+        const auto first = as_type<metal::vec<uint, lanes>>(wrapped_cell<Tiled>(base, period));
+        const uint4 cells = as_type<uint>(base[last]) + uint4(0U, 1U, 2U, 3U);
+        const uint4 across = as_type<uint4>(wrapped_cell<Tiled>(as_type<int4>(cells), int4(period[last])));
+        const uint prefix = unrolled<0, last>(cell_root(field), [&](const int axis, const uint held) { return mixed_word(held + first[axis]); });
+        return unrolled<Rank, lanes>(mixed_word(prefix + across), [&](const int axis, const uint4 held) { return mixed_word(held + first[axis]); });
+    }
+};
+
+template <int L>
+static inline auto lattice_at(const metal::vec<float, L> point) -> Lattice<L> {
+    return Lattice<L>::at(point);
+}
+
+static inline auto lattice_at(const float point) -> Lattice<1> { return Lattice<1>::at(float2(point, 0.0F)); }
+
+template <int Rank>
+static inline auto lattice_at(const Lattice<Rank> lattice) -> Lattice<Rank> {
+    return lattice;
+}
+
+template <typename Point>
+static inline auto lattice_at(const Point point, const float rate) {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const Point product = point * rate;
+    return lattice_at(product).shifted(metal::fma(point, Point(rate), -product));
+}
+
+template <int Rank, int Spread = Rank, typename T, typename Step>
+[[gnu::always_inline]] static inline auto neighborhood(const T initial, const Step step) -> T {
+    constexpr metal::array<uint, 5> stride{{1U, 3U, 9U, 27U, 81U}};
+    return fold(Steps<stride[Spread]>(), initial, [&](const uint index, const T held) {
+        return step(held, lanes_of<Lattice<Rank>::lanes, int>([&](const int axis) { return axis < Spread ? int(index / stride[uint(axis)] % 3U) - 1 : 0; }));
+    });
+}
+
 // --- [DISTRIBUTIONS]
 
 static inline auto uniform_cdf(const float level, const float2 widths) -> float {

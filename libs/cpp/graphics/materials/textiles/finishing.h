@@ -28,8 +28,8 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"

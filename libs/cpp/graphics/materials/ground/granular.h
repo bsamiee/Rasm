@@ -14,7 +14,6 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"

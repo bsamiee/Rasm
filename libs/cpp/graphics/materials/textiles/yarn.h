@@ -80,7 +80,7 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/surfaces/microflake.h"
 

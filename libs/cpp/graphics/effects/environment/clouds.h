@@ -6,7 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"

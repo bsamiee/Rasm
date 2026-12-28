@@ -6,7 +6,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/signed_distance.h"

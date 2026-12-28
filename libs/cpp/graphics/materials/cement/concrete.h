@@ -141,7 +141,6 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
