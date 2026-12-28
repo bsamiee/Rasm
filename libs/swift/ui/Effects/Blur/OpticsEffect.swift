@@ -10,7 +10,6 @@ public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 internal import os
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
