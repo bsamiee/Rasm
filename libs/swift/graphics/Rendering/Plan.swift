@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Containers
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import SchedulingLayout
 internal import Synchronization
@@ -62,11 +63,9 @@ extension Pass {
             public subscript(role: some RawRepresentable<UInt32>) -> Resource? { resources[role.rawValue] }
         }
 
-        public struct Past: Equatable, Sendable {
-            public let pictures: Int?
-            public let carried: UInt64
-
-            public init(pictures: Int?, carried: UInt64 = 0) { (self.pictures, self.carried) = (pictures, carried) }
+        @MemberwiseInit(.public) public struct Past: Equatable, Sendable {
+            public var pictures: Int?
+            public var carried: UInt64 = 0
         }
 
         public final class Stream: Sendable {
