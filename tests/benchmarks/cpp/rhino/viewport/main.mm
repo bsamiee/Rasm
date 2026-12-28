@@ -106,7 +106,7 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             const auto meshes = std::views::concat(std::views::single(ramp.get()), markers | std::views::transform(&std::unique_ptr<ON_Mesh>::get));
             const auto objects = meshes | std::views::enumerate | std::views::transform([](const auto& entry) static {
                 const auto& [index, mesh] = entry;
-                return rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(mesh), .mesh_parameters = nullptr, .id = ramp_id + static_cast<std::uint32_t>(index), .reserved = 0U};
+                return rhino_depth_object{.geometry = mesh, .mesh_parameters = nullptr, .id = ramp_id + static_cast<std::uint32_t>(index), .reserved = 0U};
             }) | std::ranges::to<std::vector>();
             return rhino_depth_scene_create(&projection, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
         };

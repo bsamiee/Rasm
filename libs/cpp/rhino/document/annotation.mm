@@ -903,7 +903,7 @@ extern "C" rhino_status rhino_dimension_display_read(const ON_Geometry* dimensio
 
 // --- [HATCHES]
 
-extern "C" rhino_status rhino_hatch_loop_count(const void* hatch, int32_t* count) noexcept {
+extern "C" rhino_status rhino_hatch_loop_count(const ON_Geometry* hatch, int32_t* count) noexcept {
     return values::boundary(borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
 }
 

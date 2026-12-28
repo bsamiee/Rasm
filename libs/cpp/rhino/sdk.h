@@ -20,12 +20,14 @@ class ON_Font;
 class ON_Geometry;
 class ON_Layer;
 class ON_Light;
+class ON_Linetype;
 class ON_Material;
 class ON_Mesh;
 class ON_MeshParameters;
 class ON_Object;
 class ON_PostEffects;
 class ON_SpaceMorph;
+class ON_TextureMapping;
 class ON_Viewport;
 #else
 typedef struct CRhRdkContent CRhRdkContent;
@@ -47,11 +49,13 @@ typedef struct ON_Font ON_Font;
 typedef struct ON_Geometry ON_Geometry;
 typedef struct ON_Layer ON_Layer;
 typedef struct ON_Light ON_Light;
+typedef struct ON_Linetype ON_Linetype;
 typedef struct ON_Material ON_Material;
 typedef struct ON_Mesh ON_Mesh;
 typedef struct ON_MeshParameters ON_MeshParameters;
 typedef struct ON_Object ON_Object;
 typedef struct ON_PostEffects ON_PostEffects;
 typedef struct ON_SpaceMorph ON_SpaceMorph;
+typedef struct ON_TextureMapping ON_TextureMapping;
 typedef struct ON_Viewport ON_Viewport;
 #endif

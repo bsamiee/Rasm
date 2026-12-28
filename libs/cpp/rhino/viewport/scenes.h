@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,8 +20,8 @@ extern "C" {
 typedef struct rhino_depth_scene rhino_depth_scene;
 
 typedef struct rhino_depth_object {
-    const void* geometry;
-    const rhino_mesh_parameters* _Nullable mesh_parameters;
+    const ON_Geometry* geometry;
+    const ON_MeshParameters* _Nullable mesh_parameters;
     uint32_t id;
     uint32_t reserved;
 } rhino_depth_object;
@@ -55,7 +56,7 @@ typedef struct rhino_depth_request {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_depth_scene_create(const void* projection,
+[[gnu::nothrow]] rhino_status rhino_depth_scene_create(const ON_Viewport* projection,
     uint32_t width,
     uint32_t height,
     const rhino_depth_object* _Nullable objects,

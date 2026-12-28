@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,7 +39,7 @@ typedef struct rhino_shaded_surface {
     size_t face_count;
     const rhino_uuid* _Nullable instances_outermost_first;
     size_t instance_count;
-    const void* _Nullable texture_mapping;
+    const ON_TextureMapping* _Nullable texture_mapping;
     rhino_uuid object;
     uint32_t slot;
     bool translucent;

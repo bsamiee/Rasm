@@ -74,9 +74,9 @@ typedef struct rhino_linetype_shape {
 
 // --- [LINETYPES]
 
-[[gnu::nothrow]] rhino_status rhino_linetype_taper_set(void* linetype, const rhino_point2d* _Nullable points, size_t count);
+[[gnu::nothrow]] rhino_status rhino_linetype_taper_set(ON_Linetype* linetype, const rhino_point2d* _Nullable points, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const void* linetype, rhino_rows shapes);
+[[gnu::nothrow]] rhino_status rhino_linetype_shapes_read(const ON_Linetype* linetype, rhino_rows shapes);
 
 #pragma clang assume_nonnull end
 
