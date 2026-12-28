@@ -394,7 +394,9 @@ auto weaving_file(const glz::generic& weave, const std::string& place) -> std::e
                 std::views::indices(raised.size()) | std::views::filter([&](std::size_t shaft) { return raised[shaft]; }) | std::views::transform([](std::size_t shaft) static { return shaft + 1U; }));
         };
         const auto triplet = [](const std::array<double, 3U>& color) static {
-            return numbers_text(color | std::views::transform([](double level) static { return static_cast<std::size_t>(std::lround(double{shading_srgb_encoded(static_cast<float>(std::clamp(level, 0.0, 1.0)))} * color_range)); }));
+            return numbers_text(color | std::views::transform([](double level) static {
+                return static_cast<std::size_t>(std::lround(double{shading_srgb_encoded(static_cast<float>(std::clamp(level, 0.0, 1.0)))} * color_range));
+            }));
         };
         const auto lines = [](const std::vector<std::size_t>& held, std::size_t count) {
             return std::views::indices(count) | std::views::transform([&held](std::size_t index) { return held[index % held.size()] + 1U; });

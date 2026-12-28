@@ -37,7 +37,8 @@ extension ViewportMesh {
         positions: [SIMD3<Float>], triangles: [UInt32], normals: [SIMD3<Float>] = [], colors: [SIMD4<Float>] = [], parts: [UInt32] = [], from origin: SIMD3<Double> = .zero, on device: any MTLDevice
     ) throws(RenderingError) {
         let isWhole = !triangles.isEmpty && triangles.count.isMultiple(of: 3) && triangles.allSatisfy { corner in corner < positions.count }
-        let isMatched = [normals.count, colors.count].allSatisfy { count in [0, positions.count].contains(count) } && [0, triangles.count / 3].contains(parts.count)
+        let columnCounts: [(count: Int, whole: Int)] = [(normals.count, positions.count), (colors.count, positions.count), (parts.count, triangles.count / 3)]
+        let isMatched = columnCounts.allSatisfy { column in column.count == 0 || column.count == column.whole }
         try RenderingError.require(isWhole && isMatched, .parameters)
         func column<Row: BitwiseCopyable>(_ rows: [Row], _ label: String) throws(RenderingError) -> (any MTLBuffer)? { try rows.isEmpty ? nil : device.buffer(copying: rows.span, label: label) }
         let columns = [

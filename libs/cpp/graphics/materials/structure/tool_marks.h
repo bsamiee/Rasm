@@ -102,8 +102,8 @@ typedef struct SUBJECT(relief) material_scratch_pattern {
 
     auto landed(const struct Tool_path path) const -> Dual<2>;
 
-    auto alignment() const -> float {
-        const float axial = safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F);
+    MEANING("How far its grooves keep to one direction, 0 for a tool that leaves none, as water, acid and a hand") auto alignment() const -> float {
+        const float axial = grooves.length > 0.0F ? safe_div(metal::sin(grooves.orientation_spread), grooves.orientation_spread, 1.0F) : 0.0F;
         return metal::saturate(axial * axial);
     }
 
@@ -864,16 +864,19 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
 
 [[gnu::always_inline]] inline auto material_tool_marks::over(const Tool_contact met, const Tool_path path, const Surface_location at, const float film) const -> Worked_face {
     constexpr float finest = 1.0e-7F;
+    constexpr float atom = 1.0e-10F;
     const bool cutting = cut.feed > 0.0F;
     const bool grinding = grit.active();
     const Reach reach = reached(met, path, 1.0F, at);
     const material_strands scoring = grit.scored();
     const float groove = grinding ? metal::abs(scoring.depth) * reach.sinking.value : 0.0F;
-    const Dual<2> load = loaded(reach.plane.above, metal::max(groove, finest)) * path.weight;
+    const Dual<2> touched = loaded(reach.plane.above, metal::max(groove, finest));
+    const Dual<2> load = touched * path.weight;
     const Scratches grooves = grinding ? scratched(path, film, load, reach.sinking) : Scratches{};
     const float grooved = 1.0F - grooves.untouched.value;
-    const float swept = cutting || !grinding ? 1.0F : metal::saturate(removal / metal::max(groove, finest));
-    const float bared = depth() > 0.0F ? positive_share(reach.plane.above - film).value * swept : 0.0F;
+    const float weight = path.weight.value;
+    const float swept = cutting || (removal <= 0.0F && !grinding) ? weight : metal::saturate(removal * weight / metal::max(groove, finest));
+    const float bared = positive_share(reach.plane.above - metal::max(film, atom)).value * swept;
     const float crossing = scoring.effaced * metal::min(safe_div(groove, met.relief.depth), 1.0F);
     const Dual<2> crest = met.relief.crest - reach.planed;
     const Dual<2> standing = reach.face() - crest;
@@ -881,7 +884,7 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     return {
         .relief = left(met, path, reach, crest + kept + path.gathered(grooves.relief, at) + reach.burr, groove, scoring.width),
         .pressed = load * share,
-        .area = load.value * share * metal::max(swept, grooved),
+        .area = touched.value * share * metal::max(swept, weight * grooved),
         .grooved = grooved,
         .intact = 1.0F - share * (1.0F - (1.0F - bared) * grooves.intact)
     };

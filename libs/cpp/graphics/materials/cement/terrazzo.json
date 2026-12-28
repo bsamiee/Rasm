@@ -44,7 +44,7 @@
         "chips_6_8": { "source": "NTMA reference guide 2025, sieve table, numbers 6 to 8, the largest of a Venetian floor. Equal parts estimated", "sieves": [{ "opening": 0.0286, "passing": 1.0 }, { "opening": 0.0254, "passing": 0.67 }, { "opening": 0.0222, "passing": 0.33 }, { "opening": 0.0191 }] }
     },
     "material_particle_shape": {
-        "marble_chip": { "source": "Marble as thick and as long as other crushed stone. Its facets and corners are estimated", "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+        "marble_chip": { "source": "Marble as thick, as long and as broken as other crushed stone", "base": "crushed" },
         "broken_glass": { "source": "Estimated", "flatness": 0.5, "flatness_spread": 0.2, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.08, "roundness_spread": 0.03, "facets": 0.34, "facets_spread": 0.22, "breakage": 0.72 },
         "shell_flake": { "source": "Estimated for crushed oyster shell", "flatness": 0.22, "flatness_spread": 0.1, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.12, "roundness_spread": 0.05, "facets": 0.12, "facets_spread": 0.08, "breakage": 0.5 }
     },

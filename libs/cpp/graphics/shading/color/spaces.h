@@ -148,10 +148,17 @@ MEANING("Gamut of a camera, a grading suite or a display by its published primar
 }
 
 MEANING("Gamut of the primaries a picture is stored in") static inline metal_working_gamut shading_encoding_gamut(const shading_color_encoding encoding) {
-    return encoding.primaries == shading_color_primaries_display_p3 ? display_p3_gamut
-           : encoding.primaries == shading_color_primaries_rec2020  ? rec2020_gamut
-           : encoding.primaries == shading_color_primaries_acescg   ? acescg_gamut
-                                                                    : rec709_gamut;
+    switch (encoding.primaries) {
+    case shading_color_primaries_display_p3:
+        return display_p3_gamut;
+    case shading_color_primaries_rec2020:
+        return rec2020_gamut;
+    case shading_color_primaries_acescg:
+        return acescg_gamut;
+    case shading_color_primaries_rec709:
+        break;
+    }
+    return rec709_gamut;
 }
 
 // --- [OKLAB]

@@ -41,7 +41,7 @@
             "color": [0.019, 0.027, 0.047],
             "melange": [{ "name": "blend", "color": [0.03, 0.042, 0.072], "share": 0.12 }],
             "core": [0.34, 0.36, 0.37],
-            "core_share": 0.03,
+            "core_share": 0.003,
             "dye_depth": 4e-5,
             "diameter": 0.0004,
             "twist": 477.0,

@@ -4,6 +4,7 @@ internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import TestSupport
 internal import Testing
 
@@ -32,12 +33,11 @@ internal import Testing
             showing: [SIMD3(0.072_905_5, 0.155_251_1, 0.115_066_5), SIMD3(0.413_588_4, 0.554_794_5, 0.269_406_4)])
     }
 
-    @Test func theGrayCardOfThreeCamerasArrivesAtOneLight() async throws {
-        let shots: [(card: Float, light: [ColorStep])] = [
-            (0.126_652_6, ColorStep.camera(.arriLogc3, .arriWideGamut_3)), (0.140_387_8, ColorStep.camera(.sonySlog3, .sonySgamut3Cine)),
-            (0.149_795_6, ColorStep.camera(.panasonicVlog, .panasonicVgamut))
-        ]
-        for shot in shots { try await graded([SIMD3(repeating: shot.card)], by: shot.light, showing: [SIMD3(repeating: 0.18)]) }
+    @Test(arguments: [
+        (0.126_652_6, shading_transfer.arriLogc3, shading_primaries.arriWideGamut_3), (0.140_387_8, .sonySlog3, .sonySgamut3Cine), (0.149_795_6, .panasonicVlog, .panasonicVgamut)
+    ] as [(Float, shading_transfer, shading_primaries)])
+    func theGrayCardOfEachCameraArrivesAtOneLight(card: Float, curve: shading_transfer, primaries: shading_primaries) async throws {
+        try await graded([SIMD3(repeating: card)], by: ColorStep.camera(curve, primaries), showing: [SIMD3(repeating: 0.18)])
     }
 
     @Test func codesOfSRGBGoStraightOnBelowZeroAsOtherHostsReadThem() async throws {
