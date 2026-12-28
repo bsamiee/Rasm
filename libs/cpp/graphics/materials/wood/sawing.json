@@ -45,14 +45,12 @@
         "basket": { "cell": "basket", "tolerance": "floor", "edge": "floor", "size": [0.1396, 0.0696], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 2, "seed": 43 },
         "blocks": { "cell": "running", "tolerance": "floor", "edge": "floor", "size": [0.1196, 0.0796], "joint": [0.0004, 0.0004], "depth": 0.003, "turns": 4, "seed": 44 },
         "cladding": {
-            "cell": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }], "along": [1.0, 0.0, 0.0, 0.0], "up": [0.383, 0.0, 0.0, 1.0] },
+            "base": "plank_floor",
             "tolerance": { "size": [0.0, 0.0012], "tilt": [0.0, 0.012], "turn": 0.0008, "thickness": 0.0008, "wander": 0.0004, "reach": 0.12, "span": 10.0 },
             "edge": { "chips": { "share": 0.15, "size": 0.02, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 2 }, "width": 0.003, "depth": 0.0022, "fullness": 1.8 },
             "size": [2.397, 0.14],
             "joint": [0.003, 0.005],
             "depth": 0.02,
-            "scatter": [0.1, 0.0],
-            "turns": 2,
             "seed": 45
         },
         "strips": { "cell": "third", "tolerance": "floor", "edge": "floor", "size": [0.45, 0.069], "joint": [0.0002, 0.0002], "depth": 0.002, "scatter": [0.3, 0.0], "turns": 2, "seed": 46 },

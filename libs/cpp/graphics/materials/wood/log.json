@@ -564,15 +564,7 @@
             "youth": 0.5,
             "youth_reach": 0.06
         },
-        "uneven": {
-            "rhythm": { "thickness": 1.0, "variation": 0.7, "correlation": 0.35, "extent": 40.0, "pinching": 0.6, "doublings": 5 },
-            "latewood": { "contrast": 0.35, "coherence": 0.2 },
-            "extractives": { "contrast": 1.6, "coherence": 0.2 },
-            "density": { "contrast": 0.2, "coherence": 0.3 },
-            "vigor": 0.5,
-            "youth": 0.8,
-            "youth_reach": 0.1
-        },
+        "uneven": { "base": "even", "rhythm": { "variation": 0.7, "pinching": 0.6 }, "extractives": { "contrast": 1.6, "coherence": 0.2 }, "vigor": 0.5, "youth": 0.8, "youth_reach": 0.1 },
         "northern": {
             "rhythm": { "thickness": 1.0, "variation": 0.55, "correlation": 0.45, "extent": 60.0, "pinching": 0.3, "doublings": 5 },
             "latewood": { "contrast": 0.45, "coherence": 0.3 },

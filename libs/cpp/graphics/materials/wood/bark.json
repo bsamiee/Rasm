@@ -518,14 +518,7 @@
             "interval": 1.0,
             "unevenness": 0.9
         },
-        "spruce": {
-            "rhythm": { "thickness": 0.0006, "variation": 0.7, "correlation": 0.2, "extent": 40.0, "pinching": 0.8, "doublings": 2 },
-            "shade": { "contrast": 0.12, "coherence": 0.2 },
-            "shedding": { "amplitude": 0.0008, "wavelength": 0.03, "hinge": 0.04, "persistence": 0.03, "cuspation": 0.4, "roughness": 0.5, "octaves": 3 },
-            "steps": { "steepness": 1.5, "curl": 0.0008, "curl_reach": 0.003 },
-            "interval": 3.0,
-            "unevenness": 1.0
-        },
+        "spruce": { "base": "pine", "rhythm": { "thickness": 0.0006, "variation": 0.7, "extent": 40.0 }, "shedding": { "amplitude": 0.0008, "wavelength": 0.03, "hinge": 0.04, "octaves": 3 }, "steps": { "steepness": 1.5, "curl": 0.0008 } },
         "plane": {
             "rhythm": { "thickness": 0.0011, "variation": 0.5, "correlation": 0.2, "extent": 80.0, "pinching": 0.6, "doublings": 2 },
             "shade": { "contrast": 0.12, "coherence": 0.2 },
