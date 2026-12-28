@@ -31,6 +31,15 @@ struct Cut {
     auto nearer(const Cut other) const -> Cut { return other.distance < distance ? other : *this; }
 };
 
+struct Edge_bound {
+    int2 ends MEANING("Steps of the run whose texels hold the line at that slope, in their order") = 0;
+    int2 slope MEANING("Rise and run of the line, the rise counted downward for the steepest one. No run where nothing holds it") = int2(-1, 0);
+
+    static auto steeper(const int2 first, const int2 second) -> int { return first.x * second.y - second.x * first.y; }
+
+    auto rate() const -> float { return float(slope.x) / float(slope.y); }
+};
+
 struct Edge_run {
     static constexpr constant int longest = 64;
     static constexpr constant uint most = 2U * uint(longest) + 1U;
@@ -38,7 +47,8 @@ struct Edge_run {
 
     int first;
     int last;
-    float2 slopes;
+    Edge_bound flattest;
+    Edge_bound steepest;
     bool2 open;
 
     auto count() const -> uint { return uint(last - first + 1); }
@@ -63,25 +73,34 @@ template <typename Inside>
         const int step = way * int(index / 2U + 1U);
         const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[Edge_run::longest + step - way]) : Edge_run::absent;
         const bool traced = height != Edge_run::absent;
-        const float2 slopes = fold(Steps<Edge_run::most>(traced ? held.count() : 0U), held.slopes, [&](const uint place, const float2 kept) {
-            const int other = held.first + int(place);
-            const float2 bounds = (float(height - heights[Edge_run::longest + other]) + float(way) * float2(-1.0F, 1.0F)) / float(step - other);
-            return float2(metal::max(kept.x, bounds.x), metal::min(kept.y, bounds.y));
-        });
+        const auto bounded = [&](const Edge_bound own, const Edge_bound other, const int sense) {
+            const auto against = [&](const int beside) { return int2(sense * way * (height - heights[Edge_run::longest + beside]) - 1, way * (step - beside)); };
+            const int2 ends = ahead ? int2(own.ends.x, other.ends.y) : int2(own.ends.y, other.ends.x);
+            const int2 one = against(ends.x);
+            const int2 two = against(ends.y);
+            const int lead = Edge_bound::steeper(one, two);
+            const bool leads = lead > 0 || (lead == 0 && one.y < two.y);
+            const int end = leads ? ends.x : ends.y;
+            const int2 slope = leads ? one : two;
+            return Edge_bound::steeper(slope, own.slope) > 0 ? Edge_bound{ahead ? int2(end, step) : int2(step, end), slope} : own;
+        };
+        const Edge_bound flattest = traced ? bounded(held.flattest, held.steepest, 1) : held.flattest;
+        const Edge_bound steepest = traced ? bounded(held.steepest, held.flattest, -1) : held.steepest;
         heights[Edge_run::longest + step] = height;
-        return traced && slopes.x <= slopes.y ? Edge_run{ahead ? held.first : step, ahead ? step : held.last, slopes, held.open}
-                                              : Edge_run{held.first, held.last, held.slopes, held.open && bool2(ahead, !ahead)};
+        return traced && flattest.slope.x * steepest.slope.y + steepest.slope.x * flattest.slope.y <= 0
+                   ? Edge_run{ahead ? held.first : step, ahead ? step : held.last, flattest, steepest, held.open}
+                   : Edge_run{held.first, held.last, held.flattest, held.steepest, held.open && bool2(ahead, !ahead)};
     };
-    const Edge_run run = fold(Steps<Edge_run::most - 1U>(heights[Edge_run::longest] == Edge_run::absent ? 0U : Edge_run::most - 1U),
-        Edge_run{0, 0, float2(-INFINITY, INFINITY), bool2(true)},
-        extended,
-        [](const Edge_run held) { return metal::any(held.open); });
+    const Edge_run run =
+        fold(Steps<Edge_run::most - 1U>(heights[Edge_run::longest] == Edge_run::absent ? 0U : Edge_run::most - 1U), Edge_run{0, 0, {}, {}, bool2(true)}, extended, [](const Edge_run held) {
+            return metal::any(held.open);
+        });
     const auto lined = [&] {
         constexpr float straight = 0.3F;
         constexpr float curved = 0.6F;
         const float count = float(run.count());
         const float middle = 0.5F * float(run.first + run.last);
-        const float slope = 0.5F * (run.slopes.x + run.slopes.y);
+        const float slope = 0.5F * (run.flattest.rate() - run.steepest.rate());
         const auto over = [&](const auto start, const auto step) {
             return fold(Steps<Edge_run::most>(run.count()), start, [&](const uint place, const auto kept) {
                 const int at = run.first + int(place);
