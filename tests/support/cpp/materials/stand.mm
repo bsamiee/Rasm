@@ -417,11 +417,11 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
             });
         };
         const auto texel = design.side / static_cast<float>(texels);
-        const auto read = [&](auto rows) {
-            const auto mask = std::ranges::fold_left(rows, std::uint64_t{}, [](std::uint64_t held, std::uint32_t row) static { return held | std::uint64_t{1} << row; });
+        const auto read = [&](std::uint32_t first) {
+            const auto mask = ((std::uint64_t{1} << std::min(rows_at_once, material_texel_rows - first)) - 1U) << first;
             return test::material::bake(*design.program, {.texel = texel, .width = texels, .height = texels, .overlap = 0.125F * design.side, .tiles = true, .row_mask = mask}).transform(valued);
         };
-        return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::chunk(rows_at_once), read).and_then([&] {
+        return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::stride(rows_at_once), read).and_then([&] {
             NSMutableArray* const absent = [NSMutableArray new];
             std::ranges::for_each(names(design.row[@"reads"]) | std::views::filter(std::not_fn(is_stored)), [&](const std::string& name) { [absent addObject:ns_string(name)]; });
             NSMutableArray* const stated = [NSMutableArray new];

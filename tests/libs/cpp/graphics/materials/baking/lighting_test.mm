@@ -207,7 +207,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     static const simd_float3 toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
     const Bench bench;
     const auto sky = [](float most) {
-        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) static {
+        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) {
             const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % (2 * height)) + 0.5F) / static_cast<float>(2 * height)));
             const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel / (2 * height)) + 0.5F) / static_cast<float>(height)));
             const simd_float3 seen{std::cos(rise) * std::cos(turn), std::cos(rise) * std::sin(turn), std::sin(rise)};
