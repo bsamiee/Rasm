@@ -42,18 +42,29 @@ Rasm/
 │   └── benchmarks/           # Benchmark suites per language and their comparison
 ├── .config/                  # Tool settings and the files they load
 │   ├── cmake/                # Toolchains, triplets, overlay ports and shared modules
-│   ├── dotnet/
-│   ├── licenses/
-│   ├── metal-textures/       # Texture types compiled once for every shader
+│   ├── dotnet/               # Binding generators, analyzer settings, host and packaging targets
+│   ├── licenses/             # Build-time license files
+│   ├── metal-textures/       # Shared precompiled Metal texture module
 │   ├── nix/                  # Development shells
 │   ├── pandoc/               # HTML edition of the language guides
 │   ├── patches/              # Patches of npm and Git dependencies
 │   ├── python/               # Links from import paths to project folders
 │   ├── typescript/           # Compiler programs per runtime
-│   └── xcode/                # Workspace, schemes, test plans and app settings
+│   ├── xcode/                # Workspace, schemes, test plans and app settings
+│   ├── clippy.toml           # Rust lint settings
+│   ├── dprint.json           # CSS and HTML formatting
+│   ├── hk.pkl                # File checks and repairs
+│   ├── jscpd.json            # Duplicate code detection
+│   ├── knip.config.ts        # Unused files, exports and dependencies
+│   ├── metal.cfg             # Metal compiler and analyzer flags
+│   ├── nextest.toml          # Rust test runner
+│   ├── nx.json               # Nx plugins, release and conformance
+│   ├── pmd.xml               # Java rules for Ghidra scripts
+│   ├── stylelint.config.ts   # Stylesheet rules
+│   └── swiftlint.yml         # Swift lint and analyzer rules
 ├── flake.nix                 # Generator packages and delivery toolchains
 ├── flake.lock                # Forge and toolchain inputs
-├── nx.json                   # Extends .config/nx.json, which holds Nx plugins, release, and conformance
+├── nx.json                   # Extends .config/nx.json
 ├── package.json              # TypeScript
 ├── pnpm-workspace.yaml       # TypeScript workspace and central package catalog
 ├── pnpm-lock.yaml            # TypeScript
@@ -64,14 +75,14 @@ Rasm/
 ├── pyproject.toml            # Python workspace and central package catalog
 ├── uv.lock                   # Python
 ├── Workspace.slnx            # .NET workspace
-├── global.json               # .NET
+├── global.json               # .NET test runner
 ├── Directory.Packages.props  # .NET central package catalog
-├── Directory.Solution.props  # .NET solution restore
-├── Directory.Build.props     # .NET
-├── Directory.Build.targets   # .NET
-├── NuGet.config              # .NET
+├── Directory.Solution.props  # Solution and project restore
+├── Directory.Build.props     # Runtime lines and project defaults
+├── Directory.Build.targets   # Platform references, native assets and build imports
+├── NuGet.config              # NuGet package sources
 ├── CMakeLists.txt            # C++ workspace
-├── CMakePresets.json         # C++
+├── CMakePresets.json         # CMake toolchain families and build configurations
 ├── vcpkg.json                # C++ central package catalog
 ├── .clang-format             # C-family style
 ├── .clang-tidy               # C-family checks
@@ -86,7 +97,7 @@ Rasm/
 ├── .swift-format             # Swift
 ├── sgconfig.yml              # ast-grep
 ├── .editorconfig
-├── .gitattributes           # Symbolic links and generated files
+├── .gitattributes            # Symbolic links and generated files
 ├── .gitignore
 ├── .github/                  # Workflows, issue forms and Arbitre settings
 ├── .claude-plugin/           # Marketplace Claude Code and Codex read, written by nx sync from plugins/
@@ -151,9 +162,9 @@ Projects inherit versions and settings from their ecosystem root:
 | :-----: | :---------- | :--------------------------------------------------------- | :------------------------------------------------------- |
 |  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `.config/typescript/` base and runtime programs          |
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root |
-|  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, name sets kind  |
+|  [03]   | .NET        | Forge SDK, `Directory.Packages.props`                      | Root and folder `Directory.Build.{props,targets}`        |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`       |
-|  [05]   | Swift       | `xcode-select`, root `Package.swift` `catalog`             | `Package.swift` `swiftSettings`                          |
+|  [05]   | Swift       | `xcode-select`, root `Package.swift` `catalog`             | `Package.swift` and `.config/xcode/*.xcconfig`           |
 |  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families      |
 
 Ecosystem details where a host or tool decides:
@@ -213,9 +224,9 @@ Host prerequisites:
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
 - Cases running Vision recognition run as `vision` host projects
-- .NET Metal projects build as `net11.0-macos` apps, and their first restore in a checkout installs the pinned macOS workload
+- On Apple silicon, .NET Metal and AppKit suites and benchmarks build as macOS apps. Restore installs the workloads their host declares
 - Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects
-- Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
+- Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 
 ### [06.1]-[BENCHMARKS]
 

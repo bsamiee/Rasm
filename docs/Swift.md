@@ -20,19 +20,20 @@ Files of the Swift workspace and the change each owns:
 |  [10]   | `.config/xcode/sparkle-info.plist`                        | `Info.plist` of Rasad and Relay                                             |
 |  [11]   | `.config/xcode/sign-server.sh`                            | Embedded server signature and its LaunchAgent plist                         |
 |  [12]   | `.config/metal.cfg`                                       | Metal compiler and analyzer flags of every MSL build                        |
-|  [13]   | `.config/swiftlint.yml`, `.swift-format`                  | SwiftLint lint and analyzer rules, swift-format layout                      |
-|  [14]   | `<App>.xcodeproj/project.xcproj`                          | App target, embedded files, build phases, per-app rows, `MARKETING_VERSION` |
-|  [15]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Launch and archive configurations of one app                                |
-|  [16]   | `products/apps/adobe/atelier/Info.plist`                  | Atelier `AutomationServerClaim` and its Sparkle keys                        |
-|  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
-|  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
-|  [19]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [20]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks of native folders as Swift constants    |
-|  [21]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
-|  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
-|  [23]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
-|  [24]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
-|  [25]   | `.config/nx.json` `@rasm/nx-swift` options                | Output path and SwiftLint config                                            |
+|  [13]   | `.config/metal-textures/`                                 | Texture module inputs shared by the Metal plugin, CMake and Nx              |
+|  [14]   | `.config/swiftlint.yml`, `.swift-format`                  | SwiftLint lint and analyzer rules, swift-format layout                      |
+|  [15]   | `<App>.xcodeproj/project.xcproj`                          | App target, embedded files, build phases, per-app rows, `MARKETING_VERSION` |
+|  [16]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Launch and archive configurations of one app                                |
+|  [17]   | `products/apps/adobe/atelier/Info.plist`                  | Atelier `AutomationServerClaim` and its Sparkle keys                        |
+|  [18]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
+|  [19]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
+|  [20]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
+|  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks of native folders as Swift constants    |
+|  [22]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
+|  [23]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
+|  [24]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
+|  [25]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
+|  [26]   | `.config/nx.json` `@rasm/nx-swift` options                | Output path and SwiftLint config                                            |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories and target folders
@@ -253,7 +254,7 @@ Inference rules:
 - Package `build` defaults to release where `package.json` `files` publishes a product or a product is a dynamic library, which dependents receive
 - Package `build` caches each product file with its dSYM, bundles, and frameworks where every product is an executable or dynamic library
 - Other packages build uncached, and their `check` caches the diagnostics of that build, or of a debug build with suites where a package has any
-- C modules in a folder holding `CMakeLists.txt` (`libs/cpp/graphics/*`) take their checks from that C++ project
+- C modules in a folder holding `CMakeLists.txt` under `libs/cpp` take their checks from that C++ project
 - Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
 - Suites and benchmarks linking `Metal` or `MetalFX`, and benchmarks depending on a target holding `.metal` sources, take `metadata.host` `metal`
 - Other suites and benchmarks linking `Vision` take `metadata.host` `vision`, as Vision selects its own compute device
