@@ -110,7 +110,7 @@
         "stainless_steel": { "synonyms": ["stainless"], "metal": "conductor_austenitic_steel", "hardness": 0.55 },
         "tin": { "synonyms": ["tinning", "tinplate"], "metal": "conductor_tin", "hardness": 0.15 },
         "titanium": { "metal": "conductor_titanium_evaporated", "hardness": 0.6 },
-        "zinc": { "metal": "conductor_zinc", "hardness": 0.25 }
+        "zinc": { "synonyms": ["galvanized"], "metal": "conductor_zinc", "hardness": 0.25 }
     },
     "material_scratches": {
         "ticks": { "strokes": { "length": 0.005, "length_spread": 1.0, "width": 6e-5, "width_spread": 1.2, "depth": -2e-6, "depth_spread": 1.2, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 0.0004, "density_spread": 1.5, "taper": 0.6, "displaced": 0.6, "seed": 1 }, "reference": 0.28 }
