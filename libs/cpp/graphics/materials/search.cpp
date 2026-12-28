@@ -365,6 +365,10 @@ auto names_of(Lexicon& lexicon, const auto& held) -> std::vector<Search_index::T
     return viewed(held.synonyms, held.synonym_count) | std::views::transform([&](const char* word) { return lexicon.text(material_answer_kind_name, word); }) | std::ranges::to<std::vector>();
 }
 
+auto source_of(Lexicon& lexicon, const char* _Nullable source) -> std::vector<Search_index::Text> {
+    return source != nullptr ? std::vector{lexicon.text(material_answer_kind_source, source)} : std::vector<Search_index::Text>{};
+}
+
 auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage, const material_preset& preset) -> Search_index::Look {
     const auto laying = std::format(R"({{ "stage": "{}", "base": "{}" }})", stage.name, preset.name);
     std::vector<Search_index::Text> texts{
@@ -374,20 +378,18 @@ auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_s
     };
     texts.append_range(names_of(lexicon, preset));
     texts.append_range(names_of(lexicon, stage));
-    texts.append_range(
-        viewed(preset.node->entries, preset.node->entry_count)
-        | std::views::filter([](const material_entry& entry) static { return !std::string_view{entry.place}.empty(); })
-        | std::views::transform([&](const material_entry& entry) {
-              const auto place = std::format("formed[0].{}", entry.place);
-              const auto shown = [&](std::optional<std::string> held) { return held.transform([&](std::string text) { return lexicon.text(material_answer_kind_look, std::move(text), place); }); };
-              return std::array{
-                  shown(entry.base != nullptr ? std::optional{title_of(part_at(stages, stage, entry.place), entry.base)} : std::nullopt),
-                  shown(entry.name != nullptr ? std::optional{std::string{entry.name}} : std::nullopt)
-              };
-          })
-        | std::views::join
-        | std::views::join);
-    texts.append_range(borrowed(preset.source).transform([&](const char&) { return lexicon.text(material_answer_kind_source, preset.source); }));
+    texts.append_range(viewed(preset.node->entries, preset.node->entry_count) | std::views::filter([](const material_entry& entry) static {
+        return !std::string_view{entry.place}.empty();
+    }) | std::views::transform([&](const material_entry& entry) {
+        const auto place = std::format("formed[0].{}", entry.place);
+        const std::array<std::string, 2U> titles{
+            entry.base != nullptr ? title_of(part_at(stages, stage, entry.place), entry.base) : std::string{}, entry.name != nullptr ? std::string{entry.name} : std::string{}
+        };
+        return titles | std::views::filter([](const std::string& title) static { return !title.empty(); }) | std::views::transform([&](const std::string& title) {
+            return lexicon.text(material_answer_kind_look, title, place);
+        }) | std::ranges::to<std::vector>();
+    }) | std::views::join);
+    texts.append_range(source_of(lexicon, preset.source));
     return {
         .title = preset.title,
         .laying = laying,
@@ -407,7 +409,7 @@ auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_s
 auto look_of(Lexicon& lexicon, const material_chain& chain) -> Search_index::Look {
     std::vector<Search_index::Text> texts{lexicon.text(material_answer_kind_name, chain.title)};
     texts.append_range(names_of(lexicon, chain));
-    texts.append_range(borrowed(chain.source).transform([&](const char&) { return lexicon.text(material_answer_kind_source, chain.source); }));
+    texts.append_range(source_of(lexicon, chain.source));
     return {
         .title = chain.title,
         .laying = std::format(R"({{ "chain": "{}" }})", chain.name),
