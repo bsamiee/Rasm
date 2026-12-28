@@ -224,6 +224,8 @@ Conditions sit on the package in the root list or on one target in its manifest:
 Links of a target state what it needs, once:
 - Installed CMake configs find the package of each target they link. Private links of a static library count, as its reader links them too
 - `package_dependencies` names packages from outside this tree that a static or interface library links
+- Targets answer to their installed name in the tree too (`<project>::<target>`), so a published `.cmake` file uses that name
+- Installed configs include each `.cmake` file their targets publish in a file set
 - Package info of a shared library names its public links. Static libraries it links privately are part of it
 - `find_package` takes `CONFIG REQUIRED GLOBAL`, and later packages and suites read its imported targets
 - Frameworks link through `target_frameworks`, since `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a name alone

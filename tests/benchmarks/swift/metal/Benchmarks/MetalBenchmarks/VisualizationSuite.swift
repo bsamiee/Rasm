@@ -12,8 +12,6 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let waveformForms: KeyValuePairs<String, ChartVisualization.WaveformStyle> = ["bars": .bars(width: 3, gap: 1), "envelope": .envelope]
-
 private let glyphStyles: KeyValuePairs<String, GlyphFieldStyle> = [
     "extrude": .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32),
     "neon": .neon(
@@ -149,34 +147,28 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
 internal enum VisualizationSuite {
     internal static func register() {
         let resolution = Resolution.fullHD
-        [16_384, 131_072].forEach { sampleCount in
-            registerMetalWorkload("ChartVisualization.line", tags: ["samples": "\(sampleCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let ramp = try defaultVisualizationRamp()
-                let valuesA = (0..<sampleCount).map { index in sin(Float(index) * 0.01) * 0.7 + cos(Float(index) * 0.037) * 0.3 }
-                let valuesB = (0..<sampleCount).map { index in cos(Float(index) * 0.012) * 0.7 + sin(Float(index) * 0.041) * 0.3 }
-                let series = try [SeriesSamples(valuesA, on: output.device), SeriesSamples(valuesB, on: output.device)]
-                return WorkloadDescriptor(label: "Viz.line", outputTexture: output, inputs: series.map(\.buffer)) { frame, graph throws(RenderingError) in
-                    let passes = try ChartVisualization.line(series[frame], into: output, values: -1...1, color: SIMD4(0.2, 0.78, 1, 1), width: 2.5, fill: ramp, load: .clear)
-                    try graph.encode(passes)
+        [16_384, 131_072].forEach { count in
+            let frame = ChartFrame(across: ChartAxis(from: 0, to: Double(count)), up: ChartAxis(from: -1, to: 1))
+            [1, 40].forEach { lines in
+                registerChart("SeriesLayer.passes", tags: ["samples": "\(count)", "lines": "\(lines)"]) { device throws(RenderingError) in
+                    let layers = try [Float(0.010), 0.012].map { rate throws(RenderingError) in
+                        SeriesLayer(
+                            try (0..<lines).map { line throws(RenderingError) in
+                                let level = Float(line) / Float(max(lines, 1)) * 0.5
+                                let samples = (0..<count).map { index in sin(Float(index) * rate) * 0.5 + cos(Float(index) * 0.037) * 0.2 + level - 0.25 }
+                                return SeriesLayer.Line(try ChartColumn(samples, on: device), width: 2.5, color: SIMD4(0.2, 0.78, 1, 1))
+                            }, bands: [SeriesLayer.Band(upper: 0, colors: ColorScale(-1...1, colors: try defaultVisualizationRamp().stops))])
+                    }
+                    return (frame, layers, [])
                 }
             }
-        }
 
-        waveformForms.forEach { name, form in
-            [16_384, 131_072].forEach { sampleCount in
-                registerMetalWorkload("ChartVisualization.waveform", tags: ["form": name, "samples": "\(sampleCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let output = try resolution.output()
-                    let valuesA = (0..<sampleCount).map { index in sin(Float(index) * 0.015) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
-                    let valuesB = (0..<sampleCount).map { index in cos(Float(index) * 0.018) * (0.4 + 0.5 * abs(sin(Float(index) * 0.003))) }
-                    let series: [(samples: SeriesSamples, playhead: Float)] = try [(SeriesSamples(valuesA, on: output.device), 0.35), (SeriesSamples(valuesB, on: output.device), 0.72)]
-                    return WorkloadDescriptor(label: "Viz.waveform", outputTexture: output, inputs: series.map { $0.samples.buffer }) { frame, graph throws(RenderingError) in
-                        let (samples, playhead) = series[frame]
-                        try graph.encode(
-                            ChartVisualization.waveform(
-                                samples, into: output, peak: 1, form: form, playhead: playhead, played: SIMD4(0.25, 0.85, 0.55, 1), remaining: SIMD4(0.45, 0.48, 0.54, 0.7), load: .clear))
-                    }
+            registerChart("WaveformLayer.passes", tags: ["samples": "\(count)"]) { device throws(RenderingError) in
+                let layers = try [(Float(0.015), Float(0.35)), (0.018, 0.72)].map { rate, playhead throws(RenderingError) in
+                    let samples = (0..<count).map { index in sin(Float(index) * rate) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
+                    return WaveformLayer(try ChartColumn(samples, on: device), playhead: playhead, played: SIMD4(0.25, 0.85, 0.55, 1), remaining: SIMD4(0.45, 0.48, 0.54, 0.7))
                 }
+                return (frame, layers, [])
             }
         }
 

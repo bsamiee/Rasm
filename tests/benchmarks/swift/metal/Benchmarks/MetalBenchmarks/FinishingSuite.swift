@@ -30,7 +30,8 @@ private let mediaCatalog: KeyValuePairs<String, any ComputeEffect> = [
 ]
 
 private let filmStages: KeyValuePairs<String, WornFilm> = [
-    "leak": WornFilm(leaks: [WornFilm.Leak(tint: .orange)], grain: nil, damage: nil), "grain": WornFilm(damage: nil), "damage": WornFilm(grain: nil), "gate": WornFilm(grain: nil, damage: nil, gate: .projector)
+    "leak": WornFilm(leaks: [WornFilm.Leak(tint: .orange)], camera: nil, print: nil), "grain": WornFilm(print: nil), "damage": WornFilm(camera: nil),
+    "gate": WornFilm(camera: nil, print: nil, gate: .projector), "whole": WornFilm(leaks: [WornFilm.Leak(tint: .orange)], gate: .projector)
 ]
 
 private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer": .bayer(), "blueNoise": .blueNoise, "whiteNoise": .whiteNoise]

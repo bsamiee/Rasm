@@ -178,7 +178,9 @@ public static partial class ShaderTypes {
             (Projection.Equidistant shape, var header) => ShadingTypes.shading_camera_spanning(
                 header with { kind = shading_camera_projection.fisheye, sweep = (float)shape.Sweep.Radians }, (float)shape.Sweep.Radians, shape.Extent.ShortSide),
             (Projection.Equisolid shape, var header) => header with {
-                kind = shading_camera_projection.fisheye, factor = -0.5f, sweep = (float)shape.Sweep.Radians,
+                kind = shading_camera_projection.fisheye,
+                factor = -0.5f,
+                sweep = (float)shape.Sweep.Radians,
                 size = new Vector2(1f, (float)shape.Extent.Height / shape.Extent.Width) / (float)shape.FocalRatio,
             },
             (Projection.Stereographic shape, var header) => ShadingTypes.shading_camera_spanning(

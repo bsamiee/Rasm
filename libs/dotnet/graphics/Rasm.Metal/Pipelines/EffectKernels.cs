@@ -88,7 +88,7 @@ internal static class EffectKernels {
         HatchLines lines = mark.Lines;
         viewport_mark row = new() {
             family = new hatch_family {
-                angle = (float)lines.Angle.Radians, origin = lines.Origin, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
+                angle = (float)lines.Angle.Radians, origin = lines.Origin, line = lines.First.Line, repeat = lines.First.Repeat, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
                 marks = new Stroke_marks {
                     length = lines.Length, width = lines.Width, onset = lines.Onset, full = lines.Full, breaking = lines.Breaking, jitter = lines.Jitter, shortening = lines.Shortening,
                     thinning = lines.Thinning, unevenness = lines.Unevenness, leaning = (float)lines.Leaning.Radians, pressure = lines.Pressure, taper = lines.Taper,
