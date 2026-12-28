@@ -36,6 +36,8 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 
 Rerun a failed delivery job to keep its commit and versions. Matching GitHub assets and published versions are skipped. A different digest under an existing asset name stops attachment. If `main` moves before Nx pushes, dispatch again from the new tip.
 
+Keep release projects independent in `.config/nx.json`. Delivery jobs publish with `--projects`, which Nx refuses for members of a fixed release group, and they read project names from the new tags.
+
 ### [02.1]-[PUBLISHERS]
 
 GitHub environment `release` accepts `main`. Configure each publisher for the repository and workflow file `release.yml`.
@@ -63,3 +65,13 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 ## [04]-[MAINTENANCE]
 
 Run `nx upgrade rasm` after publishing Forge to advance that input with the other inputs, third-party actions and package catalogs. The target moves the flake lock first and runs each later step in the shell it now locks, so packages Forge builds (`LanguageExt.Core`) reach the catalog and lock files in the same run. Preview with the target's dry-run option.
+
+To move Forge alone, run these commands in one change. Both workflows and `actions.lock` hold the revision `flake.lock` states, and an updated lock leaves them on the old one:
+
+```sh
+nix flake update platform
+node products/developer/nx/workspace/follow-lock.ts .github/workflows/*.yml
+gh-actions-lock --no-narrow --no-interactive
+```
+
+After a move, compare `LanguageExt.Core` in `Directory.Packages.props` with the version under `.cache/nuget-local/languageext.core`. Restores fail when the catalog names a version the new feed lacks.

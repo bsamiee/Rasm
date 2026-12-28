@@ -69,6 +69,8 @@ Workspace configuration and operations for Nx plugins.
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips dependencies whose targets are absent
 - Run `nx conformance:check` for graph rules and `nx test @rasm/test-ast-grep` for the samples of ast-grep rules
+- Conformance rule `boundaries` limits the projects of each `layers` folder to dependencies in the folders its row lists
+- `boundaries` exempts compiler plug-ins a build loads, and otherwise refuses a library that depends on a product
 - Conformance rule `package-exports` reports `exports` rows naming a file nobody has or writes
 
 ## [02]-[HASHING]
@@ -116,6 +118,7 @@ Workspace configuration and operations for Nx plugins.
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Shared Metal headers can reach shaders in multiple projects. `nx run-many -t check--metal -- <path>` considers every selected project and reports each matching compilation context on its owning task
+- Headers under `libs/cpp`, `tests/libs/cpp` and `tests/support/cpp` select `check--metal` of `rasm`, whichever package holds them
 - Markdown is outside the default task inputs
 - `pack` hashes the README and license files it publishes, and Claude Code plugins hash all of theirs, as skills are Markdown
 - Task cache hits restore declared outputs when the inputs match
