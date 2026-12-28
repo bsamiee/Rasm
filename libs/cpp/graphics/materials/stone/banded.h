@@ -5,7 +5,6 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/flow.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/splitting.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -207,24 +206,15 @@ struct Mineral_fraction {
     float segregation;
 };
 
-static inline auto capped_lognormal_moments(const Dual<2> mean, const Dual<2> variance) -> Mineral_fraction {
-    const auto capped = [&] {
-        const float deviation = metal::sqrt(variance.value);
-        const float limit = (0.5F * variance.value - metal::log(mean.value)) / deviation;
-        const float full = normal_survival(limit);
-        const float rate = normal_survival(deviation - limit);
-        const float share = mean.value * rate + full;
-        const float square = mean.value * mean.value * metal::exp(variance.value) * normal_survival(2.0F * deviation - limit) + full;
-        const float density = metal::sqrt(0.5F * M_1_PI_F) * metal::exp(-0.5F * limit * limit);
-        const float change = -0.5F * density / deviation;
-        const float turning = (deviation - limit) / (2.0F * variance.value);
-        const auto cross = Dual<2>::outer(mean.slope, variance.slope * (-density * turning / mean.value));
-        const Dual<2> amount = mean.mapped(share, rate, safe_div(2.0F * change, mean.value * mean.value));
-        const Dual<2> spread = variance.mapped(0.0F, change, -change * (0.5F / variance.value + limit * turning));
-        const Dual<2> fraction = amount + spread;
-        return Mineral_fraction{with<&Dual<2>::curvature>(fraction, fraction.curvature + cross + metal::transpose(cross)), metal::saturate(safe_div(square - share * share, share * (1.0F - share)))};
+static inline auto apportioned(const Dual<2> mean, const Dual<2> lead, const Dual<2> unseen, const float spread) -> Mineral_fraction {
+    const auto swung = [&] {
+        const Dual<2> level = normal_quantile(mean);
+        const float rate = mean.value * (1.0F - mean.value) / normal_density(level.value);
+        const Dual<2> hidden = unseen * (rate * rate);
+        const Dual<2> reached = (level * metal::sqrt(1.0F + spread * rate * rate) + lead * rate) / sqrt(1.0F + hidden);
+        return Mineral_fraction{normal_survival(-reached), M_2_PI_F * metal::asin(hidden.value / (1.0F + hidden.value))};
     };
-    return mean.value > 0.0F && variance.value > FLT_EPSILON ? capped() : Mineral_fraction{min(1.0F, mean), 0.0F};
+    return mean.value > 0.0F && mean.value < 1.0F && spread > FLT_EPSILON ? swung() : Mineral_fraction{min(1.0F, mean), 0.0F};
 }
 
 static inline auto resolve_mineral_fractions(const Mineral_fraction a, const Mineral_fraction b, const Mineral_fraction c, const float4 levels) -> Rock_texture {
@@ -498,10 +488,13 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
         const auto content = [&](const int lane) { return mean[lane] + ((own[lane] - across[lane]) * inside + (across[lane] - mean[lane])) * seen; };
         const Dual<2> patch = metal::any(gathering != 0.0F) ? mottle.drift(place, stream(clouds)) : Dual<2>();
+        const float4 spread = log_variance(bedding.contrast) + log_variance(lamination.contrast * kind.lamination);
         const auto fraction = [&](const int lane, const Dual<2> share) {
+            constexpr float poorest = 0.25F;
             const float weight = gathering[lane];
-            const Dual<2> amount = share * layers.grade[lane].pulled_back(place.pixel) * exp((patch - 0.5F * weight * (1.0F - patch.variance)) * weight);
-            return capped_lognormal_moments(amount, layers.unseen[lane].pulled_back(place.pixel) + weight * weight * patch.variance);
+            const Dual<2> unseen = layers.unseen[lane].pulled_back(place.pixel);
+            const Dual<2> lead = log(max(layers.grade[lane].pulled_back(place.pixel), poorest)) + 0.5F * (spread[lane] - unseen) + patch * weight;
+            return apportioned(share, lead, unseen + weight * weight * patch.variance, spread[lane] + weight * weight);
         };
         const Rock_texture mixed = resolve_mineral_fractions(fraction(0, content(0)), fraction(1, content(1)), fraction(2, content(2)), levels);
         const Rock_texture sorted = shown ? crystallized(mixed, lump, kind.purity) : mixed;
