@@ -447,20 +447,20 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         def step(node: ctypes.Structure, /) -> Step:
             place = node.place.decode()
-            held = msgspec.convert(stated(document, place), dict[str, object])
+            held = msgspec.convert(stated(document, place) or stated({"chains": library.listing.chains}, place), dict[str, object])
             return Step(place=place, stage=stages[node.stage.decode()], document=held, before=node.before - 1 if node.before else None, second=node.second - 1 if node.second else None)
 
         def image(held: ctypes.Structure, /) -> Picture:
             return Picture(held.place.decode(), held.path.decode(), bool(held.color))
 
-        steps, laws = tuple(map(step, graph.nodes[: graph.count])), tuple(map(step, graph.fields[: graph.field_count]))
+        laws = (node for node in graph.fields[: graph.field_count] if re.fullmatch(rb"fields\.[^.\[]+", node.place))
         return cls(
             library=library,
             text=text,
             document=document,
             folder=folder,
-            steps=steps,
-            fields={law.place.removeprefix("fields."): law for law in laws if re.fullmatch(r"fields\.[^.\[]+", law.place)},
+            steps=tuple(map(step, graph.nodes[: graph.count])),
+            fields={law.place.removeprefix("fields."): law for law in map(step, laws)},
             formation=graph.formed or graph.count,
             images=tuple(map(image, graph.images[: graph.image_count])),
             planes=MappingProxyType({name: plane for name, plane in planes.items() if name in text}),
