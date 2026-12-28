@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
@@ -22,17 +21,17 @@ internal static class Reprojections {
                 .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_motion_blur_plan), pins => Exposed(blur, pins), imaging_motion_blur_role.picture, [
                     (imaging_motion_blur_role.scene, blur.Picture), (imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind),
                 ])),
-            Reprojection.Flow flow => Matching(flow.Settings).Map(record => PlannedOperation.Of(nameof(Planners.imaging_flow_plan), record, imaging_flow_role.forward,
-                [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)])),
+            Reprojection.Flow flow => PlannedOperation.Of(nameof(Planners.imaging_flow_plan), flow.Settings.Parameters(), imaging_flow_role.forward,
+                [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)]),
             Reprojection.Joined joined => PlannedOperation.Of(nameof(Planners.imaging_motion_layers_plan), pins => Layered(joined, pins), imaging_motion_role.joined,
                 joined.Layers.Map(static (layer, index) => (imaging_motion_role.layer + (uint)index, new PlannedSource(layer.Vectors)))),
-            Reprojection.Between between => Matching(between.Settings).Map(record => PlannedOperation.Of(nameof(Planners.imaging_frame_between_plan), new Imaging_frame_between {
-                flow = record with { halvings = (uint)between.Halvings }, interval = between.Interval, moment = between.Moment,
+            Reprojection.Between between => PlannedOperation.Of(nameof(Planners.imaging_frame_between_plan), new Imaging_frame_between {
+                flow = between.Settings.Parameters(), interval = between.Interval, moment = between.Moment,
                 forward = between.Forward.Map(static held => held.Field).IfNone(default(motion_field)), backward = between.Backward.Map(static held => held.Field).IfNone(default(motion_field)),
             }, imaging_flow_role.picture, [
                 (imaging_flow_role.first, between.Picture), (imaging_flow_role.second, between.Next),
                 (imaging_flow_role.forward, between.Forward.Map(static held => held.Vectors)), (imaging_flow_role.backward, between.Backward.Map(static held => held.Vectors)),
-            ])),
+            ]),
             Reprojection.Velocity => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
 
@@ -44,13 +43,6 @@ internal static class Reprojections {
             }).ToArray()),
             count = (uint)joined.Layers.Count, seconds = joined.Seconds,
         };
-
-    private static Fin<Imaging_flow> Matching(FlowSettings settings)
-        => Fault.Unless(settings is { Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Tolerance: > 0f and < float.PositiveInfinity, Relative: >= 0f and <= 1f, Cut: >= 0f and <= 1f },
-            ImagingReason.Range, settings).Map(_ => new Imaging_flow {
-                contrast = settings.Contrast, outlier = settings.Outlier, reach = (float)settings.Reach, tolerance = settings.Tolerance, relative = settings.Relative, cut = settings.Cut,
-                steps = (uint)settings.Steps,
-            });
 
     // --- [EXPOSURE]
 

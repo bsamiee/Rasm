@@ -41,6 +41,8 @@ public sealed record ColorMatch(
     public Unicolour ProtectedColor { get; init; } = new(ColourSpace.Oklab, 0.7d, 0.05d, 0.06d);
     [Description("Oklab distance over which the protected color is left alone")]
     [Range(0.01f, 1f)] public float ProtectedReach { get; init; } = 0.1f;
+    [Description("How the two are compared. Pictures in the light of a scene, brighter than a display shows, take the light of a camera")]
+    public MatchFit Fit { get; init; } = MatchFit.Default;
     [Description("Parts of the picture to leave alone")]
     public Option<Coverage> Kept { get; init; }
     [Description("Colors of the picture that have to arrive at a color of the reference")]
@@ -73,8 +75,9 @@ public sealed record ColorMatch(
             => from frames in part.Pictures.Traverse(context.Image).As()
                from matte in part.Where.Plane(input, context)
                from counted in measured.Match(Some: frame => part.Where.Plane(Picture.Of(frame, context.Encoding), context), None: () => Fin.Succ(matte))
-               select (part, new Picture.Generated(Matching.Lattice.Extent, new Matching.Lattice(
-                   measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear))) { Matte = counted }), matte);
+               from table in Matching.Lattice.Extent(Fit)
+               select (part, new Picture.Generated(table, new Matching.Lattice(
+                   measured.Map(frame => Picture.Of(frame, linear)).IfNone(source), frames.Map(frame => Picture.Of(frame, linear)), Fit) { Matte = counted }), matte);
     }
 }
 
@@ -108,21 +111,11 @@ public sealed record ColorAnchor(Unicolour From, Unicolour To) {
 }
 
 public closed record Matching : ProceduralField {
-    public sealed record Lattice(Picture Source, Seq<Picture> References) : Matching {
-        private const int Side = 25;
-
-        public static PixelExtent Extent { get; } = PixelExtent.Validated(Side * Side, Side).ThrowIfFail();
-
+    public sealed record Lattice(Picture Source, Seq<Picture> References, MatchFit Fit) : Matching {
         [Description("Share of each pixel of the source that counts, in red")] public Option<Picture> Matte { get; init; }
-        public int Rounds { get; init; } = 12;
-        public int Smoothing { get; init; } = 2;
-        public uint Seed { get; init; }
-        public float Adaptation { get; init; } = 0.75f;
-        public float Span { get; init; } = 1.25f;
-        public float Clipping { get; init; } = 0.98f;
 
-        [Description("Light the table reaches. A brighter color changes as the brightest there does")]
-        public float Peak { get; init; } = 1f;
+        [Description("Size of the table of changes, whose slices stand side by side")]
+        public static Fin<PixelExtent> Extent(MatchFit fit) => PixelExtent.Validated(fit.Side * fit.Side, fit.Side);
     }
 
     [Description("Gives every part the changes of its own table, in one pass over the picture. A matte says how much of each pixel a part takes, in red, and a part without one takes what the others leave")]
