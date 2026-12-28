@@ -150,6 +150,13 @@ auto finishes(float roughness) -> std::vector<Finish> {
                 at.thickness = 0.002F;
             }),
             .tolerance = 0.03},
+        {.name = "figured body",
+            .surface = rough([](metal_surface_properties& at) static {
+                at.haze.w = 1;
+                at.haze_within = 1;
+                at.haze_roughness = at.roughness;
+            }),
+            .tolerance = 0.08},
         {.name = "coated body", .surface = rough([](metal_surface_properties& at) static { at.coat.w = 1; }), .tolerance = 0.04},
         {.name = "coated metal",
             .surface = rough([](metal_surface_properties& at) static {
@@ -225,6 +232,7 @@ auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<metal_surfac
             at.haze = {draw(), draw(), draw(), draw()};
             at.haze_roughness = std::lerp(at.roughness, 1.0F, draw());
             at.haze_anisotropy = at.anisotropy;
+            at.haze_within = draw();
             at.retroreflection = draw();
             at.subsurface = {draw(), draw(), draw(), draw()};
             at.coat = {draw(), draw(), draw(), draw()};
@@ -315,6 +323,14 @@ TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart f
     const std::array shines{
         Shine{.name = "matte", .surface = polished([](metal_surface_properties& at) static { at.specular.w = 0; }), .mirrored = 0},
         Shine{.name = "polished body", .surface = polished([](metal_surface_properties&) static {}), .mirrored = face},
+        Shine{
+            .name = "figured body",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.haze.w = 1;
+                at.haze_within = 1;
+            }),
+            .mirrored = face
+        },
         Shine{
             .name = "matte under lacquer",
             .surface = polished([](metal_surface_properties& at) static {
