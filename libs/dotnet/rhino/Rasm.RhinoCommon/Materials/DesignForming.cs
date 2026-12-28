@@ -36,7 +36,7 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
            select drawn;
 }
 
-public sealed class DesignForming {
+public class DesignForming {
     public virtual IO<MaterialLibrary> Library(MaterialDesign design) => MaterialLibrary.For(design);
 
     public virtual IO<MaterialLibrary> Open(Seq<string> shaderLibraries) => MaterialLibrary.Open(shaderLibraries);

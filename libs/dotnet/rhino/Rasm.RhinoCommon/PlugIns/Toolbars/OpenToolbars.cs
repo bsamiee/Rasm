@@ -115,7 +115,7 @@ public static class OpenToolbars {
         }
 
         private Option<Guid> DockBar(ToolbarGroup container)
-            => Session.Product.ToOption().Filter(product => product == file.Id).Map(_ => ToolbarContainer.DockBarOf(container.Id)).Filter(Panels.DockBarIdInUse);
+            => Session.Product.ToOption().Filter(product => product == file.Id).Map(_ => ToolbarContainer.DockBarOf(container.Id)).Filter(Rhino.UI.Panels.DockBarIdInUse);
 
         private IO<Unit> Showing(ToolbarGroup container, bool shown, Option<RhinoDoc> doc)
             => from tabs in file.Containers.Filter(sibling => sibling.Id != container.Id).Choose(file.DockBar).MapM(bar =>

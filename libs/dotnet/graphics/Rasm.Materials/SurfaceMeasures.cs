@@ -82,13 +82,14 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
                               select surface).Bracket()
                from laid in use(MaterialAtlas.Of(program.Library, bodies[body], extent))
                from supplies in found.Supplies(program.Library, reach: (float)Reach.Meters)
-               select new MaterialDomain.Object(laid) { Turn = Upright, Surroundings = new() { Supplies = supplies } };
+               select new MaterialDomain.Object(laid) {
+                   Turn = Vector3.Normalize(Up) switch {
+                       { Y: > 0.99999f } => Quaternion.CreateFromAxisAngle(Vector3.UnitX, float.Pi),
+                       var up => Quaternion.Normalize(new Quaternion(Vector3.Cross(up, -Vector3.UnitY), 1f - up.Y)),
+                   },
+                   Surroundings = new() { Supplies = supplies },
+               };
     }
-
-    private Quaternion Upright => Vector3.Normalize(Up) switch {
-        { Y: > 0.99999f } => Quaternion.CreateFromAxisAngle(Vector3.UnitX, float.Pi),
-        var up => Quaternion.Normalize(new Quaternion(Vector3.Cross(up, -Vector3.UnitY), 1f - up.Y)),
-    };
 
     private bool Asks(MaterialProperty property) => Properties.Exists(asked => asked == property);
 }

@@ -62,10 +62,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
         : base(first) {
         (Resources, Pipelines, Purpose) = (resources, pipelines, purpose);
         (_queue, Pace, _cancellation) = (queue, pace, cancellation);
-        ignore(purpose is CommandPurpose.Lent ? Followed(first) : unit);
+        ignore(purpose is CommandPurpose.Lent ? WorkEnd.Follow(first, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default))) : unit);
     }
-
-    private Unit Followed(IMTLCommandBuffer commands) => WorkEnd.Follow(commands, done => done.Match(Some: Completed, None: () => _ = PublishAsync(Errors.Closed, default)));
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
         using MTLCommandBufferDescriptor descriptor = new() { ErrorOptions = MTLCommandBufferErrorOption.EncoderExecutionStatus };

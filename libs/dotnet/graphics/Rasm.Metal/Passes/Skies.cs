@@ -255,8 +255,6 @@ internal static class Starfields {
             Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
             static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
 
-    private static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
-
     // --- [RECORD]
 
     private static KernelRun Opened(StarInstrument telescope) {
@@ -277,7 +275,7 @@ internal static class Starfields {
         Option<KernelRun> opened = sky.Instrument.Map(Opened);
         float shutter = (float)sky.Shutter.TotalSeconds;
         effect_population_scatter population = Populations.Downward(
-            field.Stars.Parameters(bind), Vector2.Transform(Center(sky, extent), Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
+            field.Stars.Parameters(bind), Vector2.Transform(DistanceField.Point(extent, sky.Placement.Center) * s_down, Matrix3x2.CreateRotation((float)sky.Placement.Rotation.Radians)) * s_down);
         return new() {
             stars = population.elements, clusters = population.clusters, cluster = population.cluster,
             spread = new effect_star_spread {

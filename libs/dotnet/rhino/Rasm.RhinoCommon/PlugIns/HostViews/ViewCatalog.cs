@@ -45,15 +45,15 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
            from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
-                   .Within(static panel => panel.Host.Present(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
+                   .Within(static panel => panel.Host.Present(Rhino.UI.Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
 
     private static IO<Unit> Placed(HostView.Panel panel, Option<IconResource> icon, Rhino.PlugIns.PlugIn plugIn) {
         Type control = HostTypes.Identified<PanelControl>(panel.Id, panel.Identity.Name, panel);
-        IO<Unit> Plain() => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind));
+        IO<Unit> Plain() => Register(panel, () => Rhino.UI.Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind));
         return icon.Match(
             Some: art => art switch {
-                IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
+                IconResource.Embedded embedded => Register(panel, () => Rhino.UI.Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
                 IconResource.Host or IconResource.Inline => Plain() >> HostPanel.Marked(control, art),
             },
             None: Plain);

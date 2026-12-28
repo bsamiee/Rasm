@@ -41,7 +41,7 @@ public closed partial record IconResource {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class IconSlot {
-    public static readonly IconSlot PanelTab = new(IO.lift(static () => Panels.IconSize.Width), Some(IO.lift(static () => Panels.ScaledIconSize)));
+    public static readonly IconSlot PanelTab = new(IO.lift(static () => Rhino.UI.Panels.IconSize.Width), Some(IO.lift(static () => Rhino.UI.Panels.ScaledIconSize)));
     public static readonly IconSlot PanelButton = new(Appearance.PanelButtonSize.Read, None);
     public static readonly IconSlot Small = new(IO.pure(16), None);
     public static readonly IconSlot DropDownItem = new(IO.lift(static () => HostUtils.RunningOnWindows switch { true => 16, false => 14 }), None);

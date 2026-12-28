@@ -37,16 +37,16 @@ public closed record HostView {
 
         public CommandDefinition Command
             => new(Presentation.Name, run => run.Mode switch {
-                RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
-                RunMode.Interactive => Host.Present(Panels.FloatPanelMode.Toggle, Some(run.Document)),
+                RunMode.Scripted => Floated(run.Document, Some(Rhino.UI.Panels.FloatPanelMode.Toggle)),
+                RunMode.Interactive => Host.Present(Rhino.UI.Panels.FloatPanelMode.Toggle, Some(run.Document)),
             }) {
                 Help = _ => Help,
             };
 
-        public IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)
+        public IO<Unit> Floated(RhinoDoc doc, Option<Rhino.UI.Panels.FloatPanelMode> unanswered)
             => Prompt.Of(
                     Presentation.Caption,
-                    new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))),
+                    new ValueRequest<Rhino.UI.Panels.FloatPanelMode>(new Domain<Rhino.UI.Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Rhino.UI.Panels.FloatPanelMode>()))),
                     static mode => IO.pure(Some(mode)))
                 .OnEnter(IO.pure(unanswered))
                 .Ask(doc)
@@ -149,7 +149,7 @@ public closed record HostView {
 
     public IO<Unit> Show(RhinoDoc doc)
         => (this switch {
-            Panel panel => panel.Host.Present(Panels.FloatPanelMode.Show, Some(doc)),
+            Panel panel => panel.Host.Present(Rhino.UI.Panels.FloatPanelMode.Show, Some(doc)),
             Window window => HostedWindow.Present(window, doc),
             Dialog dialog => Windows.Asked(dialog, doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
