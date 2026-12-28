@@ -647,7 +647,8 @@ struct Film_mark {
         }
     }
 
-    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const Film_sight sight) const -> float {
+    MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const Film_sight sight) const
+        -> float {
         const float ridge = bridged(kind, contact.roll);
         const float rounding = 2.0F * metal::log(metal::max(2.0F * ridge / size, 1.0F)) - 1.0F;
         const float far = kind.shape == film_mark_code_particle ? ridge * metal::rsqrt(metal::max(0.5F * rounding, 1.0F)) : ridge;
