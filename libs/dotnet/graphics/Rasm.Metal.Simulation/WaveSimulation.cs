@@ -76,14 +76,14 @@ public enum WaveQuantity {
 public sealed unsafe class WaveSimulation : SimulationSolver {
     private readonly Vector3 _origin;
 
-    private WaveSimulation(SimulationWorld world, nint waves, Vector3 origin)
-        : base(world.Renderer, world.Library, waves, static address => NativeMethods.simulation_waves_destroy((simulation_waves*)address)) => _origin = origin;
+    private WaveSimulation(MetalRenderer renderer, SimulationLibrary library, nint waves, Vector3 origin)
+        : base(renderer, library, waves, static address => NativeMethods.simulation_waves_destroy((simulation_waves*)address)) => _origin = origin;
 
-    internal static IO<WaveSimulation> Of(SimulationWorld world, SimulationDomain domain, UnitsNet.Length cell, WaveScene scene)
+    internal static IO<WaveSimulation> Of(SimulationWorld world, SimulationLibrary library, SimulationDomain domain, UnitsNet.Length cell, WaveScene scene)
         => scene.Bound(world.Renderer, domain.Origin).Bind(bound => world.Made<simulation_waves, WaveSimulation>(nameof(WaveSimulation), (native, waves, error) => bound.Stated(stated => {
             simulation_domain box = domain.Record;
             return NativeMethods.simulation_waves_create(native, &box, (float)cell.Meters, stated, waves, error);
-        }), waves => new WaveSimulation(world, waves, domain.Origin)));
+        }), (renderer, waves) => new WaveSimulation(renderer, library, waves, domain.Origin)));
 
     [Description("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with")]
     public IO<Unit> Edit(WaveScene scene)

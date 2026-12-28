@@ -34,14 +34,14 @@ public sealed record FluidResolution([property: Description("Side of a velocity 
 public sealed unsafe class FluidSimulation : SimulationSolver {
     private readonly Vector3 _origin;
 
-    private FluidSimulation(SimulationWorld world, nint fluid, Vector3 origin)
-        : base(world.Renderer, world.Library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) => _origin = origin;
+    private FluidSimulation(MetalRenderer renderer, SimulationLibrary library, nint fluid, Vector3 origin)
+        : base(renderer, library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) => _origin = origin;
 
-    internal static IO<FluidSimulation> Of(SimulationWorld world, SimulationDomain domain, FluidResolution resolution, FluidScene scene)
+    internal static IO<FluidSimulation> Of(SimulationWorld world, SimulationLibrary library, SimulationDomain domain, FluidResolution resolution, FluidScene scene)
         => scene.Bound(world.Renderer, domain.Origin).Bind(bound => world.Made<simulation_fluid, FluidSimulation>(nameof(FluidSimulation), (native, fluid, error) => bound.Stated(stated => {
             (simulation_domain box, simulation_resolution cells) = (domain.Record, resolution.Record);
             return NativeMethods.simulation_fluid_create(native, &box, &cells, stated, fluid, error);
-        }), fluid => new FluidSimulation(world, fluid, domain.Origin)));
+        }), (renderer, fluid) => new FluidSimulation(renderer, library, fluid, domain.Origin)));
 
     [Description("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with")]
     public IO<Unit> Edit(FluidScene scene)

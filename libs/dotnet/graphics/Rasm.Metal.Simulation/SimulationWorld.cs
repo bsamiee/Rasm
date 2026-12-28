@@ -22,33 +22,32 @@ public sealed unsafe class SimulationWorld : IDisposable {
 
     private readonly Lock _gate = new();
     private readonly NativeResource _world;
+    private readonly SimulationLibrary _library;
 
     internal MetalRenderer Renderer { get; }
 
-    internal SimulationLibrary Library { get; }
-
     private SimulationWorld(MetalRenderer renderer, SimulationLibrary library, nint world)
-        => (Renderer, Library, _world) = (renderer, library, new NativeResource(world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address), library.Native));
+        => (Renderer, _library, _world) = (renderer, library, library.Held(renderer, world, static address => NativeMethods.simulation_world_destroy((simulation_world*)address)));
 
     internal static IO<SimulationWorld> Of(MetalRenderer renderer, SimulationClock clock, Option<SimulationSettings> settings)
-        => (from own in use(renderer.With())
-            from library in SimulationLibrary.Of(own, settings)
-            from world in library.Made<simulation_world, SimulationWorld>(nameof(SimulationWorld), (native, made, error) => {
-                simulation_clock stated = clock.Record;
-                return NativeMethods.simulation_world_create(native, &stated, made, error);
-            }, made => new SimulationWorld(own, library, made))
-            select world).BracketFail();
+        => SimulationLibrary.Owned(renderer, settings, (own, library) => library.Made<simulation_world, SimulationWorld>(nameof(SimulationWorld), (native, world, error) => {
+            simulation_clock stated = clock.Record;
+            return NativeMethods.simulation_world_create(native, &stated, world, error);
+        }, world => new SimulationWorld(own, library, world)));
 
     // --- [SOLVERS]
 
     [Description("Smoke, fire, wind or ink in water")]
-    public IO<FluidSimulation> Fluid(SimulationDomain domain, FluidResolution resolution, FluidScene scene) => FluidSimulation.Of(this, domain, resolution, scene);
+    public IO<FluidSimulation> Fluid(SimulationDomain domain, FluidResolution resolution, FluidScene scene) => FluidSimulation.Of(this, _library, domain, resolution, scene);
 
     [Description("Waves over water, a drum or air, in a sheet or a volume")]
-    public IO<WaveSimulation> Waves(SimulationDomain domain, UnitsNet.Length cell, WaveScene scene) => WaveSimulation.Of(this, domain, cell, scene);
+    public IO<WaveSimulation> Waves(SimulationDomain domain, UnitsNet.Length cell, WaveScene scene) => WaveSimulation.Of(this, _library, domain, cell, scene);
 
-    internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<nint, TSolver> own) where TState : unmanaged
-        => Library.Made<TState, TSolver>(solver, (_, made, error) => _world.Retained(world => create((simulation_world*)world, made, error)), own);
+    internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<MetalRenderer, nint, TSolver> own) where TState : unmanaged
+        => (from renderer in use(Renderer.With())
+            from made in _library.Made<TState, TSolver>(
+                solver, (_, state, error) => _world.Retained(world => create((simulation_world*)world, state, error)), state => own(renderer, state))
+            select made).BracketFail();
 
     // --- [TIME]
 
@@ -62,23 +61,20 @@ public sealed unsafe class SimulationWorld : IDisposable {
     public IO<SimulationFrame> Advance(NodaTime.Duration time, Option<IProgress<double>> progress = default)
         => IO.liftAsync(environment => Task.Run(() => NativeCall.Watched(environment.Token, progress.ValueUnsafe(), (cancelled, share) => _world.Retained(world => {
             lock (_gate)
-                return SimulationLibrary.Called(error => NativeMethods.simulation_world_advance((simulation_world*)world, time.TotalSeconds, Library.Pace, cancelled, share, error), time)
+                return SimulationLibrary.Called(error => NativeMethods.simulation_world_advance((simulation_world*)world, time.TotalSeconds, _library.Pace, cancelled, share, error), time)
                     .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)));
         })), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
 
     private Option<SimulationFrame> Reached(nint world)
         => (nint)NativeMethods.simulation_world_frame_read((simulation_world*)world) switch {
             0 => None,
-            var frame => new SimulationFrame(Library, frame),
+            var frame => new SimulationFrame(_library, frame),
         };
 
     // --- [CLEANUP]
 
     [Description("Frames taken from it stay whole until they are disposed themselves")]
-    public void Dispose() {
-        _world.Dispose();
-        Renderer.Dispose();
-    }
+    public void Dispose() => _world.Dispose();
 }
 
 [Description("Every solver at one time. Nothing in it changes while it is held. Dispose it once the GPU has drawn what reads it")]

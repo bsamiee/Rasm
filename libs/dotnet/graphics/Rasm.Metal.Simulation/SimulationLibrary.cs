@@ -42,13 +42,27 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
 
     // --- [OPENING]
 
+    [Description("Makes what outlives the caller's renderer, on a renderer it owns, which keeps the library and the memory it asks for open")]
+    internal static IO<T> Owned<T>(MetalRenderer renderer, Option<SimulationSettings> settings, Func<MetalRenderer, SimulationLibrary, IO<T>> make)
+        => (from own in use(renderer.With())
+            from library in Of(own, settings)
+            from made in make(own, library)
+            select made).BracketFail();
+
+    [Description("Handle that closes its renderer once the last call on it has ended")]
+    internal NativeResource Held(MetalRenderer renderer, nint made, Action<nint> destroy)
+        => new(made, address => {
+            destroy(address);
+            renderer.Dispose();
+        }, Native);
+
     internal static IO<SimulationLibrary> Of(MetalRenderer renderer, Option<SimulationSettings> settings) => Of(renderer, settings.IfNone(SimulationSettings.Default));
 
     private static IO<SimulationLibrary> Of(MetalRenderer renderer, SimulationSettings settings)
-        => IO.lift(() => renderer.Opened(settings, queue => Try.lift(() => Opened(queue, renderer.Device.Name, settings)).Run()
+        => IO.lift(() => renderer.Opened(settings, queue => Try.lift(() => Opened(queue, renderer.Device.Name, renderer.Textures.NativeRoom, settings)).Run()
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error)));
 
-    private static Fin<SimulationLibrary> Opened(IMTL4CommandQueue queue, string device, SimulationSettings settings) {
+    private static Fin<SimulationLibrary> Opened(IMTL4CommandQueue queue, string device, (nint Function, nint Context) room, SimulationSettings settings) {
         using UnmanagedMemoryStream shaders = NativeCall.Shaders(typeof(SimulationLibrary).Assembly);
         using PinnedMemory pins = new();
         scheduling_shaders[] sources = [
@@ -57,10 +71,11 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         ];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
         sbyte* archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0);
+        scheduling_memory memory = new() { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context };
         simulation_library* made = null;
         simulation_library** opened = &made;
         return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
-            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, default(scheduling_memory), opened, error), device))
+            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, memory, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
 
@@ -149,7 +164,7 @@ public abstract unsafe class SimulationSolver : IDisposable {
     private protected MetalRenderer Renderer { get; }
 
     private protected SimulationSolver(MetalRenderer renderer, SimulationLibrary library, nint state, Action<nint> destroy)
-        => (_state, Pace, Renderer) = (new NativeResource(state, destroy, library.Native), library.Pace, renderer);
+        => (_state, Pace, Renderer) = (library.Held(renderer, state, destroy), library.Pace, renderer);
 
     internal static TResult Read<TState, TResult>(Option<TState> state, Func<nint, TResult> read) where TState : SimulationSolver
         => state.Match(Some: held => held.Read(read), None: () => read(0));
