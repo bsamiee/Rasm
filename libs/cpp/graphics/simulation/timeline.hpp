@@ -15,6 +15,7 @@
 #include <ranges>
 #include <utility>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
 
 #pragma clang assume_nonnull begin
@@ -66,7 +67,7 @@ public:
         const auto nearest = kept ? kept->first : 0U;
         const auto restored = [&] { return std::invoke(restore, kept.transform([](const auto& held) static { return held.second; })).transform([&] { frame_ = nearest; }); };
         return (stands && nearest <= frame_ && frame_ <= target ? std::expected<void, scheduling::Failure>{} : restored()).and_then([&] {
-            return scheduling::each(std::views::iota(frame_, target), [&](std::uint64_t) { return std::invoke(step); });
+            return data::outcomes::each(std::views::iota(frame_, target), [&](std::uint64_t) { return std::invoke(step); });
         });
     }
 

@@ -16,6 +16,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "domain.h"
 #include "fluids/flow.h"
 #include "graphics/scheduling/outcome.hpp"
@@ -82,10 +83,15 @@ constexpr auto longest_of(MTLSize cells) -> std::size_t { return std::max({cells
 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
+inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Failure> {
+    return valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] { return cells; });
+}
+
 template <std::size_t Count>
 auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
-    const bool holds = std::ranges::all_of(wanted, [](const scheduling::Shape& shape) static { return longest_of(shape.extent) <= simulation_most_side; });
-    return valid({{.holds = holds, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).and_then([&] { return textures(device, wanted); });
+    return data::outcomes::each(wanted, [](const scheduling::Shape& shape) static { return allocatable(shape.extent).transform([](MTLSize) static {}); }).and_then([&] {
+        return textures(device, wanted);
+    });
 }
 
 // --- [SHAPES]
