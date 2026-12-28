@@ -4,17 +4,17 @@ from functools import partial
 from math import cos, exp2, floor, pi, sin, sqrt
 from typing import Annotated, Final, override
 
-from expression import Ok, Option, Some
+import bpy
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
-import OpenImageIO
 import PyOpenColorIO
 import scipy
 
 from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect, stated
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
-from rasm.compositing.operations.motion import Clock, random_offset, rate, Shutter
+from rasm.compositing.operations.motion import Clock, random_offset, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.image_data.color import working_space
@@ -28,12 +28,13 @@ from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.lenses import Aperture, fringed
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
-from rasm.rasters.frames import Raster, Rectangle
-from rasm.rasters.sampling.integration import Estimate, Population, Precision, Splats
+from rasm.rasters.frames import Rectangle
+from rasm.rasters.sampling.integration import Estimate, Population, Splats
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+from rasm.records.structs import ArrayRecord
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -58,6 +59,17 @@ class Moment(msgspec.Struct, frozen=True, kw_only=True):
     traveled: float
     gust: float
     flicker: float
+
+
+class Cells(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Particles that can reach the frame while the shutter is open, the nearest first, a row of every array for each. `keys` name them from frame to frame."""
+
+    keys: NDArray[numpy.int64]
+    scales: NDArray[numpy.float64]
+    centers: NDArray[numpy.float64]
+    radii: NDArray[numpy.float64]
+    gains: NDArray[numpy.float64]
+    tones: NDArray[numpy.float64]
 
 
 class Particles(StagedEffect, frozen=True, kw_only=True):
@@ -105,8 +117,9 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     # --- [POPULATION]
 
     @property
-    def shown(self) -> bool:
-        """Whether the population can cover or light the frame through the iris."""
+    @override
+    def has_preparation(self) -> bool:
+        """Whether a particle can cover or light the frame through the iris."""
         return self.population.density > 0.0 and self.iris.obstruction < 1.0 and (self.coating is not None or self.light is not None)
 
     @property
@@ -119,21 +132,26 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Depth scale of the focused depth."""
         return float(self.depth ** (-self.focus))
 
-    def layered(
-        self, bounds: Rectangle, moment: Moment, reach: float
-    ) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
-        """Draws occupied cells that can reach bounds across shutter, ordered near to far by depth then lattice key.
+    def moment(self, scene: bpy.types.Scene, /) -> Moment:
+        """The scene's current frame, under its frame rate and shutter."""
+        frame, shutter = scene.frame_current_final, Shutter.of(scene)
+        opened = shutter.opening * shutter.length
+        return Moment(
+            held=self.clock.held(frame),
+            rate=shutter.rate,
+            shutter=(opened, opened + shutter.length) if self.motion_blur else (0.0, 0.0),
+            traveled=self.clock.clock(frame, shutter.rate),
+            gust=self.wind.clock.clock(frame, shutter.rate) if self.turbulence else 0.0,
+            flicker=self.scintillation.clock(frame, shutter.rate) if self.twinkle and self.light is not None else 0.0,
+        )
 
-        Returns:
-            Lattice keys, depth scales, centers, radii, gains, and tones of the occupied cells.
-        """
+    def cells(self, bounds: Rectangle, moment: Moment, reach: float, /) -> Cells:
+        """Draws the cells of every layer that hold a particle and can reach the frame, `reach` the farthest the wind takes one."""
         focal = self.focal
         crop = numpy.array(((bounds.left, bounds.bottom), (bounds.right, bounds.top)))
         traveled = moment.traveled + self.clock.elapsed(1.0, moment.rate) * numpy.asarray(moment.shutter)
 
-        def layer(
-            index: int,
-        ) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
+        def layer(index: int) -> Cells:
             midpoint = (index + 0.5) / self.layers
             near, far = (self.depth ** (-(midpoint + side * self.depth_variation / (2.0 * self.layers))) for side in (-1.0, 1.0))
             spacing = self.population.spacing * self.depth ** (-midpoint)
@@ -142,20 +160,19 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             travel = numpy.outer((near, far), traveled).reshape(-1, 1) * self.heading
             limits = (crop - (travel.max(axis=0) + sway + support, travel.min(axis=0) - sway - support)) / spacing
             columns, rows = (numpy.arange(floor(start) - 1, floor(stop) + 1, dtype=numpy.int64) for start, stop in limits.T)
-            cells = numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
-            keys = numpy.column_stack((cells, numpy.full(len(cells), index, dtype=numpy.int64)))
+            places = numpy.stack(numpy.meshgrid(columns, rows), axis=-1).reshape(-1, 2)
+            keys = numpy.column_stack((places, numpy.full(len(places), index, dtype=numpy.int64)))
             draws = uniforms(keys, stream(Particles), 7, seed=self.seed)
             kept = draws[:, 0] < self.population.density
-            x_cells, y_cells = cells[kept].T.astype(numpy.float64)
+            across, up = places[kept].T.astype(numpy.float64)
             occupied = draws[kept]
-            depths = midpoint + self.depth_variation * (occupied[:, 6] - 0.5) / self.layers
-            scales = self.depth ** (-depths)
-            x, y, radii, gains = self.population.placed((x_cells, y_cells), tuple(occupied[:, :6].T), numpy.exp2, spacing=spacing, scale=scales)
-            return keys[kept], depths, scales, numpy.column_stack((x, y)), radii, gains, occupied[:, 3]
+            scales = self.depth ** (-(midpoint + self.depth_variation * (occupied[:, 6] - 0.5) / self.layers))
+            x, y, radii, gains = self.population.placed((across, up), tuple(occupied[:, :6].T), numpy.exp2, spacing=spacing, scale=scales)
+            return Cells(keys=keys[kept], scales=scales, centers=numpy.column_stack((x, y)), radii=radii, gains=gains, tones=occupied[:, 3])
 
-        keys, depths, scales, centers, radii, gains, tones = map(numpy.concatenate, zip(*map(layer, range(self.layers)), strict=True))
-        order = numpy.argsort(depths, stable=True)
-        return keys[order], scales[order], centers[order], radii[order], gains[order], tones[order]
+        layers = tuple(map(layer, range(self.layers)))
+        order = numpy.argsort(numpy.concatenate([-held.scales for held in layers]), stable=True)
+        return Cells(**{name: numpy.concatenate([getattr(held, name) for held in layers])[order] for name in Cells.__struct_fields__})
 
     @property
     def reach(self) -> Outcome[float]:
@@ -170,99 +187,30 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     # --- [INTEGRATION]
 
-    def applied(
-        self,
-        namespace: str,
-        plane: OpenImageIO.ImageBuf,
-        bounds: Rectangle,
-        *,
-        frame: float,
-        rate: float,
-        shutter: tuple[float, float],
-        precision: Precision,
-        config: PyOpenColorIO.Config,
-        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
-    ) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
-        """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
-
-        Args:
-            namespace: Owner of the scratch trees that evaluate wind, twinkle and ramps.
-            plane: Associated RGBA, rows top first.
-            bounds: Data window in original camera units.
-            frame: Scene frame the clocks hold.
-            rate: Scene frames per second the clocks count in.
-            shutter: Shutter opening and closing in frames from the held frame.
-            precision: Sobol resolution and independent error replicates.
-            config: Color configuration the particles are colored under.
-            working: Space of the plane's colors.
-
-        Returns:
-            Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
-        """
-        moment = Moment(
-            held=self.clock.held(frame),
-            rate=rate,
-            shutter=shutter if self.motion_blur else (0.0, 0.0),
-            traveled=self.clock.clock(frame, rate),
-            gust=self.wind.clock.clock(frame, rate) if self.turbulence else 0.0,
-            flicker=self.scintillation.clock(frame, rate) if self.twinkle and self.light is not None else 0.0,
+    def scattered(self, stage: Stage, moment: Moment, working: WorkingSpace, reach: float, /) -> Outcome[NDArray[numpy.float64]]:
+        """Draws the particles alone, as associated RGBA of each repeat of the sampling."""
+        cells, light = self.cells(stage.rasters[0].bounds, moment, reach), self.light
+        paint = (self.coating, None if light is None else light[0], self.temperature if light is not None and self.incandescence else None)
+        colors = accumulated(
+            spectrum(stage.namespace, request, cells.tones, config=stage.config, working=working)
+            if request is not None and len(cells.tones)
+            else Ok(numpy.full((len(cells.tones), 3), default, dtype=numpy.float64))
+            for request, default in zip(paint, (0.0, 0.0, 1.0))
         )
+        return colors.bind(lambda parts: self.integrated(stage, moment, reach, cells, *parts))
 
-        def composited(values: NDArray[numpy.float32]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
-            source = values.astype(numpy.float64)
-            if not self.shown:
-                return Ok(Estimate(value=plane, standard_error=numpy.zeros_like(source), precision=precision, replicates=numpy.broadcast_to(source, (precision.replicates, *source.shape))))
-
-            def rendered(scatter: NDArray[numpy.float64]) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
-                observations = source[None] * (1.0 - scatter[..., 3:4])
-                estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
-                return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
-
-            return self._scattered(namespace, bounds, (source.shape[0], source.shape[1]), moment, precision, config, working).bind(rendered)
-
-        return pixels(plane).bind(composited)
-
-    def _scattered(
-        self, namespace: str, bounds: Rectangle, shape: tuple[int, int], moment: Moment, precision: Precision, config: PyOpenColorIO.Config, working: WorkingSpace | str
+    def integrated(
+        self, stage: Stage, moment: Moment, reach: float, cells: Cells, coating: NDArray[numpy.float64], light: NDArray[numpy.float64], thermal: NDArray[numpy.float64], /
     ) -> Outcome[NDArray[numpy.float64]]:
-        def evaluated(reach: float) -> Outcome[NDArray[numpy.float64]]:
-            keys, scales, centers, radii, gains, tones = self.layered(bounds, moment, reach)
-            light = self.light
-            paint = (self.coating, None if light is None else light[0], self.temperature if light is not None and self.incandescence else None)
-            colors = accumulated(
-                spectrum(namespace, request, tones, config=config, working=working) if request is not None and len(tones) else Ok(numpy.full((len(tones), 3), default, dtype=numpy.float64))
-                for request, default in zip(paint, (0.0, 0.0, 1.0))
-            )
-            return colors.bind(lambda parts: self._integrated(namespace, bounds, shape, moment, precision, reach, keys, scales, centers, radii, gains, *parts))
-
-        return sampled_plane(
-            lambda: content_hash(Particles, self, bounds, shape, moment, precision, config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO)), lambda: self.reach.bind(evaluated)
-        )
-
-    def _integrated(
-        self,
-        namespace: str,
-        bounds: Rectangle,
-        shape: tuple[int, int],
-        moment: Moment,
-        precision: Precision,
-        reach: float,
-        keys: NDArray[numpy.int64],
-        scales: NDArray[numpy.float64],
-        rest: NDArray[numpy.float64],
-        radii: NDArray[numpy.float64],
-        gains: NDArray[numpy.float64],
-        coating: NDArray[numpy.float64],
-        light: NDArray[numpy.float64],
-        thermal: NDArray[numpy.float64],
-    ) -> Outcome[NDArray[numpy.float64]]:
+        """Follows every particle through the wind while the shutter is open, in its own colors of cover, light and glow."""
+        keys, scales, rest, radii, gains = cells.keys, cells.scales, cells.centers, cells.radii, cells.gains
         held, rate, (opening, closing) = moment.held, moment.rate, moment.shutter
         speed, heading = self.clock.elapsed(1.0, rate), self.heading
         aperture = radii + self.defocus * numpy.abs(scales - self.focal)
         channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))
         emitted, emission = numpy.zeros_like(light), self.light
         if emission is not None and len(keys):
-            unit_area, _ = self.iris.integral(self.population.softness, epsabs=precision.absolute, epsrel=precision.relative)
+            unit_area, _ = self.iris.integral(self.population.softness, epsabs=stage.precision.absolute, epsrel=stage.precision.relative)
             flux = exp2(emission[1]) * gains[:, None] * numpy.square(radii[:, None]) * (pi * self.squeeze / unit_area)
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
         splats = Splats(
@@ -285,7 +233,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 return Ok(positions)
             return (
                 evaluate_fields(
-                    namespace, {"position": numpy.column_stack((positions / depths - drift * times[:, None], numpy.zeros(len(positions)))), "w": moment.gust + gusting * (times - held)}, *wind
+                    stage.namespace, {"position": numpy.column_stack((positions / depths - drift * times[:, None], numpy.zeros(len(positions)))), "w": moment.gust + gusting * (times - held)}, *wind
                 )
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
@@ -297,15 +245,15 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             return numpy.where(channels > 0.0, self.iris.profile(x, y, self.population.softness, ARRAYS), 0.0)
 
         def flicker(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-            return evaluate_fields(namespace, {"position": keys[indices].astype(numpy.float64), "w": moment.flicker + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
+            return evaluate_fields(stage.namespace, {"position": keys[indices].astype(numpy.float64), "w": moment.flicker + self.scintillation.elapsed(1.0, rate) * (times - held)}, noise).map(
                 lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64)
             )
 
         return splats.sampled(
-            Raster(bounds=bounds, shape=shape),
+            stage.rasters[0],
             moved,
             profile,
-            precision=precision,
+            precision=stage.precision,
             shutter=(held + opening, held + closing),
             fade=self.fade,
             squeeze=self.squeeze,
@@ -318,19 +266,22 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Draws the particles over the picture, at the scene's own frame, frame rate and shutter."""
-        shutter, scene = Shutter.of(stage.scene), stage.scene
-        return self.applied(
-            stage.namespace,
-            stage.image,
-            stage.rasters[0].bounds,
-            frame=scene.frame_current_final,
-            rate=rate(scene),
-            shutter=(shutter.opening * shutter.length, (shutter.opening + 1.0) * shutter.length),
-            precision=stage.precision,
-            config=stage.config,
-            working=working_space(),
-        ).map(Some)
+        """Draws the particles over the picture, the nearer hiding the farther.
+
+        Returns:
+            The picture with the error of its pixels, none where no particle can show, or the faults of the image, the colors and the nodes.
+        """
+        moment, working, precision = self.moment(stage.scene), working_space(), stage.precision
+        address = partial(content_hash, Particles, self, stage.rasters[0], moment, precision, stage.config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO))
+
+        def covered(plane: NDArray[numpy.float32], scatter: NDArray[numpy.float64]) -> Outcome[Option[Prepared]]:
+            observations = plane[None].astype(numpy.float64) * (1.0 - scatter[..., 3:4])
+            estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
+            return located(estimate.value.astype(numpy.float32), stage.image).map(lambda image: Some(estimate.holding(value=image)))
+
+        if not self.has_preparation:
+            return Ok(NOTHING)
+        return combined(pixels(stage.image), sampled_plane(address, lambda: self.reach.bind(partial(self.scattered, stage, moment, working)))).bind(covered)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
