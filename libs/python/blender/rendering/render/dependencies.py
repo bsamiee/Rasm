@@ -335,7 +335,7 @@ def _sealed(subject: Subject, structs: Iterable[Selected], *records: object, arr
 
 
 def _block(block: bpy.types.ID, *records: object, structs: Iterable[Selected] = (), arrays: Iterable[Numbers] | None = None) -> Outcome[_Content]:
-    """Reads a data-block of any type with those its collections and fixed pointers hold. Where `arrays` hold its other collections, no item of them is read."""
+    """Reads a data-block of any type with those its collections and fixed pointers hold, and the file packed into it. Where `arrays` hold its other collections, no item of them is read."""
 
     def linked(prop: bpy.types.Property) -> bool:
         match prop:
@@ -349,13 +349,19 @@ def _block(block: bpy.types.ID, *records: object, structs: Iterable[Selected] = 
     bones = tuple(
         (bone.name, None if bone.parent is None else bone.parent.name, *((*row,) for row in bone.matrix_local), bone.length) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ())
     )
-    return _sealed(block, ((block, _seen(block, collections=arrays is None)), *structs), tuple(held.name for held in blocks), bones, *records, arrays=arrays or (), refers=blocks)
+    packed = _packed(block.packed_file) if isinstance(block, bpy.types.Sound | bpy.types.VectorFont | bpy.types.Volume) else ()
+    return _sealed(block, ((block, _seen(block, collections=arrays is None)), *structs), tuple(held.name for held in blocks), bones, *records, arrays=(*(arrays or ()), *packed), refers=blocks)
+
+
+def _packed(*files: bpy.types.PackedFile | None) -> tuple[Numbers, ...]:
+    """Reads the bytes of packed files, as their paths tell nothing of them."""
+    return tuple(numpy.frombuffer(file.data, numpy.uint8) for file in files if file is not None)
 
 
 def _image(image: bpy.types.Image, /) -> Outcome[_Content]:
     """Reads an image by its file or its packed data, else by its pixels, which a render, a painted tile and a viewer without data do not give."""
     settings = ((image, _seen(image)),)
-    packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in image.packed_files if (file := part.packed_file) is not None)
+    packed = _packed(*(part.packed_file for part in image.packed_files))
     match image:
         case bpy.types.Image(is_dirty=False, source="FILE" | "SEQUENCE" | "MOVIE" | "TILED", filepath=path) if packed or path:
             return _sealed(image, settings, arrays=packed)
