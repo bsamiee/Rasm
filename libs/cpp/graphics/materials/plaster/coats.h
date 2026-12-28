@@ -201,7 +201,7 @@ inline auto material_plaster::operator()(const Surface_state held) const -> Surf
             const device material_plaster_coat& later = coats.first[next];
             return next > index && later.mended == 0.0F ? depth + later.thickness : depth;
         });
-        const auto weathered = with<&Surface_surroundings::worn>(held.surroundings, max(held.surroundings.worn - buried, 0.0F));
+        const auto weathered = held.surroundings.worn_by(held.surroundings.wear().under(buried));
         const material_plaster_coat coat = coats.first[index];
         const Surface_state ground = below.state.with<&Surface_state::surroundings, &Surface_state::edge, &Surface_state::deposit>(weathered, held.edge, held.deposit);
         const Plaster_sample sample = coat.laid(ground, below.torn, held.constituent + 1U + 2U * index);

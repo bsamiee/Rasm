@@ -59,6 +59,17 @@ struct Pressed {
     float steepness;
 };
 
+struct Loss {
+    float mean;
+    float variance;
+};
+
+struct Worn {
+    float bared;
+    float pierced;
+    float below;
+};
+
 struct Crease {
     std::array<float, 2> from;
     std::array<float, 2> to;
@@ -98,5 +109,7 @@ auto damp_height(Wall wall, float years) -> float;
 auto fading_dose(float lightfastness, float filtered) -> float;
 
 auto folded(std::span<const Crease> creases, float relaxation, std::array<float, 2> at, float texel) -> Folded_sheet;
+
+auto worn(std::span<const Loss> events, float thickness) -> Worn;
 
 }
