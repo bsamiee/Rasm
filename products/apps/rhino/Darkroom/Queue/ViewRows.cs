@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Linq.Expressions;
 using Darkroom.Cameras;
@@ -93,9 +94,7 @@ internal static class ViewRows {
                         Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
                     }, next => Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Views.Series"), current => current with { Series = Some(next) })))
                     .IfNone(() => CameraMotion.Add(workspace, Some(held)))),
-                Act("Views.Look", held => Asked(workspace, held, ViewSettings.Look(workspace.Looks), next => next.Look.Bind(workspace.Looks.FindStack)
-                    .Map(look => Wording.Write(LocalText.Culture, "Undo.View.Look", ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
-                    .IfNone(() => Wording.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))))),
+                Act("Views.Look", held => Asked(workspace, held, ViewSettings.Look(workspace.Looks), next => Dressing(held, next.Look.Bind(workspace.Looks.FindStack)))),
                 Act("Views.Duplicate", held =>
                     from added in Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))
                     from queue in ViewList.Read(workspace.Document)
@@ -107,6 +106,15 @@ internal static class ViewRows {
         };
 
     private static Command<QueuedRender>.Run Act(string key, Func<QueuedRender, IO<Unit>> run) => Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, key), held => run(held));
+
+    [Description("Gives a view a look of its own, or without one the look of the document, as one undo step")]
+    internal static IO<Unit> Dressed(Workspace workspace, Guid id, Option<Looks.Look.Stack> look)
+        => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
+            .Bind(view => Changed(workspace.Document, id, Dressing(view, look), entry => entry with { Look = look.Map(static held => held.Id) }));
+
+    private static string Dressing(QueuedRender entry, Option<Looks.Look.Stack> look)
+        => look.Map(held => Wording.Write(LocalText.Culture, "Undo.View.Look", ("view", entry.Label), ("look", held.DisplayName(LocalText.Culture))))
+            .IfNone(() => Wording.Write(LocalText.Culture, "Undo.View.DocLook", ("view", entry.Label)));
 
     private static string Sized(QueuedRender entry, RenderSize size, Option<CameraView> camera = default)
         => Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", entry.Label), ("size", ViewSettings.Named(size, camera)));

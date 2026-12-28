@@ -318,12 +318,9 @@ internal static class Filmstrip {
     }
 
     private static IO<Unit> ChooseLook(Workspace workspace, Looks.Look.Stack look) {
-        CultureInfo culture = LocalText.Culture;
-        Option<Guid> shared = workspace.BaseLook.Map(static held => held.Id);
-        IO<Unit> chosen = Compared(workspace).Map(id => ViewRows.Changed(workspace.Document, id, Wording.Write(culture, "Undo.View.Look",
-                ("view", workspace.Queue.Entries.Find(entry => entry.Id == id).Map(static entry => entry.Label).IfNone(workspace.Now.Label)), ("look", look.DisplayName(culture))),
-                entry => entry with { Look = Conversions.Present(shared != Some(look.Id), look.Id) }))
-            .IfNone(() => when(shared != Some(look.Id) || workspace.LookChanged, EffectGallery.ApplyLook(workspace, look)).As());
+        bool own = !workspace.BaseLook.Exists(held => held.Id == look.Id);
+        IO<Unit> chosen = Compared(workspace).Map(id => ViewRows.Dressed(workspace, id, Conversions.Present(own, look)))
+            .IfNone(() => when(own || workspace.LookChanged, EffectGallery.ApplyLook(workspace, look)).As());
         return (chosen >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None })).Ensuring(Preview(workspace, None));
     }
 
