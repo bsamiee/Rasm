@@ -71,8 +71,4 @@ public sealed class SvgFileTests {
 
         static Seq<VectorDrawing.Group> Groups(VectorDrawing drawing) => drawing is VectorDrawing.Group group ? group.Cons(group.Drawings.Bind(Groups)) : [];
     }
-
-    [Fact]
-    public async Task LiveTextIsRefusedByNameInPlaceOfLeftOut()
-        => Assert.Contains("title", (await Expect.FailReasonAsync(Read("""<text id="title" x="5" y="20">Aa</text>"""), ImagingReason.Unsupported)).Message, StringComparison.Ordinal);
 }

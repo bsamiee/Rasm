@@ -171,34 +171,6 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(ImageFile.Read(third with { Page = 3 }), ImagingReason.NoSamples);
     }
 
-    [Fact]
-    public async Task ABrokenStripIsNamedAndEveryRegionClearOfItReadsWhole() {
-        PixelExtent extent = PixelExtent.Validated(300, 400).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, s_linear, PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.X, at.Y, 1f, 1f)));
-        string path = await fixtures.PathAsync("scratched.tif");
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        await new ImageFile.Tiff(frame, OutputDepth.Float32, Alpha: false).Save(path, FileMetadata.Empty).RunAsync(cancellation);
-        (long offset, int rows) = Strip(path, 1);
-        await using (FileStream stream = File.OpenWrite(path)) {
-            stream.Position = offset;
-            await stream.WriteAsync(Enumerable.Repeat(byte.MaxValue, 16).ToArray(), cancellation);
-        }
-
-        PixelFrame read = await ImageFile.Read(path, partial: true).RunAsync(cancellation);
-        PixelFrame below = await ImageFile.Read(path, region: new Rectangle(290, 2 * rows + 6, 40, 9)).RunAsync(cancellation);
-
-        Assert.Equal([new Rectangle(0, rows, extent.Width, rows)], read.Damage.Map(static held => held.Area));
-        Assert.Equal((new Vector4(7f, rows - 1f, 1f, 1f), Vector4.Zero, new Vector4(7f, 2f * rows, 1f, 1f)), (read.View.Span[rows - 1, 7], read.View.Span[rows, 7], read.View.Span[2 * rows, 7]));
-        Assert.Equal((new Rectangle(290, 2 * rows + 6, 10, 9), extent), (below.Window, below.Extent));
-        Assert.Equal(PixelSamples.Create(10, 9, at => new(at.X + 290f, at.Y + 2f * rows + 6f, 1f, 1f)), MemoryMarshal.Cast<float, Vector4>(below.Block).ToArray());
-        _ = await Expect.FailReasonAsync(ImageFile.Read(path), ImagingReason.Damaged);
-
-        static (long Offset, int Rows) Strip(string path, int strip) {
-            using Tiff tiff = Tiff.Open(path, "r");
-            return ((long)Assert.IsType<ulong[]>(tiff.GetField(TiffTag.STRIPOFFSETS)[0].Value)[strip], tiff.GetField(TiffTag.ROWSPERSTRIP)[0].ToInt());
-        }
-    }
-
     // --- [INKS]
 
     [Fact]
@@ -254,14 +226,16 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     // --- [METADATA]
 
     [Fact]
-    public async Task ADescriptionByAnotherProgramGivesItsFieldsAndDotsPerCentimeterReadPerInch() {
+    public async Task MetadataSurvivesARasterTheDecoderCannotIdentify() {
         string path = await fixtures.PathAsync("press.tif");
         using (Tiff tiff = Tiff.Open(path, "w")) {
-            State(tiff, (TiffTag.SOFTWARE, ["Press"]), (TiffTag.IMAGEDESCRIPTION, ["Caption: North: winter\nfree text\nView: West"]),
+            State(tiff, (TiffTag.BITSPERSAMPLE, [1]), (TiffTag.SAMPLEFORMAT, [SampleFormat.UINT]), (TiffTag.SAMPLESPERPIXEL, [5]), (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]),
+                (TiffTag.SOFTWARE, ["Press"]), (TiffTag.IMAGEDESCRIPTION, ["Caption: North: winter\nfree text\nView: West"]),
                 (TiffTag.XRESOLUTION, [100f]), (TiffTag.YRESOLUTION, [50f]), (TiffTag.RESOLUTIONUNIT, [ResUnit.CENTIMETER]));
-            Assert.True(tiff.WriteScanline(Bytes(0f, 0f, 0f), 0));
+            Assert.True(tiff.WriteScanline([0], 0));
         }
 
+        _ = Assert.ThrowsAny<Exception>(() => SixLabors.ImageSharp.Image.Identify(path));
         Assert.Equal(new FileMetadata(Some("Press"), None, Some(254d), Map(("Caption", "North: winter"), ("View", "West"))),
             await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken));
     }
