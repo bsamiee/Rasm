@@ -91,7 +91,7 @@ import simd
 
     @Test func aChamferShiftsTheViewByTheLawOfRefraction() async throws {
         let (thickness, rise, width) = (10.0, 4.0, 16.0)
-        let profile = LayerProfile(rise: .points(rise), width: .points(width), section: effect_layer_section_chamfer)
+        let profile = LayerProfile(rise: .points(rise), width: .points(width), section: .chamfer)
         let positions = try await Self.pane(profile: profile, backing: LayerBacking(thickness: .points(thickness))).sampledPositions(width: 64, height: 64)
         let inward = 8.5
         let lean = atan(rise / width)

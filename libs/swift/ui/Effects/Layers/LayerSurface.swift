@@ -10,7 +10,7 @@ public import SwiftUI
     public var rise: EffectLength = 0
     public var width: EffectLength = 0
     public var cornerShare: CGFloat = 0
-    public var section: effect_layer_section = effect_layer_section_smooth
+    public var section: effect_layer_section = .smooth
     public var corners: [field_section_corner] = []
     public var dome: EffectLength = 0
     public var center: LayerPosition = .fixed(.center)

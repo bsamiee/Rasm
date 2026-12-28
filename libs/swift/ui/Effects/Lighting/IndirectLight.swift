@@ -10,7 +10,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct IndirectLight: RenderedEffect {
-    public var light: effect_indirect_light = effect_indirect_light_glow
+    public var light: effect_indirect_light = .glow
     public var reach: EffectLength = 32
     public var falloff: CGFloat = 0.08
     public var gain: Float = 0.65
@@ -52,6 +52,6 @@ public import SwiftUI
 
 extension SurfaceEffect where Self == IndirectLight {
     public static var glowingSources: Self { Self() }
-    public static var neonLight: Self { Self(light: effect_indirect_light_neon, reach: .share(1), falloff: 0.002, gain: 1) }
-    public static var bouncedLight: Self { Self(light: effect_indirect_light_bounce, reach: 14, gain: 1) }
+    public static var neonLight: Self { Self(light: .neon, reach: .share(1), falloff: 0.002, gain: 1) }
+    public static var bouncedLight: Self { Self(light: .bounce, reach: 14, gain: 1) }
 }
