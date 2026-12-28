@@ -108,7 +108,6 @@ internal static class ViewportHandles {
 
     private static readonly ConditionalWeakTable<GradedFrame, PictureProjection.Worn> s_projections = [];
     private static readonly WidgetPaint s_white = new Unicolour(ColourSpace.Rgb, 1d);
-    private static readonly WidgetPaint s_clear = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
     private static readonly WidgetStyle s_brackets = new() { Width = Some<Scalar>(2d), Stroke = Some(s_white) };
 
     // --- [PICTURES]
@@ -353,46 +352,23 @@ internal static class ViewportHandles {
     // --- [FRAME]
 
     private static Widget Frame(WidgetState<Workspace> workspace, CameraView camera, PictureTool.Frame tool) {
-        Rectangle3d sheet = camera.Sheet;
-        UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing));
-        UnitRect area = tool.Ratio is FrameRatio.Whole ? bounds : workspace.Value.View.Region.IfNone(bounds);
-        Vector2 low = area.Low.Vector;
-        Vector2 high = area.High.Vector;
-        Point3d Point(double x, double y) => sheet.PointAt(x, 1d - y);
-        Primitive.Path Box(double x, double y, double right, double bottom) => new(Point(x, y), Point(right, y), Point(right, bottom), Point(x, bottom)) { Closed = true };
-        Widget grid = new(Seq(1d / 3d, 2d / 3d).Map(step => {
-            double x = double.Lerp(low.X, high.X, step);
-            double y = double.Lerp(low.Y, high.Y, step);
-            return new WidgetPart(new Primitive.Path(Point(x, low.Y), Point(x, high.Y)), new Primitive.Path(Point(low.X, y), Point(high.X, y))) {
-                Style = new WidgetStyle { Opacity = Some<Scalar>(0.28d), Stroke = Some(s_white) },
-            };
-        }));
-        using RenderSettings settings = workspace.Document.RenderSettings;
-        using SafeFrame configured = settings.SafeFrame;
-        using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
-        Widget guides = new(Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title()).Filter(_ => tool.SafeFrames)
-            .Choose(region => region.Of(camera.Pixels, safe).ToOption()).Map(rect => new WidgetPart(Box(
-                double.Lerp(low.X, high.X, (double)rect.Left / camera.Pixels.Width), double.Lerp(low.Y, high.Y, (double)rect.Top / camera.Pixels.Height),
-                double.Lerp(low.X, high.X, (double)rect.Right / camera.Pixels.Width), double.Lerp(low.Y, high.Y, (double)rect.Bottom / camera.Pixels.Height))) {
-                Role = WidgetRole.Guide,
-            }));
+        UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(UnitRect.Unit);
         Bound<UnitRect> crop = workspace.Of(Property.Of(static (Workspace state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
-        Bound<UnitPoint> position = crop.Focused(static rect => Some(rect.Center), static (rect, center) => rect.Centered(center));
-        Rectangle3d cropped = sheet.Cropped(area);
-        WidgetPart pan = new(cropped.Outline()) {
-            Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
-            Input = sheet.Point(position).Grip.Input,
+        return new PictureCrop(camera.Sheet, tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop) {
+            Resized = (prior, anchor, moved) => tool.Ratio.Resized(prior, anchor, moved, camera.Pixels),
+            Guides = tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : [],
         };
-        Widget grips = new(sheet.Corners(crop, (prior, anchor, moved) => tool.Ratio.Resized(prior, anchor, moved, camera.Pixels))
-            .Map(static hand => hand.Grip with { Style = hand.Grip.Style with { PickboxRadius = 10d, Reveal = WidgetReveal.Always } }));
-        Widget mask = new(new WidgetPart(
-            Box(0d, 0d, 1d, low.Y), Box(0d, high.Y, 1d, 1d), Box(0d, low.Y, low.X, high.Y), Box(high.X, low.Y, 1d, high.Y)) {
-            Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 0d, 0.58d)), Stroke = Some(s_clear) },
-        });
-        return tool.Ratio is FrameRatio.Whole
-            ? grid + guides
-            : mask + grid + guides + pan + cropped.Brackets(24d, s_brackets) + grips;
+    }
+
+    private static Seq<UnitRect> SafeAreas(RhinoDoc doc, System.Drawing.Size pixels) {
+        using RenderSettings settings = doc.RenderSettings;
+        using SafeFrame configured = settings.SafeFrame;
+        using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
+        return Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title()).Choose(region => region.Of(pixels, safe).ToOption())
+            .Map(area => new UnitRect(Share(area.Left, area.Top), Share(area.Right, area.Bottom))).Strict();
+
+        UnitPoint Share(int x, int y) => UnitPoint.Clamped(new Vector2((float)x / pixels.Width, (float)y / pixels.Height));
     }
 
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
@@ -427,7 +403,7 @@ internal static class ViewportHandles {
             WidgetPart locate = new(new Primitive.Label(Wording.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
                 Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
-                    .Apply(doc, new ViewportSet.One(new ViewportTarget.Active()), new Redraw.AllViews()).Map(static _ => unit))),
+                    .Apply(doc, new ViewportTarget.Active(), new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },
