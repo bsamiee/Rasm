@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use color::{AlphaColor, Srgb, palette};
+use image::metadata::{Cicp, CicpColorPrimaries, CicpTransferCharacteristics};
 use moxcms::{CmsError, ColorProfile, DataColorSpace, Layout, RenderingIntent, Transform8BitExecutor, TransformOptions};
 
 use super::resize;
@@ -29,6 +30,7 @@ pub struct Simulation {
 
 pub(super) struct Pipeline {
     pub(super) background: AlphaColor<Srgb>,
+    pub(super) encoding: Cicp,
     conversion: Option<Conversion>,
 }
 
@@ -41,15 +43,15 @@ struct Conversion {
 impl Pipeline {
     pub(super) fn new(appearance: &Appearance) -> Result<Self, CmsError> {
         match appearance {
-            Appearance::Screen { background } => Ok(Self { background: *background, conversion: None }),
+            Appearance::Screen { background } => Ok(Self { background: *background, encoding: Cicp::SRGB, conversion: None }),
             Appearance::Press { intent, rendering } => {
                 let screen = ColorProfile::new_srgb();
                 let conversion = Conversion::new(&screen, Some((&intent.profile, *rendering)), &screen, RenderingIntent::RelativeColorimetric)?;
-                Ok(Self { background: palette::css::WHITE, conversion: Some(conversion) })
+                Ok(Self { background: palette::css::WHITE, encoding: Cicp::SRGB, conversion: Some(conversion) })
             }
             Appearance::Profiled { background, display, simulation } => {
-                let screen = ColorProfile::new_srgb();
                 let conversion = (display.is_some() || simulation.is_some()).then(|| {
+                    let screen = ColorProfile::new_srgb();
                     let target = display.as_deref().unwrap_or(&screen);
                     (target.color_space == DataColorSpace::Rgb).then_some(()).ok_or(CmsError::InvalidLayout)?;
                     Conversion::new(
@@ -59,7 +61,11 @@ impl Pipeline {
                         simulation.as_ref().map_or(RenderingIntent::RelativeColorimetric, |proof| proof.viewing),
                     )
                 }).transpose()?;
-                Ok(Self { background: *background, conversion })
+                let encoding = match display {
+                    Some(_) => Cicp { primaries: CicpColorPrimaries::Unspecified, transfer: CicpTransferCharacteristics::Unspecified, ..Cicp::SRGB },
+                    None => Cicp::SRGB,
+                };
+                Ok(Self { background: *background, encoding, conversion })
             }
         }
     }

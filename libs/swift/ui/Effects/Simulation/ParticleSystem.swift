@@ -404,21 +404,21 @@ extension ParticleSystem {
         let device = destination.device
         let area: [CGFloat] = [region.minX, region.minY, region.width, region.height]
         try RenderingError.require(emission.isValid && flight.isDrawable && area.allSatisfy(\.isFinite), .parameters)
+        try RenderingError.require(stages.count <= Int(shader_particle_most_stages), .capacity(stages.count, limit: Int(shader_particle_most_stages)))
         try RenderingError.require(stages.allSatisfy { stage in stage.count >= 1 && stage.flight.isDrawable }, .parameters)
         let primaries = min(max(1, capacity ?? .max), emission.capacity(longest: longest.chain))
         let children = stages.reduce(0) { total, stage in total + min(stage.count, Self.mostParticles) }
         let slots = min(primaries, Self.mostParticles + 1) * (1 + children)
         try RenderingError.require(device === graph.commandQueue.device && session.device === device, .sameDevice)
         try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
-        try RenderingError.require(stages.count <= Int(shader_particle_most_stages), .capacity(stages.count, limit: Int(shader_particle_most_stages)))
         try RenderingError.require(slots <= Self.mostParticles, .capacity(slots, limit: Self.mostParticles))
+        let looks = try appearance(primaries: primaries, in: context)
         let population = try session.resources(of: Self.self, for: (primaries, stages.map(\.count), seed), in: graph) { allocator throws(RenderingError) in
             try Population(allocator.buffer(of: shader_particle_state.self, count: slots, label: "Effects.Particles"))
         }
         let particles = population.particles
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let time = context.time
-        let looks = appearance(primaries: primaries, in: context)
         try graph.prepare(
             particles, onSubmission: { population.submitted.withLock { $0 = time } },
             { graph throws(RenderingError) in
@@ -491,8 +491,12 @@ extension ParticleSystem {
                 on: Float(births.pulse.on), off: Float(births.pulse.off), rest: Float(births.rest)))
     }
 
-    private func appearance(primaries: Int, in context: EffectContext) -> (flights: [shader_particle_flight], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {
+    private func appearance(primaries: Int, in context: EffectContext) throws(RenderingError) -> (flights: [shader_particle_flight], stops: [SIMD4<Float>], ramps: [SIMD2<UInt32>]) {
         let palettes = ([colors] + stages.compactMap(\.colors)).map { mode in mode.colors(in: context) }
+        let ramps = palettes.flatMap(\.self)
+        let offsets = ramps.reductions(0) { first, ramp in first + ramp.count }
+        let count = offsets.last ?? 0
+        try RenderingError.require(UInt32(exactly: count) != nil, .capacity(count, limit: Int(UInt32.max)))
         let starts = palettes.reductions(0) { first, palette in first + palette.count }
         let palettesPerStage: [Int] = stages.map { stage in stage.colors == nil ? 0 : 1 }
         let owned = palettesPerStage.reductions(0, +).dropFirst()
@@ -512,8 +516,6 @@ extension ParticleSystem {
         }
         var unused = flights[0]
         unused.first = .max
-        let ramps = palettes.flatMap(\.self)
-        let offsets = ramps.lazy.reductions(0) { first, ramp in first + ramp.count }
         return (
             flights + repeatElement(unused, count: Int(shader_particle_most_stages) - stages.count),
             ramps.joined().map { color in EffectContext.convertLinearDisplayP3(color, to: context.destination) }, zip(offsets, ramps).map { offset, ramp in SIMD2(UInt32(offset), UInt32(ramp.count)) }

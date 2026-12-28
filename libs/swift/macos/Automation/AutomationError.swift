@@ -202,6 +202,7 @@ extension AutomationError {
             switch error {
             case .privacy(let cause): .privacy(cause)
             case .accessibility(let status): .accessibility(status)
+            case .accessibilityResponse(let failure): Self(failure)
             case .windowServer(let status): .windowServer(status)
             case .system(let code): .system(code)
             case .foundation(let cause): .foundation(cause)

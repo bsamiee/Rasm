@@ -99,6 +99,7 @@ Each entry names the production change the case catches and the metric that firs
 - `workbooks` `workbook-write` detects a second conversion pass over a staged block in `xlsx::block` (`instructions`)
 - `workbooks` `workbook-fill` detects inserting rows one at a time in `xlsx::editing::replace` (`instructions`)
 - `workbooks` `workbook-edit` measures one changed record in two linked workbooks. One workload keeps the group at 16 records as unrelated groups grow. The other assigns all records to the affected group (`instructions`)
+- `workbooks` `workbook-edit/wide/<size>-fields` measures rescanning unchanged values and definitions when an edit propagates through linked workbooks (`instructions`).
 
 ### [Geometry](geometry/workloads.rs)
 

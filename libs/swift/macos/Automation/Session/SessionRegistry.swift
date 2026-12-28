@@ -93,6 +93,8 @@ public actor SessionRegistry {
         }
 
         var inputs: [ProcessInstance: Input] = [:]
+        private var windows: [ProcessInstance: [InstanceState.Window]] = [:]
+        private var watchFailure: AutomationError?
         private var menuBarWindows: [pid_t: Set<CGWindowID>] = [:]
         private var counts: (observed: [ProcessInstance: Int], failure: AutomationError?)?
         private var statusObservers: [ProcessInstance: ApplicationSession.Subscriptions] = [:]
@@ -104,11 +106,13 @@ public actor SessionRegistry {
                 listed.mapValues { state in TrackedState(state: state, language: nil) }.merging(watched) { inventoried, followed in
                     switch (inventoried.state.running, followed.state.running) {
                     case (let counted?, let activity?):
-                        TrackedState(
-                            state: .running(
-                                InstanceState.Activity(
-                                    status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
-                                    statusItemFailure: counted.statusItemFailure)), language: followed.language)
+                        .init(
+                            state: .running(.init(
+                                status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
+                                statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)),
+                            language: followed.language)
+                    case (let counted?, nil) where followed.state.exited == nil:
+                        .init(state: .running(counted), language: followed.language)
                     case (nil, _), (_, nil): followed
                     }
                 }
@@ -164,42 +168,58 @@ public actor SessionRegistry {
         }
 
         mutating func list(
-            _ connection: Result<ServerConnection, AutomationError>, observing events: ServerConnection.Notifications?, changes: AsyncStream<Void>.Continuation, recounting: Bool = false,
-            matching: (NSRunningApplication) -> Bool
+            _ connection: Result<ServerConnection, AutomationError>, observing registration: Result<ServerConnection.Notifications, AutomationError>,
+            changes: AsyncStream<Void>.Continuation, recounting: Bool = false, matching: (NSRunningApplication) -> Bool
         ) async {
             listed = await Result { () async throws(AutomationError) in
-                let server = try connection.get()
-                let records = try AutomationError.catching {
-                    let catalog = try server.windows(reading: [.spaces, .title])
-                    try events?.watch(Set(catalog.ids))
-                    return catalog
+                let instances = try await AutomationError.catching {
+                    try await RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
                 }
-                let bars = records.menuBarWindows
-                switch bars {
-                case menuBarWindows where !recounting && counts != nil: ()
-                default:
-                    menuBarWindows = bars
-                    await recount(using: server, changes: changes)
+                let records = connection.flatMap { server in
+                    Result { () throws(AutomationError) in try AutomationError.catching { try server.windows(reading: [.spaces, .title]) } }
                 }
-                let owned = Dictionary(grouping: try InstanceState.Window.listed(in: server, among: records), by: \.owner)
-                let instances = try await AutomationError.catching { try await RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
-                let read: [(instance: RunningApplication, input: Input)] = instances.map { instance in (instance, input(of: instance.process)) }
-                inputs = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.instance.process, entry.input) })
+                let watch = records[case: \.success].flatMap { catalog in
+                    registration[case: \.success].map { events in
+                        Result { () throws(AutomationError) in
+                            try AutomationError.catching { try events.watch(Set(catalog.ids)) }
+                        }
+                    }
+                }
+                let windowFailure = AutomationError([records[case: \.failure], registration[case: \.failure], watch?[case: \.failure], watchFailure])
+                let statusItemAvailability: AutomationError?
+                switch (connection, records) {
+                case (.success(let server), .success(let catalog)):
+                    let bars = catalog.menuBarWindows
+                    switch bars {
+                    case menuBarWindows where !recounting && counts != nil: ()
+                    default:
+                        menuBarWindows = bars
+                        await recount(using: server, changes: changes)
+                    }
+                    let owned = Dictionary(grouping: try InstanceState.Window.listed(in: server, among: catalog), by: \.owner)
+                    windows = Dictionary(uniqueKeysWithValues: instances.compactMap { instance in owned[instance.process.pid].map { (instance.process, $0) } })
+                    statusItemAvailability = counts?.failure
+                case (_, .failure(let failure)):
+                    let live = Set(instances.map(\.process))
+                    windows = windows.filter { process, _ in live.contains(process) }
+                    statusItemAvailability = failure
+                case (.failure(let failure), .success): statusItemAvailability = failure
+                }
+                let read = instances.map { instance in (instance, input(of: instance.process)) }
+                inputs = Dictionary(uniqueKeysWithValues: read.map { instance, input in (instance.process, input) })
                 return OrderedDictionary(
                     uniqueKeys: instances,
                     values: read.map { instance, input -> InstanceState in
                         let observed = counts?.observed[instance.process]
-                        let statusItems = counts.map { read -> Result<Int, AutomationError> in observed.map(Result.success) ?? read.failure.map(Result.failure) ?? .success(0) }
-                        return switch input.isPending {
-                        case .success(let isPending):
-                            .running(
-                                InstanceState.Activity(
-                                    status: isPending
-                                        ? .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state }) : .init(ready: instance.isFinishedLaunching),
-                                    active: instance.isActive, windows: owned[instance.process.pid] ?? [], usage: nil, statusItems: statusItems,
-                                    statusItemFailure: observed.flatMap { _ in counts?.failure }))
-                        case .failure(let failure): .failed(failure: failure)
-                        }
+                        let statusItems = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
+                        let status: InstanceState.Activity.Status =
+                            switch input.isPending {
+                            case .success(true): .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state })
+                            case .success(false), .failure: .init(ready: instance.isFinishedLaunching)
+                            }
+                        return .running(.init(
+                            status: status, active: instance.isActive, windows: windows[instance.process] ?? [], usage: nil, statusItems: statusItems,
+                            statusItemFailure: observed.flatMap { _ in statusItemAvailability }, windowFailure: windowFailure, inputFailure: input.isPending[case: \.failure]))
                     })
             }
             switch listed {
@@ -207,6 +227,9 @@ public actor SessionRegistry {
             case .failure: ()
             }
         }
+
+        mutating func recordWatchFailure(_ failure: AutomationError) { watchFailure = failure }
+
     }
 
     private static let applicationChanges = WindowServerNotification.windows.union([.activeSpaceChanged, .applicationUnresponsive, .applicationResponsive])
@@ -343,9 +366,26 @@ public actor SessionRegistry {
                 case nil: throw .absent
                 }
             }
+        return try await withSession(for: app, retaining: false, body)
+    }
+
+    nonisolated func withSession<Value>(
+        for process: ProcessInstance, matching: (String?) -> Bool, retaining: Bool = false, _ body: (ApplicationSession) async throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> Value {
+        try await withSession(for: instance(process, matching: matching), retaining: retaining, body)
+    }
+
+    private nonisolated func withSession<Value>(
+        for app: RunningApplication, retaining: Bool, _ body: (ApplicationSession) async throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> Value {
         let owner = Owner.borrower(UUID())
-        let session = try await attach(app, for: owner)
+        let owners: Set<Owner> = switch retaining {
+        case true: [.retained, owner]
+        case false: [owner]
+        }
+        let session = try await attach(app, for: owners)
         defer { await detach(app.process, owner: owner, matching: session) }
+        try AutomationError.checkCancellation()
         return try await body(session)
     }
 
@@ -397,9 +437,9 @@ public actor SessionRegistry {
         }
     }
 
-    public nonisolated func session(for instance: RunningApplication) async throws(AutomationError) -> ApplicationSession { try await attach(instance, for: .retained) }
+    public nonisolated func session(for instance: RunningApplication) async throws(AutomationError) -> ApplicationSession { try await attach(instance, for: [.retained]) }
 
-    private func attach(_ instance: RunningApplication, for owner: Owner) async throws(AutomationError) -> ApplicationSession {
+    private func attach(_ instance: RunningApplication, for owners: Set<Owner>) async throws(AutomationError) -> ApplicationSession {
         let process = instance.process
         return try await admissions.withLock(for: process) { () async throws(AutomationError) in
             try activeConnection()
@@ -415,7 +455,7 @@ public actor SessionRegistry {
                 try activeConnection()
                 switch held?[process]?.session {
                 case let current? where current === entry.session:
-                    held?[process]?.owners.insert(owner)
+                    held?[process]?.owners.formUnion(owners)
                     switch entry.owners.isEmpty {
                     case true: followers.yield(current)
                     case false: ()
@@ -549,7 +589,6 @@ public actor SessionRegistry {
         }
         let registration = notifications(for: Self.applicationChanges)
         let events = registration[case: \.success]
-        let failures = refused + [registration[case: \.failure]].compactMap(\.self)
         let responses = [events].compactMap(\.self).async.flatMap { source in source.results() }.compactMap { event -> Change? in
             switch event {
             case .success(.application(let pid, let isResponsive)): return .responded(pid, isResponsive: isResponsive)
@@ -560,7 +599,7 @@ public actor SessionRegistry {
             return nil
         }
         let changes = merge(
-            chain((failures.map(Change.refused) + [.recount]).async, recounts.map { _ in Change.recount }), merge(relists, geometry.debounce(for: policy.geometryDebounce)).map { _ in Change.relist },
+            chain([.recount].async, recounts.map { _ in Change.recount }), merge(relists, geometry.debounce(for: policy.geometryDebounce)).map { _ in Change.relist },
             merge(
                 responses,
                 updates(for: matching).compactMap { update -> Change? in
@@ -571,12 +610,14 @@ public actor SessionRegistry {
                 }))
         return changes.reductions(into: Inventory()) { [connection] inventory, change in
             switch change {
-            case .recount: await inventory.list(connection, observing: events, changes: recount, recounting: true, matching: matching)
-            case .relist: await inventory.list(connection, observing: events, changes: recount, matching: matching)
+            case .recount: await inventory.list(connection, observing: registration, changes: recount, recounting: true, matching: matching)
+            case .relist: await inventory.list(connection, observing: registration, changes: recount, matching: matching)
             case .responded(let pid, let isResponsive):
                 inventory.hear(pid, isResponsive: isResponsive)
-                await inventory.list(connection, observing: events, changes: recount, matching: matching)
-            case .refused(let failure): inventory.listed = .failure(failure)
+                await inventory.list(connection, observing: registration, changes: recount, matching: matching)
+            case .refused(let failure):
+                inventory.recordWatchFailure(failure)
+                await inventory.list(connection, observing: registration, changes: recount, matching: matching)
             case .watched(let instance, let state): inventory.watched[instance] = state
             case .released(let instance): inventory.watched[instance] = inventory.watched[instance].flatMap { tracked in tracked.state.exited != nil ? tracked : nil }
             }

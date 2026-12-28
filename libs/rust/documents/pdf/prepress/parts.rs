@@ -1,5 +1,5 @@
 use core::ops::Range;
-use core::{iter, str};
+use core::{iter, slice, str};
 use std::collections::{HashMap, HashSet};
 
 use hayro_syntax::PdfVersion;
@@ -13,9 +13,9 @@ use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DPART_ROOT: &[u8] = b"DPartRoot";
+pub(crate) const DPART_ROOT: &[u8] = b"DPartRoot";
 const DPART_ROOT_NODE: &[u8] = b"DPartRootNode";
-const DPART: &[u8] = b"DPart";
+pub(crate) const DPART: &[u8] = b"DPart";
 const DPARTS: &[u8] = b"DParts";
 const DPM: &[u8] = b"DPM";
 const START: &[u8] = b"Start";
@@ -23,6 +23,7 @@ const END: &[u8] = b"End";
 const RECORD_LEVEL: &[u8] = b"RecordLevel";
 const NODE_NAME_LIST: &[u8] = b"NodeNameList";
 const CHILDREN_PER_ARRAY: usize = 8192;
+const PARTS_VERSION: &str = "2.0";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,18 +51,48 @@ pub enum Content {
 
 impl Parts {
     pub fn level(&self, target: usize) -> impl Iterator<Item = &Part> {
-        let mut pending = vec![(0, &self.root)];
-        iter::from_fn(move || loop {
-            let (depth, part) = pending.pop()?;
-            match (depth == target, &part.content) {
-                (true, _) => return Some(part),
-                (false, Content::Children(children)) => pending.extend(children.iter().rev().map(|child| (depth + 1, child))),
-                (false, Content::Pages(_)) => (),
-            }
+        nodes(slice::from_ref(&self.root).iter(), target, |part| match &part.content {
+            Content::Children(children) => Some(children.iter()),
+            Content::Pages(_) => None,
+        })
+    }
+
+    pub fn level_mut(&mut self, target: usize) -> impl Iterator<Item = &mut Part> {
+        nodes(slice::from_mut(&mut self.root).iter_mut(), target, |part| match &mut part.content {
+            Content::Children(children) => Some(children.iter_mut()),
+            Content::Pages(_) => None,
         })
     }
 
     pub fn records(&self) -> impl Iterator<Item = &Part> { self.record_level.into_iter().flat_map(|depth| self.level(depth)) }
+
+    pub fn records_mut(&mut self) -> impl Iterator<Item = &mut Part> { self.record_level.map(move |depth| self.level_mut(depth)).into_iter().flatten() }
+
+    pub(crate) fn values(&mut self) -> impl Iterator<Item = &mut Object> {
+        let mut pending = vec![&mut self.root];
+        iter::from_fn(move || {
+            let Part { content, metadata, properties } = pending.pop()?;
+            match content {
+                Content::Children(children) => pending.extend(children.iter_mut()),
+                Content::Pages(_) => (),
+            }
+            Some(iter::chain(metadata, properties))
+        }).flatten().flat_map(Dictionary::iter_mut).map(|(_, value)| value)
+    }
+
+    pub(crate) fn selected(&self, selections: impl IntoIterator<Item = usize>, mut offset: usize) -> Result<Vec<Self>, PdfError> {
+        let selections = selections.into_iter().collect::<Vec<_>>();
+        let span = self.root.pages();
+        selections.iter().all(|page| span.contains(page)).then_some(()).ok_or(PdfError::Parts("page selection falls outside the part hierarchy"))?;
+        offset.checked_add(selections.len()).ok_or(PdfError::Parts("part page range exceeds the page index representation"))?;
+        selections.chunk_by(|left, right| self.record_level != Some(0) || left < right).map(|run| {
+            let (root, depth) = self.root.project(run, offset)?;
+            offset += run.len();
+            let record_level = self.record_level.filter(|&record| record <= depth);
+            let level_names = self.level_names.iter().take(depth + 1).cloned().collect();
+            Ok(Self { root, record_level, level_names })
+        }).collect()
+    }
 }
 
 impl Part {
@@ -85,26 +116,44 @@ impl Part {
             Content::Pages(_) => None,
             Content::Children(children) => {
                 let children = children.iter().as_slice();
-                let index = children.partition_point(|child| child.pages().end <= page);
-                children.get(index).filter(|child| child.pages().contains(&page))
+                children.get(child_at(children, page)).filter(|child| child.pages().contains(&page))
             }
         })
+    }
+
+    #[stacksafe::stacksafe]
+    fn project(&self, selections: &[usize], offset: usize) -> Result<(Self, usize), PdfError> {
+        let (content, depth) = match &self.content {
+            Content::Pages(_) => (Content::Pages(offset..offset + selections.len()), 0),
+            Content::Children(children) => {
+                let children = children.iter().as_slice();
+                let child = |page| child_at(children, page);
+                let mut index = offset;
+                let mut depth = 0;
+                let children = selections.chunk_by(|&left, &right| left < right && child(left) == child(right)).map(|run| {
+                    let first = run.first().copied().ok_or(PdfError::Parts("a part selection run must have a page"))?;
+                    let part = children.get(child(first)).ok_or(PdfError::Parts("page selection falls outside the part hierarchy"))?;
+                    let (projected, height) = part.project(run, index)?;
+                    index += run.len();
+                    depth = depth.max(height + 1);
+                    Ok::<_, PdfError>(projected)
+                }).collect::<Result<Vec<_>, _>>()?;
+                let children = NEVec::try_from_vec(children).ok_or(PdfError::Parts("a branch must have at least one child"))?;
+                (Content::Children(children), depth)
+            }
+        };
+        Ok((Self { content, metadata: self.metadata.clone(), properties: self.properties.clone() }, depth))
     }
 }
 
 // --- [PAGE_RANGES]
 
-struct Pages {
-    ids: Vec<ObjectId>,
+struct Pages<'document> {
+    ids: &'document [ObjectId],
     next: usize,
 }
 
-impl Pages {
-    fn new(document: &Document) -> Result<Self, PdfError> {
-        let ids = document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>()?;
-        Ok(Self { ids, next: 0 })
-    }
-
+impl Pages<'_> {
     fn take(&mut self, range: Range<usize>) -> Result<&[ObjectId], PdfError> {
         let pages = self.ids.get(range.clone()).filter(|pages| range.start == self.next && !pages.is_empty())
             .ok_or(PdfError::Parts("leaf ranges must partition pages in page-tree order"))?;
@@ -121,7 +170,7 @@ impl Pages {
 
 struct Decoder<'document> {
     source: &'document lopdf::Document,
-    pages: Pages,
+    pages: Pages<'document>,
     indices: HashMap<ObjectId, usize>,
     parents: HashSet<ObjectId>,
     metadata: HashSet<ObjectId>,
@@ -139,6 +188,7 @@ impl Decoder<'_> {
         let content = match (reference(raw, START)?, reference(raw, END)?, children(self.source, raw)?) {
             (Some(first), end, None) => {
                 let index = |id| self.indices.get(&id).copied().ok_or(PdfError::Parts("a DPart endpoint must refer to a page object"));
+                (end != Some(first)).then_some(()).ok_or(PdfError::Parts("a one-page part must omit its end reference"))?;
                 let range = index(first)?..index(end.unwrap_or(first))? + 1;
                 self.pages.take(range.clone())?.iter().try_for_each(|&page| {
                     (reference(self.source.get_dictionary(page)?, DPART)? == Some(id)).then_some(()).ok_or(PdfError::Parts("a page must refer to its own leaf DPart"))
@@ -164,12 +214,21 @@ impl Decoder<'_> {
 struct Encoder<'document> {
     source: &'document lopdf::Document,
     updates: &'document mut lopdf::Document,
-    pages: Pages,
+    pages: Pages<'document>,
     metadata: HashSet<ObjectId>,
     depth: usize,
 }
 
 impl Encoder<'_> {
+    fn install(&mut self, parts: &Parts, previous: Option<ObjectId>, upgrade: bool) -> Result<(), PdfError> {
+        let root = self.tree(parts, previous)?;
+        let mut catalog = self.source.catalog()?.clone();
+        catalog.set(DPART_ROOT, root);
+        upgrade.then(|| catalog.set(VERSION, PARTS_VERSION));
+        self.updates.set_object(self.source.trailer.get(ROOT)?.as_reference()?, catalog);
+        Ok(())
+    }
+
     fn tree(&mut self, parts: &Parts, previous: Option<ObjectId>) -> Result<ObjectId, PdfError> {
         let previous_dictionary = previous.map(|id| self.source.get_dictionary(id)).transpose()?;
         let root = previous.map_or_else(|| self.updates.try_new_object_id(), Ok)?;
@@ -198,7 +257,7 @@ impl Encoder<'_> {
         self.depth = self.depth.max(depth);
         let raw = previous.map(|id| self.source.get_dictionary(id)).transpose()?;
         let id = previous.map_or_else(|| self.updates.try_new_object_id(), Ok)?;
-        let retained = |key| raw.and_then(|dictionary| dictionary.get(key).ok()).cloned();
+        let retained = |key: &[u8]| raw.and_then(|dictionary| dictionary.as_hashmap().get(key)).cloned();
         let mut dictionary = part.properties.clone().unwrap_or_default();
         dictionary.iter().all(|(key, _)| !managed(key)).then_some(()).ok_or(PdfError::Parts("part properties cannot replace structural entries, DPM or XMP"))?;
         place(&mut dictionary, TYPE, retained(TYPE).or_else(|| raw.is_none().then(|| Object::Name(DPART.to_vec()))));
@@ -228,7 +287,11 @@ impl Encoder<'_> {
                 place(&mut dictionary, DPARTS, value);
             }
         }
-        let unchanged = raw.is_some_and(|raw| raw.len() == dictionary.len() + usize::from(raw.has(METADATA)) && dictionary.iter().all(|(key, value)| raw.get(key).ok() == Some(value)));
+        let unchanged = raw.is_some_and(|raw| {
+            let previous = raw.iter().filter(|(key, value)| key.as_slice() != METADATA && !value.is_null()).count();
+            let current = dictionary.iter().filter(|(_, value)| !value.is_null()).count();
+            previous == current && dictionary.iter().all(|(key, value)| value.is_null() || raw.as_hashmap().get(key) == Some(value))
+        });
         (!unchanged).then(|| self.updates.set_object(id, dictionary));
         Ok(id)
     }
@@ -236,13 +299,58 @@ impl Encoder<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [HIERARCHY]
+
+fn nodes<I: Iterator>(root: I, target: usize, children: impl Fn(I::Item) -> Option<I>) -> impl Iterator<Item = I::Item> {
+    let mut pending = vec![root];
+    iter::from_fn(move || loop {
+        let depth = pending.len().checked_sub(1)?;
+        match pending[depth].next() {
+            Some(part) if depth == target => return Some(part),
+            Some(part) => pending.extend(children(part)),
+            None => drop(pending.pop()),
+        }
+    })
+}
+
 // --- [DOCUMENTS]
 
 pub fn read(document: &Document) -> Result<Option<Parts>, PdfError> {
     let source = document.structure()?;
+    match source.catalog()?.has(DPART_ROOT) {
+        true => declared(source, &page_ids(document)?),
+        false => Ok(None),
+    }
+}
+
+pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Option<Parts>) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
+    document.revise(|source, updates| {
+        let ids = page_ids(document)?;
+        let mut plan = declared(source, &ids)?;
+        let result = edit(&mut plan)?;
+        let catalog = source.catalog()?;
+        let previous = reference(catalog, DPART_ROOT)?;
+        match (previous, plan) {
+            (None, None) => (),
+            (previous, Some(plan)) => {
+                let upgrade = previous.is_none() && document.as_ref().version() < PdfVersion::Pdf20;
+                Encoder { source, updates, pages: Pages { ids: &ids, next: 0 }, metadata: HashSet::new(), depth: 0 }.install(&plan, previous, upgrade)?;
+            }
+            (Some(_), None) => {
+                let mut catalog = catalog.clone();
+                drop(catalog.remove(DPART_ROOT));
+                updates.set_object(source.trailer.get(ROOT)?.as_reference()?, catalog);
+                ids.into_iter().try_for_each(|page| backlink(source, updates, page, None))?;
+            }
+        }
+        Ok(result)
+    })
+}
+
+pub(crate) fn declared(source: &lopdf::Document, ids: &[ObjectId]) -> Result<Option<Parts>, PdfError> {
     directory(source)?.map(|(root, directory, node)| {
-        let pages = Pages::new(document)?;
-        let indices = pages.ids.iter().copied().enumerate().map(|(index, id)| (id, index)).collect();
+        let pages = Pages { ids, next: 0 };
+        let indices = ids.iter().copied().enumerate().map(|(index, id)| (id, index)).collect();
         let mut decoder = Decoder { source, pages, indices, parents: HashSet::new(), metadata: HashSet::new(), depth: 0 };
         let root = decoder.node(node, root, 0)?;
         decoder.pages.complete()?;
@@ -253,31 +361,13 @@ pub fn read(document: &Document) -> Result<Option<Parts>, PdfError> {
     }).transpose()
 }
 
-pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Option<Parts>) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
-    document.revise(|source, updates| {
-        let mut plan = read(document)?;
-        let result = edit(&mut plan)?;
-        let catalog = source.catalog()?;
-        let previous = reference(catalog, DPART_ROOT)?;
-        match (previous, plan) {
-            (None, None) => (),
-            (previous, Some(plan)) => {
-                let mut encoder = Encoder { source, updates, pages: Pages::new(document)?, metadata: HashSet::new(), depth: 0 };
-                let root = encoder.tree(&plan, previous)?;
-                let mut catalog = catalog.clone();
-                catalog.set(DPART_ROOT, root);
-                (previous.is_none() && document.as_ref().version() < PdfVersion::Pdf20).then(|| catalog.set(VERSION, "2.0"));
-                updates.set_object(source.trailer.get(ROOT)?.as_reference()?, catalog);
-            }
-            (Some(_), None) => {
-                let mut catalog = catalog.clone();
-                drop(catalog.remove(DPART_ROOT));
-                updates.set_object(source.trailer.get(ROOT)?.as_reference()?, catalog);
-                Pages::new(document)?.ids.into_iter().try_for_each(|page| backlink(source, updates, page, None))?;
-            }
-        }
-        Ok(result)
-    })
+pub(crate) fn write(structure: &mut lopdf::Document, ids: &[ObjectId], plan: &Parts) -> Result<(), PdfError> {
+    let mut updates = lopdf::Document::new_from_prev(structure);
+    let upgrade = crate::objects::version(structure)? < PARTS_VERSION;
+    Encoder { source: structure, updates: &mut updates, pages: Pages { ids, next: 0 }, metadata: HashSet::new(), depth: 0 }.install(plan, None, upgrade)?;
+    structure.max_id = updates.max_id;
+    structure.objects.extend(updates.objects);
+    Ok(())
 }
 
 pub(crate) fn contains(source: &lopdf::Document, id: ObjectId) -> Result<bool, PdfError> {
@@ -293,10 +383,18 @@ pub(crate) fn contains(source: &lopdf::Document, id: ObjectId) -> Result<bool, P
     Ok(false)
 }
 
+// --- [PAGE_RANGES]
+
+fn page_ids(document: &Document) -> Result<Vec<ObjectId>, PdfError> {
+    document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>().map_err(PdfError::from)
+}
+
+fn child_at(children: &[Part], page: usize) -> usize { children.partition_point(|child| child.pages().end <= page) }
+
 fn backlink(source: &lopdf::Document, updates: &mut lopdf::Document, page: ObjectId, part: Option<ObjectId>) -> Result<(), PdfError> {
     let dictionary = source.get_dictionary(page)?;
     let target = part.map(Object::Reference);
-    (dictionary.get(DPART).ok() != target.as_ref()).then(|| {
+    (dictionary.as_hashmap().get(DPART) != target.as_ref()).then(|| {
         let mut dictionary = dictionary.clone();
         place(&mut dictionary, DPART, target);
         updates.set_object(page, dictionary);
@@ -315,7 +413,7 @@ fn directory(source: &lopdf::Document) -> Result<Option<(ObjectId, &Dictionary, 
 }
 
 fn reference(dictionary: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> {
-    dictionary.get(key).ok().filter(|value| !value.is_null()).map(Object::as_reference).transpose()
+    dictionary.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose()
 }
 
 fn children(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<Vec<ObjectId>>, PdfError> {

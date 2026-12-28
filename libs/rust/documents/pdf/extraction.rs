@@ -10,6 +10,7 @@ pub mod geometry;
 #[cfg(feature = "ocr")]
 pub mod ocr;
 pub mod resources;
+pub mod tables;
 pub mod text;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

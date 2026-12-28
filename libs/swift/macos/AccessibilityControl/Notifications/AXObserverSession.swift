@@ -55,6 +55,7 @@ package final class AXObserverSession: Sendable {
         private let observer: AXObserver
         private let source: RunLoopSource
         private let process: ProcessInstance
+        private let retirement: ProcessRequests
         let queue: DispatchSerialQueue
         private let registrationQueueKey = DispatchSpecificKey<Void>()
         private let state = Mutex(State())
@@ -68,6 +69,7 @@ package final class AXObserverSession: Sendable {
                 case (let answer, _): throw .init(answer, process: process.pid)
                 }
             self.process = process
+            retirement = ProcessRequests(pid: process.pid, identity: process)
             let target: DispatchQueue? =
                 switch process.pid {
                 case getpid(): .main
@@ -224,23 +226,29 @@ package final class AXObserverSession: Sendable {
             return removed.retired.map { detach(target, generation: $0.generation) } ?? removed.answer
         }
 
-        private func detach(_ target: Target, generation: UUID, abandoning: Bool = false) -> AXError {
+        private func detach(_ target: Target, generation: UUID) -> AXError {
             let answer: AXError =
                 switch state.withLock({ $0.targets[target]?.generation }) {
                 case generation?: unregister(target, call: .action)
                 default: .notificationNotRegistered
                 }
-            let finished = abandoning || answer.confirmsNotificationRemoval || process.hasExited
-            state.withLock { state in
-                switch state.targets[target]?.generation {
-                case generation? where finished: state.targets[target] = nil
-                default: ()
-                }
+            switch answer.confirmsNotificationRemoval || process.hasExited {
+            case true: discard(target, generation: generation)
+            case false: break
             }
             return answer
         }
 
-        func release(_ id: UUID, completion: @escaping @Sendable () -> Void) {
+        private func discard(_ target: Target, generation: UUID) {
+            state.withLock { state in
+                switch (state.targets[target]?.generation, state.targets[target]?.subscribers.isEmpty) {
+                case (generation?, true?): state.targets[target] = nil
+                default: ()
+                }
+            }
+        }
+
+        func release(_ id: UUID, timeout: Duration?, completion: @escaping @Sendable () -> Void) {
             let (handler, retired) = state.withLock { state in
                 let handler = state.handlers.removeValue(forKey: id)
                 let retired = Array(state.targets.keys).compactMap { target in state.unsubscribe(id, from: target).retired.map { (target, $0) } }
@@ -252,9 +260,23 @@ package final class AXObserverSession: Sendable {
                     return (target, registration.generation)
                 }
             }
-            queue.async { [weak self] in
-                removals.forEach { target, generation in _ = self?.detach(target, generation: generation, abandoning: true) }
-                completion()
+            switch removals.isEmpty {
+            case true: completion()
+            case false:
+                let start = retirement.currentInstant()
+                Task.detached { [self] in
+                    defer {
+                        removals.forEach { discard($0.0, generation: $0.1) }
+                        completion()
+                    }
+                    _ = await Result { () async throws(AccessibilityError) in
+                        try await retirement.perform(
+                            ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
+                        ) { () throws(AccessibilityError) in
+                            removals.forEach { target, generation in _ = self.detach(target, generation: generation) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -398,7 +420,8 @@ package final class AXObserverSession: Sendable {
             let ending = current.ending ?? failure.map(Result.failure) ?? .success(())
             return exchange(&current, with: Subscription(ending: ending))
         }
-        closed.observer?.release(id) { [detached, unsubscribe = closed.unsubscribe] in
+        let timeout = closed.worker?.policy.cleanupTimeout(for: closed.target?.timeout)
+        closed.observer?.release(id, timeout: timeout) { [detached, unsubscribe = closed.unsubscribe] in
             detached.resolve()
             unsubscribe.forEach { $0() }
         }

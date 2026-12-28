@@ -42,7 +42,7 @@ internal import Tracing
     private(set) var signInsCheckedAt: Date
     @ObservationIgnored private var operations: [UUID: AccountOperation.Run] = [:]
     @ObservationIgnored private var clients: [Provider: any ProviderClient] = [:]
-    @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
+    private var unreadProviders = Set(Provider.allCases)
     @ObservationIgnored private var schedule = RefreshSchedule()
     @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var saved: (records: Data?, directory: URL?) = (nil, nil)
@@ -223,12 +223,7 @@ internal import Tracing
     private func deleteOrphan(_ id: UUID) async {
         do throws(AccountError) {
             let failures = await clients.keys.concurrentMap { provider -> AccountError? in
-                let released = await self.withTurn(provider) { client -> Result<Void, AccountError> in
-                    do throws(AccountError) {
-                        try await client.releaseStore(id: id)
-                        return .success(())
-                    } catch { return .failure(error) }
-                }
+                let released = await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } }
                 return switch released {
                 case .success?: nil
                 case .failure(let error)?: error
@@ -390,8 +385,13 @@ internal import Tracing
 
     @discardableResult private func readActiveLocked(_ client: any ProviderClient) async -> Result<Void, AccountError> {
         let provider = client.provider
+        defer { reschedule() }
         do throws(AccountError) {
             let login = try await client.activeLogin(replacing: active(provider)?.account)
+            switch phase {
+            case .connecting, .ready: break
+            default: return .failure(.cancelled)
+            }
             let selected = try login.map { login throws(AccountError) in
                 let model = matching(login.identity, provider: provider) ?? register(login.identity, provider: provider)
                 try model.update(login.identity)
@@ -415,13 +415,13 @@ internal import Tracing
             }
             saves.continuation.yield()
             return .success(())
-        } catch where !error.isCancellation {
+        } catch where error.isCancellation && Task.isCancelled {
+            logger.debug("active account read canceled", metadata: ["provider": "\(provider, privacy: .public)"])
+            return .failure(error)
+        } catch {
             unreadProviders.insert(provider)
             models(provider).compactMap(\.running).filter { $0.kind == .refresh }.forEach { $0.cancel() }
             logger.error("active account read failed", error: error, metadata: ["provider": "\(provider, privacy: .public)"])
-            return .failure(error)
-        } catch {
-            logger.debug("active account read canceled", metadata: ["provider": "\(provider, privacy: .public)"])
             return .failure(error)
         }
     }
@@ -605,9 +605,12 @@ internal import Tracing
     func checkUsage() { accounts.filter(canCheckUsage(_:)).forEach { checkUsage($0) } }
 
     func checkUsage(of provider: Provider) async {
-        await withTurn(provider, readActiveLocked)
-        models(provider).filter(canCheckUsage(_:)).forEach { checkUsage($0) }
-        await models(provider).compactMap(\.running).filter { $0.kind == .refresh }.async.forEach { await $0.wait() }
+        switch await withTurn(provider, readActiveLocked) {
+        case .success? where !Task.isCancelled:
+            models(provider).filter(canCheckUsage(_:)).forEach { checkUsage($0) }
+            await models(provider).compactMap(\.running).filter { $0.kind == .refresh }.async.forEach { await $0.wait() }
+        default: break
+        }
     }
 
     private func currentStore(of model: AccountModel, token: UUID) -> LoginStore? { model.running?.token == token && accounts[id: model.id] === model && !Task.isCancelled ? model.loginStore : nil }
@@ -630,7 +633,7 @@ internal import Tracing
             clearFailure(model.lastFailure.take(), for: model)
             logger.debug("account usage read", metadata: model.account.metadata())
             return .success(usage)
-        } catch where error.isCancellation { return .failure(error) } catch {
+        } catch {
             let refusal = model.recordRefusedUsage(error, at: now())
             switch refusal.cause {
             case .activeAccountChanged, .unmanagedActiveLogin: await withTurn(model.provider, readActiveLocked)
@@ -700,13 +703,14 @@ internal import Tracing
         signInsCheckedAt = now
         resetNotices = AccountNotice.resets(of: accounts, at: now).keepingDelivered(resetNotices, at: now)
         let hasReader = !accounts.isEmpty || schedule.isOverdue
-        let idle = accounts.filter(canCheckUsage(_:))
-        let resets = idle.compactMap(\.pendingReset)
-        let retry = idle.compactMap(\.pendingRetry).min()
+        let idle = accounts.filter(canCheckUsage(_:)).map(\.pendingUsage)
+        let resets = idle.compactMap(\.reset)
+        let retry = idle.compactMap(\.retry).min()
+        let changes = accounts.compactMap(\.knownSignInExpiry) + accounts.compactMap { $0.currentUsage(at: now)?.nextReset(after: now) }
         let next: (wait: Duration, reads: Bool)? =
             switch resets.min() {
             case let reset? where schedule.canRefresh && reset <= now: (.zero, true)
-            case .some, nil: hasReader ? schedule.next(resets: resets, retryAt: retry, signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
+            case .some, nil: hasReader ? schedule.next(resets: resets, retryAt: retry, changes: changes, now: now) : nil
             }
         let wakesEarly: Bool? =
             switch next {
@@ -785,7 +789,7 @@ internal import Tracing
         let failure = FailureRecord(operation: operation, cause: error, after: operation == .activate ? model.switchFailure : model.lastFailure)
         let fields: Logger.Metadata = ["operation": "\(operation.rawValue, privacy: .public)"]
         switch error.signIn {
-        case nil where error.is(\.cancelled): return
+        case nil where error.isCancellation: return
         case let cause?: mark(model, signIn: cause)
         case nil where failure.isNews: logger.error("account operation failed", error: error, metadata: model.account.metadata(fields))
         case nil where !failure.isConfirmed: logger.info("usage read failed once", error: error, metadata: model.account.metadata(fields))

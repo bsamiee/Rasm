@@ -7,21 +7,22 @@ internal import Foundation
 @main enum Atelier {
     @MainActor static func main() {
         var configuration = AutomationServer.Configuration()
-        configuration.sessionPolicy.dictionaries = ScriptingDictionaries(.init(fallbackDefinition: cachedDefinition))
+        configuration.sessionPolicy.dictionaries = ScriptingDictionaries(.init(fallbackDefinition: cachedDefinitions))
         AutomationServer.main(configuration: configuration)
     }
 
-    @Sendable private static func cachedDefinition(of installation: Installation) -> URL? {
-        switch installation.version?.split(separator: ".").prefix(2) {
-        case let components? where !components.isEmpty:
-            let version = components.joined(separator: ".")
-            let baseName: String = installation.bundleName ?? installation.name
-            let folderName: String = baseName.hasPrefix("Adobe ") ? baseName : "Adobe \(baseName)"
-            let caches = URL.cachesDirectory.appending(component: folderName, directoryHint: .isDirectory)
-            return FileManager.default.enumerator(at: caches, includingPropertiesForKeys: nil)?.lazy.compactMap { item in item as? URL }.first { file in
-                file.pathExtension == "sdef" && file.deletingLastPathComponent().lastPathComponent == version
-            }
-        default: return nil
-        }
+    @Sendable private static func cachedDefinitions(of installation: Installation) -> [URL] {
+        guard let version = installation.version, !version.isEmpty else { return [] }
+        let releases = [version, version.split(separator: ".", maxSplits: 2).prefix(2).joined(separator: ".")]
+        let name = installation.bundleName ?? installation.name
+        let directory = URL.cachesDirectory.appending(component: name.hasPrefix("Adobe ") ? name : "Adobe \(name)", directoryHint: .isDirectory)
+        let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        return files?.compactMap { item -> (file: URL, rank: Int)? in
+            guard let file = item as? URL, file.pathExtension == "sdef",
+                let rank = releases.firstIndex(of: file.deletingLastPathComponent().lastPathComponent),
+                (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            else { return nil }
+            return (file, rank)
+        }.sorted { ($0.rank, $0.file.path()) < ($1.rank, $1.file.path()) }.map(\.file) ?? []
     }
 }

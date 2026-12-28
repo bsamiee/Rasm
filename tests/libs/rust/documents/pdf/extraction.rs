@@ -2,7 +2,7 @@ use core::assert_matches;
 use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
-use kurbo::{Affine, Cap, Join, Line, Point, Rect, Shape as _, Size};
+use kurbo::{Affine, Cap, CubicBez, Join, Line, ParamCurve as _, ParamCurveDeriv as _, Point, Rect, Shape as _, Size};
 use pdf_oxide::ocr::{OcrOutput, OcrSpan};
 use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::{Color, Element, PositiveLength};
@@ -10,7 +10,7 @@ use rasm_pdf::editing::content::{Addition, compose};
 use rasm_pdf::extraction::geometry::{Snap, SnapTarget};
 use rasm_pdf::extraction::ocr::{Recognition, recognize, searchable};
 use rasm_pdf::extraction::{extract, page_results, paths};
-use rasm_pdf::measurement::{Calibration, calibrate, locate, measures};
+use rasm_pdf::measurement::rectilinear::{Calibration, calibrate, locate, measures};
 use rasm_pdf::placement::Placement;
 use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError, Subject};
@@ -207,7 +207,7 @@ fn paths_retains_fill_rules_and_scaled_stroke_styles() -> Result<(), Failure> {
     let extracted = paths(&document, [0], None, TOLERANCE)?;
     let [page] = extracted.as_array::<1>().ok_or(Location::caller())?;
     let [filled, stroked] = page.marks.as_array::<2>().ok_or(Location::caller())?;
-    let region = filled.ink(TOLERANCE)?;
+    let region = filled.ink()?;
     assert_abs_diff_eq!(region.area().abs(), 4000.0, epsilon = 1.0e-6);
     assert_eq!(region.winding(Point::new(30.0, 62.0)), 0);
     let style = match &stroked.mode {
@@ -307,7 +307,7 @@ fn affine_fill_keeps_all_corners_and_snaps_to_edges_or_vertices() -> Result<(), 
     let read = paths(&doc, [0], None, TOLERANCE)?;
     let [page] = read.as_array::<1>().ok_or(Location::caller())?;
     let [mark] = page.marks.as_array::<1>().ok_or(Location::caller())?;
-    let ink = mark.ink(TOLERANCE)?;
+    let ink = mark.ink()?;
     assert_abs_diff_eq!(ink.area().abs(), 500.0, epsilon = 1.0e-6);
     assert_eq!(ink.bounding_box(), Rect::new(35.0, 30.0, 90.0, 70.0));
     assert_eq!(ink.as_rect(), None);
@@ -328,7 +328,7 @@ fn clips_the_whole_anisotropic_stroke_and_indexes_only_its_visible_centerline() 
     let read = paths(&doc, [0], None, TOLERANCE)?;
     let [page] = read.as_array::<1>().ok_or(Location::caller())?;
     let [mark] = page.marks.as_array::<1>().ok_or(Location::caller())?;
-    let ink = mark.ink(TOLERANCE)?;
+    let ink = mark.ink()?;
     assert_abs_diff_eq!(ink.area().abs(), 960.0, epsilon = 1.0e-6);
     assert_eq!(ink.bounding_box(), Rect::new(18.0, 58.0, 82.0, 82.0));
     let index = page.snap_index()?;
@@ -346,9 +346,12 @@ fn projects_to_cubic_segments_and_does_not_snap_to_dash_gaps() -> Result<(), Fai
     let [page] = read.as_array::<1>().ok_or(Location::caller())?;
     let index = page.snap_index()?;
     let nearby = PositiveFinite::new(3.0)?;
-    let projected = index.nearest(Point::new(50.0, 67.0), nearby, SnapTarget::Edge).ok_or(Location::caller())?;
-    assert_abs_diff_eq!(projected.point().x, 50.0, epsilon = TOLERANCE.get());
-    assert_abs_diff_eq!(projected.point().y, 65.0, epsilon = TOLERANCE.get());
+    let curve = CubicBez::new((10.0, 20.0), (10.0, 80.0), (90.0, 80.0), (90.0, 20.0));
+    let parameter = 0.37;
+    let expected = curve.eval(parameter);
+    let normal = curve.deriv().eval(parameter).to_vec2().turn_90().normalize();
+    let projected = index.nearest(expected + 2.0 * normal, nearby, SnapTarget::Edge).ok_or(Location::caller())?;
+    assert_abs_diff_eq!(projected.point().distance(expected), 0.0, epsilon = TOLERANCE.get());
     assert_matches!(projected.segment, kurbo::PathSeg::Cubic(_));
     assert_matches!(index.nearest(Point::new(24.0, 90.0), nearby, SnapTarget::Edge), None);
     Ok(())

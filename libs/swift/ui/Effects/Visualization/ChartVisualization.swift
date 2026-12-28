@@ -189,9 +189,9 @@ public enum ChartVisualization: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(
             marks.allSatisfy { mark in mark.radius.isFinite && mark.radius >= 0 && mark.category < palette.count && mark.location.x.isFinite && mark.location.y.isFinite }, .parameters)
-        switch (marks.isEmpty, load) {
-        case (true, .load): return []
-        case (true, _): return [Pass.render(into: target, load: load, label: "Empty scatter")]
+        switch (marks.count, load) {
+        case (0, .load): return []
+        case (0, _): return [Pass.render(into: target, load: load, label: "Empty scatter")]
         default:
             let extent = RasterVisualization.extent(target)
             let area = extent.x * extent.y
@@ -218,15 +218,15 @@ public enum ChartVisualization: Sendable {
         try RenderingError.require(height.isFinite && height >= 0 && simd_length_squared(light).isFinite && simd_length_squared(light) > 0, .parameters)
         let extent = RasterVisualization.extent(target)
         let vertices = TreemapNode.vertices(of: roots, height: height, attenuation: RasterVisualization.unit(attenuation), inset: max(0, inset), extent: extent)
-        switch vertices.isEmpty {
-        case true: return Pass.render(into: target, load: load, label: "Empty treemap")
-        case false:
+        switch vertices.count {
+        case 0: return Pass.render(into: target, load: load, label: "Empty treemap")
+        case let count:
             let style = Pass.Argument.value(shader_treemap_style(light: simd_precise_normalize(light), viewport: extent, ambient: RasterVisualization.unit(ambient)))
             let nodes = Pass.Argument.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes"))
             return Pass.render(into: target, load: load) {
                 .draw(
                     .functions(vertex: "treemap_vertex", fragment: "treemap_cushion", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
-                    .primitives(.triangleStrip, vertexCount: 4, instances: vertices.count), vertexBindings: [.buffer(0): nodes], sharedBindings: [.buffer(1): style], state: state)
+                    .primitives(.triangleStrip, vertexCount: 4, instances: count), vertexBindings: [.buffer(0): nodes], sharedBindings: [.buffer(1): style], state: state)
             }
         }
     }

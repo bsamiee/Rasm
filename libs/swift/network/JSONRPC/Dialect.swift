@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
@@ -54,6 +55,7 @@ struct FrameDecoder: NIOSingleStepByteToMessageDecoder, Sendable {
         switch (framing, rest) {
         case (.lines, nil) where buffer.readableBytes > 0: return buffer.readSlice(length: buffer.readableBytes)
         case (.contentLength, nil) where seenEOF && (announced != nil || buffer.readableBytes > 0):
+            try JSONRPCError.checkCancellation()
             throw .decoding(.dataCorrupted(.init(codingPath: [], debugDescription: "The input ended within a Content-Length frame")))
         default: return rest
         }

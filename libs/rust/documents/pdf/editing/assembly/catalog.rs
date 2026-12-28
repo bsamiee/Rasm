@@ -8,7 +8,7 @@ use nonempty_collections::NEVec;
 use super::placement::Placement;
 use super::Assembly;
 use crate::navigation::linked;
-use crate::objects::trees::{self, Kind, Leaf, leaves, unique};
+use crate::objects::trees::{self, Kind, Leaf, leaves};
 use crate::objects::{entry, explicit, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ use crate::objects::{entry, explicit, nested, place, resolved};
 #[derive(Default)]
 struct Directory {
     legacy: BTreeMap<Vec<u8>, Object>,
-    names: BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, Object>>,
+    named: BTreeMap<Vec<u8>, Object>,
     embedded_names: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
@@ -27,45 +27,52 @@ struct Outlines<'assembly, 'source> {
 }
 
 impl Directory {
-    fn read(structure: &lopdf::Document, catalog: &Dictionary) -> Result<Self, lopdf::Error> {
-        let legacy = nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).map(|(name, value)| (name.clone(), value.clone())).collect();
-        let names = nested(structure, catalog, &[NAMES])?
-            .into_iter()
-            .flat_map(Dictionary::iter)
-            .map(|(kind, node)| {
-                let listed = leaves(structure, Some(node), Kind::Names)
-                    .map(|leaf| {
-                        let Leaf { key, value, .. } = leaf?;
-                        Ok((key.as_str()?.to_vec(), value.clone()))
-                    })
-                    .collect::<Result<_, lopdf::Error>>()?;
-                Ok::<_, lopdf::Error>((kind.clone(), listed))
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self { legacy, names, ..Self::default() })
-    }
-
-    fn merge_names(&mut self, assembly: &Assembly, names: &mut BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, Object>>) -> Result<(), lopdf::Error> {
-        self.names.iter().try_for_each(|(kind, entries)| {
-            let output = names.entry(kind.clone()).or_default();
-            entries.iter().try_for_each(|(key, value)| match kind.as_slice() {
-                DESTS if local(assembly, value)?.is_none() => Ok(()),
-                _ => {
-                    let renamed = unique(key, |name| output.contains_key(name), |name, ordinal| suffixed(name, ordinal))?;
-                    (kind.as_slice() == EMBEDDED_FILES && &renamed != key).then(|| self.embedded_names.insert(key.clone(), renamed.clone()));
-                    output.insert(renamed, value.clone());
+    fn merge(assembly: &Assembly, catalogs: &[Dictionary]) -> Result<(Vec<Self>, Dictionary, Dictionary), lopdf::Error> {
+        let structure = &assembly.structure;
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        let mut destinations = Vec::new();
+        let mut directories = catalogs.iter().enumerate().map(|(index, catalog)| {
+            let mut directory = Self::default();
+            nested(structure, catalog, &[DESTS])?.into_iter().flat_map(Dictionary::iter).try_for_each(|(key, value)| {
+                directory.legacy.insert(key.clone(), value.clone());
+                local(assembly, value)?.map(|_| destinations.push((key.clone(), value.clone())));
+                Ok::<_, lopdf::Error>(())
+            })?;
+            nested(structure, catalog, &[NAMES])?.into_iter().flat_map(Dictionary::iter).try_for_each(|(kind, node)| {
+                let group = groups.entry(kind.clone()).or_default();
+                leaves(structure, Some(node), Kind::Names).try_for_each(|leaf| {
+                    let Leaf { key, value, .. } = leaf?;
+                    let key = key.as_str()?;
+                    let retained = match kind.as_slice() {
+                        DESTS => {
+                            directory.named.insert(key.to_vec(), value.clone());
+                            local(assembly, value)?.is_some()
+                        }
+                        _ => true,
+                    };
+                    retained.then(|| group.push((key.to_vec(), (index, key, value))));
                     Ok::<_, lopdf::Error>(())
-                }
-            })
-        })
+                })
+            })?;
+            Ok::<_, lopdf::Error>(directory)
+        }).collect::<Result<Vec<_>, _>>()?;
+        let names = groups.into_iter().map(|(kind, entries)| {
+            let assigned = trees::aliases([], entries, |key, n| suffixed(key, n)).map(|entry| {
+                let (alias, (index, key, value)) = entry?;
+                (kind.as_slice() == EMBEDDED_FILES && alias != key).then(|| directories[index].embedded_names.insert(key.to_vec(), alias.clone()));
+                Ok::<_, lopdf::Error>((alias, value.clone()))
+            }).collect::<Result<_, _>>()?;
+            Ok::<_, lopdf::Error>(trees::names(Dictionary::new(), assigned).map(|tree| (kind, tree)))
+        }).filter_map(Result::transpose).collect::<Result<_, _>>()?;
+        let legacy = trees::aliases([], destinations, |key, n| suffixed(key, n)).collect::<Result<_, _>>()?;
+        Ok((directories, names, legacy))
     }
 
     fn target(&self, assembly: &Assembly, value: &Object) -> Result<Option<Object>, lopdf::Error> {
         let value = resolved(&assembly.structure, value)?;
-        let named = self.names.get(DESTS);
         let target = match value {
-            Object::Name(name) => self.legacy.get(name).or_else(|| named.and_then(|entries| entries.get(name))),
-            Object::String(name, _) => named.and_then(|entries| entries.get(name)).or_else(|| self.legacy.get(name)),
+            Object::Name(name) => self.legacy.get(name).or_else(|| self.named.get(name)),
+            Object::String(name, _) => self.named.get(name).or_else(|| self.legacy.get(name)),
             _ => Some(value),
         };
         target.map(|value| local(assembly, value).map(|array| array.map(|array| Object::Array(array.to_vec())))).transpose().map(Option::flatten)
@@ -178,7 +185,7 @@ impl Outlines<'_, '_> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, placed: &[Placement]) -> Result<HashSet<ObjectId>, lopdf::Error> {
-    let directories = catalogs.iter().map(|catalog| Directory::read(&assembly.structure, catalog)).collect::<Result<Vec<_>, _>>()?;
+    let (directories, names, legacy) = Directory::merge(assembly, catalogs.as_ref())?;
     let opening = catalogs.first().as_hashmap().get(OPEN_ACTION).zip(directories.first()).map(|(opening, directory)| match resolved(&assembly.structure, opening)? {
         Object::Dictionary(_) => directory.actions(assembly, opening, &mut HashSet::new()).map(combined),
         _ => directory.target(assembly, opening),
@@ -187,10 +194,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
     let mut outlines = Vec::new();
     let mut bookmarks = HashSet::new();
     let mut files = Vec::new();
-    let mut legacy = BTreeMap::new();
-    let mut names = BTreeMap::<_, BTreeMap<_, _>>::new();
-    iter::zip(iter::zip(catalogs.iter(), placed), directories).try_for_each(|((catalog, placement), mut directory)| {
-        directory.merge_names(assembly, &mut names)?;
+    iter::zip(iter::zip(catalogs.iter(), placed), directories).try_for_each(|((catalog, placement), directory)| {
         placement.pages.iter().try_for_each(|&page| {
             let sheet = assembly.structure.get_dictionary(page)?;
             let actions = sheet.has(AA).then(|| directory.additional(assembly, sheet)).transpose()?;
@@ -201,13 +205,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
             Outlines { assembly, directory: &directory, seen: &mut bookmarks }.children(&root).map(|children| outlines.extend(children))
         }).transpose()?;
         files.extend(entry(&assembly.structure, catalog, AF)?.map(Object::as_array).transpose()?.into_iter().flatten().cloned());
-        directory.legacy.into_iter().try_for_each(|(key, value)| {
-            local(assembly, &value)?.map(|_| ()).map(|()| {
-                let renamed = unique(&key, |name| legacy.contains_key(name), |name, ordinal| suffixed(name, ordinal))?;
-                legacy.insert(renamed, value);
-                Ok::<_, lopdf::Error>(())
-            }).transpose().map(|_| ())
-        })
+        Ok::<_, lopdf::Error>(())
     })?;
     let outline = (!outlines.is_empty()).then(|| {
         let root = assembly.structure.try_new_object_id()?;
@@ -218,10 +216,9 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
         Ok::<_, lopdf::Error>(Object::Reference(root))
     }).transpose()?;
 
-    let names = names.into_iter().filter_map(|(kind, entries)| trees::names(Dictionary::new(), entries).map(|tree| (kind, tree))).collect::<Dictionary>();
     [
         (NAMES, (!names.is_empty()).then(|| names.into())),
-        (DESTS, (!legacy.is_empty()).then(|| Object::Dictionary(legacy.into_iter().collect()))),
+        (DESTS, (!legacy.is_empty()).then_some(Object::Dictionary(legacy))),
         (AF, (!files.is_empty()).then_some(Object::Array(files))),
         (OUTLINES, outline),
         (OPEN_ACTION, opening),

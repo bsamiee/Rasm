@@ -10,9 +10,8 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
     public let count: ClosedRange<Int>
 
     public init(_ ids: some Collection<ID>, anchor: ID? = nil, focus: ID? = nil, count: ClosedRange<Int> = 0...Int.max) {
-        let limits = max(0, count.lowerBound)...max(0, count.upperBound)
-        self.ids = Set(ids.lazy.uniqued().prefix(limits.upperBound))
-        self.count = limits
+        self.count = count.clamped(to: 0...Int.max)
+        self.ids = Set(ids.lazy.uniqued().prefix(self.count.upperBound))
         let only = self.ids.count == 1 ? self.ids.first : nil
         self.anchor = anchor ?? only
         self.focus = focus ?? only
@@ -32,13 +31,13 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
         let target = count.upperBound > 0 ? order.firstIndex(of: id) : nil
         let start = count.upperBound > 1 && modifiers.contains(.shift) ? (anchor ?? focus).flatMap(order.firstIndex(of:)) : nil
         let isToggled = modifiers.contains(.command)
-        let survivor = isToggled && anchor == id ? order.first { $0 != id && selected.contains($0) } : anchor
         let next: (selection: Set<ID>, anchor: ID?) =
             switch (target, start) {
             case (nil, _): (selected, anchor)
             case (let target?, let start?): (extended(isToggled ? selected : [], from: start, to: target, in: order), order[start])
-            case (.some, nil) where isToggled && selected.contains(id): selected.count > count.lowerBound ? (selected.subtracting([id]), survivor) : (selected, anchor)
-            case (.some, nil) where isToggled && count.upperBound > 1: selected.count < count.upperBound ? (selected.union([id]), id) : (selected, anchor)
+            case (.some, nil) where isToggled && selected.contains(id) && selected.count > count.lowerBound: (selected.subtracting([id]), anchor)
+            case (.some, nil) where isToggled && (selected.contains(id) || count.upperBound > 1 && selected.count == count.upperBound): (selected, anchor)
+            case (.some, nil) where isToggled && count.upperBound > 1: (selected.union([id]), id)
             case (.some, nil): ([id], id)
             }
         self = Self(next.selection, in: order, anchor: next.anchor, focus: target.map { order[$0] } ?? focus, count: count)
@@ -51,11 +50,9 @@ public struct SelectionModel<ID: Hashable & Sendable>: Equatable, Sendable {
 
     public mutating func replace(with chosen: some Collection<ID>) {
         let next = Set(chosen.lazy.uniqued().prefix(count.upperBound))
-        ids = next.count >= min(count.lowerBound, ids.count) ? next : ids
+        ids = adding(ids, to: next, upTo: count.lowerBound)
         anchor = anchor.flatMap(ids.firstIndex(of:)).map { ids[$0] } ?? chosen.first(where: ids.contains) ?? ids.first
     }
-
-    mutating func replace(with chosen: Set<ID>, in order: some Collection<ID>) { self = Self(chosen, in: order, anchor: anchor, focus: focus, count: count) }
 
     public mutating func clear() { (ids, anchor) = count.lowerBound == 0 ? ([], nil) : (ids, anchor) }
 

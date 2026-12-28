@@ -75,17 +75,16 @@ private actor SystemCursors {
 
     private static let consecutiveUnknownLimit = 8
 
-    @MainActor private static let appKitCursors: [(name: String, cursor: NSCursor)] = [
-        ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
-        ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
-        ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
-        ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
-        ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
-        ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
-    ]
-
-    private static let types = Task { @MainActor in
-        appKitCursors.compactMap { name, cursor in (cursor as AnyObject).coreCursorType.flatMap { type in Int32(exactly: type) }.map { type in (name, type) } }
+    private static let types = Task { @MainActor () -> [(String, Int32)] in
+        let cursors: [(String, NSCursor)] = [
+            ("arrow", .arrow), ("IBeam", .iBeam), ("crosshair", .crosshair), ("closedHand", .closedHand), ("openHand", .openHand), ("pointingHand", .pointingHand), ("zoomIn", .zoomIn),
+            ("zoomOut", .zoomOut), ("disappearingItem", .disappearingItem), ("IBeamCursorForVerticalLayout", .iBeamCursorForVerticalLayout), ("operationNotAllowed", .operationNotAllowed),
+            ("dragLink", .dragLink), ("dragCopy", .dragCopy), ("contextualMenu", .contextualMenu), ("resizeLeft", .columnResize(directions: .left)), ("resizeRight", .columnResize(directions: .right)),
+            ("resizeLeftRight", .columnResize), ("resizeUp", .rowResize(directions: .up)), ("resizeDown", .rowResize(directions: .down)), ("resizeUpDown", .rowResize),
+            ("frameResizeUpDown", .frameResize(position: .top, directions: .all)), ("frameResizeLeftRight", .frameResize(position: .left, directions: .all)),
+            ("frameResizeDiagonalDown", .frameResize(position: .topLeft, directions: .all)), ("frameResizeDiagonalUp", .frameResize(position: .topRight, directions: .all))
+        ]
+        return cursors.compactMap { name, cursor in (cursor as AnyObject).coreCursorType.flatMap { type in Int32(exactly: type) }.map { type in (name, type) } }
     }
 
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemCursors.self))
@@ -96,16 +95,15 @@ private actor SystemCursors {
     func current(connection: ServerConnection, draggingFrame: CGRect?) async -> DesktopCursor? {
         let typed = await Self.types.value
         return try? connection.withQueryConnection { id in
-            (CGEvent(source: nil)?.location).map { location in
-                var multiplier: Float = 1
-                let scaled = unsafe SLSGetCursorScale?(id, &multiplier)
-                let scale = scaled == .success && multiplier.isFinite && multiplier > 0 ? Double(multiplier) : 1
+            var multiplier: Float = 1
+            let scaled = unsafe SLSGetCursorScale?(id, &multiplier)
+            let scale = scaled == .success && multiplier.isFinite && multiplier > 0 ? Double(multiplier) : 1
+            table =
                 switch table {
-                case let cached? where cached.scale == scale: break
-                default:
-                    let names = Self.names(typed, on: id)
-                    table = names.isEmpty ? nil : (scale, names, nil)
+                case let cached? where cached.scale == scale && !cached.names.isEmpty: cached
+                default: (scale, Self.names(typed, on: id), nil)
                 }
+            return (CGEvent(source: nil)?.location).map { location in
                 let seed = SLSCurrentCursorSeed?()
                 let known = table?.last.flatMap { last in last.seed == seed ? last.shape : nil }
                 let shape: DesktopCursor.Shape? =

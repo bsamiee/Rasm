@@ -8,10 +8,13 @@ type Id = Instance['instance'];
 
 const Id = Instance.fields.instance;
 const Bundles = Schema.HashMap(Id, Schema.String);
+const Selection = Schema.Struct({ instance: Id, bundle: Schema.String });
+const Opening = Schema.Struct({ revision: Schema.Natural, candidate: Schema.optionalKey(Selection) });
 const InstanceLease = Schema.TaggedUnion({ using: { instance: Id }, launching: { instance: Id, name: Schema.String }, quitting: { instance: Id } });
 
 class TargetState extends Schema.Class<TargetState, { readonly brand: unique symbol }>('@rasm/automation-tools/target-state/TargetState')({
-    target: Schema.OptionFromOptionalKey(Schema.Struct({ instance: Id, bundle: Schema.String })),
+    target: Schema.OptionFromOptionalKey(Selection),
+    opening: Opening.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ revision: 0 }), { encodingStrategy: 'omit' })),
     lastBundle: Schema.OptionFromOptionalKey(Schema.String),
     attached: Schema.HashSet(Schema.String),
     bundleByInstance: Bundles,
@@ -20,21 +23,25 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     opened: Schema.HashSet(Id),
 }) {
     static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', {
-        defaultValue: () => new TargetState({ target: Option.none(), lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }),
+        defaultValue: () => new TargetState({ target: Option.none(), opening: { revision: 0 }, lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }),
     });
 
     // --- [READS]
 
+    get selected() {
+        return Option.orElse(Option.fromUndefinedOr(this.opening.candidate), () => this.target);
+    }
+
     get bundleByKnownInstance() {
-        return Option.match(this.target, { onNone: () => this.bundleByInstance, onSome: ({ instance, bundle }) => HashMap.set(this.bundleByInstance, instance, bundle) });
+        return Option.match(this.selected, { onNone: () => this.bundleByInstance, onSome: ({ instance, bundle }) => HashMap.set(this.bundleByInstance, instance, bundle) });
     }
 
     get leased() {
-        return HashSet.fromIterable([...Option.toArray(this.target), ...this.leases].map(({ instance }) => instance));
+        return HashSet.fromIterable([...Option.toArray(this.target), ...Array.fromNullishOr(this.opening.candidate), ...this.leases].map(({ instance }) => instance));
     }
 
     isTarget(instance: Id) {
-        return Option.exists(this.target, (target) => target.instance === instance);
+        return Option.exists(this.selected, (target) => target.instance === instance);
     }
 
     isAttached({ instance, url }: { readonly instance: Id; readonly url?: URL | undefined }) {
@@ -58,9 +65,13 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
 
     // --- [TRANSITIONS]
 
-    with(change: Partial<Pick<TargetState, 'target' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened'>>) {
+    with(change: Partial<Pick<TargetState, 'target' | 'opening' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened'>>) {
         const next = new TargetState({ ...this, ...change });
         return change.bundleByInstance === undefined ? next : new TargetState({ ...next, departed: HashMap.removeMany(HashMap.union(this.departed, this.bundleByKnownInstance), HashMap.keys(next.bundleByInstance)) });
+    }
+
+    select({ instance, bundle }: typeof Selection.Type) {
+        return this.with({ target: Option.some({ instance, bundle }), opening: { revision: this.opening.revision }, lastBundle: Option.some(bundle), attached: HashSet.add(this.attached, bundle), bundleByInstance: HashMap.set(this.bundleByInstance, instance, bundle), opened: HashSet.add(this.opened, instance) });
     }
 
     release(released: TargetState['leases']) {
@@ -81,8 +92,10 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     removeInstances(removed: Iterable<Id>) {
         const instances = HashSet.fromIterable(removed);
         const ended = Option.filter(this.target, ({ instance }) => HashSet.has(instances, instance));
+        const candidate = this.opening.candidate;
         return this.with({
             target: Option.isSome(ended) ? Option.none() : this.target,
+            opening: candidate !== undefined && HashSet.has(instances, candidate.instance) ? { revision: this.opening.revision } : this.opening,
             lastBundle: Option.firstSomeOf([Option.map(ended, ({ bundle }) => bundle), this.lastBundle]),
             bundleByInstance: HashMap.removeMany(this.bundleByInstance, instances),
             leases: this.leases.filter(({ instance }) => !HashSet.has(instances, instance)),

@@ -635,7 +635,7 @@ extension CoordinateWarp {
             let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(context.pixelLength * 0.5)
             return switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
             case .success(let maps):
-                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach + footprint)
+                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.modulation?.picture(in: size)?.image], reach: warp.reach + footprint)
             case .failure: EffectDraw(warp: .warp, UInt32.zero, reach: .zero, inlineFailure: .textureInputs)
             }
         } ?? .unchanged
@@ -665,7 +665,7 @@ extension CoordinateWarp {
             let varying = warp.share.record(at: context.time)
             let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
             let applies = varying.least != 1 && varying.coverage.kind != .constant
-            try RenderingError.require(!applies || warp.share.follows?.readsPicture != true || image != nil, .requiredInput)
+            let modulation = try varying.picture(image, session: session, into: &graph)
             let field: (any MTLTexture)? =
                 switch (applies, mask) {
                 case (false, nil): nil
@@ -677,7 +677,7 @@ extension CoordinateWarp {
                 let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
                 let fraction = shader_varying(coverage: shape, value: 1, least: varying.least)
                 let prepared = EffectLibrary.pass(
-                    "warp_strength", textures: [field, source, applies ? image : nil, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
+                    "warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
                 try EffectLibrary.encode([prepared], into: &graph)
             case nil: ()
             }

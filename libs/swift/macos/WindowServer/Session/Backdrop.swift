@@ -117,7 +117,6 @@ public final class BackdropView: NSVisualEffectView {
     private func fit() {
         let (isMirrored, isRefitted) = (userInterfaceLayoutDirection == .rightToLeft, fittedSize != bounds.size)
         fittedSize = bounds.size
-        layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted)
         switch isRefitted {
         case true:
             blendingMode = backdrop.blending
@@ -126,6 +125,7 @@ public final class BackdropView: NSVisualEffectView {
                 ? backdrop.mask(in: bounds.size, isMirrored: isMirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) } : nil
         case false: ()
         }
+        layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted)
     }
 }
 

@@ -37,7 +37,7 @@ package struct ServerTransport: Sendable {
     package var moveToManagedSpace: @Sendable (Int32, [CGWindowID], SpaceRecord.ID, Bool) -> CGError = { _, _, _, _ in .notImplemented }
     var spaceLayout: @MainActor @Sendable () -> SpaceLayout = { .separate }
     var spaceChanges: @Sendable () -> AsyncStream<Void> = { AsyncStream(unfolding: { nil }) }
-    package var setCurrentSpace: @Sendable (Int32, UUID, SpaceRecord.ID) -> Bool = { _, _, _ in true }
+    package var setCurrentSpace: @Sendable (Int32, UUID, SpaceRecord.ID) -> CGError = { _, _, _ in .success }
     package var setSpacesVisible: @Sendable (Int32, [SpaceRecord.ID], Bool) -> Bool = { _, _, _ in true }
 }
 

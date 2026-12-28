@@ -9,18 +9,14 @@ public final class Broadcast<Element: Sendable>: Sendable {
         var streams: [UInt64: AsyncStream<Element>.Continuation] = [:]
         var stop: (@Sendable () -> Void)?
 
-        mutating func add(_ stream: AsyncStream<Element>.Continuation) -> UInt64 {
+        mutating func add(_ stream: AsyncStream<Element>.Continuation, source: Bool) -> (id: UInt64, start: UInt64?) {
             defer { nextID += 1 }
             streams[nextID] = stream
-            return nextID
-        }
-
-        mutating func reserveStart() -> UInt64? {
-            switch stop {
-            case .some: return nil
-            case nil:
+            switch (source, stop) {
+            case (true, nil):
                 stop = {}
-                return nextID
+                return (nextID, nextID)
+            default: return (nextID, nil)
             }
         }
 
@@ -82,21 +78,26 @@ public final class Broadcast<Element: Sendable>: Sendable {
     public var hasSubscribers: Bool { state.withLock { held in held.subscribers?.streams.isEmpty == false } }
 
     public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
+        subscribe(initial, bufferingPolicy, source: false).stream
+    }
+
+    private func subscribe(_ initial: [Element], _ bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy, source: Bool) -> (stream: AsyncStream<Element>, start: UInt64?) {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         initial.forEach { element in continuation.yield(element) }
-        switch state.withLock({ held in held.subscribers?.add(continuation) }) {
-        case let id?: continuation.onTermination = { [weak self, sourceQueue] _ in sourceQueue.async { self?.unsubscribe(id) } }
+        let subscription = state.withLock { held in held.subscribers?.add(continuation, source: source) }
+        switch subscription {
+        case let (id, _)?: continuation.onTermination = { [weak self, sourceQueue] _ in sourceQueue.async { self?.unsubscribe(id) } }
         case nil: continuation.finish()
         }
-        return stream
+        return (stream, subscription?.start)
     }
 
     public func stream<Failure: Error>(
         initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded, source start: () throws(Failure) -> @Sendable () -> Void
     ) throws(Failure) -> AsyncStream<Element> {
         func attach() throws(Failure) -> AsyncStream<Element> {
-            let stream = stream(initial: initial, bufferingPolicy: bufferingPolicy)
-            switch state.withLock({ held in held.subscribers?.reserveStart() }) {
+            let (stream, reservation) = subscribe(initial, bufferingPolicy, source: true)
+            switch reservation {
             case nil: return stream
             case let id?:
                 do throws(Failure) {

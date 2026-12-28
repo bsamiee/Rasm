@@ -1,5 +1,5 @@
 use core::cmp::Reverse;
-use core::iter;
+use core::{fmt, iter};
 use std::sync::{Arc, OnceLock};
 
 use color::OpaqueColor;
@@ -10,7 +10,7 @@ use hayro_syntax::object::dict::keys::{OC, OCG, TYPE};
 use hayro_syntax::object::{Dict, Name, ObjectIdentifier};
 use hayro_syntax::page::Page;
 use itertools::Itertools as _;
-use kurbo::{Affine, BezPath, Join, Line, ParamCurve as _, ParamCurveNearest as _, PathSeg, Point, Rect, Shape as _, Size, Stroke, StrokeOpts, Vec2, dash, flatten, segments, stroke};
+use kurbo::{Affine, BezPath, Join, Line, ParamCurve as _, ParamCurveDeriv as _, ParamCurveNearest as _, PathSeg, Point, Rect, Shape as _, Size, Stroke, StrokeOpts, Vec2, dash, flatten, segments, stroke};
 use linesweeper::{BinaryOp, FillRule};
 use nonempty_collections::NEVec;
 use rasm_drawing::regions::{Region, boolean};
@@ -38,26 +38,40 @@ pub struct Paths<'pdf> {
     accuracy: StrictlyPositiveFinite,
 }
 
-#[derive(Clone, derive_more::Debug)]
+#[derive(Clone)]
 pub struct Mark<'pdf> {
     pub mut(self) source: Path,
     pub mut(self) mode: DrawMode,
-    #[debug(skip)]
     pub mut(self) properties: DrawProps<'pdf>,
     pub mut(self) layer: Option<ObjectIdentifier>,
     pub mut(self) group_opacity: f32,
     clip: Arc<Clip>,
+    accuracy: StrictlyPositiveFinite,
+    ink: OnceLock<Region>,
+}
+
+impl fmt::Debug for Mark<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Mark")
+            .field("source", &self.source)
+            .field("transform", &self.properties.transform)
+            .field("mode", &self.mode)
+            .field("layer", &self.layer)
+            .field("group_opacity", &self.group_opacity)
+            .field("clip_bounds", &self.clip.bounds)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Paths<'_> {
     pub fn elements(&self) -> Result<Vec<Element>, PdfError> {
-        self.marks.iter().filter_map(|mark| mark.element(self.accuracy).transpose()).collect()
+        self.marks.iter().filter_map(|mark| mark.element().transpose()).collect()
     }
 
     pub fn snap_index(&self) -> Result<SnapIndex, PdfError> {
         let candidates = self.marks.iter().enumerate()
             .filter(|(_, mark)| matches!(&mark.properties.paint, Paint::Color(_)))
-            .map(|(mark, content)| content.curves(self.accuracy).map(|curves| curves.into_iter().map(move |segment| (mark, segment))))
+            .map(|(mark, content)| content.curves().map(|curves| curves.into_iter().map(move |segment| (mark, segment))))
             .process_results(|curves| curves.flatten().enumerate().map(|(order, (mark, segment))| {
                 GeomWithData::new(Rectangle::from_aabb(envelope(segment.bounding_box())), (order, mark, segment))
             }).collect::<Vec<_>>())?;
@@ -69,32 +83,35 @@ impl Mark<'_> {
     #[must_use]
     pub fn display_path(&self) -> BezPath { self.properties.transform * &*self.source }
 
-    pub fn clip(&self, accuracy: StrictlyPositiveFinite) -> Result<Region, PdfError> {
-        self.clip.region.as_ref().map_or_else(|| Region::new(self.clip.bounds, FillRule::NonZero, accuracy).map_err(PdfError::from), |region| Ok(region.clone()))
+    pub fn clip(&self) -> Result<Region, PdfError> {
+        self.clip.region.as_ref().map_or_else(|| Region::new(self.clip.bounds, FillRule::NonZero, self.accuracy).map_err(PdfError::from), |region| Ok(region.clone()))
     }
 
-    pub fn ink(&self, accuracy: StrictlyPositiveFinite) -> Result<Region, PdfError> {
-        let area = |rule| Region::new(self.display_path(), fill_rule(rule), accuracy).map_err(PdfError::from);
-        let band = |style: &StrokeProps| match style.line_width {
-            0.0 => Ok(Region::default()),
-            _ => {
-                let transform = self.properties.transform;
-                let [xx, xy, yx, yy, ..] = transform.as_coeffs();
-                let expansion = (xx.hypot(xy)).hypot(yx.hypot(yy));
-                let source = stroke(self.source.iter(), &stroke_style(style), &StrokeOpts::default(), accuracy.get() / expansion.max(1.0));
-                Ok::<_, PdfError>(Region::new(transform * source, FillRule::NonZero, accuracy)?)
-            }
-        };
-        let painted = match &self.mode {
-            DrawMode::Fill(rule) => area(*rule),
-            DrawMode::Stroke(style) => band(style),
-            DrawMode::FillAndStroke(rule, style) => Ok(Region::union([&area(*rule)?, &band(style)?], accuracy)?),
-            DrawMode::Invisible => Ok(Region::default()),
-        }?;
-        self.clip.limit(painted, accuracy)
+    pub fn ink(&self) -> Result<&Region, PdfError> {
+        self.ink.get_or_try_init(|| {
+            let accuracy = self.accuracy;
+            let area = |rule| Region::new(self.display_path(), fill_rule(rule), accuracy).map_err(PdfError::from);
+            let band = |style: &StrokeProps| match style.line_width {
+                0.0 => Ok(Region::default()),
+                _ => {
+                    let transform = self.properties.transform;
+                    let [xx, xy, yx, yy, ..] = transform.as_coeffs();
+                    let expansion = xx.hypot(xy).hypot(yx.hypot(yy));
+                    let source = stroke(self.source.iter(), &stroke_style(style), &StrokeOpts::default(), accuracy.get() / expansion.max(1.0));
+                    Ok::<_, PdfError>(Region::new(transform * source, FillRule::NonZero, accuracy)?)
+                }
+            };
+            let painted = match &self.mode {
+                DrawMode::Fill(rule) => area(*rule),
+                DrawMode::Stroke(style) => band(style),
+                DrawMode::FillAndStroke(rule, style) => Ok(Region::union([&area(*rule)?, &band(style)?], accuracy)?),
+                DrawMode::Invisible => Ok(Region::default()),
+            }?;
+            self.clip.limit(painted, accuracy)
+        })
     }
 
-    pub fn element(&self, accuracy: StrictlyPositiveFinite) -> Result<Option<Element>, PdfError> {
+    pub fn element(&self) -> Result<Option<Element>, PdfError> {
         let solid = match &self.properties.paint {
             Paint::Color(color) => Some(color.to_rgba().components()),
             Paint::Pattern(_) => None,
@@ -102,45 +119,42 @@ impl Mark<'_> {
         solid.map(|[red, green, blue, alpha]| {
             let color = Color::Srgb(OpaqueColor::new([red, green, blue]));
             let opacity = NormalizedF64::new_clamped(f64::from(alpha * self.group_opacity));
-            let stroke = match &self.mode {
-                DrawMode::Stroke(style) => similarity(self.properties.transform).map(|scale| (style, scale)),
-                DrawMode::Fill(_) | DrawMode::FillAndStroke(..) | DrawMode::Invisible => None,
-            };
-            match stroke {
-                Some((style, scale)) if self.clip.region.is_none() => {
-                    let width = PositiveFinite::new(f64::from(style.line_width) * scale)?;
-                    let miter_limit = MiterLimit::try_new(f64::from(style.miter_limit))?;
+            let editable = match &self.mode {
+                DrawMode::Stroke(style) if self.clip.region.is_none() => similarity(self.properties.transform).and_then(|scale| {
                     let path = self.display_path();
-                    let pen = Pen { width, color, opacity, cap: style.line_cap, join: style.line_join, miter_limit };
-                    let reach = width.get() * match style.line_join {
-                        Join::Miter if path.segments().nth(1).is_some() => miter_limit.into_inner(),
+                    let width = f64::from(style.line_width) * scale;
+                    let reach = width * match style.line_join {
+                        Join::Miter if path.segments().nth(1).is_some() => f64::from(style.miter_limit).max(1.0),
                         Join::Miter | Join::Round | Join::Bevel => 1.0,
                     };
-                    match self.clip.bounds.contains_rect(path.bounding_box().inflate(reach, reach)) {
-                        true => Ok(Some(Element::Stroke { path: Path::try_new(path).map_err(LineworkError::from)?, pen, linetype: linetype(style, scale)? })),
-                        false if style.line_width == 0.0 => Ok(None),
-                        false => self.ink(accuracy).map(|region| (!region.contours.is_empty()).then_some(Element::Fill { region, color: pen.color, opacity })),
-                    }
+                    self.clip.bounds.contains_rect(path.bounding_box().inflate(reach, reach)).then_some((path, style, width, scale))
+                }),
+                DrawMode::Stroke(_) | DrawMode::Fill(_) | DrawMode::FillAndStroke(..) | DrawMode::Invisible => None,
+            };
+            match editable {
+                Some((path, style, width, scale)) => {
+                    let pen = Pen { width: PositiveFinite::new(width)?, color, opacity, cap: style.line_cap, join: style.line_join, miter_limit: MiterLimit::try_new(f64::from(style.miter_limit))? };
+                    Ok(Some(Element::Stroke { path: Path::try_new(path).map_err(LineworkError::from)?, pen, linetype: linetype(style, scale)? }))
                 }
-                _ => self.ink(accuracy).map(|region| (!region.contours.is_empty()).then_some(Element::Fill { region, color, opacity })),
+                None => self.ink().map(|region| (!region.contours.is_empty()).then(|| Element::Fill { region: region.clone(), color, opacity })),
             }
         }).transpose().map(Option::flatten)
     }
 
-    fn curves(&self, accuracy: StrictlyPositiveFinite) -> Result<Vec<PathSeg>, PdfError> {
+    fn curves(&self) -> Result<Vec<PathSeg>, PdfError> {
+        let accuracy = self.accuracy;
         let centerline = |style: &StrokeProps| {
-            let pattern = style.dash_array.iter().copied().map(f64::from).collect::<Vec<_>>();
-            let dashed = dash(self.source.iter(), f64::from(style.dash_offset), &pattern).map(|element| self.properties.transform * element);
+            let style = stroke_style(style);
+            let dashed = dash(self.source.iter(), style.dash_offset, &style.dash_pattern).map(|element| self.properties.transform * element);
             segments(dashed).flat_map(|segment| self.clip.segments(segment, accuracy)).collect::<Vec<_>>()
         };
-        let edge = |rule| {
-            let region = self.clip.limit(Region::new(self.display_path(), fill_rule(rule), accuracy)?, accuracy)?;
-            Ok::<_, PdfError>(segments(region.path_elements(accuracy.get())).collect::<Vec<_>>())
-        };
         match &self.mode {
-            DrawMode::Fill(rule) => edge(*rule),
+            DrawMode::Fill(_) => self.ink().map(|ink| segments(ink.path_elements(accuracy.get())).collect()),
             DrawMode::Stroke(style) => Ok(centerline(style)),
-            DrawMode::FillAndStroke(rule, style) => Ok(iter::chain(edge(*rule)?, centerline(style)).collect()),
+            DrawMode::FillAndStroke(rule, style) => {
+                let region = self.clip.limit(Region::new(self.display_path(), fill_rule(*rule), accuracy)?, accuracy)?;
+                Ok(iter::chain(segments(region.path_elements(accuracy.get())), centerline(style)).collect())
+            }
             DrawMode::Invisible => Ok(Vec::new()),
         }
     }
@@ -180,13 +194,24 @@ impl SnapIndex {
         let reach = Rect::from_points(cursor, cursor).inflate(distance, distance);
         self.tree.locate_in_envelope_intersecting(envelope(reach)).filter_map(|candidate| {
             let (order, mark, segment) = candidate.data;
-            let parameter = match target {
-                SnapTarget::Vertex => [0.0, 1.0].into_iter().min_by(|left, right| segment.eval(*left).distance(cursor).total_cmp(&segment.eval(*right).distance(cursor)))?,
-                SnapTarget::Edge => segment.nearest(cursor, self.accuracy.get()).t,
+            let (parameter, separation) = match target {
+                SnapTarget::Vertex => [0.0, 1.0].into_iter()
+                    .map(|parameter| (parameter, segment.eval(parameter).distance(cursor)))
+                    .min_by(|(_, left), (_, right)| left.total_cmp(right))?,
+                SnapTarget::Edge => {
+                    let accuracy = self.accuracy.get();
+                    let speed = match segment {
+                        PathSeg::Cubic(curve) => {
+                            let derivative = curve.deriv();
+                            [derivative.p0, derivative.p1, derivative.p2].into_iter().map(|point| point.distance(Point::ORIGIN)).fold(accuracy, f64::max)
+                        }
+                        PathSeg::Line(_) | PathSeg::Quad(_) => 1.0,
+                    };
+                    let hit = segment.nearest(cursor, (accuracy / speed).max(f64::EPSILON));
+                    (hit.t, hit.distance_sq.sqrt())
+                }
             };
-            let hit = Snap { mark, segment, parameter };
-            let separation = hit.point().distance(cursor);
-            (separation <= distance).then_some((separation, Reverse(order), hit))
+            (separation <= distance).then_some((separation, Reverse(order), Snap { mark, segment, parameter }))
         })
         .min_by(|(left, left_order, _), (right, right_order, _)| left.total_cmp(right).then(left_order.cmp(right_order))).map(|(_, _, hit)| hit)
     }
@@ -248,16 +273,18 @@ where O: Capture<'pdf> {
             };
             props.transform.transform_rect_bbox(source.inflate(stroke, stroke))
         };
-        (self.accuracy.is_some() && group_opacity > 0.0 && !clip.bounds.is_zero_area() && !matches!(draw_mode, DrawMode::Invisible) && clip.bounds.overlaps(bounds()) && paint_opacity(&props.paint) > 0.0)
-            .then(|| match Path::try_new(path.clone()) {
+        match self.accuracy {
+            Some(accuracy) if group_opacity > 0.0 && !clip.bounds.is_zero_area() && !matches!(draw_mode, DrawMode::Invisible) && clip.bounds.overlaps(bounds()) && paint_opacity(&props.paint) > 0.0 => match Path::try_new(path.clone()) {
                 Ok(source) => self.output.path(Mark {
                     source, properties: props, mode: draw_mode.clone(), layer: self.layers.iter().rev().find_map(|layer| *layer),
-                    group_opacity, clip: Arc::clone(clip),
+                    group_opacity, clip: Arc::clone(clip), accuracy, ink: OnceLock::new(),
                 }),
                 Err(error) => {
                     self.error.get_or_insert(LineworkError::from(error).into());
                 }
-            });
+            },
+            _ => {}
+        }
     }
 
     fn push_clip_path(&mut self, clip_path: &ClipPath) { self.clip(clip_path.path.bounding_box(), Some(clip_path)); }
@@ -283,10 +310,11 @@ where O: Capture<'pdf> {
     }
 
     fn begin_marked_content(&mut self, tag: &[u8], properties: Option<&Dict<'_>>) {
-        self.layers.push((tag == OC).then_some(properties).flatten().and_then(|properties| {
-            properties.get::<Dict<'_>>(OC).as_ref().unwrap_or(properties).get::<Name<'_>>(TYPE)
+        self.accuracy.is_some().then(|| self.layers.push(match (tag, properties) {
+            (OC, Some(properties)) => properties.get::<Dict<'_>>(OC).as_ref().unwrap_or(properties).get::<Name<'_>>(TYPE)
                 .filter(|kind| kind.as_ref() == OCG)
-                .and(properties.get_ref(OC).map(Into::into).or_else(|| properties.obj_id()))
+                .and_then(|_| properties.get_ref(OC).map(Into::into).or_else(|| properties.obj_id())),
+            _ => None,
         }));
     }
 

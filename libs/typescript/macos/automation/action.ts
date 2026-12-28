@@ -84,7 +84,7 @@ const Step = Schema.Union([
 
 // --- [OUTCOMES]
 
-const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: InterfaceElement.WindowNumber }, focused: { number: InterfaceElement.WindowNumber } });
+const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, accessibility: {}, ...Struct.Record(['window', 'focused'], { number: InterfaceElement.WindowNumber }) });
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
         description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
@@ -148,7 +148,7 @@ class Action extends Schema.Opaque<Action>()(
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         pasteboardChange: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int, attribution: Schema.Literal('unknown') })),
         frames: Schema.optionalKey(Capture.Image.pipe(Schema.Array, AutomationError.Result)),
-        released: omitDefault(Schema.Array(AutomationError.Json), []),
+        released: Schema.Array(AutomationError.Json).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     });
     static readonly Pasteboard = Pasteboard;
     static readonly Copied = Copied;

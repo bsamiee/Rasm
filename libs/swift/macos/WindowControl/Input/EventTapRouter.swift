@@ -99,7 +99,10 @@ struct TapEventSample: Sendable {
 
     var synthesizesFunctionModifier: Bool { Key.Special.byCode[keyCode]?.synthesizesFunctionModifier == true }
 
-    func mouseTrigger(_ phase: GesturePhase) -> InputEvent { .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: delta, modifiers: modifiers)) }
+    func mouseTrigger(_ phase: GesturePhase, from origin: CGPoint? = nil) -> InputEvent {
+        let movement = origin.map { CGVector(dx: location.x - $0.x, dy: location.y - $0.y) } ?? delta
+        return .mouseTrigger(MouseTriggerEvent(phase: phase, location: location, delta: movement, modifiers: modifiers))
+    }
 }
 
 extension TapEventSample {
@@ -138,7 +141,16 @@ struct TapContext: Equatable, Sendable {
     var missionControlActive = false
     var windows: [WindowRecord] = []
     var switcherShortcuts: OrderedDictionary<SystemShortcut, SystemWindowCommand> = [:]
-    var desktop = Desktop()
+    var desktop = Desktop() {
+        didSet {
+            let ranks = desktop.creationRanks
+            guard oldValue.creationRanks != ranks else { return }
+            windows.removeAll { window in
+                let id = WindowSnapshot.ID(rawValue: window.id)
+                return oldValue.creationRanks[id] != nil && oldValue.creationRanks[id] != ranks[id]
+            }
+        }
+    }
 
     mutating func replace(_ id: CGWindowID, with record: WindowRecord?) { windows = windows.compactMap { window in window.id == id ? record : window } }
 
@@ -374,7 +386,7 @@ struct TapRouterState: Sendable {
     mutating func adopt(_ next: TapContext) -> [InputEvent] {
         let previous = exchange(&context, with: next)
         let isSecured = next.secureInputActive && !previous.secureInputActive
-        let isCovered = next.desktop.modalLayerActive && !previous.desktop.modalLayerActive
+        let isCovered = next.desktop.modalLayerActive && !previous.desktop.modalLayerActive || next.missionControlActive && !previous.missionControlActive
         pendingEnable = pendingEnable || previous.secureInputActive && !next.secureInputActive
         switch switcher?.hold {
         case let hold? where next.switcherShortcuts != previous.switcherShortcuts: switcher?.commands = next.commands(holding: hold)
@@ -386,7 +398,7 @@ struct TapRouterState: Sendable {
             modifier = .released(lastAt: nil)
             _ = retireSystemGestures()
             return events
-        case (false, true): return (next.desktop.switcher == nil ? cancelSwitcher() : []) + cancel(at: pointer) + drag(.cancel).events
+        case (false, true): return (next.missionControlActive || next.desktop.switcher == nil ? cancelSwitcher() : []) + cancel(at: pointer) + drag(.cancel).events
         case (false, false): return next.dragTargets == previous.dragTargets ? [] : drag(.refresh(at: nil)).events
         }
     }
@@ -449,9 +461,9 @@ struct TapRouterState: Sendable {
             }
         let unclaimed: TapRouting = isCaptured ? .swallow : .passThrough
         let keyboardBlocked = isCutOff || sample.kind.isDisableNotice
-        let acceptsPresses = acceptsHeldKeys && (!modalLayerActive || context.desktop.switcher != nil)
+        let acceptsPresses = acceptsHeldKeys && !context.missionControlActive && (!modalLayerActive || context.desktop.switcher != nil)
         let (keyboardEvents, consumesKey) = keyboardBlocked ? (cancelSwitcher(), false) : routeSwitcher(sample, acceptsPresses: acceptsPresses)
-        let isBlocked = keyboardBlocked || modalLayerActive || switcher != nil || consumesKey
+        let isBlocked = keyboardBlocked || context.missionControlActive || modalLayerActive || switcher != nil || consumesKey
         let isTriggerButton = change?.button != nil && change?.button == policy.triggerButton && !(dragPolicy.map { dragMonitor.capturesSpanButton(change, policy: $0) } ?? false)
         let isEscape = policy.escapeCancelsTrigger && sample.kind == .keyDown && sample.keyCode == Key.Special.escape.codes.key
         pointer = sample.location
@@ -630,19 +642,19 @@ struct TapRouterState: Sendable {
 
     private mutating func trackButton(_ change: MouseButton.Change?, in sample: TapEventSample, unclaimed: TapRouting) -> ([InputEvent], TapRouting, [Data]) {
         func moved(from origin: CGPoint) -> Bool { origin != sample.location && hypot(sample.location.x - origin.x, sample.location.y - origin.y) >= policy.dragThreshold }
-        let (next, phase, routing, clicks): (ButtonTrigger?, GesturePhase?, TapRouting, [Data]) =
+        let (next, event, routing, clicks): (ButtonTrigger?, InputEvent?, TapRouting, [Data]) =
             switch (button, change, sample.data) {
-            case (nil, .button(_, .down), let data?): (.pressed(origin: sample.location, click: data), .began, .swallow, [])
-            case (.pressed(let origin, _), .button(_, .dragged), _) where moved(from: origin): (.dragging, .changed, .swallow, [])
-            case (.pressed(let origin, _), .button(_, .up), _) where moved(from: origin): (nil, .ended, .swallow, [])
-            case (.dragging, .button(_, .dragged), _): (.dragging, .changed, .swallow, [])
-            case (.pressed(_, let click), .button(_, .up), let data?): (nil, .cancelled, .swallow, [click, data])
-            case (.pressed, .button(_, .up), nil): (nil, .cancelled, .swallow, [])
-            case (.dragging, .button(_, .up), _): (nil, .ended, .swallow, [])
+            case (nil, .button(_, .down), let data?): (.pressed(origin: sample.location, click: data), sample.mouseTrigger(.began), .swallow, [])
+            case (.pressed(let origin, _), .button(_, .dragged), _) where moved(from: origin): (.dragging, sample.mouseTrigger(.changed, from: origin), .swallow, [])
+            case (.pressed(let origin, _), .button(_, .up), _) where moved(from: origin): (nil, sample.mouseTrigger(.ended), .swallow, [])
+            case (.dragging, .button(_, .dragged), _): (.dragging, sample.mouseTrigger(.changed), .swallow, [])
+            case (.pressed(_, let click), .button(_, .up), let data?): (nil, sample.mouseTrigger(.cancelled), .swallow, [click, data])
+            case (.pressed, .button(_, .up), nil): (nil, sample.mouseTrigger(.cancelled), .swallow, [])
+            case (.dragging, .button(_, .up), _): (nil, sample.mouseTrigger(.ended), .swallow, [])
             default: (button, nil, unclaimed, [])
             }
         button = next
-        return (phase.map { phase in [sample.mouseTrigger(phase)] } ?? [], routing, clicks)
+        return ([event].compactMap(\.self), routing, clicks)
     }
 
     private mutating func cancel(at location: CGPoint) -> [InputEvent] {

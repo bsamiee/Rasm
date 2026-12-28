@@ -412,8 +412,6 @@ extension ApplicationSession {
         return owners[id].flatMap { ref in open[ref] }
     }
 
-    func hasOpenMenus() -> Bool { open.values.contains { $0.kind == .menu && !$0.closed } }
-
     func differs(_ container: Container, in tree: InterfaceTree) -> Bool {
         (open[container.ref] ?? bars[container.ref]) != container || !elementReferences.matches(container.ref, in: tree) || container.controls.contains { !elementReferences.matches($0, in: tree) }
     }
@@ -698,7 +696,7 @@ extension ApplicationSession {
                 }
             let selected = Set(tree.located.filter { members.contains($0.value) }.keys)
             let controls: [Int: Control] = tree.containers.first { $0.ref == container }?.controls.keyed(by: \.ref) ?? [:]
-            let lineage = { (control: Control) in Swift.sequence(first: control) { member in member.collection.parent.flatMap { controls[$0] } }.prefix(controls.count) }
+            let lineage = { @Sendable (control: Control) in Swift.sequence(first: control) { member in member.collection.parent.flatMap { controls[$0] } }.prefix(controls.count) }
             let visible = controls.values.filter { control in
                 let path = lineage(control)
                 return (control.ref == ref || path.contains { selected.contains($0.ref) }) && path.allSatisfy { elementReferences.matches($0, in: tree, admittingNew: true) }

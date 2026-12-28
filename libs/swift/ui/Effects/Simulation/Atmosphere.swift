@@ -189,6 +189,8 @@ internal final class PreparedTextures: Sendable {
 
     public func panorama(height: Int = 512, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(height > 0, .parameters)
+        let maximum = session.device.maximumTexture2DExtent / 2
+        try RenderingError.require(height <= maximum, .capacity(height, limit: maximum))
         let table = try radiance(session: session, into: &graph)
         let output = try session.resources(of: shader_clear_sky.self, for: height, in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: 2 * height, height: height, pixelFormat: .rgba32Float, label: "Effects.ClearSky.Panorama")

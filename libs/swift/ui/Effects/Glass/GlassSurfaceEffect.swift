@@ -257,8 +257,9 @@ internal struct GlassBody {
 
     fileprivate let recess: SIMD4<Float>
 
-    internal func reach(rising dome: Float = 0, minimum: Float = 0) -> CGSize {
-        .square(max(minimum, (record.thickness + dome) * record.lens.steepest + record.lift * Float(shader_widest_glass_exit) + 2 * record.frost))
+    internal func reach(height: Float? = nil, minimum: Float = 0, spread: (Float) -> Float = { _ in 0 }) -> CGSize {
+        let shift = (height ?? record.thickness) * record.lens.steepest + record.lift * Float(shader_widest_glass_exit)
+        return .square(max(minimum, shift + max(record.frost, spread(shift))))
     }
 
     internal func draw(
@@ -271,6 +272,6 @@ internal struct GlassBody {
     ) -> EffectDraw {
         draw(
             GlassFunction.panel, panel, tint: context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)),
-            rim: context.resolveColor(rim, fallback: fallback, opacity: min(max(rimOpacity, 0), 1)), reach: reach(rising: panel.dome))
+            rim: context.resolveColor(rim, fallback: fallback, opacity: min(max(rimOpacity, 0), 1)), reach: reach(height: record.thickness + panel.dome))
     }
 }

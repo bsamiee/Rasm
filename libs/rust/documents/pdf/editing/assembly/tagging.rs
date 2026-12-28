@@ -1,8 +1,8 @@
-use core::{iter, slice};
+use core::iter;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use hayro_syntax::object::dict::keys::{
-    A, AF, ANNOT, C, CLASS_MAP, ID, ID_TREE, K, LANG, O, OBJ, OBJR, P, PARENT_TREE, PARENT_TREE_NEXT_KEY, PART, PG, RECT, REF, ROLE_MAP, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS,
+    A, AF, ANNOT, C, CLASS_MAP, ID, ID_TREE, K, LANG, O, OBJ, P, PARENT_TREE, PARENT_TREE_NEXT_KEY, PART, PG, RECT, REF, ROLE_MAP, S, STRUCT_ELEM, STRUCT_PARENT, STRUCT_PARENTS,
     STRUCT_TREE_ROOT, SUBTYPE, TYPE,
 };
 use itertools::Itertools as _;
@@ -10,7 +10,8 @@ use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary};
 
 use super::placement::Placement;
 use super::{Assembly, annotations};
-use crate::objects::trees::{self, Kind, Leaf, leaves, unique};
+use crate::accessibility::{Child, child, child_objects};
+use crate::objects::trees::{self, Kind, Leaf, aliases, leaves};
 use crate::objects::{entry, nested, place, references, resolved};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -50,7 +51,7 @@ impl Tree {
         let structure = &mut assembly.structure;
         let annotated = placement.originals.iter().map(|&page| annotations(structure, page)).flatten_ok().collect::<Result<BTreeSet<_>, _>>()?;
         let mut hierarchy = Hierarchy { structure, sheets: &assembly.held, annotations: annotated, associations: BTreeSet::new(), path: HashSet::new(), kept: BTreeSet::new() };
-        let top = children(hierarchy.structure, tree)?.map_or_else(Vec::new, |children| references(children).collect());
+        let top = references(child_objects(hierarchy.structure, tree)?).collect::<Vec<_>>();
         let children = top.into_iter().map(|id| {
             hierarchy.prune(id, None)?.then(|| {
                 let node = hierarchy.structure.get_dictionary_mut(id)?;
@@ -146,16 +147,16 @@ impl Tree {
         let classes = nested(structure, tree, &[CLASS_MAP])?.cloned().unwrap_or_default();
         let role_names = new_names(&roles, &self.roles)?;
         let class_names = new_names(&classes, &self.classes)?;
+        let names = kept.iter().map(|&id| {
+            entry(structure, structure.get_dictionary(id)?, ID)?.map(|value| value.as_str().map(|name| (name.to_vec(), (id, name)))).transpose()
+        }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
         let mut ids = BTreeMap::new();
-        let assigned = kept.iter().map(|&id| {
-            let node = structure.get_dictionary(id)?;
-            entry(structure, node, ID)?.map(|id| id.as_str().map(<[u8]>::to_vec)).transpose()?.map(|name| {
-                let assigned = unique(&name, |key| self.identifiers.contains_key(key), |key, ordinal| suffix(key, ordinal))?;
-                self.identifiers.insert(assigned.clone(), Object::Reference(id));
-                ids.entry(name).or_insert_with(|| assigned.clone());
-                Ok::<_, lopdf::Error>((id, assigned))
-            }).transpose()
-        }).filter_map(Result::transpose).collect::<Result<BTreeMap<_, _>, _>>()?;
+        let mut assigned = aliases(self.identifiers.keys().cloned(), names, |key, ordinal| suffix(key, ordinal)).map(|entry| {
+            let (alias, (id, name)) = entry?;
+            ids.entry(name.to_vec()).or_insert_with(|| alias.clone());
+            Ok::<_, lopdf::Error>((id, alias))
+        }).collect::<Result<BTreeMap<_, _>, _>>()?;
+        self.identifiers.extend(assigned.iter().map(|(&id, name)| (name.clone(), Object::Reference(id))));
         roles.iter().try_for_each(|(name, role)| {
             self.roles.set(role_names[name].clone(), named(resolved(structure, role)?, &role_names));
             Ok::<_, lopdf::Error>(())
@@ -173,7 +174,7 @@ impl Tree {
                 None => named(role, &role_names),
             });
             let class = entry(structure, &node, C)?.map(|class| named(class, &class_names));
-            let identifier = assigned.get(&id).cloned().map(Object::string_literal);
+            let identifier = assigned.remove(&id).map(Object::string_literal);
             node.as_hashmap().get(PG).is_some_and(Object::is_null).then(|| node.remove(PG));
             let attrs = node.as_hashmap().get(A).map(|value| attributes(structure, value, &ids)).transpose()?;
             let referring = entry(structure, &node, REF)?.map(Object::as_array).transpose()?.map(|refs| references(refs).filter(|target| kept.contains(target)).map(Object::Reference).collect::<Vec<_>>());
@@ -197,26 +198,29 @@ impl Hierarchy<'_> {
         self.path.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))?;
         let node = self.structure.get_dictionary(id)?;
         let on_page = placed(node, page);
-        let kids = children(self.structure, node)?.map(<[Object]>::to_vec);
-        let kept = match kids {
-            None => on_page != Some(false),
-            Some(items) => {
+        let kept = match child_objects(self.structure, node)? {
+            [] => on_page != Some(false),
+            items => {
+                let items = items.to_vec();
                 let items = items.into_iter().map(|item| {
-                    let keep = match (&item, resolved(self.structure, &item)?) {
-                        (_, Object::Integer(_)) => on_page == Some(true),
-                        (_, Object::Dictionary(reference)) if reference.has_type(b"MCR") && placed(reference, on_page) == Some(true) => {
-                            self.associations.extend([b"Stm".as_slice(), b"StmOwn"].into_iter().filter_map(|key| match reference.as_hashmap().get(key) {
-                                Some(Object::Reference(stream)) => Some((*stream, STRUCT_PARENTS)),
-                                _ => None,
-                            }));
-                            true
+                    let keep = match resolved(self.structure, &item)? {
+                        Object::Null => false,
+                        Object::Dictionary(holder) if holder.as_hashmap().get(OBJ).is_some_and(Object::is_null) => false,
+                        value => {
+                            let anchor = value.as_dict().map_or(on_page, |holder| placed(holder, on_page));
+                            match child(self.structure, None, &item)? {
+                                Child::Element(element) => self.prune(element, on_page)?,
+                                Child::Inline(_) => anchor != Some(false),
+                                Child::Marked { stream, stream_owner, .. } if anchor == Some(true) => {
+                                    self.associations.extend(stream.into_iter().chain(stream_owner).map(|id| (id, STRUCT_PARENTS)));
+                                    true
+                                }
+                                Child::Object { object, .. } if anchor == Some(true) => {
+                                    self.placed_object(object)?.map(|id| self.associations.insert((id, STRUCT_PARENT))).is_some()
+                                }
+                                Child::Marked { .. } | Child::Object { .. } => false,
+                            }
                         }
-                        (_, Object::Dictionary(reference)) if reference.has_type(OBJR) && placed(reference, on_page) == Some(true) => {
-                            self.placed_object(reference)?.map(|id| self.associations.insert((id, STRUCT_PARENT))).is_some()
-                        }
-                        (_, Object::Dictionary(reference)) if reference.has_type(b"MCR") || reference.has_type(OBJR) => false,
-                        (Object::Reference(element), Object::Dictionary(_)) => self.prune(*element, on_page)?,
-                        _ => false,
                     };
                     Ok::<_, lopdf::Error>(keep.then_some(item))
                 }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
@@ -230,15 +234,14 @@ impl Hierarchy<'_> {
         Ok(kept)
     }
 
-    fn placed_object(&self, reference: &Dictionary) -> Result<Option<ObjectId>, lopdf::Error> {
-        reference.as_hashmap().get(OBJ).map(|value| {
-            let (id, target) = self.structure.dereference(value)?;
-            Ok(match target {
-                Object::Null => None,
-                Object::Dictionary(node) if node.has_type(ANNOT) || (node.has(RECT) && node.has(SUBTYPE)) => id.filter(|id| self.annotations.contains(id)),
-                _ => id,
-            })
-        }).transpose().map(Option::flatten)
+    fn placed_object(&self, object: ObjectId) -> Result<Option<ObjectId>, lopdf::Error> {
+        let reference = Object::Reference(object);
+        let (id, target) = self.structure.dereference(&reference)?;
+        Ok(match target {
+            Object::Null => None,
+            Object::Dictionary(node) if node.has_type(ANNOT) || (node.has(RECT) && node.has(SUBTYPE)) => id.filter(|id| self.annotations.contains(id)),
+            _ => id,
+        })
     }
 }
 
@@ -269,16 +272,6 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements
     }).transpose()
 }
 
-fn children<'tree>(structure: &'tree lopdf::Document, node: &'tree Dictionary) -> Result<Option<&'tree [Object]>, lopdf::Error> {
-    let raw = node.as_hashmap().get(K);
-    Ok(match raw.map(|value| resolved(structure, value)).transpose()? {
-        None | Some(Object::Null) => None,
-        Some(Object::Array(items)) => Some(items.as_slice()),
-        Some(Object::Dictionary(_)) => raw.map(slice::from_ref),
-        Some(single) => Some(slice::from_ref(single)),
-    })
-}
-
 fn parent(structure: &lopdf::Document, kept: &BTreeSet<ObjectId>, object: &Object) -> Result<Option<Object>, lopdf::Error> {
     let retain = |item: &Object| matches!(item, Object::Reference(id) if kept.contains(id));
     Ok(match resolved(structure, object)? {
@@ -288,12 +281,9 @@ fn parent(structure: &lopdf::Document, kept: &BTreeSet<ObjectId>, object: &Objec
 }
 
 fn new_names(imported: &Dictionary, existing: &Dictionary) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, lopdf::Error> {
-    let mut assigned = HashSet::new();
-    imported.iter().map(|(key, _)| {
-        let renamed = unique(key, |candidate| existing.has(candidate) || assigned.contains(candidate) || (candidate != key && imported.has(candidate)), |key, ordinal| suffix(key, ordinal))?;
-        assigned.insert(renamed.clone());
-        Ok((key.clone(), renamed))
-    }).collect()
+    let names = imported.as_hashmap().keys().map(|key| (key.clone(), key));
+    aliases(existing.as_hashmap().keys().cloned(), names, |key, ordinal| suffix(key, ordinal))
+        .map(|entry| entry.map(|(alias, name)| (name.clone(), alias))).collect()
 }
 
 fn suffix(name: &[u8], ordinal: usize) -> Vec<u8> { iter::chain(name.iter().copied(), format!("_{ordinal}").bytes()).collect() }

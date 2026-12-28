@@ -34,13 +34,13 @@ nonisolated struct RefreshSchedule: Sendable {
 
     func usageSpacing(at now: Date) -> Duration { menu.isVisible ? .seconds(60) : spacing(at: now) }
 
-    func next(resets: [Date], retryAt: Date? = nil, signInEnds: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
+    func next(resets: [Date], retryAt: Date? = nil, changes: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
         func wait(for dates: [Date]) -> Duration? { dates.lazy.filter { $0 > now }.min().map { .seconds($0.timeIntervalSince(now) + 1) } }
         let spacing = spacing(at: now)
         let rest = readAt.map { read in min(spacing, max(.zero, spacing - .seconds(now.timeIntervalSince(read)))) } ?? spacing
         let retry = retryAt.map { date in Duration.seconds(max(0, date.timeIntervalSince(now))) } ?? rest
         let read = isOverdue ? .zero : min(rest, wait(for: resets) ?? rest, retry)
-        let turns: [(wait: Duration, reads: Bool)?] = [(read, true), wait(for: signInEnds).map { ($0, false) }]
+        let turns: [(wait: Duration, reads: Bool)?] = [(read, true), wait(for: changes).map { ($0, false) }]
         return turns.compactMap(\.self).filter { !$0.reads || canRefresh }.min { lhs, rhs in lhs.wait < rhs.wait }
     }
 

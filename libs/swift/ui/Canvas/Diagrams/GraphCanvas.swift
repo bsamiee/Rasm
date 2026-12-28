@@ -217,7 +217,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                         nodeContent(spec, state(of: spec.id), isReadable).graphConnections(for: PortID.self) { measured in
                             let offsets = measured.compactMapKeyedValues { id, placement -> GraphPortGeometry? in
                                 let center = CGPoint(x: placement.center.x / region.scale, y: placement.center.y / region.scale)
-                                let offset = GraphPortGeometry(center: center, edge: placement.edge, tangent: model.port(for: id)?.tangent)
+                                let offset = GraphPortGeometry(center: center, edge: placement.edge, tangent: placement.tangent)
                                 return model.needsMeasurement(offset, of: id, in: spec.id) ? offset : nil
                             }
                             offsets.isEmpty ? nil : Color.clear.onChange(of: offsets, initial: true) { _, updated in model.applyMeasuredPorts(updated, in: spec) }
@@ -275,9 +275,15 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                 connectingDraft = connectingDraft.flatMap { current in visiblePort(current.source).map { _ in current } }
             }
 
-            showsOverview
-                ? GraphOverview(nodes: model.nodes.map { ($0.frame, $0.isPinned || model.selection.contains($0.id)) }, bounds: contentBounds, viewport: $viewport, limits: limits).padding(
-                    theme.spacing.sm) : nil
+            switch showsOverview {
+            case true:
+                let nodes = model.visibleNodes.map { ($0.frame, $0.isPinned || model.selection.contains($0.id)) }
+                let cards = model.groups.filter(\.isCollapsed).compactMap { group in
+                    model.groupBounds(for: group).map { ($0, !group.memberNodeIDs.isDisjoint(with: model.pinnedNodes)) }
+                }
+                GraphOverview(nodes: nodes + cards, bounds: contentBounds, viewport: $viewport, limits: limits).padding(theme.spacing.sm)
+            case false: EmptyView()
+            }
         }
     }
 
@@ -309,11 +315,11 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     }
 
     private func commands(on canvas: some View) -> some View {
-        let concealed = model.concealedNodeIDs
+        let nodes = model.visibleNodes
         let canDelete = !model.selection.isEmpty || !model.selectedEdges.isEmpty || model.focusedPortID.map { model.edgeCount(for: $0) > 0 } == true
-        return canvas.onDeleteCommand(perform: canDelete ? { delete() } : nil).onCommand(#selector(NSResponder.selectAll(_:)), perform: model.nodes.isEmpty ? nil : { selectAll() }).accessibilityRotor(
+        return canvas.onDeleteCommand(perform: canDelete ? { delete() } : nil).onCommand(#selector(NSResponder.selectAll(_:)), perform: nodes.isEmpty ? nil : { model.setSelection(Set(nodes.map(\.id))) }).accessibilityRotor(
             Text("Nodes", bundle: .module)
-        ) { ForEach(model.nodes.filter { !concealed.contains($0.id) }) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
+        ) { ForEach(nodes) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
             undoManager?.removeAllActions(withTarget: undoTarget)
         }
     }
@@ -441,7 +447,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     private func focus(port: PortID?) {
         model.setSelection([])
         model.setSelectedEdges([])
-        model.setFocus(node: port.flatMap { model.ownerNodeID(for: $0) }, port: port)
+        model.setFocus(node: nil, port: port)
     }
 
     private func reveal(_ frames: [CGRect]) { viewport = viewport.revealing(frames.reduce(.null) { joined, next in joined.union(next) }, within: limits.region(around: model.contentBounds)) }
@@ -486,8 +492,6 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
         }
         return true
     }
-
-    private func selectAll() { model.setSelection(Set(model.nodes.map(\.id))) }
 
     // --- [KEYBOARD]
 

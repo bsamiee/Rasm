@@ -96,7 +96,8 @@ fn existing_payload_has_distinct_association_roles_without_losing_its_name() -> 
     let selected = |file: &rasm_pdf::attachments::Attachment<'_>| file.locations.contains(&Location::Name("data".to_owned()));
     let scope = Scope::Object(metadata);
     let relocated = associate(&document, [Association { scope, relationship: Some(b"Schema") }], selected)?;
-    let relocated = associate(&relocated, [Association { scope, relationship: Some(b"Source") }], selected)?;
+    let in_scope = |file: &rasm_pdf::attachments::Attachment<'_>| file.locations.contains(&Location::Associated { object: metadata, path: Vec::new(), property: b"AF" });
+    let relocated = associate(&relocated, [Association { scope, relationship: Some(b"Source") }], in_scope)?;
     let files = read(&relocated)?;
     assert_eq!(files.iter().filter_map(|file| file.relationship).collect::<Vec<_>>(), [b"Data".as_slice(), b"Source".as_slice()]);
     assert_eq!(files[1].locations, [Location::Associated { object: metadata, path: Vec::new(), property: b"AF" }]);
@@ -105,7 +106,7 @@ fn existing_payload_has_distinct_association_roles_without_losing_its_name() -> 
         Ok(structure.get_dict_in_dict(structure.get_dictionary(specification)?, b"EF")?.get(b"UF")?.as_reference()?)
     };
     assert_eq!(stream(files[0].id.ok_or(core::panic::Location::caller())?)?, stream(files[1].id.ok_or(core::panic::Location::caller())?)?);
-    let detached = associate(&relocated, [Association { scope, relationship: None }], selected)?;
+    let detached = associate(&relocated, [Association { scope, relationship: None }], in_scope)?;
     assert_eq!(read(&detached)?.len(), 1);
     Ok(())
 }

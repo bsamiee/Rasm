@@ -38,7 +38,7 @@ struct NotchIsland<Content: View>: View {
         let outline = NotchOutline(region: region, shape: shape)
         let ground = AdaptiveColor(scene.style.compactFill)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
-        let isHidden = stage == .closed && behavior.hidesStrip
+        let isHidden = !behavior.envelope.isFiniteNonEmpty || (stage == .closed && behavior.hidesStrip)
         Group(subviews: content.environment(\.layoutDirection, direction).grounded(on: ground).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)

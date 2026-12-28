@@ -8,6 +8,14 @@ const ElementReference = Schema.Struct({ session: Schema.String.check(Schema.isU
 const Target = Schema.Union([InterfaceElement.Ref, ElementReference]);
 const ElementAction = Schema.Struct({ identifier: Schema.String, description: Schema.NullOr(Schema.String).pipe(AutomationError.Result, Schema.optionalKey) });
 const arrayPage = { maxArrayCount: Schema.optionalKey(Schema.Natural), arrayOffsets: Schema.optionalKey(Schema.Record(Schema.String, Schema.Natural)) };
+const Parameterized = Schema.TaggedUnion({
+    ...Struct.Record(['stringForRange', 'boundsForRange', 'attributedStringForRange'], {
+        start: Schema.Natural.annotate({ description: 'Starting UTF-16 offset.' }),
+        end: Schema.Natural.annotate({ description: 'Exclusive ending UTF-16 offset.' }),
+    }),
+    cellForColumnAndRow: Struct.Record(['column', 'row'], Schema.Natural),
+    indexForChild: { child: ElementReference },
+}).check(Schema.makeFilter((read) => !('start' in read) || read.start <= read.end || 'end must be at or after start'));
 const Inspection = Schema.Struct({
     ...Struct.Record(['attributes', 'relationships', 'excludedAttributes', 'excludedRoles'], Schema.String.pipe(Schema.Array, Schema.optionalKey)),
     xml: Schema.optionalKey(Schema.Literals(['metadata', 'unprotected'])),
@@ -16,11 +24,8 @@ const Inspection = Schema.Struct({
     ...arrayPage,
     details: Schema.Literals(['allAttributes', 'actions', 'actionDescriptions', 'parameterizedAttributes']).pipe(Schema.Array, Schema.optionalKey),
 }).check(Schema.makeFilter(({ attributes, details }) => attributes === undefined || details?.includes('allAttributes') !== true || 'allAttributes requires omitting attributes'));
-const Attribute = Schema.Struct({
-    name: Schema.String,
-    observation: Schema.TaggedUnion({ value: { value: InterfaceElement.attributeValue(ElementReference) }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {}, null: {}, missing: {} }),
-    ...Struct.Record(['count', 'offset'], Schema.optionalKey(Schema.Natural)),
-});
+const Observation = Schema.TaggedUnion({ value: { value: InterfaceElement.attributeValue(ElementReference) }, refused: { code: Schema.Int }, unanswered: {}, malformed: {}, protected: {}, null: {}, missing: {} });
+const Attribute = Schema.Struct({ name: Schema.String, observation: Observation, ...Struct.Record(['count', 'offset', 'nextOffset'], Schema.optionalKey(Schema.Natural)), ...Struct.Record(['error', 'countError'], Schema.optionalKey(AutomationError.Json)) });
 const nodeFields = { reference: ElementReference, attributes: Schema.Array(Attribute) };
 const Limits = Schema.Array(Schema.Literals(['nodes', 'depth', 'results', 'unavailable', 'edges', 'array', 'attributes', 'deadline']));
 const InspectionResult = Schema.Struct({
@@ -66,11 +71,16 @@ class InterfaceQuery extends Schema.Opaque<InterfaceQuery>()(
         offset: Schema.optionalKey(Schema.Natural),
         limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         inspection: Schema.optionalKey(Inspection),
-    }).check(Schema.makeFilter((query) => query.inspection === undefined || Struct.keys(query).every((field) => field === 'inspection' || field === 'root') || 'inspection takes only a root')),
+        parameterized: Schema.optionalKey(Parameterized),
+    }).check(
+        Schema.makeFilter((query) => query.inspection === undefined || Struct.keys(query).every((field) => field === 'inspection' || field === 'root') || 'inspection takes only a root'),
+        Schema.makeFilter((query) => query.parameterized === undefined || Struct.keys(query).every((field) => field === 'parameterized' || field === 'root') || 'parameterized reads take only a root'),
+    ),
 ) {
     static readonly ElementReference = ElementReference;
+    static readonly Parameterized = Parameterized;
     static readonly Target = Target;
-    static readonly Results = Schema.Struct({ matches: Schema.Array(Schema.Struct(nodeFields)), visited: Schema.Natural, limits: Limits, inspection: Schema.optionalKey(InspectionResult) });
+    static readonly Results = Schema.Struct({ matches: Schema.Array(Schema.Struct(nodeFields)), visited: Schema.Natural, limits: Limits, inspection: Schema.optionalKey(InspectionResult), parameterized: Schema.optionalKey(Schema.Struct({ reference: ElementReference, observation: Observation })) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

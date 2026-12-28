@@ -48,12 +48,12 @@ extension ActionStep {
 
         // --- [INPUT]
 
-        var receiving: InputRoute {
+        var receiving: (host: CGWindowID, drawing: CGWindowID) {
             get async throws(AutomationError) {
                 try requireInput()
-                let window = try await AutomationError.catching { try await element.inputWindow(using: windowRecords, fallback: located) }
-                return switch window {
-                case let number?: .window(number: number)
+                let windows = try await AutomationError.catching { try await element.inputWindows(using: windowRecords) }
+                return switch windows.receiver ?? located {
+                case let drawing?: (windows.host ?? located ?? drawing, drawing)
                 case nil: throw .absent
                 }
             }
@@ -62,7 +62,7 @@ extension ActionStep {
         private func requireInput() throws(AutomationError) {
             switch routes.contains(.window) || routes.contains(.focused) {
             case true: ()
-            case false: throw .undelivered(routes: [.init(route: .window, failure: .refused)])
+            case false: throw .undelivered(routes: [])
             }
         }
 
@@ -71,7 +71,7 @@ extension ActionStep {
             let revealed: Sample? =
                 switch (sample, accessible) {
                 case (let sample?, _): sample
-                case (nil, false): throw .undelivered(routes: [.init(route: .accessibility, failure: .refused)])
+                case (nil, false): throw .undelivered(routes: [])
                 case (nil, true):
                     try await AutomationError.catching {
                         try await element.access(priority: .high, call: .action) { target throws(AccessibilityError) -> Sample? in
@@ -93,40 +93,42 @@ extension ActionStep {
 
         func click() async throws(AutomationError) -> ExecutionPlan {
             let input = try await clickInput()
-            return .posting(route: try await receiving, inputs: [input], readBack: .change)
+            return .posting(window: try await receiving.drawing, inputs: [input], readBack: .change)
         }
 
-        func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) async throws(AutomationError) -> PlannedStep {
-            let route = try await receiving
+        func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = [], selection: Selection? = nil) async throws(AutomationError) -> PlannedStep {
+            let windows = try await receiving
             let focused = try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit)
             let inputs: [Input<Sample>] =
                 switch (typed.first?.pacing.edge, focused, accessible) {
+                case _ where selection != nil: typed
                 case (.up, _, _), (_, true, _): typed
                 case (_, false, true) where try await element.requestKeyboardFocus(within: session.policy.lineageLimit): typed
                 default: [try await clickInput()] + typed
                 }
-            let plan = ExecutionPlan.posting(route: route, inputs: inputs, readBack: readBack)
-            return PlannedStep(window: located, plan: plan, tried: tried, focus: (element, nil, !focused))
+            let plan = ExecutionPlan.posting(window: windows.drawing, inputs: inputs, readBack: readBack)
+            return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection, selection != nil || !focused), needsPromotion: !focused)
         }
 
         // --- [PRESSES]
 
         func press(_ action: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
-            let children = try AutomationError.catching { () throws(AccessibilityError) -> [Element] in
-                switch action {
-                case .press where accessible && !presented && !read.actions.contains(.press):
-                    _ = try read.metadata.actions.required(or: .missing).observedValue
-                    let index = try read.observations.firstIndex { $0.name == .children }.required(or: .missing)
-                    switch (read.role, read.referenceFailures[index]?.first) {
-                    case (.row, _): return []
-                    case (_, let failure?): throw failure
-                    default:
-                        let value = try read.observations[index].observation.value(process: element.process?.pid)
-                        return try value?.list.required().map { slot throws(AccessibilityError) in try slot.element.required() } ?? []
+            let children: [Element] =
+                switch (action, accessible, presented) {
+                case (.press, true, false) where !read.actions.contains(.press):
+                    try AutomationError.catching {
+                        _ = try read.metadata.actions.required(or: .missing).observedValue
+                        let index = try read.observations.firstIndex { $0.name == .children }.required(or: .missing)
+                        switch (read.role, read.referenceFailures[index]?.first) {
+                        case (.row, _): return []
+                        case (_, let failure?): throw failure
+                        default:
+                            let value = try read.observations[index].observation.value(process: element.process?.pid)
+                            return try value?.list.required().map { slot throws(AccessibilityError) in try slot.element.required() } ?? []
+                        }
                     }
-                default: return []
+                default: []
                 }
-            }
             let pressable = try await children.concurrentMap { child async throws(AutomationError) -> Element? in
                 let answer = await Result { () async throws(AccessibilityError) in try await child.supports(.press) }
                 let supported: Bool? = try AutomationError.catching { try answer.observedValue }
@@ -156,7 +158,7 @@ extension ActionStep {
             case (.press, true, _) where read.role == .row && !read.actions.contains(.press): return try await selectRow()
             case (.press, false, _): return planned(try await click())
             case (_, true, _): return try await perform(action)
-            case (_, false, _): throw .undelivered(routes: [.init(route: .accessibility, failure: .refused)])
+            case (_, false, _): throw .undelivered(routes: [])
             }
         }
 
@@ -183,8 +185,8 @@ extension ActionStep {
             }
             return switch (owner, selected) {
             case (let owner?, _): try await selectRow(using: owner, selected: selected)
-            case (nil, nil): planned(try await click(), [.accessibility(.refused)])
-            case (nil, .some): throw .undelivered(routes: [.accessibility(.refused)])
+            case (nil, nil): planned(try await click())
+            case (nil, .some): throw .undelivered(routes: [])
             }
         }
 
@@ -379,7 +381,7 @@ extension ActionStep {
                 let expected = expecting(value, before: shown)
                 let plan: ExecutionPlan =
                     switch pressed.plan {
-                    case .posting(let route, let inputs, _): .posting(route: route, inputs: inputs, readBack: expected)
+                    case .posting(let window, let inputs, _): .posting(window: window, inputs: inputs, readBack: expected)
                     case .pressing(let target, let action, _, let expectation): .pressing(element: target, action: action, readBack: expected, expectation: expectation)
                     case .uncertain: .uncertain(expected)
                     case .proven(.unanswered): pressed.plan
@@ -409,7 +411,7 @@ extension ActionStep {
                     }
                 return try await aim([selectAll, Input<Sample>(entering: text), commit].compactMap(\.self), readBack: expecting(target, before: current), tried: tried)
             case (_, nil) where accessible: throw tried.last?.failure ?? .readBack(shown)
-            case (_, nil): throw .undelivered(routes: [.accessibility(.refused)])
+            case (_, nil): throw .undelivered(routes: [])
             }
         }
 
@@ -583,7 +585,6 @@ extension ElementSnapshot {
         case false: self
         }
     }
-
 }
 
 extension ElementSnapshot<Element> {

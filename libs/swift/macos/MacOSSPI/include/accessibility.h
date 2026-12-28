@@ -38,22 +38,22 @@ CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
 #ifdef __OBJC__
-#define AX_ATTRIBUTE(name, stem) SPI_WEAK_VALUE(NSAccessibilityAttributeName, ax_##name##_attribute, NSAccessibility##stem##Attribute, @"AX" #stem)
+#define AX_ATTRIBUTE(name, stem) SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_##name##_attribute, NSAccessibility##stem##Attribute, @"AX" #stem)
 AX_ATTRIBUTE(content_size, ContentSize)
 AX_ATTRIBUTE(enhanced_user_interface, EnhancedUserInterface)
-SPI_WEAK_VALUE(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibilityFrameAttribute, @"AXFrame")
+SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibilityFrameAttribute, @"AXFrame")
 AX_ATTRIBUTE(full_screen, FullScreen)
 AX_ATTRIBUTE(preferred_language, PreferredLanguage)
 AX_ATTRIBUTE(sections, Sections)
-SPI_WEAK_VALUE(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
+SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
 AX_ATTRIBUTE(supports_main_thread_idle, SupportsMainThreadIdleNotification)
 AX_ATTRIBUTE(user_input_labels, UserInputLabels)
 #undef AX_ATTRIBUTE
 
-SPI_WEAK_VALUE(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
-SPI_WEAK_VALUE(NSAccessibilitySubrole, ax_segment_subrole, NSAccessibilitySegmentSubrole, @"AXSegment")
+SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
+SPI_WEAK_OBJECT(NSAccessibilitySubrole, ax_segment_subrole, NSAccessibilitySegmentSubrole, @"AXSegment")
 
-#define AX_NOTIFICATION(name, stem) SPI_WEAK_VALUE(NSAccessibilityNotificationName, ax_##name##_notification, NSAccessibility##stem##Notification, @"AX" #stem)
+#define AX_NOTIFICATION(name, stem) SPI_WEAK_OBJECT(NSAccessibilityNotificationName, ax_##name##_notification, NSAccessibility##stem##Notification, @"AX" #stem)
 AX_NOTIFICATION(event_processed, EventProcessed)
 AX_NOTIFICATION(focused_tab_changed, FocusedTabChanged)
 AX_NOTIFICATION(main_thread_idle, MainThreadIdle)
@@ -61,9 +61,9 @@ AX_NOTIFICATION(remote_elements_added, RemoteApplicationElementsAdded)
 AX_NOTIFICATION(remote_elements_removed, RemoteApplicationElementsRemoved)
 #undef AX_NOTIFICATION
 
-#define AX_INFO_KEY(name, key) SPI_WEAK_VALUE(NSAccessibilityNotificationUserInfoKey, ax_##name##_key, NSAccessibility##key, @"AX" #key)
+#define AX_INFO_KEY(name, key) SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_##name##_key, NSAccessibility##key, @"AX" #key)
 AX_INFO_KEY(event_source_process_id, EventSourceProcessIDKey)
-SPI_WEAK_VALUE(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
+SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
 AX_INFO_KEY(event_source_user_data, EventSourceUserDataKey)
 AX_INFO_KEY(remote_application_elements, RemoteApplicationElementsKey)
 #undef AX_INFO_KEY
@@ -90,8 +90,8 @@ AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
 CF_IMPLICIT_BRIDGING_DISABLED
 
 [[gnu::nothrow]] static inline bool ax_ui_element_hierarchy_is_available(void) {
-#define AX_HIERARCHY_PRESENT(name) &&&kAXUIElementCopyHierarchy##name##Key != nullptr
-    return ax_ui_element_copy_hierarchy != nullptr AX_HIERARCHY_KEYS(AX_HIERARCHY_PRESENT);
+#define AX_HIERARCHY_PRESENT(name) && (&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)
+    return &ax_ui_element_copy_hierarchy != nullptr AX_HIERARCHY_KEYS(AX_HIERARCHY_PRESENT);
 #undef AX_HIERARCHY_PRESENT
 }
 

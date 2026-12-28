@@ -67,6 +67,28 @@ public struct ParameterizedAttribute<Input: Sendable, Value: Sendable>: Sendable
 
     package func value(passing input: Input, on target: Element) throws(AccessibilityError) -> Value? { try value(passing: input, reading: target.rawValue, on: target, requiringValue: false) }
 
+    package func observation(
+        passing input: Input, on target: Element, projecting project: @Sendable (Value) -> AttributeValue<Element>?
+    ) throws(AccessibilityError) -> AttributeObservation<Element> {
+        let (status, raw) = try target.rawValue.answer(to: name, passing: encode(input, target), call: call)
+        switch (status, raw) {
+        case (.success, nil): return .missing
+        case (.success, let value?) where CFGetTypeID(value) == CFNullGetTypeID(): return .null
+        case (.success, let value?) where CFGetTypeID(value) == AXValueGetTypeID() && AXValueGetType(unsafe unsafeDowncast(value, to: AXValue.self)) == .axError:
+            return switch AttributeValue.observe(value) {
+            case .refused(let answer): .refused(answer)
+            case .unanswered: .unanswered
+            default: .malformed
+            }
+        case (.success, let value?):
+            do throws(AccessibilityError) { return try project(decode(value, target)).map(AttributeObservation.value) ?? .refused(.noValue) } catch where error.cause == .malformed {
+                return .malformed
+            }
+        case (.cannotComplete, _): return .unanswered
+        case (let answer, _): return .refused(answer)
+        }
+    }
+
     private func value(passing input: Input, reading raw: AXUIElement, on target: Element, requiringValue: Bool) throws(AccessibilityError) -> Value? {
         try raw.projectedValue(name, passing: encode(input, target), call: call, requiringValue: requiringValue) { value throws(AccessibilityError) in .some(try decode(value, target)) }
     }
@@ -132,7 +154,7 @@ extension AXUIElement {
         _ name: NSAccessibility.ParameterizedAttribute, passing input: CFTypeRef, call: AccessibilityCall = .read, requiringValue: Bool = false,
         decoding decode: (CFTypeRef) throws(AccessibilityError) -> Value?
     ) throws(AccessibilityError) -> Value? {
-        switch (answer(to: name, passing: input, call: call), call, requiringValue) {
+        switch (try answer(to: name, passing: input, call: call), call, requiringValue) {
         case ((.success, let value?), _, _): .some(try decode(value).required())
         case ((.success, nil), _, _): throw .missing
         case ((let status, _), .read, false) where status.isAbsent: nil

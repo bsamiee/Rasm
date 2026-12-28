@@ -11,7 +11,6 @@ use krilla::embed::{AssociationKind, EmbeddedFile, MimeType};
 use krilla::error::KrillaError;
 use krilla::geom;
 use krilla::metadata::DateTime;
-use krilla::page::PageSettings;
 use krilla::tagging;
 use kurbo::{Affine, Line, Rect, Shape as _, Size, Vec2};
 use linebender_resource_handle::{Blob, FontData};
@@ -25,7 +24,8 @@ use rasm_drawing::strokes::{Alignment, Dashes, Linetype, Pen};
 use rasm_drawing::text::{Glyph, GlyphRun, Text};
 use rasm_drawing::{Cmyk, Color, Element, LineworkError, Path, Placement, Side, Target};
 use rasm_pdf::authoring::standards::Standards;
-use rasm_pdf::authoring::{Options, Structure, TagError, author, scan};
+use rasm_pdf::authoring::{Options, Paper, Structure, TagError, author, scan};
+use rasm_pdf::placement::Boundary;
 use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{PdfError, Refusal, Subject};
 use rstest::rstest;
@@ -40,7 +40,7 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 use xmp_writer::Namespace;
 
 use crate::errors::Failure;
-use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, raster, rect_fill, simple_page};
+use crate::fixtures::{TOLERANCE, base_options, filled_layer, has_name, raster, raw_pdf, rect_fill, simple_page};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -75,6 +75,25 @@ where
 // --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [PAGE_CONTENT]
+
+#[test]
+fn placed_pages_share_a_source_and_keep_the_page_selection() -> Result<(), Failure> {
+    let source = raw_pdf([b"1 0 0 rg 0 0 200 100 re f", b"0 0 1 rg 0 0 200 100 re f"])?;
+    let bytes = Arc::<[u8]>::from(source.bytes());
+    let page = |indices: [usize; 3]| {
+        let elements = indices.into_iter().enumerate().map(|(slot, page)| {
+            let transform = Affine::scale_non_uniform(40., 20.).then_translate(Vec2::new(40. * slot as f64, 0.));
+            Ok::<_, Failure>(Element::Placed { content: rasm_drawing::Content::Pdf { bytes: Arc::clone(&bytes), page }, placement: Placement::try_new(transform)?, .. })
+        }).collect::<Result<_, _>>()?;
+        simple_page(Size::new(120., 20.), vec![Layer { name: Arc::from("Images"), elements, .. }])
+    };
+    let document = author([page([1, 0, 1])?], base_options()?)?;
+    let image = Renderer::new(&document, &raster(72.)?)?.render(0, None)?.image;
+    assert_eq!([20, 60, 100].map(|x| image.get_pixel(x, 10).0), [[0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255]]);
+    assert_matches!(author([page([1, 2, 0])?], base_options()?), Err(PdfError::Refused(errors))
+        if matches!(errors.first(), (Subject::Element { index: 1, .. }, PdfError::Page { index: 2, count: 2 })));
+    Ok(())
+}
 
 #[rstest]
 #[case::keep_inside(Side::Inside, [[255; 4], [0, 0, 0, 255], [255; 4]])]
@@ -296,7 +315,7 @@ fn author_keeps_semantic_ids_in_the_page_stream_and_emits_supplied_page_boxes() 
             tag: tagging::Tag::Figure(Some(alt.to_owned())).into(),
             children: vec![Structure::Element { page: 0, layer: 0, index: 1 }],
         }],
-        page_settings: [(0, PageSettings::from_wh(120.0, 80.0).ok_or(Location::caller())?.with_trim_box(geom::Rect::from_ltrb(5.0, 2.0, 113.0, 70.0)))].into_iter().collect(),
+        page_settings: [(0, Paper { boxes: [(Boundary::Trim, geom::Rect::from_ltrb(5., 2., 113., 70.))].into(), .. })].into(),
         ..base_options()?.clone()
     };
     let document = author([page], &options)?;

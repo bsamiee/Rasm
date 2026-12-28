@@ -78,7 +78,7 @@ public struct WindowHit: Hashable, Sendable {
     public struct Metadata: Hashable, Sendable {
         public let ownerName: String?
         public let backingStore: CGWindowBackingType
-        public let sharingState: CGWindowSharingType
+        public let sharingState: CGWindowSharingType?
         public let memoryUsage: UInt64
         public let isInVideoMemory: Bool?
         public let isOnscreen: Bool?
@@ -86,7 +86,7 @@ public struct WindowHit: Hashable, Sendable {
         fileprivate init(_ window: [String: Any]) throws(WindowServerError) {
             ownerName = window[kCGWindowOwnerName as String] as? String
             backingStore = try WindowRecord.required(kCGWindowStoreType, (window[kCGWindowStoreType as String] as? UInt32).flatMap(CGWindowBackingType.init(rawValue:)))
-            sharingState = try WindowRecord.required(kCGWindowSharingState, (window[kCGWindowSharingState as String] as? UInt32).flatMap(CGWindowSharingType.init(rawValue:)))
+            sharingState = (window[kCGWindowSharingState as String] as? UInt32).flatMap(CGWindowSharingType.init(rawValue:))
             memoryUsage = try WindowRecord.required(kCGWindowMemoryUsage, window[kCGWindowMemoryUsage as String] as? UInt64)
             isInVideoMemory = window[kCGWindowBackingLocationVideoMemory as String] as? Bool
             isOnscreen = window[kCGWindowIsOnscreen as String] as? Bool
@@ -145,16 +145,15 @@ public struct WindowHit: Hashable, Sendable {
 extension WindowRecord {
     public init(quartz window: [String: Any], reading fields: Fields = .all) throws(WindowServerError) {
         let bounds = (window[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
-        let metadata = try Metadata(window)
         self.init(
             id: try Self.required(kCGWindowNumber, window[kCGWindowNumber as String] as? CGWindowID) { $0 != kCGNullWindowID },
             ownerPID: try Self.required(kCGWindowOwnerPID, window[kCGWindowOwnerPID as String] as? pid_t) { $0 > 0 },
             bounds: try Self.required(kCGWindowBounds, bounds) { !$0.isNull && !$0.isInfinite && $0.origin.isFinite && $0.size.isFinite },
             level: try Self.required(kCGWindowLayer, window[kCGWindowLayer as String] as? Int32), title: fields.read(.title, window[kCGWindowName as String] as? String),
-            alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: metadata.isOnscreen == true)
+            alpha: try Self.required(kCGWindowAlpha, window[kCGWindowAlpha as String] as? Float, (0...1).contains), isOrderedIn: window[kCGWindowIsOnscreen as String] as? Bool == true)
         hasPrivateMetadata = false
         hasParentInformation = false
-        self.metadata = fields.read(.metadata, metadata)
+        metadata = fields.read(.metadata, try? Metadata(window))
     }
 
     private static func required<Value>(_ key: CFString, _ value: Value?, _ accepts: (Value) -> Bool = { _ in true }) throws(WindowServerError) -> Value {

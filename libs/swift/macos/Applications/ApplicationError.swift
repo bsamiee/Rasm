@@ -17,14 +17,18 @@ public import System
     case absent
     case alreadyRunning
     case multipleInstancesProhibited(running: ProcessInstance)
+    case launchTimedOut
     case notRunning
     case refused
+    case unsupportedOpenParameters
     case noExecutable
     case cancelled
     case undeclared
     case invalidDefinition
     case encodingFailed
     case activating
+    case deadlineExpired
+    case invalidReply
     case osa(AppleEventStatus)
     case notPermitted(AppleEventStatus)
     case undelivered(AppleEventStatus)

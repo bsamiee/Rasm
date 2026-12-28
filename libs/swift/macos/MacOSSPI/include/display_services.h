@@ -34,7 +34,11 @@ __attribute__((objc_runtime_visible))
 
 #ifdef __OBJC__
 
-[[gnu::nothrow]] static inline bool keyboard_brightness_client_is_available() { return KeyboardBrightnessClient.class != Nil; }
+[[gnu::nothrow]] static inline bool keyboard_brightness_client_is_available() {
+    const Class client = KeyboardBrightnessClient.class;
+    return [client instancesRespondToSelector:@selector(copyKeyboardBacklightIDs)] && [client instancesRespondToSelector:@selector(isKeyboardBuiltIn:)]
+        && [client instancesRespondToSelector:@selector(brightnessForKeyboard:)] && [client instancesRespondToSelector:@selector(setBrightness:forKeyboard:)];
+}
 
 #endif
 

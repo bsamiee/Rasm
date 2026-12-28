@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
 public import Concurrency
 public import Encoding
@@ -38,7 +37,7 @@ public final class Connection<Failure: Error>: Service {
     private let wire: Wire
     private let failure: @Sendable (JSONRPCError) -> Failure
     private let state = Mutex(State())
-    private let opened = Deferred<Peer, JSONRPCError>()
+    private let opened = Deferred<ProcessIdentifier?, JSONRPCError>()
     private let closing = Deferred<Void, JSONRPCError>()
     private let abandoned: (stream: AsyncStream<JSONValue>, continuation: AsyncStream<JSONValue>.Continuation)
     private let decoder = JSONDecoder.wire
@@ -46,12 +45,12 @@ public final class Connection<Failure: Error>: Service {
     public init(to transport: Transport, dialect: Dialect = .effect, options: Options = Options(), failure: @escaping @Sendable (JSONRPCError) -> Failure) {
         (self.transport, self.options, self.failure) = (transport, options, failure)
         wire = Wire(dialect: dialect, maxMessageBytes: options.maxMessageBytes, timeout: options.timeout, clock: options.clock)
-        abandoned = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(options.maxConcurrentCalls))
+        abandoned = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(max(0, options.maxConcurrentCalls)))
     }
 
-    public var isClosed: Bool { closing.isResolved }
+    public var isClosed: Bool { state.withLock { $0.ending != nil } }
 
-    public var processIdentifier: ProcessIdentifier? { get async throws(Failure) { try await converting { () async throws(JSONRPCError) in try await opened.value().processIdentifier } } }
+    public var processIdentifier: ProcessIdentifier? { get async throws(Failure) { try await converting(opened.value) } }
 
     // --- [LIFECYCLE]
 
@@ -98,7 +97,7 @@ public final class Connection<Failure: Error>: Service {
         let ending = held.ending ?? proposed
         opened.resolve(with: .failure(ending))
         closing.resolve(with: ending.is(\.closed) ? .success(()) : .failure(ending))
-        held.peer?.outgoing.finish()
+        held.peer?.finish()
         abandoned.continuation.finish()
         held.calls.values.forEach { reader in reader.end(ending) }
         held.listeners.values.lazy.flatMap(\.values).forEach { reader in reader.end(ending) }
@@ -111,7 +110,7 @@ public final class Connection<Failure: Error>: Service {
             case nil: held.peer = peer
             }
         }
-        opened.resolve(peer)
+        opened.resolve(peer.processIdentifier)
     }
 
     // --- [REQUESTS]
@@ -134,7 +133,7 @@ public final class Connection<Failure: Error>: Service {
                 }, end: { ending in reply.resolve(with: .failure(ending)) })
             defer { abandon(id) }
             return try await wire.clock.expiring(after: limit ?? wire.timeout) { () async throws(JSONRPCError) in
-                try await self.call(id, method.name, params, receiving: reader)
+                try await self.send(.call(id: id, method: method.name, params: params), receiving: reader)
                 return try await reply.value()
             }
         }
@@ -149,6 +148,7 @@ public final class Connection<Failure: Error>: Service {
     ) async throws(Failure) -> Value {
         let id = JSONValue.string(UUID().uuidString)
         let responses = Responses<Item>()
+        let reader = Reader(receive: responses.receive, end: responses.end)
         let acknowledge = { @Sendable [weak self, wire] () async throws(JSONRPCError) -> Void in
             let active = self?.state.withLock { held in held.calls[id] }
             try await self?.send(active.flatMap { _ in wire.dialect.message(wire.dialect.acknowledge, about: id) })
@@ -162,25 +162,10 @@ public final class Connection<Failure: Error>: Service {
         }
         try await converting { () async throws(JSONRPCError) in
             try await wire.clock.expiring(after: wire.timeout) { () async throws(JSONRPCError) in
-                try await self.call(id, method.name, params, receiving: Reader(receive: responses.receive, end: responses.end))
+                try await self.send(.call(id: id, method: method.name, params: params), receiving: reader)
             }
         }
         return try await consume(stream)
-    }
-
-    private func call<Params: Encodable & Sendable>(_ id: JSONValue, _ method: String, _ params: Params?, receiving reader: Reader) async throws(JSONRPCError) {
-        try requireOpen()
-        let message = try wire.encoded(Message.call(id: id, method: method, params: params))
-        let peer = try await opened.value()
-        try JSONRPCError.checkCancellation()
-        try state.withLock { held throws(JSONRPCError) in
-            switch held.ending {
-            case let ending?: throw ending
-            case nil: held.calls[id] = reader
-            }
-        }
-        await peer.outgoing.send((message, {}))
-        try JSONRPCError.checkCancellation()
     }
 
     private func abandon(_ id: JSONValue) {
@@ -237,28 +222,20 @@ public final class Connection<Failure: Error>: Service {
     }
 
     private func serve(_ peer: Peer) async throws(JSONRPCError) {
+        async let _: Void = abandoned.stream.forEach { [self] id in
+            _ = await Result { () async throws(JSONRPCError) in try await send(wire.dialect.message(wire.dialect.cancel, about: id)) }
+        }
         do throws(JSONRPCError) {
-            try await withDiscardingTaskGroup { group in
-                defer { group.cancelAll() }
-                group.addTask {
-                    await self.abandoned.stream.forEach { id in
-                        _ = await Result { () async throws(JSONRPCError) in try await self.send(self.wire.dialect.message(self.wire.dialect.cancel, about: id)) }
-                    }
+            try await peer.receive(on: wire.clock, grace: wire.timeout) { [self] message in
+                let request = try decoder.decode(Received<Call?>.self, from: message, configuration: route)
+                switch request.output.map({ call in (call, Result { () throws(JSONRPCError) in try admit(call) }) }) {
+                case (let call, .success(let stop?))?: return { await self.answer(call, on: peer, until: stop) }
+                case (let call, .failure(let refusal))?: await reply(to: call, on: peer, .failure(refusal)) {}
+                case (_, .success(nil))?, nil: ()
                 }
-                return await Result { () async throws(JSONRPCError) in
-                    try await JSONRPCError.catching {
-                        try await peer.messages.forEach { message in
-                            try Task.checkCancellation()
-                            switch try decoder.decode(Received<Call?>.self, from: message, configuration: route).output.map({ call in (call, Result { () throws(JSONRPCError) in try admit(call) }) }) {
-                            case (let call, .success(let stop?))?: group.addTask { await self.answer(call, until: stop) }
-                            case (let call, .failure(let refusal))?: await reply(to: call, .failure(refusal)) {}
-                            case (_, .success(nil))?, nil: ()
-                            }
-                        }
-                    }
-                }
-            }.get()
-        } catch where !error.isDisconnection && !error.is(\.cancelled) {
+                return nil
+            }
+        } catch where !Task.isCancelled && !error.isDisconnection && !error.is(\.cancelled) {
             finish(error)
             throw error
         }
@@ -295,7 +272,7 @@ public final class Connection<Failure: Error>: Service {
         }
     }
 
-    private func answer(_ call: Call, until stop: Deferred<Void, Never>) async {
+    private func answer(_ call: Call, on peer: Peer, until stop: Deferred<Void, Never>) async {
         let answer = await Task.race(
             {
                 await Result { () async throws(any Error) in
@@ -312,38 +289,44 @@ public final class Connection<Failure: Error>: Service {
             }
         }
         defer { release() }
-        await reply(to: call, answer, whenTaken: release)
+        await reply(to: call, on: peer, answer, whenTaken: release)
     }
 
-    private func reply(to call: Call, _ answer: Result<JSONValue, any Error>, whenTaken: @escaping @Sendable () -> Void) async {
+    private func reply(to call: Call, on peer: Peer, _ answer: Result<JSONValue, any Error>, whenTaken: @escaping @Sendable () -> Void) async {
         let message = Result { () throws(any Error) -> Data? in try wire.result(call.id, answer.get()) }.flatMapError { error in
             Result { () throws(JSONRPCError) in try wire.refusal(call.id, by: error) }
         }
         switch message {
-        case .success(let data): _ = await Result { () async throws(JSONRPCError) in try await enqueue(data, whenTaken: whenTaken) }
+        case .success(let data): await peer.send(data, whenTaken: whenTaken)
         case .failure(let error): finish(error)
         }
     }
 
     // --- [SENDING]
 
-    private func send(_ message: Message<some Encodable & Sendable>?) async throws(JSONRPCError) {
+    private func send(_ message: Message<some Encodable & Sendable>?, receiving reader: Reader? = nil) async throws(JSONRPCError) {
         switch message {
         case nil: return
         case let message?:
             try requireOpen()
-            try await enqueue(wire.encoded(message)) {}
-            try requireOpen()
-        }
-    }
-
-    private func enqueue(_ data: Data?, whenTaken: @escaping @Sendable () -> Void) async throws(JSONRPCError) {
-        switch data {
-        case let message?:
-            let peer = try await opened.value()
-            try requireOpen()
-            await peer.outgoing.send((message, whenTaken))
-        case nil: whenTaken()
+            let data = try wire.encoded(message)
+            _ = try await opened.value()
+            let peer = try state.withLock { held throws(JSONRPCError) in
+                switch held.peer {
+                case nil: throw held.ending ?? .closed
+                case let peer?:
+                    _ = message.id.map { held.calls[$0] = reader }
+                    return peer
+                }
+            }
+            switch await peer.offer(data) {
+            case true: ()
+            case false:
+                _ = message.id.flatMap { id in state.withLock { $0.calls.removeValue(forKey: id) } }
+                try await closing.value()
+                throw .closed
+            }
+            try JSONRPCError.checkCancellation()
         }
     }
 

@@ -196,7 +196,7 @@ fn raw_packet_access_can_repair_malformed_xml_and_refuses_invalid_installations(
 fn rdf_shapes_preserve_lexical_forms_through_targeted_edits() -> Result<(), Failure> {
     const NS: &str = "urn:example:review";
     const RAW: &[u8] = br##"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:r="urn:example:review">
-<rdf:Description rdf:about=""><r:review rdf:parseType="Resource">
+<rdf:Description rdf:about="" r:proof="draft"><r:review rdf:parseType="Resource">
   <r:edition><rdf:Description><rdf:value xml:lang="en">First</rdf:value><r:agency rdf:resource="urn:reviewers:one" r:authority="central"/></rdf:Description></r:edition>
   <r:compact rdf:value="original" r:registry="external"/>
   <r:summary><rdf:Description r:pages="140" r:medium="screen"/></r:summary>
@@ -219,6 +219,7 @@ fn rdf_shapes_preserve_lexical_forms_through_targeted_edits() -> Result<(), Fail
     assert_eq!(fields[1].1.literal(), Some("original"));
     assert_eq!(fields[1].1.qualifiers().find(|(name, _)| *name == registry).and_then(|(_, qualifier)| qualifier.literal()), Some("external"));
     assert_eq!(fields[3].1.fields().next().and_then(|(_, field)| field.literal()), Some("sole field"));
+    xmp.set_text((NS, "proof"), "accepted")?;
     xmp.write(review, &[Step::Field(edition)], |value| value.value("Second"))?;
     xmp.write(review, &[Step::Field(edition), Step::Qualifier(agency)], |value| value.uri("urn:reviewers:two"))?;
     xmp.write(review, &[Step::Field(summary), Step::Field(pages)], |value| value.value(143_i32))?;
@@ -231,6 +232,7 @@ fn rdf_shapes_preserve_lexical_forms_through_targeted_edits() -> Result<(), Fail
         node.has_tag_name(agency) && node.attribute((RDF, "resource")) == Some("urn:reviewers:two") && node.attribute((NS, "authority")) == Some("central")
     }));
     assert!(parsed.descendants().any(|node| node.attribute(pages) == Some("143") && node.attribute((NS, "medium")) == Some("screen")));
+    assert!(parsed.descendants().any(|node| node.has_tag_name((RDF, "Description")) && node.attribute((NS, "proof")) == Some("accepted")));
     assert_eq!(xmp.text((NS, "other")).next(), Some(Some("opaque")));
     Ok(())
 }
@@ -254,7 +256,7 @@ fn xmp_media_history_splice_keeps_existing_events_and_identity() -> Result<(), F
     xmp.set_text((media, "InstanceID"), "xmp.iid:version-two")?;
     xmp.set_text((media, "VersionID"), "2")?;
     let (kind, items) = xmp.values(history).next().and_then(|value| value.array()).ok_or(Location::caller())?;
-    assert_matches!(kind, RdfCollectionType::Seq);
+    assert!(matches!(kind, RdfCollectionType::Seq));
     let actions = items.filter_map(|item| item.fields().find(|(name, _)| *name == action).and_then(|(_, action)| action.literal())).collect::<Vec<_>>();
     assert_eq!(actions, ["created", "saved"]);
     assert_eq!(xmp.text((media, "DocumentID")).next(), Some(Some("xmp.did:file")));
