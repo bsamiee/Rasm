@@ -305,7 +305,7 @@ public closed record WidgetHost {
             DocumentObject => WidgetNeeds.DocumentObject,
             Unselectable => WidgetNeeds.UnselectableObject,
             Grips => WidgetNeeds.GripStatus | (deletesGrips ? WidgetNeeds.GripDeletion : WidgetNeeds.None),
-            Overlay { In: ViewportSet.One { Target: not ViewportTarget.Active } } => WidgetNeeds.OneViewport,
+            Overlay { In: ViewportTarget and not ViewportTarget.Active } => WidgetNeeds.OneViewport,
             Overlay or Drawn => WidgetNeeds.None,
         }) | (widget.ParticipatesInOutput ? WidgetNeeds.Output : WidgetNeeds.None), (needs, row) => needs
             | (row.First is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true } ? WidgetNeeds.Keys : WidgetNeeds.None)

@@ -112,7 +112,7 @@ internal sealed partial class NoticeSender(HttpClient client) {
                IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
                    .Bind(static current => current ? FinishingPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
                FinishingPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
-               new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
+               new Notice.Toast(doc, new ViewportTarget.Active(), description).Show().Map(static _ => unit)).As()).As()
            select unit;
 
     private IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)

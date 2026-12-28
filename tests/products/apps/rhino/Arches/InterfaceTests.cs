@@ -44,7 +44,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
                     (state, row) => menu.Swap(_ => draw(state, row))),
             }
             from shown in author.Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay {
-                Document = Some(doc), In = new ViewportSet.One(new ViewportTarget.Id(view.ActiveViewportID)),
+                Document = Some(doc), In = new ViewportTarget.Id(view.ActiveViewportID),
             }))
             let owner = Assert.Single(menu.Value.Parts, static part => part.FocusKey == Some(ArchParameters.Ring.Key) && part.Input is PartInput.Press)
             from pressed in Assert.IsType<PartInput.Press>(owner.Input).Run.Ran([], arch.Top)

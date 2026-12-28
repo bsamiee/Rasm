@@ -220,7 +220,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
-    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportSet.One { Target: ViewportTarget.Active } };
+    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }

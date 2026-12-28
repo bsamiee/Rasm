@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
@@ -123,7 +124,7 @@ public sealed class PageTests(Fixtures fixtures) {
                 PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight = 1d,
             }) != Guid.Empty))
             from rows in Captures.Each(doc, new PictureSource.Printed(new PageSource.Views(
-                    new ViewportSet.One(new ViewportTarget.Id(page.MainViewport.Id)), print.Request)),
+                    new ViewportTarget.Id(page.MainViewport.Id), print.Request)),
                 static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Width)
                     .Select(x => bitmap.GetPixel(x, bitmap.Height / 2) is { A: > 127 } pixel && pixel.GetBrightness() < 0.5f).ToArray()))
             select Assert.Single(rows)).Bracket().OnMainThread);
@@ -145,7 +146,7 @@ public sealed class PageTests(Fixtures fixtures) {
         await RhinoHost.RunAsync((
             from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
             from detail in IO.lift(() => Assert.IsType<DetailViewObject>(page.AddDetailView("Top", new Point2d(20, 20), new Point2d(120, 120), DefinedViewportProjection.Top)))
-            let wanted = new ViewportFocus.Detail(page.MainViewport.Id, detail.Id)
+            let wanted = new ViewportFocus(page.MainViewport.Id, Space.Page, detail.Id)
             let port = detail.DetailGeometry.Viewport.Id
             from byObject in Viewports.With(doc, new ViewportTarget.Id(detail.Id), static row => IO.lift(() => (row.Viewport.Id, row.Focus)))
             from byPort in Viewports.With(doc, new ViewportTarget.Id(port), static row => IO.lift(() => (row.Viewport.Id, row.Focus)))
@@ -171,7 +172,7 @@ public sealed class PageTests(Fixtures fixtures) {
         (ViewportFocus initial, ViewportFocus final) = await RhinoHost.RunAsync((
             from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
             from before in focus.Read
-            from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus.Model(page.MainViewport.Id)).RunSafeAsync(env))
+            from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus(page.MainViewport.Id, Space.Model)).RunSafeAsync(env))
             from refusal in IO.lift(() => Expect.FailedReason(refused, RhinoReason.Mismatched))
             from after in focus.Read
             select (before, after)).Bracket().OnMainThread);

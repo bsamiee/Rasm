@@ -326,15 +326,14 @@ internal static class ViewRows {
             from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
                 static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
             let target = port.Target
-            let viewports = new ViewportSet.One(target)
             let timing = PanelInterface.Move
             from here in new CameraSource.Port(target).Read(doc)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
             from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(viewports, destination, timing.Length,
+                ? new CameraMove(target, destination, timing.Length,
                     share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
                     port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
-                : destination.Write(doc, viewports, port.Redraw).Map(unit)
+                : destination.Write(doc, target, port.Redraw).Map(unit)
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)

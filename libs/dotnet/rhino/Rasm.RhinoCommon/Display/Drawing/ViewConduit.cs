@@ -130,7 +130,7 @@ public sealed record ViewConduit {
 
     private static IO<Ports> Resolve(Option<ConduitBinding> binding, bool refresh)
         => binding.ToSeq().Bind(static target => target.Sets
-                .Bind(static set => set is ViewportSet.Many many ? many.Targets.Map<ViewportSet>(static one => new ViewportSet.One(one)) : Seq(set))
+                .Bind(static set => set is Seq<ViewportTarget> targets ? targets.Map<ViewportSet>(static one => one) : Seq(set))
                 .Map(set => (target.Document, Set: set)))
             .MapM(row => refresh
                 ? Viewports.Resolve(row.Document, row.Set) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<ViewportRef>()))

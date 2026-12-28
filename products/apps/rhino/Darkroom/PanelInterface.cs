@@ -73,7 +73,7 @@ internal static class PanelInterface {
         });
 
     private static IO<Unit> Notify(RhinoDoc document, string message)
-        => new Notice.Toast(document, new ViewportSet.One(new ViewportTarget.Active()), message).Show().Map(unit);
+        => new Notice.Toast(document, new ViewportTarget.Active(), message).Show().Map(unit);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
