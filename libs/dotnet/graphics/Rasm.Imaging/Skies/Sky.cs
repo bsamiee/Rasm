@@ -92,6 +92,8 @@ public sealed record Sky : IEffect<Sky> {
     public static Sky Dusty { get; } = new() { Air = SkyAir.Earth.With(SkyMatter.Dust) };
     public static Sky Starlit { get; } = new() { Lights = [], Night = SkyNight.Clear, White = UnitsNet.Luminance.FromCandelasPerSquareMeter(1.25e-3d) };
 
+    public static Sky PolarNight { get; } = Starlit with { Aurora = Skies.Aurora.Default, White = UnitsNet.Luminance.FromCandelasPerSquareMeter(0.03d) };
+
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
     private static readonly Matrix4x4 s_middle = new(0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f);
 
@@ -108,6 +110,9 @@ public sealed record Sky : IEffect<Sky> {
 
     [Description("Stars and the light between them, drawn while no sun is up")]
     public Option<SkyNight> Night { get; init; }
+
+    [Description("Curtains of light high above, which the glow of the sky outshines by day")]
+    public Option<Aurora> Aurora { get; init; }
 
     [Description("Decks of cloud, in any order"), MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
@@ -127,8 +132,8 @@ public sealed record Sky : IEffect<Sky> {
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs
-        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Lights.Choose(static light => light.Face) + Night.Bind(static night => night.Galaxy).ToSeq() }
-            + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) ? Clock.Needs : EffectNeeds.None);
+        => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Lights.Choose(static light => light.Face) + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
+            + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) || Aurora.Exists(static aurora => aurora.Moves) ? Clock.Needs : EffectNeeds.None);
 
     [Description("Light from every direction, clouds included, for lighting a scene. Equirectangular, with the world's first axis in the middle and the second to its left")]
     public Fin<Picture> Panorama(EffectContext context)
@@ -145,10 +150,11 @@ public sealed record Sky : IEffect<Sky> {
 
     private Fin<ProceduralField.SkyView> Seen(EffectContext context) {
         CloudDrawing drawing = Drawing.IfNone(context.Rendering ? CloudDrawing.Still : CloudDrawing.Live);
-        return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)))
-            .Apply((camera, faces, galaxy) => new ProceduralField.SkyView(
+        Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
+        return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
+            .Apply((camera, faces, galaxy, electrons, energy) => new ProceduralField.SkyView(
                 this, context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-                Faces = faces, Galaxy = galaxy, Volumes = context.Volumes.Map(static grid => grid.Cells),
+                Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy, Volumes = context.Volumes.Map(static grid => grid.Cells),
             }).As();
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();

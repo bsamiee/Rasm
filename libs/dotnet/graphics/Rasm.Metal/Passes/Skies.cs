@@ -45,12 +45,17 @@ internal static class Atmospheres {
 
     internal static Work Encode(ProceduralField.SkyView sky, PixelExtent extent)
         => Work.Draw(sky, extent, static (scope, held, destination) =>
-            scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, pins, destination), (effect_sky_role.picture, destination), [
+            from size in IO.lift(destination.Dimensions)
+            from curtains in held.Settings.Aurora.Traverse(aurora => scope.Record(nameof(Planners.effect_aurora_plan), pins => Curtained(aurora, held, pins), size,
+                [(effect_aurora_role.light, new PlannedSource(Option<IMTLTexture>.None))], [(effect_aurora_role.current, held.Electrons), (effect_aurora_role.energy, held.Energy)])).As()
+            from drawn in scope.Record(nameof(NativeMethods.effect_sky_plan), pins => Scene(held, pins, destination), (effect_sky_role.picture, destination), [
                 (effect_sky_role.scene, held.Scene), (effect_sky_role.depth, held.Depth), (effect_sky_role.galaxy, held.Galaxy),
+                .. curtains.Bind(static made => made.Find(effect_aurora_role.light)).Map(static light => (effect_sky_role.aurora, new PlannedSource(light))).ToSeq(),
                 .. held.Faces.Map(static (face, body) => (effect_sky_role.faces + (uint)body, new PlannedSource(face))),
                 .. held.Volumes.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume))),
                 .. held.Settings.Night.Map(static night => night.Catalog).Filter(static catalog => !catalog.IsEmpty).Map(static catalog => (effect_sky_role.stars, new PlannedSource(Cataloged(catalog)))).ToSeq(),
-            ], keeps: held.Drawing.HalfLife > NodaTime.Duration.Zero), stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
+            ], keeps: held.Drawing.HalfLife > NodaTime.Duration.Zero)
+            select drawn, stable: sky.Drawing.HalfLife == NodaTime.Duration.Zero);
 
     internal static Fin<Work> Encode(ProceduralField.Fog fog, PixelExtent extent)
         => Painted(fog).Map(chain => Work.Draw((fog, chain, Colors: ColorKernels.Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer)), extent, static (scope, held, destination) =>
@@ -78,6 +83,17 @@ internal static class Atmospheres {
                 night.Parameters(turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed)),
             })).IfNone(0),
         };
+
+    private static unsafe effect_aurora Curtained(Aurora aurora, ProceduralField.SkyView sky, PinnedMemory pins) {
+        field_waypoint[] way = aurora.Ways.Fold(Seq<field_waypoint>(), static (held, places) => held + places.Map((place, index) => new field_waypoint {
+            position = new Vector3(place.X, 0f, place.Y), facing = Vector3.UnitY, pressure = 1f, from = index is 0 ? ShadingTypes.field_none : (uint)(held.Count + index - 1), smoothness = 1f,
+        }).Strict()).ToArray();
+        return new() {
+            way = pins.Of<field_waypoint>(way), way_count = (uint)way.Length, curtains = aurora.Curtains.Parameters(), green = aurora.Green, red = aurora.Red, nitrogen = aurora.Nitrogen,
+            seconds = sky.Time, seed = Seeded(sky, aurora.Seed), axis = Upright(aurora.Axis), area = aurora.Current.Map(static current => new Vector4(current.Middle, current.Half.X, current.Half.Y)).IfNone(Vector4.Zero),
+            radius = (float)sky.Settings.Air.Radius.Meters, exposure = (float)(1d / sky.Settings.White.CandelasPerSquareMeter), samples = (uint)aurora.Samples, resolution = (uint)aurora.Resolution, view = Upright(sky.Camera),
+        };
+    }
 
     [Description("What a sky states of its air and lights, seen from a camera in the world")]
     internal static effect_sky_scene Lit(Sky sky, Camera camera)

@@ -453,6 +453,7 @@ internal sealed class PictureGraph {
             ProceduralField.WetPane pane => Storms.Encode(pane, generated.Extent),
             ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),
             ProceduralField.Sea sea => Waters.Encode(sea, generated.Extent),
+            ProceduralField.IndirectLight light => Illumination.Encode(light, generated.Extent),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             DrawnIsolines lines => Surfaces.Encode(lines, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
