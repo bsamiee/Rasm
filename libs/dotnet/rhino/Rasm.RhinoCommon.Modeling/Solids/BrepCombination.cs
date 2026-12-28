@@ -20,7 +20,7 @@ public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>
     internal partial IO<Shapes<Brep>> Combined(Tolerances tolerances, Seq<Brep> breps);
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps)
-        => Calls.OnGeometry([.. breps], breps.Usable(conditions, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))), rows =>
+        => Operations.Abandonable(breps, held => held.Usable(conditions, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))), rows =>
             Combined(conditions.Tolerances, rows.Map(static row => row.Item).Strict())
                 .Map(made => made with { Sources = made.Sources.Map(owners => owners.Map(owner => rows[owner].Source).Strict()).Strict() })));
 

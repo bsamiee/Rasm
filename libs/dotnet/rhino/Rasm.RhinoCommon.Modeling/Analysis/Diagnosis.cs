@@ -75,9 +75,9 @@ public static class Diagnosis {
     public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, static _ => []);
 
     private static IO<Diagnosis<T>> Repaired<T>(Conditions conditions, T geometry, Func<DefectKind, Seq<GeometryEdit<T>>> repairs) where T : GeometryBase
-        => Calls.OnGeometry([geometry],
-            from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
-            from family in geometry switch {
+        => Operations.Detached(Seq(geometry), held =>
+            from validity in IO.lift(() => (Valid: held[0].IsValidWithLog(out string log), Log: Conversions.Present(log)))
+            from family in held[0] switch {
                 Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),
                 Brep brep when validity.Valid => IO.lift(() => (Logs: Seq<string>(), Rows: s_edges
                     .Map(kind => (Kind: kind, At: Components(ComponentIndexType.BrepEdge, Edges(conditions.Tolerances.Absolute, brep, kind).Map(static edge => edge.EdgeIndex))))
