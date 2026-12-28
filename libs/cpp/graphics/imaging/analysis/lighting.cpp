@@ -463,7 +463,7 @@ auto lamps_of(const light_rig& rig, const light_daylight& daylight) -> std::vect
         lamp.azimuth *= side;
         return lamp;
     };
-    return std::views::concat(own | std::views::transform(sided), std::views::single(sun) | std::views::take(sunlit ? 1 : 0)) | std::ranges::to<std::vector>();
+    return std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
 }
 
 auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents) -> std::vector<light_rig_lamp> {
