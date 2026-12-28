@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/fiber.h"
 #include "texel.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -27,7 +27,7 @@ typedef struct metal_layered_texture {
 #define DEVICE_POINTER(type) uint64_t
 #endif
 
-typedef enum material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
+typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
 
 typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_ended = 0U,
@@ -37,7 +37,7 @@ typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_dispersed = 1U << 3U
 } material_path_state;
 
-typedef enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
+typedef enum __attribute__((enum_extensibility(closed))) material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
 
 typedef struct material_relief {
     material_form form;
@@ -74,8 +74,7 @@ typedef struct material_part {
     DEVICE_POINTER(material_strand_point) points MEANING("Control points of Catmull-Rom strands");
     DEVICE_POINTER(uint32_t) indices MEANING("Corners of each triangle, or the first control point of each segment");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
-    uint32_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
-    uint32_t reserved;
+    uint64_t varying MEANING("Bit of every row of the texel the maps hold, in the order of their slices");
     metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 } material_part;
 

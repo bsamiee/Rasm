@@ -266,7 +266,7 @@ inline auto material_treads::operator()(const Surface_location at, const metal::
         const Place<2, 2, true> sole{.pixel = metal::float2x2(1.0F)};
         return sole.averaged(bars, across - metal::rint(across.value)) * tread;
     };
-    const auto stepped = [&](const Impression_relief over, const Strewn<2> step) {
+    const auto stepped = [&](const Impression_relief over, const Boolean_element<2> step) {
         const auto local = Dual_vector<2, 2>::made([&](const int axis) {
             const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
             return Dual<2>(step.local[axis].value * step.radius, float2(at.dx[axis], at.dy[axis]), curvature);
@@ -286,13 +286,13 @@ inline auto material_treads::operator()(const Surface_location at, const metal::
         return over.imprint(edge, floor, steepness, rim);
     };
     const float walked = 1.0F - metal::exp(-share * safe_div(printed * width * size, spacing * spacing));
-    const auto worn = [&](const Impression_relief, const Impression_relief drawn, const Strewn_level level) {
+    const auto worn = [&](const Impression_relief, const Impression_relief drawn, const Boolean_level level) {
         const float lost = walked * (1.0F - level.seen);
         return Impression_relief{drawn.rise * level.seen - lost * depth * metal::mix(lightest, 1.0F, 0.5F), drawn.compaction * level.seen + lost};
     };
     const auto sample_footprints = [&] {
-        const Strewing footprints{.share = share, .size = size + 2.0F * Impression_relief::reach(steepness, rim), .spacing = spacing * metal::rsqrt(share)};
-        return strewn<2>(footprints, at, seed, Impression_relief{}, stepped, worn);
+        const Boolean_model footprints{.share = share, .size = size + 2.0F * Impression_relief::reach(steepness, rim), .spacing = spacing * metal::rsqrt(share)};
+        return boolean_fold<2>(footprints, at, seed, Impression_relief{}, stepped, worn);
     };
     return active ? sample_footprints() : Impression_relief{};
 }
@@ -313,14 +313,14 @@ inline auto material_ruts::operator()(const Surface_location at, const metal::fl
         const Dual<2> span = 0.5F * (width + strayed + pixel + length(gradient(broken.without_unresolved_variance()))) + Impression_relief::reach(steepness, rim) - broken;
         const float first = metal::ceil((across.value - span.value) / spacing);
         const float count = metal::floor((across.value + span.value) / spacing) - first + 1.0F;
-        const Dual<2> seen = noise_visibility(max(pixel / spacing, (1.0F + 2.0F * span / spacing) / float(strewn_visits)));
+        const Dual<2> seen = noise_visibility(max(pixel / spacing, (1.0F + 2.0F * span / spacing) / float(boolean_visits)));
         const float tracks = width / spacing;
         const float whole = metal::floor(tracks);
         const float clear = whole > 0.0F ? metal::powr(1.0F - share, whole) : 1.0F;
         const Dual<2> lost = (1.0F - clear * (1.0F - share * (tracks - whole))) * (1.0F - seen);
         const bool barred = pitch * tread > 0.0F;
         const Dual<2> along = barred ? ground_axis(at, bend, heading) / pitch : Dual<2>();
-        const Impression_relief ground = fold(Steps<strewn_visits>(seen.value > 0.0F ? count : 0.0F), Impression_relief{}, [&](const uint index, const Impression_relief& so) {
+        const Impression_relief ground = fold(Steps<boolean_visits>(seen.value > 0.0F ? count : 0.0F), Impression_relief{}, [&](const uint index, const Impression_relief& so) {
             const float lane = first + float(index);
             const float4 draw = unit_draws(int4(int(lane), 0, 0, 0), seed);
             const auto pressed = [&] {

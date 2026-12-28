@@ -121,7 +121,7 @@ struct Film_pipeline {
         const Film_lamp balanced{balance()};
         const metal::float3x3 taken = Film_quadrature::integrate([&](const float at, const uint index) {
             const float3 layers = negative.sensitivity(at) * scene(at, index);
-            const float3 share = spectral_rows(primary_spectra, daylight_grid, Wavelengths{at, 0.0F})[0] * entering;
+            const float3 share = spectral_rows(primary_spectra, primary_grid, Wavelengths{at, 0.0F})[0] * entering;
             return metal::float3x3(layers * share.x, layers * share.y, layers * share.z);
         });
         const float3 gray = Film_quadrature::integrate([&](const float at, const uint index) { return negative.sensitivity(at) * balanced(at, index); });

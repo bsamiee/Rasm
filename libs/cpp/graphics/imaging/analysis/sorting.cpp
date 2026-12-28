@@ -1,0 +1,92 @@
+#include "sorting.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <utility>
+
+#include "graphics/scheduling/ordering.h"
+#include "graphics/scheduling/ordering.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
+#include "sorting.h"
+
+namespace graphics::imaging {
+
+namespace {
+
+using scheduling::as_role;
+using scheduling::Plan;
+using scheduling::plane;
+using scheduling::Record;
+using scheduling::Resource;
+using scheduling::within;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ROWS]
+
+auto sorted_within_groups(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
+    const auto entries = std::bit_ceil(std::max(content.extent[0], 2U));
+    const scheduling_pass pass{
+        .function = "imaging_sort_rows",
+        .grid = {1U, content.extent[1], 1U},
+        .unit = scheduling_unit_groups,
+        .group = {std::min(entries / 2U, 256U), 1U, 1U},
+        .cut = scheduling_axis_flags_y,
+        .weight = static_cast<float>(std::bit_width(entries) * std::bit_width(entries))
+    };
+    const auto sorted = content.source == scheduling_source_caller ? plan.result(content.role, content) : plan.scratch(content);
+    const auto bound = [&](std::uint32_t slot, Resource resource, scheduling_access access) {
+        return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access};
+    };
+    plan.add(pass,
+        {bound(0U, sorted, scheduling_access_written),
+            bound(1U, table, scheduling_access_read),
+            bound(2U, keys, scheduling_access_read),
+            {.kind = scheduling_argument_kind_memory, .slot = 0U, .size = std::uint64_t{entries} * 2U * sizeof(std::uint32_t)}},
+        {.records = {Record{sort}}});
+    return sorted;
+}
+
+auto sorted_across_groups(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
+    const auto count = content.extent[0] * content.extent[1];
+    const std::array ranked{scheduling::pairs(count), scheduling::buffer(std::uint64_t{count} * sizeof(std::uint32_t))};
+    const auto held = plan.run({.function = "imaging_row_ranks", .grid = {content.extent[1], 1U, 1U}, .unit = scheduling_unit_simdgroups, .weight = static_cast<float>(content.extent[0])},
+        ranked,
+        {.resources = {keys}, .records = {Record{sort}}});
+    const auto by_key = scheduling::sorted(plan, held[0], {.capacity = count, .first = 0U, .last = 32U, .descending = 0U});
+    plan.update({.function = "imaging_row_runs", .grid = {count, 1U, 1U}}, by_key, {.resources = {held[1]}});
+    const auto by_run = scheduling::sorted(plan, by_key, {.capacity = count, .first = 0U, .last = static_cast<std::uint32_t>(std::bit_width(4U * count - 1U)), .descending = 0U});
+    return plan.run({.function = "imaging_row_texels"}, content, {.resources = {table, by_run}});
+}
+
+// --- [PLANS]
+
+auto planned(const imaging_row_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return within("channel", sort.channel, -4.0, 4.0).transform([&] {
+        Plan plan{request, imaging_row_sort_role_sorted};
+        const auto content = plane(scheduling_format_any, request.width, request.height);
+        const auto table = plan.supplied(imaging_row_sort_role_table, content);
+        const auto keys = plan.supplied(imaging_row_sort_role_keys, content);
+        sorted_rows(plan, table, keys == Resource::none ? table : keys, sort, as_role(imaging_row_sort_role_sorted, content));
+        return plan;
+    });
+}
+
+}
+
+auto sorted_rows(Plan& plan, Resource table, Resource keys, const imaging_row_sort& sort, const scheduling_resource& content) -> Resource {
+    return (content.extent[0] <= std::uint32_t{sort_row_texels} ? sorted_within_groups : sorted_across_groups)(plan, table, keys, sort, content);
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+extern "C" auto imaging_row_sort_plan(const imaging_row_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*sort, *request); }, storage, size, refusal);
+}

@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "textures.h"
 #endif
 
@@ -211,7 +212,7 @@ static inline auto star_recorded(const Star_picture picture, const float2 offset
     const float step = (rooted(span) - first) / float(taps);
     const float3 sum = fold(Steps<taps>(step > 0.0F ? taps : 0U), float3(0.0F), [&](const uint index, const float3 held) {
         const float root = first + (float(index) + 0.5F) * step;
-        const float across = metal::fract((float(index) + 0.5F) * (math_golden_angle / math_tau)) - 0.5F;
+        const float across = golden_sequence(index, 0.5F) - 0.5F;
         return held + picture.mass(center + axis * (root * metal::abs(root)) + across * beside) * metal::abs(root);
     });
     return sum * ((2.0F * reach * step / span) * picture.density());

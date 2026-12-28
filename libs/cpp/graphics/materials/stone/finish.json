@@ -1,5 +1,4 @@
 {
-    "material_slabs": { "single": { "kerf": 0.024 }, "bookmatched": { "extent": [1.6, 3.2], "mirrored": [1.0, 0.0], "kerf": 0.024 }, "quadmatched": { "extent": [1.5, 1.5], "mirrored": [1.0, 1.0], "kerf": 0.024 }, "running": { "extent": [1.6, 3.2], "kerf": 0.024 }, "tiles": { "extent": [0.6, 0.6], "kerf": 0.3 } },
     "material_stone_finish": {
         "polished": { "roughness": 0.03, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 },
         "honed": { "roughness": 0.42, "relief": 0.05, "swell_pitch": 0.02, "bruising": 0.25, "easing": 0.0002 },

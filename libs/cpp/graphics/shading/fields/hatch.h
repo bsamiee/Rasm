@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "strokes.h"
 #ifdef __METAL_VERSION__
-#include "discs.h"
+#include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "lines.h"
 #include "noise.h"
@@ -74,7 +74,7 @@ namespace shading {
     const auto resolved = [&] { return ruled(lower, below) + ruled(lower + 1.0F, row(lower + 1.0F)); };
     const auto averaged = [&] {
         const float dots = fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
-        return strip_coverage(place.cell.y, reach.y, width) * below.lines + dots * M_PI_4_F * round * round / period;
+        return strip_coverage(place.cell.y, reach.y, width) * below.lines + dots * disc_coverage(round, period);
     };
     return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));
 }

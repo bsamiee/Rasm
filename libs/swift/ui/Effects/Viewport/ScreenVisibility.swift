@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
@@ -40,16 +41,6 @@ extension shader_contact_shadow: CameraRecord {
 }
 
 // --- [DEPTH_CUES] ----------------------------------------------------------------------
-
-extension shader_occluded_ghost: CameraRecord {
-    public static let function = "viewport_occluded_ghost"
-
-    public static let standard = Self(camera: .init(), tint: SIMD4(0.2, 0.75, 1, 0.85), bias: 0.02, spacing: 6, dot_radius: 0.35, outline: 2)
-
-    public func pass(of selected: any MTLTexture, behind scene: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).pass(into: target, reading: [scene, selected])
-    }
-}
 
 // --- [REFLECTION] ----------------------------------------------------------------------
 

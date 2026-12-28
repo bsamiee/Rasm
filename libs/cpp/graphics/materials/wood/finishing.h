@@ -6,6 +6,17 @@
 #include "graphics/shading/primitives.h"
 #include "log.h"
 #include "sawing.h"
+#ifdef __METAL_VERSION__
+#include "graphics/materials/layouts/matching.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,18 +36,6 @@ typedef struct material_tooling {
     float erosion PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth a brush tears out of the softest wood") USUAL(0.0F, 0.001F);
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face that torn fibers take it") USUAL(0.0F, 0.4F);
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/layouts/matching.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/guides.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-
     auto operator()(const Surface_state blank,
         const Surface_location face,
         const uint key,
@@ -148,7 +147,8 @@ inline auto material_tooling::operator()(const Surface_state blank,
 
 // --- [FINISHING]
 
-static inline auto recolored(const Wood_sample wood, const Band_spectrum absorbed, const Band_spectrum beneath, const float roughness, const Dual<2> loss, const float left_open = 1.0F) -> Wood_sample {
+static inline auto recolored(const Wood_sample wood, const Band_spectrum absorbed, const Band_spectrum beneath, const float roughness, const Dual<2> loss, const float left_open = 1.0F)
+    -> Wood_sample {
     const auto surface =
         with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(Pigment{absorbed, 1.0F}.opaque().color(), 1.0F), metal::saturate(roughness));
     const Lumen_sample pore = wood.pore * left_open;

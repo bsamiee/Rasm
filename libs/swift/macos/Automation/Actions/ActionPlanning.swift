@@ -100,6 +100,15 @@ extension ActionStep {
 
         func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = [], selection: Selection? = nil) async throws(AutomationError) -> PlannedStep {
             let windows = try await receiving
+            switch read.role {
+            case .window? where selection == nil:
+                let current = try await AutomationError.catching {
+                    try await session.applicationRoot.keyboardWindow(windows.host, among: windowRecords, by: session.instance.process.pid)
+                }
+                let input = ExecutionPlan.posting(window: current?.drawing ?? windows.drawing, inputs: typed, readBack: readBack)
+                return PlannedStep(window: windows.host, plan: input, tried: tried, needsPromotion: current?.drawing == nil)
+            default: break
+            }
             let focused = try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit)
             let inputs: [Input<Sample>] =
                 switch (typed.first?.pacing.edge, focused, accessible) {
@@ -109,7 +118,7 @@ extension ActionStep {
                 default: [try await clickInput()] + typed
                 }
             let plan = ExecutionPlan.posting(window: windows.drawing, inputs: inputs, readBack: readBack)
-            return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection, selection != nil || !focused), needsPromotion: !focused)
+            return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection), needsPromotion: !focused)
         }
 
         // --- [PRESSES]

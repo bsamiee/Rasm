@@ -8,9 +8,9 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/fields/scatter.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -18,14 +18,14 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_texture_channel : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) shader_texture_channel : uint32_t {
     shader_texture_channel_red = 0U,
     shader_texture_channel_green = 1U,
     shader_texture_channel_blue = 2U,
     shader_texture_channel_alpha = 3U
 } shader_texture_channel;
 
-typedef enum shader_coverage_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) shader_coverage_kind : uint32_t {
     shader_coverage_kind_constant = 0U,
     shader_coverage_kind_linear = 1U,
     shader_coverage_kind_rounded = 2U,

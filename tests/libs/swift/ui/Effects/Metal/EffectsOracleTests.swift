@@ -3,6 +3,7 @@ internal import CustomDump
 internal import EffectsLayout
 internal import Fixtures
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -248,22 +249,21 @@ struct EffectsOracleTests {
     // --- [DISTANCE_FIELDS]
 
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
-        let height = foreground.count / width
-        return foreground.indices.map { index in
+        foreground.indices.map { index in
             let (y, x) = index.quotientAndRemainder(dividingBy: width)
             let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
                 let dx = x - other % width
                 let dy = y - other / width
                 return dx * dx + dy * dy
             }
-            return (foreground[index] ? -1 : Float(1)) * Float(squaredDistances.min() ?? (width * width + height * height)).squareRoot()
+            return (foreground[index] ? -1 : Float(1)) * (squaredDistances.min().map { squared in Float(squared).squareRoot() - 0.5 } ?? Float(Float16.greatestFiniteMagnitude))
         }
     }
 
     private static let distanceMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
     private static let distanceFormats: [MTLPixelFormat] = [.r8Unorm, .rgba32Float]
 
-    @Test(.gpu, arguments: Self.distanceMasks, Self.distanceFormats) func jumpFloodDistance(_ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat) async throws {
+    @Test(.gpu, arguments: Self.distanceMasks, Self.distanceFormats) func distanceToAnEdge(_ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height, seeds) = mask
@@ -279,8 +279,8 @@ struct EffectsOracleTests {
         }
         let feedback = try await ring.awaitCompletion(ticket)
         expectNoDifference(feedback.error, nil)
-        let expected = Raster(width: width, height: height, values: Self.signedDistances(foreground, width: width)).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
-        let actual = try output.raster(.rgba32)
+        let expected = Raster(width: width, height: height, values: Self.signedDistances(foreground, width: width)).map { SIMD4($0, 0, 0, 1) }
+        let actual = try output.raster(.rgba32).map { SIMD4($0.x, 0, 0, $0.w) }
         try #require(actual.values.count == expected.values.count)
         expectNoDifference(actual.snapped(to: expected, within: 0.002), expected)
     }
@@ -297,22 +297,14 @@ struct EffectsOracleTests {
         }.values
         let source = try device.texture(.rgba8, width, height) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
         let field = try device.output(.rgba32, width, height)
-        let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)
-        let sites = try device.buffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
-        let edges = shader_edt(width: UInt32(width), height: UInt32(height), alpha_threshold: 0.5, invert_mask: 0)
-
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
-            try EffectLibrary.encode(
-                [
-                    EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: .threads(MTLSize(width: height, height: 2, depth: 1))),
-                    EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: .threads(MTLSize(width: width, height: 2, depth: 1)))
-                ], into: &graph)
+            try EffectLibrary.encode(imaging_distance_transform.edge(of: 3, above: 0.5).passes(from: source, field: field), into: &graph)
         }
         let completion = try await ring.awaitCompletion(ticket)
         expectNoDifference(completion.error, nil)
 
         let values = try field.raster(.rgba32).values
-        let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
+        let expected = Self.signedDistances(foreground, width: width)
         try #require(values.count == expected.count)
         let mismatch = values.indices.first { index in
             let distance = values[index].x

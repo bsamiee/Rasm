@@ -92,7 +92,7 @@ public struct VectorPaint: Sendable {
         case .image(_, let across, let down): (record.kind, record.across, record.down) = (.image, across, down)
         }
         record.source = record.first
-        return ImageGPU.attach(record, [(\.image, image)])
+        return Pass.attach(record, [(\.image, image)])
     }
 
     var resolvesMesh: Bool {

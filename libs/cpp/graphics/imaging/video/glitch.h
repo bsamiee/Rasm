@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -40,33 +41,41 @@ typedef struct Glitch {
     float chroma MEANING("Share of the bend color differences take inside a block");
     float stops PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Range of the bend's exponent in stops");
     metal_wrap_mode_code wrap MEANING("What lies past the edge of the picture");
+    motion_field motion MEANING("What the picture of motion beside it holds: another clip, a simulation or a drawn stroke");
+    float carried MEANING("Seconds of the motion under its center that a block is carried along, below 0 against it");
+    uint32_t reserved;
 
 #ifdef __METAL_VERSION__
     auto scale(const float2 extent) const -> float2 { return float2(aspect, 1.0F) * metal::min(extent.x, extent.y); }
 
-    template <typename Read, typename Tap>
-    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4;
+    struct Still {
+        auto operator()(const float2) const -> float2 { return float2(0.0F); }
+    };
+
+    template <typename Read, typename Tap, typename Drag = Still>
+    [[gnu::always_inline]] auto operator()(const float2 point, const float2 extent, const Read read, const Tap tap, const Drag drag = {}) const -> float4;
 #endif
 } Glitch;
 
-static_assert(sizeof(Glitch) == 424U && alignof(Glitch) == 8U);
+static_assert(sizeof(Glitch) == 464U && alignof(Glitch) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-template <typename Read, typename Tap>
-[[gnu::always_inline]] inline auto Glitch::operator()(const float2 point, const float2 extent, const Read read, const Tap tap) const -> float4 {
+template <typename Read, typename Tap, typename Drag>
+[[gnu::always_inline]] inline auto Glitch::operator()(const float2 point, const float2 extent, const Read read, const Tap tap, const Drag drag) const -> float4 {
     const float2 unit = scale(extent);
     const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
     const auto damaged = [&] {
         const auto reach = [&](const float size, const float, const Scatter_lattice) { return size + 0.5F / metal::min(unit.x, unit.y); };
         return scatter_fold(blocks, point / unit, reach, 0.0F, read, float4(0.0F), [&](const float4 held, const Scattered block, const float2 offset, const Scatter_lattice) {
             const float2 covered = metal::clamp(0.5F + (block.size - metal::abs(offset)) * unit, 0.0F, metal::min(2.0F * block.size * unit, 1.0F));
-            const float2 moved = float2(shift) * (2.0F * block.draw.xy - 1.0F) + float2(freeze) * offset * unit;
+            const float2 dragged = carried != 0.0F ? drag(point - offset * unit) : float2(0.0F);
+            const float2 moved = float2(shift) * (2.0F * block.draw.xy - 1.0F) + float2(freeze) * offset * unit + dragged;
             return metal::mix(held, block.gain * float4(moved, stops * (block.draw.yx - 0.5F)), metal::saturate(covered.x * covered.y * block.share));
         });
     };
-    const float4 damage = bends || metal::any(float4(shift, freeze) != 0.0F) ? damaged() : float4(0.0F);
+    const float4 damage = bends || carried != 0.0F || metal::any(float4(shift, freeze) != 0.0F) ? damaged() : float4(0.0F);
     const uint field = branch(seeded(blocks.seed), 3U);
     const float2 frame = unit_draws(int4(0), field).xy;
     const float line = heading.x * point.y - heading.y * point.x;

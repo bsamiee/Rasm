@@ -24,7 +24,7 @@ PRESET float least_blur = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
+typedef enum __attribute__((enum_extensibility(closed))) shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
 
 // --- [BLURS]
 

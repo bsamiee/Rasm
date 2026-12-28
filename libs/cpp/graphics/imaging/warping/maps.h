@@ -311,7 +311,7 @@ struct Warp_point {
 };
 
 struct Table_planes {
-    auto operator()(const metal_table_texture plane) const -> metal_table_texture { return plane; }
+    auto operator()(const device uchar* const record) const -> metal_table_texture { return parameters_of<Warp_picture>(record).plane; }
 };
 
 static inline auto nearest_way(const float2 way, const float2 period) -> float2 { return metal::select(way, way - period * metal::rint(way / metal::max(period, FLT_MIN)), period > 0.0F); }
@@ -348,6 +348,14 @@ struct Warp_lattice {
 
     auto read(const uint2 at) const -> float4 { return gain * float4(float4(points.read(at)).xyz, 1.0F) - float4(float2(at) / last, 0.0F, 0.0F); }
 };
+
+template <typename Height>
+[[gnu::always_inline]] static inline auto rise_per_texel(const Height height, const float2 point, const float step) -> float2 {
+    const float2 diagonal(1.0F, -1.0F);
+    const float2 straight = 2.0F * central_difference(height, point, step);
+    const float2 slanted = height(point + step) - height(point - step) + diagonal * (height(point + step * diagonal) - height(point - step * diagonal));
+    return (straight + slanted) / (8.0F * step);
+}
 
 struct Warp_relief {
     float4 level;
@@ -602,7 +610,7 @@ struct Warp_chain {
             return warp_moved(parameters_of<Warp_lens>(record), at, extent);
         case warp_map_code_picture: {
             const auto picture = parameters_of<Warp_picture>(record);
-            return warp_moved(picture, planes(picture.plane), at, extent, period);
+            return warp_moved(picture, planes(record), at, extent, period);
         }
         case warp_map_code_polar:
             return warp_moved(parameters_of<Warp_polar>(record), at, extent);

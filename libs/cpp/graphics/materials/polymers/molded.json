@@ -65,7 +65,7 @@
     "material_granules": {
         "sports_floor": {
             "bed": {
-                "lines": { "walls": "grain", "across": 0.034, "along": 0.048, "turn": 0.8, "spread": 0.8, "share": 1.0, "aperture": 0.0014, "aperture_spread": 0.5, "scaling": 0.1, "divisions": 7, "division": 0.95, "healing": 1.0, "seed": 1 },
+                "lines": { "walls": "grain", "across": 0.034, "along": 0.048, "turn": 0.8, "spread": 0.8, "share": 1.0, "aperture": 0.0014, "aperture_spread": 0.5, "scaling": 0.1, "finest": 0.0036, "division": 0.95, "maturity": 1.0, "seed": 1 },
                 "steepness": 1.1,
                 "fullness": 1.6,
                 "ending": 1.0,
@@ -83,7 +83,7 @@
             "seed": 1
         },
         "expanded_beads": {
-            "bed": { "lines": { "across": 0.036, "along": 0.05, "turn": 0.8, "spread": 0.6, "share": 0.97, "aperture": 0.0008, "aperture_spread": 0.6, "scaling": 0.1, "divisions": 7, "division": 1.0, "healing": 1.0, "seed": 2 }, "steepness": 0.35, "fullness": 1.1, "ending": 0.5, "shortest": 0.7, "fraying": 0.4 },
+            "bed": { "lines": { "across": 0.036, "along": 0.05, "turn": 0.8, "spread": 0.6, "share": 0.97, "aperture": 0.0008, "aperture_spread": 0.6, "scaling": 0.1, "finest": 0.0037, "division": 1.0, "maturity": 1.0, "seed": 2 }, "steepness": 0.35, "fullness": 1.1, "ending": 0.5, "shortest": 0.7, "fraying": 0.4 },
             "shade": 0.02,
             "mottling": 0.02,
             "patch": 0.3,

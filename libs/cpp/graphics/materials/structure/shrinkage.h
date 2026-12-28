@@ -4,6 +4,11 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "constituents.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,20 +25,11 @@ typedef struct ROLE(finish, 1.0F) material_shrinkage {
     material_fracture_filling filling MEANING("What lies at the foot of a crack, and the rim its walls took");
     uint32_t seed MEANING("Draw of the cracks");
 #ifdef __METAL_VERSION__
-
-#include "constituents.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-
     auto active() const -> bool { return depth * spacing * loss > 0.0F; }
 
     auto breadth() const -> float;
 
     auto cracks() const -> material_fractures;
-
-    auto settled(const Surface_state& plate, const uint piece, const Fractured& found, const Surface_location at, const Dual<2>& shrunk) const -> Surface_state;
 
     template <typename Older>
     auto parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state;
@@ -52,18 +48,21 @@ inline auto material_shrinkage::breadth() const -> float {
     return metal::max(spacing * metal::powr(depth / stated, growth), closest * depth);
 }
 
-inline auto material_shrinkage::cracks() const -> material_fractures {
-    constexpr uint generations = 2U;
+[[gnu::always_inline]] inline auto material_shrinkage::cracks() const -> material_fractures {
     constexpr float parting = 0.6F;
     constexpr float ripening = 4.0F;
+    constexpr float tensile = 0.5F;
     const float plate = breadth();
     const float oldest = plate * metal::sqrt(2.0F * (1.0F + parting));
+    const float settled = settling * metal::sqrt(plate / oldest);
     const float lifted = metal::min(2.0F * depth, 0.25F * plate);
     return {
         .network =
             {.walls = {.amplitude = raggedness * plate, .reach = 0.6F * plate, .hurst = 0.7F, .ductility = 0.4F},
                 .across = oldest,
                 .along = oldest,
+                .down = depth,
+                .closing = tensile,
                 .turn = 0.9F,
                 .spread = irregularity,
                 .bend = 0.5F,
@@ -71,38 +70,28 @@ inline auto material_shrinkage::cracks() const -> material_fractures {
                 .aperture = loss * oldest,
                 .aperture_spread = 0.3F,
                 .scaling = 1.0F,
-                .divisions = generations,
+                .finest = plate,
                 .division = parting,
-                .healing = cycles / (cycles + ripening),
+                .maturity = cycles / (cycles + ripening),
                 .rounding = 0.05F,
+                .arrest = 1.0F,
                 .seed = seed},
-        .motion = {.curl = loss * curl * lifted * lifted / depth, .curl_reach = lifted},
-        .filling = with<&material_fracture_filling::body>(filling, with<&material_constituent::relief>(filling.body, depth * (silting - 1.0F)))
+        .motion = {.rise = settled, .tilt = settled / plate, .curl = loss * curl * lifted * lifted / depth, .curl_reach = lifted},
+        .filling = with<&material_fracture_filling::body, &material_fracture_filling::open>(filling, with<&material_constituent::relief>(filling.body, 0.0F), 1.0F - silting)
     };
-}
-
-inline auto material_shrinkage::settled(const Surface_state& plate, const uint piece, const Fractured& found, const Surface_location at, const Dual<2>& shrunk) const -> Surface_state {
-    const float side = breadth();
-    const auto rested = [&] {
-        const float4 lean = signed_draws(pcg(uint4(piece, seed, 8U, 0U)));
-        const float3 tilt = float3(lean.xy / side, 0.0F);
-        const float seen = noise_visibility(at.footprint() / side);
-        return plate.raised(Dual<2>(lean.z + metal::dot(at.point - found.center, tilt), at.differential(tilt)) * shrunk * (settling * seen));
-    };
-    return settling > 0.0F ? rested() : plate;
 }
 
 template <typename Older>
-inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
     const auto split = [&] {
         const material_fractures set = cracks();
-        const Fractured found = fractures(set, held.stock, shrunk);
-        return fractured(set, found, held, [&](const Surface_state plate) { return settled(older(plate, found), plate.element, found, held.stock, shrunk); }, shrunk);
+        const Fractured found = fractures(set, held, shrunk);
+        return fractured(set, found, held, [&](const Surface_state plate) { return older(plate, found); }, shrunk);
     };
     return shrunk.value > 0.0F && active() ? split() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
 }
 
-inline auto material_shrinkage::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held) const -> Surface_state {
     return parted(held, saturate(1.0F - held.moisture.field()), [](const Surface_state plate, const Fractured&) { return plate; });
 }
 

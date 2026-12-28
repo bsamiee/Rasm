@@ -260,11 +260,18 @@ static inline auto hidden(const float3 spread) -> Dual<2> { return {0.0F, 0.0F, 
 static inline auto roughened(const metal_surface_properties surface, const float3 spread, const Surface_location at) -> metal_surface_properties {
     const Dual<2> lost = metric_relief(at, hidden(spread));
     const auto moment = lost.slope_covariance;
-    const float squared = surface.roughness * surface.roughness;
-    const float power = squared * squared + metal::max(lost.slope_variance(), 0.0F);
-    const float2 direction = squared * squared * surface.anisotropy + float2(moment[0].x - moment[1].y, 2.0F * moment[0].y);
-    return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(
-        surface, metal::sqrt(metal::sqrt(metal::saturate(power))), safe_div(direction, float2(metal::max(power, metal::length(direction)))));
+    const float added = metal::max(lost.slope_variance(), 0.0F);
+    const float2 leaning(moment[0].x - moment[1].y, 2.0F * moment[0].y);
+    const auto widened = [&](const float roughness, const float2 anisotropy) {
+        const float squared = roughness * roughness;
+        const float power = squared * squared + added;
+        const float2 direction = squared * squared * anisotropy + leaning;
+        return float3(metal::sqrt(metal::sqrt(metal::saturate(power))), safe_div(direction, float2(metal::max(power, metal::length(direction)))));
+    };
+    const float3 core = widened(surface.roughness, surface.anisotropy);
+    const float3 broad = widened(surface.haze_roughness, surface.haze_anisotropy);
+    return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
+        surface, core.x, core.yz, broad.x, broad.yz);
 }
 
 // --- [STRAND_SAMPLING]

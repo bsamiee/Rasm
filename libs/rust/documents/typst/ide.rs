@@ -15,6 +15,7 @@ use crate::{Project, Sources};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
+pub mod bindings;
 pub mod selection;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,6 +39,8 @@ where F: Storage {
     fn source(&self, id: FileId) -> FileResult<Source> { self.base.source(id) }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> { self.base.file(id) }
+
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { self.base.source_file(id) }
 }
 
 // --- [CATALOGS] ------------------------------------------------------------------------
@@ -68,7 +71,7 @@ where F: Catalog + ?Sized {
 }
 
 impl Catalog for FileStore<Files> {
-    fn collect_files(&self, _: FileId, files: &mut Vec<FileId>) { files.extend(self.loader().overlay.keys()); }
+    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader().memory_files(current.root())); }
 }
 
 impl Catalog for Sources {

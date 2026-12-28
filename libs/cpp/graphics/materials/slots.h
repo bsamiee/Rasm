@@ -39,7 +39,7 @@ typedef struct material_curve {
 
 // --- [SLOTS]
 
-typedef enum material_picture_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_picture_content : uint32_t {
     material_picture_content_data MEANING("Numbers, taken as they are stored"),
     material_picture_content_color MEANING("Color, taken into linear Rec.709")
 } material_picture_content;

@@ -59,7 +59,7 @@ struct Field_corners {
         const float length = metal::length(chord);
         const auto handle = [&](const float2 heading) { return (metal::dot(heading, chord) > 0.0F ? metal::mix(chord, length * heading, smoothness) : chord) / 3.0F; };
         const auto placed = [&](const float2 at) { return packed_float2((frame[0] * at.x + frame[1] * at.y) + frame[2]); };
-        return {placed(from.point), placed(from.point + handle(from.heading)), placed(to.point - handle(to.heading)), placed(to.point)};
+        return {placed(from.point), placed(from.point + handle(from.heading)), placed(to.point - handle(to.heading)), placed(to.point), 1.0F};
     }
 };
 
@@ -114,7 +114,7 @@ struct Field_corners {
         const auto stored = [&] {
             const uint exit = corners.exit_of(entry, level);
             curves[piece] = corners.curve(entry, exit, level, view.smoothness, frame);
-            contours[piece] = {piece, 1U, 0U, 0.0F};
+            contours[piece] = {piece, 1U, 0U};
             pieces[piece] = {position, index, ushort(entry), ushort(exit), vector_none};
         };
         entered&& piece < view.capacity ? stored() : void();

@@ -536,12 +536,12 @@ inline auto material_dents::operator()(const Surface_state held) const -> Surfac
     constexpr float bowl_power = 16.0F / 3.0F;
     const float power = bowl_power * depth * depth * (1.0F - spread + spread * spread / 3.0F);
     const auto dented = [&] {
-        const auto sunk = [&](const Dual<2> before, const Strewn<2> dent) -> Dual<2> {
+        const auto sunk = [&](const Dual<2> before, const Boolean_element<2> dent) -> Dual<2> {
             const Dual<2> inside = max(1.0F - dot(dent.local, dent.local), 0.0F);
             return before - inside * inside * (2.0F * dent.radius * depth * (1.0F - spread * dent.draw.y));
         };
-        return held.raised(strewn<2>(
-            Strewing{.share = share, .size = size, .least = least}, held.site, seed, Dual<2>(0.0F), sunk, [&](const Dual<2> before, const Dual<2> drawn, const Strewn_level sieve) -> Dual<2> {
+        return held.raised(boolean_fold<2>(
+            Boolean_model{.share = share, .size = size, .least = least}, held.site, seed, Dual<2>(0.0F), sunk, [&](const Dual<2> before, const Dual<2> drawn, const Boolean_level sieve) -> Dual<2> {
                 return before + drawn * sieve.seen + held.site.hidden(power * sieve.share, sieve.seen);
             }));
     };
@@ -579,19 +579,19 @@ inline auto material_weld::laid(const Surface_state held, const Dual<2> plate) c
         const Dual<2> added = poured.value > 0.0F ? max(plate + poured - held.height, 0.0F) : poured;
 
         const float2 heading = bearing(angle);
-        const Drop drops = strewn<2>(
-            Strewing{.share = spatter.share, .size = spatter.size, .least = spatter.least},
+        const Drop drops = boolean_fold<2>(
+            Boolean_model{.share = spatter.share, .size = spatter.size, .least = spatter.least},
             held.site,
             branch(key, 5U),
             Drop{Dual<2>(0.0F), key},
-            [&](const Drop before, const Strewn<2> drop) {
+            [&](const Drop before, const Boolean_element<2> drop) {
                 const float beside = metal::max(metal::abs(across.value - wedge(heading, drop.local.value()) * drop.radius) - 0.5F * width, 0.0F);
                 const float ball = 0.5F * safe_div(1.0F + spatter.height * spatter.height, spatter.height);
                 const auto beaded = [&] { return (sqrt(max(ball * ball - dot(drop.local, drop.local), 0.0F)) - (ball - spatter.height)) * drop.radius; };
                 const Dual<2> rise = drop.draw.z < metal::exp(-safe_div(beside, spatter.reach, INFINITY)) ? beaded() : Dual<2>(0.0F);
                 return rise.value > before.rise.value ? Drop{rise, drop.words.x} : before;
             },
-            [](const Drop before, const Drop drawn, const Strewn_level sieve) { return drawn.rise.value * sieve.seen > before.rise.value ? Drop{drawn.rise * sieve.seen, drawn.key} : before; });
+            [](const Drop before, const Drop drawn, const Boolean_level sieve) { return drawn.rise.value * sieve.seen > before.rise.value ? Drop{drawn.rise * sieve.seen, drawn.key} : before; });
 
         const float bright = metal::exp(-safe_div(across.value * across.value, tint.shield * tint.shield, INFINITY));
         const float oxide = tint.thickness * metal::exp(-safe_div(metal::max(toe.value, 0.0F), tint.reach * swollen.value, INFINITY)) * (1.0F - bright);

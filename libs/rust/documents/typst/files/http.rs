@@ -5,8 +5,8 @@ use std::error::Report;
 use std::io::{self, ErrorKind, Read};
 
 use opentelemetry_semantic_conventions::attribute::{ERROR_TYPE, EXCEPTION_MESSAGE, HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, OTEL_STATUS_CODE, URL_FULL};
-use reqwest::blocking::{Client, Response};
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
+use reqwest::blocking::{Client, Request, Response};
 use tracing::Span;
 use tracing::field::{self, Empty};
 
@@ -15,41 +15,50 @@ use tracing::field::{self, Empty};
 #[derive(Debug, Clone)]
 pub struct Downloader(pub Client);
 
+#[derive(Debug)]
+pub struct Download {
+    pub mut(self) response: Response,
+    pub mut(self) transferred: usize,
+    span: Span,
+}
+
 impl Downloader {
-    fn request(&self, url: &str) -> io::Result<(Option<usize>, Body)> {
+    pub fn request(&self, request: Request) -> io::Result<Download> {
         let span = tracing::info_span!(
             "request",
-            otel.name = Method::GET.as_str(),
+            otel.name = request.method().as_str(),
             otel.kind = "client",
             { OTEL_STATUS_CODE } = Empty,
-            { HTTP_REQUEST_METHOD } = Method::GET.as_str(),
-            { URL_FULL } = url,
+            { HTTP_REQUEST_METHOD } = request.method().as_str(),
+            { URL_FULL } = request.url().as_str(),
             { HTTP_RESPONSE_STATUS_CODE } = Empty,
             { ERROR_TYPE } = Empty,
             { EXCEPTION_MESSAGE } = Empty
         );
-        let response = span
-            .in_scope(|| self.0.get(url).send())
+        span.in_scope(|| self.0.execute(request))
             .inspect(|response| {
                 span.record(HTTP_RESPONSE_STATUS_CODE, response.status().as_u16());
             })
             .and_then(Response::error_for_status)
             .map_err(transport_error)
-            .inspect_err(|error| record_failure(&span, error))?;
+            .inspect_err(|error| record_failure(&span, error))
+            .map(|response| Download { span, response, transferred: 0 })
+    }
 
-        let length = response.content_length().and_then(|length| usize::try_from(length).ok());
-        Ok((length, Body { span, response }))
+    fn get(&self, url: &str) -> io::Result<(Option<usize>, Download)> {
+        let body = self.request(self.0.get(url).build().map_err(transport_error)?)?;
+        Ok((body.response.content_length().and_then(|length| usize::try_from(length).ok()), body))
     }
 }
 
 impl typst_kit::downloader::Downloader for Downloader {
     fn stream(&self, _key: &dyn Any, url: &str) -> io::Result<(Option<usize>, Box<dyn Read>)> {
-        let (length, body) = self.request(url)?;
+        let (length, body) = self.get(url)?;
         Ok((length, Box::new(body)))
     }
 
     fn download(&self, _key: &dyn Any, url: &str) -> io::Result<Vec<u8>> {
-        let (length, mut body) = self.request(url)?;
+        let (length, mut body) = self.get(url)?;
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(length.unwrap_or_default())
@@ -60,24 +69,14 @@ impl typst_kit::downloader::Downloader for Downloader {
     }
 }
 
-struct Body {
-    span: Span,
-    response: Response,
-}
-
-impl Body {
-    fn read_with<T>(&mut self, read: impl FnOnce(&mut Response) -> io::Result<T>) -> io::Result<T> {
+impl Read for Download {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.span
-            .in_scope(|| read(&mut self.response))
+            .in_scope(|| self.response.read(buf))
             .map_err(|error| error.downcast::<reqwest::Error>().map_or_else(identity, transport_error))
+            .inspect(|&size| self.transferred = self.transferred.saturating_add(size))
             .inspect_err(|error| record_failure(&self.span, error))
     }
-}
-
-impl Read for Body {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> { self.read_with(|response| response.read(buf)) }
-
-    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> { self.read_with(|response| response.read_to_end(buf)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

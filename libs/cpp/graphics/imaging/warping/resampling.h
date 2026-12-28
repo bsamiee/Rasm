@@ -9,6 +9,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -113,7 +114,23 @@ struct Warp_place {
     }
 };
 
+struct Warp_exposure {
+    float4 light;
+    float covered;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MOMENTS]
+
+template <typename Planes>
+[[gnu::always_inline]] static inline auto warp_chain_of(const device uchar* const moment, const float2 extent, const float2 period, const Planes planes) -> Warp_chain<Planes> {
+    return {payload_after<Warp_moment>(moment), next_record(moment), extent, period, planes};
+}
+
+static inline auto warp_moment_at(const device uchar* const first, const uint index) -> const device uchar* {
+    return fold(Steps<uint(warp_most_moments)>(index), first, [](const uint, const device uchar* const held) { return next_record(held); });
+}
 
 // --- [FOOTPRINT]
 
@@ -182,7 +199,7 @@ template <typename Read>
     const uint whole = cells.x * cells.y;
     const uint count = (whole + parts - 1U) / parts;
     const auto tap = [&](const uint index, const float2 shift) __attribute__((always_inline)) {
-        const uint cell = parts == 1U ? index % whole : uint(metal::fract((float(index * parts + part) + 0.5F) * (math_golden_angle / math_tau)) * float(whole)) % whole;
+        const uint cell = parts == 1U ? index % whole : uint(golden_sequence(index * parts + part) * float(whole)) % whole;
         return read(place((float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F) + shift, place.delay);
     };
     const auto spectral = [&] {
@@ -199,6 +216,53 @@ template <typename Read>
                / float(count);
     };
     return metal::length_squared(fringe) > 0.0625F ? spectral() : plain();
+}
+
+template <typename Planes, typename Strength, typename Read>
+[[gnu::always_inline]] static inline auto warp_exposed(const Warp_sampling sampling,
+    const device uchar* const first,
+    const float2 start,
+    const float2 extent,
+    const float2 period,
+    const float pixel,
+    const Warp_place middle,
+    const Planes planes,
+    const Strength strength,
+    const Read read) -> Warp_exposure {
+    struct Exposed {
+        float4 light;
+        float covered;
+        float weight;
+        const device uchar* moment;
+    };
+
+    const bool placed = first == nullptr;
+    const uint moments = placed ? 1U : metal::max(sampling.moments, 1U);
+    const float scale = 1.0F / pixel;
+    const metal::float2x2 stretch = middle.stretch * scale;
+    const metal::float2x2 bend = middle.bend * scale;
+    const auto sized = [&](const float2 at, const float coverage, const float delay) { return Warp_place{at * scale, coverage, delay, stretch, bend}; };
+    const Warp_place center = sized(middle.at, middle.coverage, middle.delay);
+    const uint2 cells = sampling.sampling == metal_sampling_code_nearest ? uint2(1U) : warp_cells(center, metal::clamp(sampling.taps, 1U, uint(warp_most_taps)));
+    const auto tap = [&](const float2 at, const float delay) __attribute__((always_inline)) { return read(at * pixel, delay); };
+    const auto gathered = [&](const uint part, const Exposed held) __attribute__((always_inline)) {
+        const float weight = placed ? 1.0F : reinterpret_cast<const device Warp_moment*>(held.moment + sizeof(metal_step_header))->weight;
+        const auto shifted = [&]() __attribute__((always_inline)) {
+            const Warp_point point = warp_traced(warp_chain_of(held.moment, extent, period, planes), start, strength);
+            return sized(point.at, point.coverage, point.delay);
+        };
+        const Warp_place seen = part == moments / 2U ? center : shifted();
+        const auto averaged = [&]() __attribute__((always_inline)) { return warp_averaged(seen, cells, part, moments, scale * warp_fringe(sampling, seen.at * pixel, start, extent), tap); };
+        const bool shown = seen.shows(sampling.sides);
+        return Exposed{
+            shown ? held.light + weight * seen.coverage * averaged() : held.light,
+            held.covered + (shown ? weight * seen.coverage : 0.0F),
+            held.weight + weight,
+            placed ? held.moment : next_record(held.moment)
+        };
+    };
+    const Exposed all = fold(Steps<uint(warp_most_moments)>(moments), Exposed{float4(0.0F), 0.0F, 0.0F, first}, gathered);
+    return {safe_div(all.light, float4(all.weight)), safe_div(all.covered, all.weight)};
 }
 
 #endif

@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/glass.h"
-#include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
@@ -13,7 +13,6 @@
 #include "graphics/shading/textures.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/strokes.h"
-#include "pigment.h"
 #include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -240,11 +239,11 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
     };
     const auto faced = [&] {
         const auto raised = [&] {
-            const Field_contour contour{site.distance, site.field.slope(site.at, pixel)};
+            const Shape_contour contour{site.distance, site.field.slope(site.at, pixel)};
             const Glass_form form = beveled(contour, record.bevel, record.height, pixel);
             const auto cut = [&] {
-                const Color_ramp profile{reinterpret_cast<const device float*>(light.lamps + record.room.lamps), record.profile};
-                const auto level = [&](const float shift) { return profile((shift * pixel - contour.distance) / record.bevel).x; };
+                const auto profile = reinterpret_cast<const device float*>(light.lamps + record.room.lamps);
+                const auto level = [&](const float shift) { return ramp_sample(profile, 0U, record.profile, 0.0F, (shift * pixel - contour.distance) / record.bevel).x; };
                 return safe_normalize(float3(record.height * (level(0.5F) - level(-0.5F)) / pixel * contour.slope, 1.0F));
             };
             const float3 normal = record.profile > 0U ? cut() : form.surface.normal;
@@ -253,7 +252,7 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
         const bool solid = record.height != 0.0F && record.bevel > 0.0F;
         return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), shape_coverage(site.distance, pixel));
     };
-    const float shade = record.shadow_feather > 0.0F ? sdf_analytic_shadow(site.field(site.at - record.shadow_offset), record.shadow_feather) : 0.0F;
+    const float shade = record.shadow_feather > 0.0F ? blurred_coverage(site.field(site.at - record.shadow_offset), record.shadow_feather) : 0.0F;
     const float4 behind = source_over(premultiply(record.shadow, shade), premultiply(record.glow, glow(record.halo, site.distance)));
     const float4 body = depth > 0.0F ? source_over(behind, walled()) : behind;
     const float4 front = site.distance < 0.5F * pixel ? source_over(body, faced()) : body;
@@ -404,18 +403,4 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
     case shader_glyph_look_ink:
         return styled(*reinterpret_cast<constant shader_glyph_ink*>(record));
     }
-}
-
-[[kernel]] void dry_media(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float> stroke [[texture(1)]],
-    const metal::texture2d<float> height [[texture(2), function_constant(has_dry_substrate)]],
-    constant shader_dry_media& medium [[buffer(0)]],
-    constant shader_dry_substrate& substrate [[buffer(1), function_constant(has_dry_substrate)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 position = shading::sample_position(gid);
-    const float4 input = stroke.sample(lookup, position / float2(texture_extent(output)));
-    const auto page = [&] { return Dry_page{medium, has_dry_substrate ? shader_dry_substrate(substrate) : shader_dry_substrate{}, has_dry_substrate ? height : metal::texture2d<float>()}; };
-    const float coverage = metal::saturate(input.x);
-    output.write(coverage > 0.0F ? premultiply(medium.color, coverage * page().deposit(position, input.zw, input.y)) : float4(0.0F), gid);
 }

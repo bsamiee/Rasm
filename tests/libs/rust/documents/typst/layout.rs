@@ -582,6 +582,18 @@ fn nested_networks_keep_titles_native_and_emit_editable_curves() -> Result<(), F
   ),
   layout: place,
 )
+#network(
+  (pump: [Pump], turbine: [Turbine]),
+  ((from: "pump", to: "turbine", from-port: (right, 25%), to-port: left,
+    via: ((70pt, 7pt), (70pt, 60pt)), bounds: (x: -30pt, y: 0pt, width: 240pt, height: 96pt),
+    start-label: [P1], label: [Feed], label-position: (90pt, 32pt), end-label: [T2]),),
+  positions: (pump: (-18pt, 0pt), turbine: (122pt, 46pt)),
+  node: (_, body) => (body: ellipse(width: 64pt, height: 28pt, body), parent: "line", contour: ellipse),
+  groups: (
+    line: (title: [Machine line], parent: "plant", padding: 12pt),
+    plant: (title: [Power station], padding: 1em),
+  ),
+)
 "#)?;
     project.revise_files(|files| files.figures("graphics"))?;
     let document = project.compile::<PagedDocument>()?;

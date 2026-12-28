@@ -30,9 +30,11 @@
 #include <variant>
 #include <vector>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "compute.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "pipeline_metrics.hpp"
 
 namespace bench {
@@ -80,7 +82,7 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
                 return std::isfinite(elapsed) && elapsed > 0.0 ? std::expected<double, std::string>{elapsed} : std::unexpected{std::string{"GPU warmup returned an invalid interval"}};
             });
         });
-        return test::metal::collected(times).transform([](std::vector<double> samples) {
+        return data::outcomes::traverse(times).transform([](std::vector<double> samples) {
             const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2U);
             std::ranges::nth_element(samples, middle);
             return std::midpoint(*std::ranges::max_element(samples.begin(), middle), *middle);
@@ -116,7 +118,7 @@ auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_erro
     const auto refused = std::ranges::find_if(errors, std::identity{});
     auto ready = refused == errors.end() ? std::expected<void, test::metal::Compute_error>{} : std::unexpected{std::move(**refused)};
     const auto invoke = [&] -> decltype(auto) { return std::invoke(std::forward<Transform>(transform), *std::move(parts)...); };
-    return test::metal::Overloaded{
+    return data::outcomes::Overloaded{
         [&]<typename Value>(
             std::type_identity<std::expected<Value, test::metal::Compute_error>>) { return std::move(ready).and_then([&] -> std::expected<Value, test::metal::Compute_error> { return invoke(); }); },
         [&](auto) { return std::move(ready).transform(invoke); }
@@ -129,7 +131,7 @@ auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<B
     const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
         return build(held->harness).transform_error(described).and_then([&](const Gpu_workload& workload) { return measure_frames(state, *held, workload); });
     });
-    verify_oracle(state, measured.has_value(), measured.error_or(""));
+    verify(state, measured.has_value(), measured.error_or(""));
 }
 
 }

@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CoreGraphics
 internal import EffectsLayout
+internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
@@ -13,7 +14,6 @@ public enum EffectLibrary: Sendable {
         case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: FunctionConstants = [:])
     }
 
-    private enum JumpFlood {}
     private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
@@ -83,20 +83,6 @@ public enum EffectLibrary: Sendable {
 
     internal static func seed(_ function: String, arguments: any MTLBuffer, record: Int = 0, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = []) -> Pass {
         pass(function, textures: textures, buffers: buffers, grid: .indirect(arguments: arguments, offset: record * MemoryLayout<MTLDispatchThreadsIndirectArguments>.stride))
-    }
-
-    internal static func jumpFlood(
-        width: Int, height: Int, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil
-    ) throws(RenderingError) -> (seedTarget: any MTLTexture, passes: [Pass], field: any MTLTexture) {
-        let span = max(width, height)
-        let exponent = Int.bitWidth - (min(span, max(1, reach ?? span)) - 1).leadingZeroBitCount
-        let steps = exponent == 0 ? [] : (0..<exponent).reversed().map { Int32(1) << $0 } + [1]
-        let count = min(steps.count + 1, 2)
-        let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { allocator throws(RenderingError) in
-            try (0..<count).map { index throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Unorm, label: "Effects.JumpFlood.\(index)") }
-        }
-        let passes = steps.enumerated().map { index, step in Pass("jump_flood", bindings: Pass.bindings([labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]), library: .rendering) }
-        return (labels[0], passes, labels[passes.count % 2])
     }
 
     internal static func filter<Owner>(

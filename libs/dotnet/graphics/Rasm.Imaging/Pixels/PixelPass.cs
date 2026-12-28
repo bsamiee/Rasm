@@ -156,7 +156,7 @@ public closed class PixelPass {
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Sheet or Print.Printing.Engraving))
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not Print.Printing.Sheet)
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,

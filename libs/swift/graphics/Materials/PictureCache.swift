@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
 public import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import Synchronization

@@ -10,7 +10,7 @@
 #include <cpptrace/utils.hpp>
 #include <glaze/core/common.hpp>
 #include <glaze/exceptions/json_exceptions.hpp>
-#include <glaze/forward.hpp>
+#include <magic_enum/magic_enum.hpp>
 #include <xxhash.h>
 
 #include <algorithm>
@@ -23,112 +23,35 @@
 #include <cstdlib>
 #include <exception>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "counters.hpp"
+#include "heap.hpp"
 #include "host.hpp"
-#include "ledger.h"
 #include "metric.hpp"
-#include "oracle.hpp"
-
-namespace bench {
-namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-#if defined(__APPLE__) && defined(__aarch64__)
-constexpr std::size_t cache_line_bytes = 128U;
-#else
-constexpr std::size_t cache_line_bytes = 64U;
-#endif
-constexpr std::size_t words_per_line = cache_line_bytes / sizeof(std::uint64_t);
-constexpr std::size_t overhead_probes = 64U;
-constexpr std::size_t unreported_cache_floor_bytes = std::size_t{128U} << 20U;
-
-constexpr std::array beside{Metric{.name = "invalid", .sampling = Sampling::context}, Metric{.name = "oracle", .sampling = Sampling::context}, Metric{.name = "wall_ns", .unit = Unit::nanoseconds}};
+#include "results.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, thermal_change };
-
-class Hosting {
-public:
-    explicit Hosting(const Host& host) noexcept
-        : previous_{std::exchange(active, &host)} {}
-
-    Hosting(const Hosting&) = delete;
-    auto operator=(const Hosting&) -> Hosting& = delete;
-
-    ~Hosting() { active = previous_; }
-
-    static auto thermal() -> std::optional<Thermal> { return active != nullptr && active->thermal ? active->thermal() : std::nullopt; }
-
-private:
-    static inline constinit const Host* active{};
-
-    const Host* previous_;
+template <typename Enum>
+    requires std::is_enum_v<Enum>
+struct glz::meta<Enum> {
+    static constexpr auto keys = magic_enum::enum_names<Enum>();
+    static constexpr auto value = magic_enum::enum_values<Enum>();
 };
-
-struct Call_site {
-    std::vector<std::string> stack;
-    double allocations;
-    double bytes;
-};
-
-struct Note {
-    std::vector<Defect> defects;
-    std::vector<Call_site> sites;
-};
-
-struct Defect_check {
-    bool triggered;
-    Defect defect;
-};
-
-struct Published {
-    Metric metric;
-    Quantity value;
-    std::optional<Quantity> per{Quantity::iterations};
-    bool allocation_required{false};
-};
-
-constexpr std::array published{
-    Published{.metric = {.name = "instructions", .budget = Budget::instructions}, .value = Quantity::instructions},
-    Published{.metric = {.name = "cycles"}, .value = Quantity::cycles},
-    Published{.metric = {.name = "energy_nj", .unit = Unit::nanojoules}, .value = Quantity::energy_nj},
-    Published{.metric = {.name = "ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::instructions, .per = Quantity::cycles},
-    Published{.metric = {.name = "p_ipc", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_instructions, .per = Quantity::performance_cycles},
-    Published{.metric = {.name = "p_core_ratio", .polarity = Polarity::higher, .sampling = Sampling::context}, .value = Quantity::performance_cycles, .per = Quantity::cycles},
-    Published{.metric = {.name = "branch_misses", .budget = Budget::ceiling}, .value = Quantity::branch_misses},
-    Published{.metric = {.name = "cache_misses", .budget = Budget::ceiling}, .value = Quantity::cache_misses},
-    Published{.metric = {.name = "alloc_count", .budget = Budget::zero_tolerance}, .value = Quantity::alloc_count, .allocation_required = true},
-    Published{.metric = {.name = "alloc_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::alloc_bytes, .allocation_required = true},
-    Published{.metric = {.name = "live_bytes", .budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = Quantity::live_bytes, .allocation_required = true},
-    Published{.metric = {.name = "lock_contention", .budget = Budget::ceiling}, .value = Quantity::lock_contention},
-    Published{.metric = {.name = "objc_retain", .budget = Budget::ceiling}, .value = Quantity::objc_retain},
-    Published{.metric = {.name = "objc_release", .budget = Budget::ceiling}, .value = Quantity::objc_release},
-    Published{.metric = {.name = "objc_autorelease", .budget = Budget::ceiling}, .value = Quantity::objc_autorelease},
-    Published{.metric = {.name = "objc_msg_send", .budget = Budget::ceiling}, .value = Quantity::objc_msg_send},
-    Published{.metric = {.name = "peak_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::peak_bytes, .per = std::nullopt},
-    Published{.metric = {.name = "footprint_bytes", .budget = Budget::ceiling, .unit = Unit::bytes}, .value = Quantity::footprint_bytes, .per = std::nullopt},
-    Published{.metric = {.name = "resident_peak_bytes", .sampling = Sampling::context, .unit = Unit::bytes}, .value = Quantity::resident_peak_bytes, .per = std::nullopt}
-};
-
-}
-}
 
 template <>
 struct glz::meta<bench::Budget> {
@@ -137,329 +60,261 @@ struct glz::meta<bench::Budget> {
 };
 
 template <>
-struct glz::meta<bench::Polarity> {
-    using enum bench::Polarity;
-    static constexpr auto value = enumerate(lower, higher);
-};
-
-template <>
-struct glz::meta<bench::Sampling> {
-    using enum bench::Sampling;
-    static constexpr auto value = enumerate(sampled, exact, context);
-};
-
-template <>
 struct glz::meta<bench::Unit> {
     using enum bench::Unit;
     static constexpr auto value = enumerate("ns", nanoseconds, "nJ", nanojoules, "bytes", bytes, "MPix/s", megapixels_per_second);
 };
 
-template <>
-struct glz::meta<bench::Metric> {
-    static constexpr auto value = object(&bench::Metric::budget, &bench::Metric::polarity, &bench::Metric::sampling, &bench::Metric::unit);
-};
-
-template <>
-struct glz::meta<bench::Call_site> {
-    static constexpr auto value = object(&bench::Call_site::stack, &bench::Call_site::allocations, &bench::Call_site::bytes);
-};
-
-template <>
-struct glz::meta<bench::Note> {
-    static constexpr auto value = object(&bench::Note::defects, &bench::Note::sites);
-};
-
-template <>
-struct glz::meta<bench::Defect> {
-    using enum bench::Defect;
-    static constexpr auto value = enumerate(efficiency_core, host_stopped_counting, thermal_change);
-};
-
 namespace bench {
+
+struct Call_site {
+    std::vector<std::string> stack;
+    double allocations;
+    double bytes;
+};
+
+struct Note {
+    std::vector<std::string_view> defects{};
+    std::vector<Call_site> sites{};
+};
+
+struct Published {
+    std::string_view name;
+    Metric metric;
+    double Counters::* value;
+    double Counters::* per{&Counters::iterations};
+};
 
 namespace {
 
+constexpr std::array published{
+    Published{.name = "instructions", .metric = {.budget = Budget::instructions}, .value = &Counters::instructions},
+    Published{.name = "cycles", .metric = {}, .value = &Counters::cycles},
+    Published{.name = "energy_nj", .metric = {.unit = Unit::nanojoules}, .value = &Counters::energy_nj},
+    Published{.name = "ipc", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::instructions, .per = &Counters::cycles},
+    Published{.name = "p_ipc", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::performance_instructions, .per = &Counters::performance_cycles},
+    Published{.name = "p_core_ratio", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = &Counters::cycles},
+    Published{.name = "branch_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::branch_misses},
+    Published{.name = "cache_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::cache_misses},
+    Published{.name = "alloc_count", .metric = {.budget = Budget::zero_tolerance}, .value = &Counters::alloc_count},
+    Published{.name = "alloc_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::alloc_bytes},
+    Published{.name = "live_bytes", .metric = {.budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = &Counters::live_bytes},
+    Published{.name = "lock_contention", .metric = {.budget = Budget::ceiling}, .value = &Counters::lock_contention},
+    Published{.name = "objc_retain", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_retain},
+    Published{.name = "objc_release", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_release},
+    Published{.name = "objc_autorelease", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_autorelease},
+    Published{.name = "objc_msg_send", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_msg_send},
+    Published{.name = "peak_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::peak_bytes, .per = nullptr},
+    Published{.name = "footprint_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::footprint_bytes, .per = nullptr},
+    Published{.name = "resident_peak_bytes", .metric = {.sampling = Sampling::context, .unit = Unit::bytes}, .value = &Counters::resident_peak_bytes, .per = nullptr}
+};
+
+struct Running {
+    static inline constinit const Host* host{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto eviction_bytes() -> std::size_t {
-    return std::ranges::fold_left(benchmark::CPUInfo::Get().caches, unreported_cache_floor_bytes, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) {
-        return std::ranges::max(held, 2U * static_cast<std::size_t>(std::ranges::max(cache.size, 0)));
-    });
+constexpr auto change = [](double before, double after) static { return after >= before ? after - before : uncounted; };
+
+constexpr auto greatest = [](double held, double read) static { return std::fmax(held, read); };
+
+constexpr auto least = [](double held, double read) static { return std::fmin(held, read); };
+
+// --- [HEAP]
+
+auto call_site(const Allocation_site& site, double iterations) -> Call_site {
+    const cpptrace::raw_trace trace{
+        .frames = site.stack | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
+            return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;
+        }) | std::ranges::to<std::vector>()
+    };
+    return {
+        .stack = trace.resolve().frames
+                 | std::views::transform(&cpptrace::stacktrace_frame::symbol)
+                 | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
+                 | std::views::transform(cpptrace::prune_symbol)
+                 | std::ranges::to<std::vector>(),
+        .allocations = static_cast<double>(site.count) / iterations,
+        .bytes = static_cast<double>(site.bytes) / iterations
+    };
 }
 
-auto ledger_reading() noexcept -> Reading {
-    const auto ledger = bench_ledger_read();
-    return footprint()
-        .with(Quantity::alloc_count, ledger.alloc_count)
-        .with(Quantity::alloc_bytes, ledger.alloc_bytes)
-        .with(Quantity::live_bytes, ledger.live_bytes)
-        .with(Quantity::peak_bytes, ledger.peak_bytes)
-        .with(Quantity::lock_contention, ledger.lock_contention)
-        .with(Quantity::objc_retain, ledger.objc_retain)
-        .with(Quantity::objc_release, ledger.objc_release)
-        .with(Quantity::objc_autorelease, ledger.objc_autorelease)
-        .with(Quantity::objc_msg_send, ledger.objc_msg_send);
-}
+class Heap_meter {
+public:
+    explicit Heap_meter(const Heap_recorder& recorder)
+        : recorder_{recorder} {
+        recorder.clear();
+    }
 
-auto resolve_sites(std::span<const bench_site> sites, double iterations) -> std::vector<Call_site> {
-    const auto addresses_of = [](const bench_site& site) static {
-        return std::span{site.stack}
-               | std::views::take_while([](const void* address) static { return address != nullptr; })
-               | std::views::transform([](const void* address) static { return std::bit_cast<cpptrace::frame_ptr>(address) - 1U; });
-    };
-    auto addresses = sites | std::views::transform(addresses_of) | std::views::join | std::ranges::to<std::vector>();
-    std::ranges::sort(addresses);
-    const auto duplicates = std::ranges::unique(addresses);
-    addresses.erase(duplicates.begin(), duplicates.end());
-    const auto trace = addresses.empty() ? cpptrace::stacktrace{} : cpptrace::raw_trace{.frames = std::move(addresses)}.resolve();
-    auto frames =
-        trace.frames | std::views::chunk_by([](const cpptrace::stacktrace_frame& frame, const cpptrace::stacktrace_frame&) static { return frame.is_inline; }) | std::ranges::to<std::vector>();
-    const auto address_of = [](const auto& group) static { return group.back().raw_address; };
-    std::ranges::sort(frames, {}, address_of);
-    const auto symbols_at = [&](cpptrace::frame_ptr address) -> std::span<const cpptrace::stacktrace_frame> {
-        const auto found = std::ranges::lower_bound(frames, address, {}, address_of);
-        return found != frames.end() && address_of(*found) == address ? std::span{*found} : std::span<const cpptrace::stacktrace_frame>{};
-    };
-    const auto resolved = [&](const bench_site& site) {
-        return Call_site{
-            .stack = addresses_of(site)
-                     | std::views::transform(symbols_at)
-                     | std::views::join
-                     | std::views::transform(&cpptrace::stacktrace_frame::symbol)
-                     | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
-                     | std::views::transform(cpptrace::prune_symbol)
-                     | std::ranges::to<std::vector<std::string>>(),
-            .allocations = static_cast<double>(site.count) / iterations,
-            .bytes = static_cast<double>(site.bytes) / iterations
+    auto resume() -> void {
+        memory_ = memory_.merged({.resident_peak_bytes = process_memory().resident_peak_bytes}, greatest);
+        footprint_ = reset_footprint() ? process_memory().footprint_bytes : uncounted;
+        recorder_.get().start();
+    }
+
+    auto pause() -> void {
+        recording_ = recorder_.get().stop();
+        const auto held = process_memory();
+        memory_ = memory_.merged({.footprint_bytes = held.footprint_bytes - footprint_, .resident_peak_bytes = held.resident_peak_bytes}, greatest);
+    }
+
+    auto total() const -> Counters { return recording_.counters.merged(memory_, greatest); }
+
+    auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
+        const auto sites = [&] {
+            return recording_.sites | std::views::filter([](const Allocation_site& site) static { return site.count != 0U; }) | std::views::transform([&](const Allocation_site& site) {
+                return call_site(site, static_cast<double>(state.iterations()));
+            }) | std::ranges::to<std::vector>();
         };
-    };
-    auto resolved_sites = sites | std::views::transform(resolved) | std::ranges::to<std::vector>();
-    std::ranges::sort(resolved_sites, std::ranges::greater{}, [](const Call_site& site) static { return std::tie(site.bytes, site.allocations, site.stack); });
-    return resolved_sites;
-}
+        return recording_.unsized == 0U ? std::expected<Note, std::string>{Note{.sites = sites()}}
+                                        : std::unexpected{std::format("the allocator hid the size of the blocks in {} heap events", recording_.unsized)};
+    }
 
-auto contain(std::invocable auto operation, std::invocable<std::string_view> auto failure) noexcept -> int try { return std::invoke(operation); } catch (const std::exception& error) {
-    return std::invoke(failure, error.what());
-} catch (...) {
-    return std::invoke(failure, "benchmark: unknown exception");
-}
+private:
+    std::reference_wrapper<const Heap_recorder> recorder_;
+    Heap_recording recording_{};
+    Counters memory_{};
+    double footprint_{uncounted};
+};
 
-auto counting_environment() -> std::string {
-    constexpr std::string_view stated{BENCH_COUNTING_VALUE};
-    const auto ledger = cpptrace::raw_trace{.frames = {std::bit_cast<cpptrace::frame_ptr>(&bench_ledger_start)}}.resolve_object_trace();
-    const auto interposer = std::filesystem::path{ledger.frames.front().object_path}.replace_filename(stated);
-    const std::array rows{std::pair<std::string_view, std::string>{BENCH_COUNTING_VARIABLE, std::filesystem::is_regular_file(interposer) ? interposer.string() : std::string{stated}}};
-    return glz::ex::write_json(rows | std::views::filter([](const auto& row) static { return !row.second.empty(); }) | std::ranges::to<std::map>());
-}
+// --- [THREADS]
 
-}
+class Thread_meter {
+public:
+    auto resume() -> void { began_ = sample_(); }
 
-Cache_evictor::Cache_evictor()
-    : Cache_evictor{eviction_bytes()} {}
+    auto pause() -> void { total_ = total_.merged(spent(began_).merged(overhead_, std::minus{}), std::plus{}); }
 
-Cache_evictor::Cache_evictor(std::size_t bytes)
-    : words_((bytes / cache_line_bytes + (bytes % cache_line_bytes != 0U ? 1U : 0U)) * words_per_line) {}
+    auto total() const -> Counters { return total_; }
 
-auto Cache_evictor::evict() noexcept -> void {
-    std::ranges::for_each(std::views::indices(words_.size() / words_per_line), [this](std::size_t line) noexcept { ++words_[line * words_per_line]; });
-    benchmark::ClobberMemory();
-}
-
-struct Measurement::Session {
-    struct Allocation {
-        struct Recording {
-            Recording() noexcept { bench_ledger_start(); }
-
-            Recording(Recording&&) = delete;
-            auto operator=(Recording&&) -> Recording& = delete;
-
-            ~Recording() { bench_ledger_stop(); }
+    auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
+        constexpr double settled_cycles = 100'000.0;
+        constexpr double least_performance_share = 0.98;
+        const std::array defects{
+            std::pair{state.threads() == 1 && total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
+            std::pair{
+                std::ranges::any_of(published, [this](const Published& row) { return std::isfinite(overhead_.*row.value) && !std::isfinite(total_.*row.value); }),
+                std::string_view{"host_stopped_counting"}
+            },
+            std::pair{Running::host->thermal_state() != thermal_state_, std::string_view{"thermal_change"}}
         };
+        return Note{.defects = defects | std::views::filter(&std::pair<bool, std::string_view>::first) | std::views::values | std::ranges::to<std::vector>()};
+    }
 
-        static constexpr bool average_threads{false};
+private:
+    auto spent(const Counters& began) const -> Counters { return began.merged(sample_(), change); }
 
-        std::optional<Recording> recording;
-        bool footprint_complete{true};
+    std::function<Counters()> sample_{thread_counters()};
+    std::string_view thermal_state_{Running::host->thermal_state()};
+    Counters overhead_{std::ranges::fold_left(std::views::indices(64), Counters{}, [this](const Counters& held, int) { return held.merged(spent(sample_()), least); })};
+    Counters total_{overhead_.merged(overhead_, std::minus{})};
+    Counters began_{};
+};
 
-        Allocation() noexcept { bench_ledger_clear(); }
+// --- [RUNNING]
 
-        auto begin() noexcept -> Reading {
-            const bool reset = reset_footprint();
-            const auto baseline = ledger_reading();
-            recording.emplace();
-            return reset ? baseline : baseline.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
-        }
+auto contain(std::invocable auto operation, const std::function<void(std::string_view)>& report) -> int try { return std::invoke(operation); } catch (const std::exception& error) {
+    report(error.what());
+    return EXIT_FAILURE;
+}
 
-        auto accumulate(const Reading& previous, const Reading& baseline) noexcept -> Reading {
-            recording.reset();
-            const auto ended = ledger_reading();
-            const auto growth = ended[Quantity::footprint_bytes] - baseline[Quantity::footprint_bytes];
-            footprint_complete = footprint_complete && std::isfinite(growth);
-            const auto next = previous.after(baseline, ended.with(Quantity::footprint_bytes, growth), Reading::none());
-            constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
-            return next.with(Quantity::footprint_bytes, footprint_complete ? next[Quantity::footprint_bytes] : unavailable)
-                .with(Quantity::peak_bytes, std::isfinite(next[Quantity::live_bytes]) ? next[Quantity::peak_bytes] : unavailable);
-        }
+}
 
-        static auto note(const Reading& total, int) -> std::expected<Note, std::string> {
-            const auto read = [&] -> std::expected<Note, std::string> {
-                const auto storage = std::make_unique_for_overwrite<std::array<bench_site, bench_site_capacity>>();
-                const auto [required, still_recording] = bench_ledger_copy_sites(storage->data(), storage->size());
-                const auto sites = [&] { return Note{.defects = {}, .sites = resolve_sites(std::span{*storage}.first(required), total[Quantity::iterations])}; };
-                return still_recording ? std::expected<Note, std::string>{std::unexpect, "Allocation call sites require stopped counting"} : sites();
-            };
-            const auto missing = std::ranges::find_if(published, [&](const Published& row) { return row.allocation_required && !std::isfinite(total[row.value]); });
-            return missing == published.end()
-                       ? read()
-                       : std::expected<Note, std::string>{
-                             std::unexpect, std::format("Allocation trace could not report {}. Check allocator logger ownership and whether the allocator exposes block sizes.", missing->metric.name)
-                         };
-        }
-    };
+// --- [MEASUREMENT]
 
-    struct Hardware {
-        static constexpr bool average_threads{true};
+struct Measurement::Meter {
+    std::optional<std::variant<Thread_meter, Heap_meter>> held;
 
-        std::function<Reading()> sample{thread_meter()};
-        Reading overhead{[this] {
-            const auto probe = [this] {
-                const auto baseline = sample();
-                return Reading::none().after(baseline, sample(), Reading::none());
-            };
-            return std::ranges::fold_left(std::views::indices(overhead_probes), probe(), [&probe](const Reading& held, std::size_t) { return held.least(probe()); });
-        }()};
-        std::optional<Thermal> thermal{Hosting::thermal()};
-        bool interrupted{false};
-
-        auto begin() const -> Reading { return sample(); }
-
-        auto accumulate(const Reading& previous, const Reading& baseline) -> Reading {
-            constexpr std::array counters{
-                Quantity::instructions, Quantity::cycles, Quantity::performance_instructions, Quantity::performance_cycles, Quantity::energy_nj, Quantity::branch_misses, Quantity::cache_misses
-            };
-            const auto ended = sample();
-            const auto next = previous.after(baseline, ended, overhead);
-            interrupted = interrupted || std::ranges::any_of(counters, [&](Quantity counter) {
-                const bool present = std::isfinite(overhead[counter]) || std::isfinite(baseline[counter]) || std::isfinite(ended[counter]);
-                return present && (!std::isfinite(next[counter]) || ended[counter] < baseline[counter]);
-            });
-            return next;
-        }
-
-        auto note(const Reading& reading, int threads) const -> Note {
-            constexpr double settled_cycles = 100'000.0;
-            constexpr double minimum_performance_share = 0.98;
-            const std::array defects{
-                Defect_check{
-                    .triggered = threads == 1 && reading[Quantity::cycles] > settled_cycles && reading[Quantity::performance_cycles] < minimum_performance_share * reading[Quantity::cycles],
-                    .defect = Defect::efficiency_core
-                },
-                Defect_check{.triggered = interrupted, .defect = Defect::host_stopped_counting},
-                Defect_check{.triggered = Hosting::thermal() != thermal, .defect = Defect::thermal_change}
-            };
-            return Note{.defects = defects | std::views::filter(&Defect_check::triggered) | std::views::transform(&Defect_check::defect) | std::ranges::to<std::vector>(), .sites = {}};
-        }
-    };
-
-    template <typename Meter>
-    explicit Session(std::in_place_type_t<Meter> type)
-        : meter{type} {}
-
-    std::variant<Allocation, Hardware> meter;
-    std::optional<Reading> began{};
-    Reading total{Reading::none()};
+    static auto of(const benchmark::State& state) -> Meter {
+        const auto recorder = heap_recorder();
+        return !recorder ? Meter{.held{std::in_place}} : state.thread_index() == 0 ? Meter{.held{std::in_place, std::in_place_type<Heap_meter>, *recorder}} : Meter{};
+    }
 };
 
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, session_{[&] {
-          const bool counting = !state.skipped() && bench_ledger_hooked();
-          const auto unsupported = counting && state.threads() != 1 ? std::make_optional<std::string>("Process-wide allocation counting requires one benchmark worker") : std::nullopt;
-          std::ranges::for_each(unsupported, [&state](const std::string& reason) { state.SkipWithError(reason); });
-          const auto open = [counting] { return counting ? std::make_unique<Session>(std::in_place_type<Session::Allocation>) : std::make_unique<Session>(std::in_place_type<Session::Hardware>); };
-          return state.skipped() ? nullptr : open();
-      }()} {}
+    : state_{state}, meter_{std::make_unique<Meter>(Meter::of(state))} {}
 
 Measurement::~Measurement() = default;
 
 auto Measurement::resume() -> void {
-    const auto idle = session_ && !session_->began && !state_.skipped() ? std::make_optional(std::ref(*session_)) : std::nullopt;
-    std::ranges::for_each(idle, [](Session& session) static { session.began = session.meter.visit([](auto& meter) static { return meter.begin(); }); });
+    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.resume(); }); });
 }
 
 auto Measurement::pause() -> void {
-    const auto active = session_ ? std::exchange(session_->began, std::nullopt) : std::nullopt;
-    std::ranges::for_each(active, [this](const Reading& began) { session_->total = session_->meter.visit([&](auto& meter) { return meter.accumulate(session_->total, began); }); });
+    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.pause(); }); });
 }
 
 auto Measurement::publish() -> void {
     pause();
-    const double iterations = session_ && !state_.skipped() ? static_cast<double>(state_.iterations()) : 0.0;
-    const auto measured = iterations > 0.0 ? std::make_optional(session_->total.with(Quantity::iterations, iterations)) : std::nullopt;
-    std::ranges::for_each(measured, [this](const Reading& total) {
-        session_->meter.visit([&]<typename Meter>(const Meter& meter) {
-            const std::expected<Note, std::string> note = meter.note(total, state_.threads());
-            const auto publish = [&](const Note& ready) {
-                const auto counter = [&](const Published& row) -> std::optional<std::pair<std::string_view, benchmark::Counter>> {
-                    const double denominator = row.per.transform([&total](Quantity per) { return total[per]; }).value_or(1.0);
-                    const double value = denominator > 0.0 ? total[row.value] / denominator : std::numeric_limits<double>::quiet_NaN();
-                    const auto flags = Meter::average_threads && row.per ? benchmark::Counter::kAvgThreads : benchmark::Counter::kDefaults;
-                    return std::isfinite(value) ? std::optional{std::pair{row.metric.name, benchmark::Counter{value, flags}}} : std::nullopt;
-                };
-                std::ranges::for_each(
-                    published | std::views::transform(counter) | std::views::join, [this](const auto& entry) { state_.counters.insert_or_assign(std::string{entry.first}, entry.second); });
-                state_.counters["invalid"] = ready.defects.empty() ? 0.0 : 1.0;
-                const auto label = !ready.defects.empty() || !ready.sites.empty() ? std::optional{glz::ex::write_json(ready)} : std::nullopt;
-                std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });
+    std::ranges::for_each(meter_->held, [this](const auto& held) {
+        held.visit([this](const auto& meter) {
+            const auto counter_of = [this, total = meter.total()](const Published& row) {
+                const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
+                return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per, row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads}};
             };
+            const auto publish = [&](const Note& note) {
+                state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::filter([](const auto& counter) static { return std::isfinite(counter.second.value); }));
+                state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
+                const auto label = note.defects.empty() && note.sites.empty() ? std::nullopt : std::optional{glz::ex::write_json(note)};
+                std::ranges::for_each(label, [this](const std::string& text) { state_.SetLabel(text); });
+            };
+            const auto note = meter.note(state_);
             note ? publish(*note) : state_.SkipWithError(note.error());
         });
     });
 }
 
+// --- [CACHES]
+
+Cache_eviction::Cache_eviction()
+    : Cache_eviction{std::ranges::fold_left(benchmark::CPUInfo::Get().caches, std::size_t{128U} << 20U, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) static {
+          return std::max(held, 2U * static_cast<std::size_t>(std::max(cache.size, 0)));
+      })} {}
+
+Cache_eviction::Cache_eviction(std::size_t bytes)
+    : bytes_(bytes) {}
+
+auto Cache_eviction::operator()() noexcept -> void {
+    std::ranges::for_each(bytes_ | std::views::stride(static_cast<std::ptrdiff_t>(std::hardware_constructive_interference_size)), [](std::byte& line) static noexcept { line = ~line; });
+    benchmark::ClobberMemory();
+}
+
+// --- [RESULTS]
+
 auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t { return XXH3_64bits(bytes.data(), bytes.size()); }
 
-auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
-    const auto failure = holds || state.skipped() ? std::nullopt : std::make_optional<std::string>(message);
-    std::ranges::for_each(failure, [&state](const std::string& reason) { state.SkipWithError(reason); });
+auto verify(benchmark::State& state, bool holds, std::string_view failure) -> void {
+    const auto refused = holds ? std::nullopt : std::optional<std::string>{failure};
+    std::ranges::for_each(refused, [&state](const std::string& reason) { state.SkipWithError(reason); });
 }
 
-auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
-    std::map<std::string_view, Metric> named{};
-    std::ranges::for_each(metrics, [&named](const Metric& metric) { named.emplace(metric.name, metric); });
-    benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(named));
-}
+auto describe(std::string_view owner, const std::map<std::string_view, Metric>& metrics) -> void { benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(metrics)); }
 
-auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) noexcept -> int {
-    const auto fail = [&report](std::string_view reason) noexcept {
-        return contain(
-            [&] {
-                report(reason);
-                return EXIT_FAILURE;
-            },
-            [](std::string_view) static noexcept { return EXIT_FAILURE; });
-    };
-    const auto execute = [&host] {
-        const Hosting hosting{host};
-        benchmark::AddCustomContext("counting_environment", counting_environment());
-        benchmark::AddCustomContext("counting", bench_ledger_hooked() ? "true" : "false");
-        host.prepare();
-        describe("measurement", std::views::concat(published | std::views::transform(&Published::metric), beside) | std::ranges::to<std::vector>());
-        benchmark::AddCustomContext("compiler", __VERSION__);
-        register_benchmarks();
-        return benchmark::RunSpecifiedBenchmarks() > 0U ? EXIT_SUCCESS : EXIT_FAILURE;
-    };
-    const auto launch = [&] {
-        auto argv = std::views::concat(arguments, std::ranges::single_view<char*>{nullptr}) | std::ranges::to<std::vector>();
-        auto count = static_cast<int>(arguments.size());
-        benchmark::MaybeReenterWithoutASLR(count, argv.data());
-        benchmark::Initialize(&count, argv.data());
-        const struct Shutdown {
-            ~Shutdown() { benchmark::Shutdown(); }
-        } shutdown{};
-        return benchmark::ReportUnrecognizedArguments(count, argv.data()) ? EXIT_FAILURE : execute();
-    };
-    const bool valid = !arguments.empty() && std::in_range<int>(arguments.size()) && std::ranges::all_of(arguments, std::identity{});
-    return valid ? contain(launch, fail) : fail("benchmark requires a program name and a valid argument vector");
+// --- [RUNNING]
+
+auto run(std::span<char*> arguments, const Host& host, const std::function<void(std::string_view)>& report) -> int {
+    return contain(
+        [&] {
+            auto count = static_cast<int>(arguments.size());
+            benchmark::MaybeReenterWithoutASLR(count, arguments.data());
+            benchmark::Initialize(&count, arguments.data());
+            const auto benchmarked = [&] {
+                Running::host = &host;
+                auto metrics = published | std::views::transform([](const Published& row) static { return std::pair{row.name, row.metric}; }) | std::ranges::to<std::map>();
+                metrics.insert({{"digest", {.sampling = Sampling::context}}, {"invalid", {.sampling = Sampling::context}}, {"wall_ns", {.unit = Unit::nanoseconds}}});
+                describe("measurement", metrics);
+                benchmark::AddCustomContext("compiler", __VERSION__);
+                benchmark::AddCustomContext("counting", heap_recorder() ? "true" : "false");
+                host.describe();
+                register_benchmarks();
+                const bool ran = benchmark::RunSpecifiedBenchmarks() > 0U;
+                benchmark::Shutdown();
+                return ran;
+            };
+            return !benchmark::ReportUnrecognizedArguments(count, arguments.data()) && benchmarked() ? EXIT_SUCCESS : EXIT_FAILURE;
+        },
+        report);
 }
 
 }

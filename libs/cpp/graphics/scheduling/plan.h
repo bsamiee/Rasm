@@ -20,6 +20,7 @@ typedef struct scheduling_plan scheduling_plan;
 typedef enum scheduling_format : uint32_t {
     scheduling_format_any MEANING("A buffer, or a texture whose format the caller chooses. Every other value is that of MTLPixelFormat, those without a name here included"),
     scheduling_format_r8_unorm = 10,
+    scheduling_format_r16_unorm = 20,
     scheduling_format_r16_uint = 23,
     scheduling_format_r16_float = 25,
     scheduling_format_r32_uint = 53,
@@ -216,8 +217,7 @@ struct scheduling_plan {
 typedef struct scheduling_request {
     uint32_t width MEANING("Pixels of the finished picture");
     uint32_t height;
-    uint32_t restarted MEANING("1 where no frame before this one is kept, as at a cut or after a pair changed its identity");
-    uint32_t reserved;
+    uint64_t kept MEANING("Pairs whose state from the frame before exists, a bit for each pair number. 0 at a cut. A pair whose identity changed has none");
     uint64_t held MEANING("Roles the caller has filled, a bit for each value of the operation's enumeration. Work that only leads to them is left out");
     uint64_t wanted MEANING("Roles the caller reads, a bit each, and only their work is stated. 0 for the finished picture");
 } scheduling_request;

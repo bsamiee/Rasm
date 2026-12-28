@@ -1,15 +1,16 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
-#include "strokes.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #endif
 
@@ -81,7 +82,7 @@ typedef struct material_loss {
 
 typedef struct ROLE(finish, 0.2F) material_coating {
     material_film film;
-    material_strokes strokes;
+    material_application strokes;
     material_runs runs;
     material_fractures cracks;
     uint32_t seed MEANING("Draw of the film");
@@ -276,15 +277,13 @@ static inline auto shade_film(const thread material_film& film, const Pigment la
     const float surface = metal::mix(1.0F, film.ior, bound);
     const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return saunderson_external(within, surface); }).color();
     const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
-    const auto veil = with<&metal_surface_properties::diffuse_roughness,
+    const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::specular,
         &metal_surface_properties::ior,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread,
         &metal_surface_properties::opacity,
         &metal_surface_properties::thickness,
         &metal_surface_properties::thin_wall>(
-        face, chalked, float4(float3(1.0F), bound), film.ior, film.haze * bound, film.haze_spread, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall);
+        face, chalked, float4(float3(1.0F), bound), film.ior, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall), film.haze * bound, film.haze_spread);
     const auto seen_through = [&] {
         const float3 passed = metal::max(layer.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
         const auto lacquered =
@@ -306,7 +305,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
     };
     const Dual<2> mouth_radius = mouth * burst > 0.0F ? ragged() : Dual<2>();
     const float slope = rise / radius;
-    const auto lifted = [&](const Film_rim held, const Strewn<2> place) {
+    const auto lifted = [&](const Film_rim held, const Boolean_element<2> place) {
         const auto local = Dual_vector<2, 2>::made([&](const int axis) {
             const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
             return with<&Dual<2>::curvature>(place.local[axis], curvature * (1.0F / place.radius));
@@ -325,7 +324,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             torn ? held.intact * (1.0F - hole()) : held.intact
         };
     };
-    const auto merged = [&](const Film_rim before, const Film_rim found, const Strewn_level level) {
+    const auto merged = [&](const Film_rim before, const Film_rim found, const Boolean_level level) {
         const Dual<2> rim = min(before.intact_distance, found.intact_distance);
         const auto unresolved = [&] {
             constexpr float4 orders(3.0F, 5.0F, 7.0F, 9.0F);
@@ -346,7 +345,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
         };
         return level.seen < 1.0F ? unresolved() : Film_rim{rim, before.lift + found.lift, before.intact * found.intact};
     };
-    return strewn<2, strewn_layer_visits>(Strewing{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
+    return boolean_fold<2, boolean_layer_visits>(Boolean_model{.size = 2.0F * radius, .least = metal::exp2(-spread), .spacing = spacing * metal::rsqrt(share)}, at, seed, Film_rim{}, lifted, merged);
 }
 
 static inline auto sample_film_damage(const thread material_coating& coat, const Fractured crack, const Surface_state attacked, const Dual<2> thickness, const Coating_exposure weather)
@@ -432,7 +431,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
     const Dual<2> blur = crack.stock.footprint(crack.bend);
     const auto uneven_places = [&] { return unit_fields(crack.stock, film.reach, spread_hurst, branch(seed, 1U)); };
     const Unit_fields places = film.unevenness * film.reach > 0.0F ? uneven_places() : Unit_fields{.field = {.seen = 0.0F}};
-    const Stroke_sample hand = strokes.laid(crack.stock, film.leveling);
+    const Application_sample hand = strokes.laid(crack.stock, film.leveling, 0.0F, bare.period);
     const Dual<2> fill = leveled.without_unresolved_variance() - bare.coat.without_unresolved_variance();
     const Dual<2> laid = fill + sample_film_thickness(coat.film, bare, places, blur, branch(seed, 6U)) * hand.load * film.thickness + hand.rise
                          + (runs.share * runs.rise * runs.width * runs.spacing > 0.0F ? runs(crack.stock, branch(seed, 2U)) : Dual<2>());

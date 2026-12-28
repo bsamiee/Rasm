@@ -8,7 +8,8 @@ find_program(jq jq REQUIRED)
 # --- [PATHS] ----------------------------------------------------------------------------
 
 set(libraries "${CMAKE_SOURCE_DIR}/libs/cpp")
-file(GLOB stages CONFIGURE_DEPENDS "${libraries}/graphics/materials/*/*.metal")
+file(GLOB units CONFIGURE_DEPENDS "${libraries}/graphics/materials/*/*.metal")
+material_stages(stages ${units})
 list(TRANSFORM stages REPLACE "/[^/]+$" "" OUTPUT_VARIABLE folders)
 list(REMOVE_DUPLICATES folders)
 

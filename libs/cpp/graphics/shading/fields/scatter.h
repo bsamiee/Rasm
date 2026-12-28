@@ -6,7 +6,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/varying.h"
 #ifdef __METAL_VERSION__
-#include "discs.h"
+#include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
@@ -457,7 +457,7 @@ struct Facing {
 
     auto local(const float2 offset) const -> float2 {
         const float3 lifted(offset, -metal::dot(offset, lean) * metal::length(axis.xy) / metal::copysign(squeeze, axis.z));
-        return rotated(float4(-attitude.xyz, attitude.w), lifted).xy;
+        return shading::inverse_rotated(attitude, lifted).xy;
     }
 
     template <typename Distance>

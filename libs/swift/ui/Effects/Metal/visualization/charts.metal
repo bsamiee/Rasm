@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -129,8 +129,8 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         const float value = share == 0.0F ? ends.x : metal::mix(ends.x, ends.y, share);
         const float2 edges = height(float2(value, style.baseline)) - at.y;
         const float2 reach(metal::min(edges.x, edges.y), metal::max(edges.x, edges.y));
-        const float area = metal::isfinite(value) ? Mark{metal::max(reach.x, -reach.y), reach.y - reach.x, float2(0.0F, 1.0F)}.area() : 0.0F;
-        return premultiply(Color_ramp{colors, style.colors}(1.0F - at.y / style.viewport.y), area * style.fill_opacity);
+        const float area = metal::isfinite(value) ? Shape_contour{metal::max(reach.x, -reach.y), float2(0.0F, 1.0F), reach.y - reach.x}.area() : 0.0F;
+        return premultiply(ramp_sample(colors, 0U, style.colors, 0.0F, 1.0F - at.y / style.viewport.y), area * style.fill_opacity);
     };
     const uint center = metal::min(uint(column), style.columns - 1U);
     const uint reach = Steps<shader_most_stroke_columns / 2U - 1U>(metal::ceil((0.5F * style.width + 1.0F) / pitch) + 1.0F).count;
@@ -149,7 +149,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         const auto joined = [&] { return segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, rise * (joint.y - joint.x))); };
         return slot + 1U < style.columns && present(joint) ? Series_nearest{next, beside.nearer(joined())} : beside;
     }).offset;
-    const float line = present(offset) ? Mark::around(offset, 0.5F * style.width).area() : 0.0F;
+    const float line = present(offset) ? Shape_contour::around(offset, 0.5F * style.width).area() : 0.0F;
     return source_over(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));
 }
 
@@ -171,8 +171,8 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         const float gap = style.columns > 1U ? style.gap : 0.0F;
         const float2 half_size = 0.5F * float2(metal::min(pitch - gap, style.width), metal::max(span.y - span.x, 1.0F));
         const float2 point(offset * pitch, at.y - 0.5F * (span.x + span.y));
-        const auto leveled = [](const float height, const float reach) { return Mark{metal::abs(height) - reach, 2.0F * reach, float2(0.0F, 1.0F)}.area(); };
-        const float peaks = envelope ? leveled(point.y, half_size.y) : Mark::of(rounded_box(half_size, metal::min(half_size.x, half_size.y)), point).area();
+        const auto leveled = [](const float height, const float reach) { return Shape_contour{metal::abs(height) - reach, float2(0.0F, 1.0F), 2.0F * reach}.area(); };
+        const float peaks = envelope ? leveled(point.y, half_size.y) : Shape_contour::of(rounded_box(half_size, metal::min(half_size.x, half_size.y)), point).area();
         const float loudness = leveled(at.y - 0.5F * style.viewport.y, 0.5F * style.viewport.y * metal::sqrt(level.z));
         const float4 tint = metal::mix(style.remaining, style.played, shape_coverage(at.x - style.viewport.x * style.playhead, 1.0F));
         return premultiply(tint, peaks * metal::mix(1.0F - style.rms_contrast, 1.0F, loudness));
@@ -210,10 +210,10 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
             const float radius = inradius * metal::mix(1.0F, metal::sqrt(metal::saturate(level)), style.sizing) - 0.5F * style.gap;
             const float2 center = hexagonal ? float2(sqrt_three * (cell.x + 0.5F * cell.y), 1.5F * cell.y) : cell + 0.5F;
             const float2 local = (point - grid.origin) / grid.cell_size - center;
-            const Mark mark = hexagonal ? Mark::of(hexagon(radius), local) : Mark::of(rounded_box(float2(radius), radius * style.roundness), local);
+            const Shape_contour mark = hexagonal ? Shape_contour::of(hexagon(radius), local) : Shape_contour::of(rounded_box(float2(radius), radius * style.roundness), local);
             return radius > 0.0F ? mark.area(pixel / grid.cell_size) : 0.0F;
         };
-        return premultiply(Color_ramp{colors, style.colors}(level), hexagonal || metal::any(float3(style.gap, style.sizing, style.roundness) > 0.0F) ? covered() : 1.0F);
+        return premultiply(ramp_sample(colors, 0U, style.colors, 0.0F, level), hexagonal || metal::any(float3(style.gap, style.sizing, style.roundness) > 0.0F) ? covered() : 1.0F);
     };
     output.write(count > 0.0F ? shaded() : float4(0.0F), gid);
 }
@@ -250,19 +250,19 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {
     const float2 at = input.local;
     const float radius = input.radius;
-    const auto drawn = [&]() -> Mark {
+    const auto drawn = [&]() -> Shape_contour {
         switch (static_cast<shader_scatter_shape>(input.shape)) {
         case shader_scatter_shape_disk:
-            return Mark::around(at, radius);
+            return Shape_contour::around(at, radius);
         case shader_scatter_shape_square:
-            return Mark::of(rounded_box(float2(radius), input.corner), at);
+            return Shape_contour::of(rounded_box(float2(radius), input.corner), at);
         case shader_scatter_shape_triangle:
-            return Mark::of(triangle(float2(radius), 0.0F, 0.0F), float2(at.x, -at.y));
+            return Shape_contour::of(triangle(float2(radius), 0.0F, 0.0F), float2(at.x, -at.y));
         case shader_scatter_shape_diamond:
-            return Mark::of(diamond(radius), at);
+            return Shape_contour::of(diamond(radius), at);
         }
     };
-    const Mark mark = drawn();
+    const Shape_contour mark = drawn();
     return source_over(input.fill * mark.area(), input.outline * mark.outlined(input.outline_width).area());
 }
 
@@ -280,5 +280,5 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
 [[fragment]] auto treemap_cushion(const Treemap_vertex input [[stage_in]], constant shader_treemap_style& style [[buffer(1)]]) -> float4 {
     const float3 normal = metal::normalize(float3(-input.slope, 1.0F));
     const float light = metal::mix(style.ambient, 1.0F, metal::saturate(metal::dot(normal, style.light)));
-    return premultiply(float4(input.color.rgb * light, input.color.a), Mark::of(rounded_box(input.half_size, 0.0F), input.local).area());
+    return premultiply(float4(input.color.rgb * light, input.color.a), Shape_contour::of(rounded_box(input.half_size, 0.0F), input.local).area());
 }

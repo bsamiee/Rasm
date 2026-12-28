@@ -3,14 +3,15 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/warping/poses.h"
@@ -29,6 +30,17 @@ struct alignas(sizeof(metal_step_header)) Moved_twice {
     std::array<Instruction<Warp_homography>, 2> maps;
 };
 
+struct alignas(sizeof(metal_step_header)) Shown_moment {
+    metal_step_header header{.stride = sizeof(Shown_moment), .reserved = {}};
+    Warp_moment moment;
+    Instruction<Warp_homography> map;
+};
+
+struct alignas(sizeof(metal_step_header)) Exposed_twice {
+    Warp_sampling sampling;
+    alignas(sizeof(metal_step_header)) std::array<Shown_moment, 2> moments;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto homography = [](std::array<packed_float4, 4> rows) static {
@@ -39,29 +51,34 @@ constexpr auto homography = [](std::array<packed_float4, 4> rows) static {
 
 constexpr auto shifted = [](float right) static { return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, 0, 0, 1}}}); };
 
-constexpr auto warped = [](const Image& image, id<MTLTexture> source, Warp_content content, metal_wrap_mode_code wrap, std::array<Instruction<Warp_homography>, 2> maps) static {
-    const Moved_twice record{
-        .sampling =
-            {.share = {.coverage = {}, .value = 1.0F, .least = 1.0F},
-                .softened = {},
-                .sampling = metal_sampling_code_linear,
-                .reach = 1,
-                .across = wrap,
-                .down = wrap,
-                .axis = {0.5F, 0.5F},
-                .motion_across = {1, 0},
-                .motion_down = {0, 1},
-                .sides = warp_sides_both,
-                .taps = 64U,
-                .moments = 1U,
-                .frames = 0U,
-                .absent = -7.0F},
-        .maps = maps
+constexpr auto sampled = [](metal_wrap_mode_code wrap, std::uint32_t moments) static {
+    return Warp_sampling{
+        .share = {.coverage = {}, .value = 1.0F, .least = 1.0F},
+        .softened = {},
+        .sampling = metal_sampling_code_linear,
+        .reach = 1,
+        .across = wrap,
+        .down = wrap,
+        .axis = {0.5F, 0.5F},
+        .motion_across = {1, 0},
+        .motion_down = {0, 1},
+        .sides = warp_sides_both,
+        .taps = 64U,
+        .moments = moments,
+        .frames = 0U,
+        .absent = -7.0F
     };
+};
+
+constexpr auto resampled = [](const Image& image, id<MTLTexture> source, Warp_content content, const auto& record) static {
     const std::vector<test::metal::Function_constant> constants{
         {.index = warp_constant_content, .value = content}, {.index = warp_constant_placed, .value = 0U}, {.index = warp_constant_delayed, .value = 0U}
     };
     return image.pass("imaging_warp", {source}, {image.uniform(record)}, {}, {}, constants);
+};
+
+constexpr auto warped = [](const Image& image, id<MTLTexture> source, Warp_content content, metal_wrap_mode_code wrap, std::array<Instruction<Warp_homography>, 2> maps) static {
+    return resampled(image, source, content, Moved_twice{.sampling = sampled(wrap, 1U), .maps = maps});
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -73,6 +90,22 @@ TEST_CASE("A picture one map pushes past its edge and the next brings back stays
         image.each_pixel(warped(image, source, warp_content_averaged, metal_wrap_mode_code_clamp, {shifted(40), shifted(-40)}), [&](NSUInteger x, NSUInteger y, const auto& texel) {
             CAPTURE(x, y);
             CHECK_THAT(texel, Catch::Matchers::RangeEquals(ramp(x, y), test::Tolerance{.absolute = 1e-4}));
+        });
+    });
+}
+
+TEST_CASE("Two moments of an exposure share the light by their weights", "[gpu][warp]") {
+    constexpr NSUInteger width = 16;
+    with_image(width, 2, [](const Image& image) static {
+        const auto level = [](NSUInteger x) static { return static_cast<float>((x * 7U) % width) / static_cast<float>(width); };
+        const auto source = image.plane(width, 2, [&](NSUInteger x, NSUInteger) { return std::array{level(x), 0.0F, 0.0F, 1.0F}; });
+        const Exposed_twice record{
+            .sampling = sampled(metal_wrap_mode_code_clamp, 2U), .moments = {{{.moment = {.weight = 1.0F}, .map = shifted(0)}, {.moment = {.weight = 3.0F}, .map = shifted(4)}}}
+        };
+        image.each_pixel(resampled(image, source, warp_content_averaged, record), [&](NSUInteger x, NSUInteger y, const auto& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[0], Catch::Matchers::WithinAbs((level(x) + (3.0F * level(std::min(x + 4U, width - 1U)))) / 4.0F, 1e-4));
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(1.0, 1e-4));
         });
     });
 }

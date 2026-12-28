@@ -1,0 +1,225 @@
+#pragma once
+
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/sample.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "bake.h"
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/site.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/dual.h"
+#include "stage.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_followed {
+#ifdef __METAL_VERSION__
+    const device Field_sample* samples;
+#else
+    uint64_t samples MEANING("GPU address of one Field_sample for each texel of the tile");
+#endif
+    field_lane lane;
+    uint32_t reserved;
+} material_followed;
+
+ROWS(field_control);
+ROWS(material_followed);
+
+typedef struct material_following {
+    field_control_rows controls MEANING("Controls of the stage, each naming the entry of followed it answers, counted from 1");
+    material_followed_rows followed MEANING("One entry for each field, lane and reach the controls answer");
+} material_following;
+
+typedef struct material_held_surface {
+#ifdef __METAL_VERSION__
+    const device Surface_state* texels;
+#else
+    uint64_t texels MEANING("GPU address of one Surface_state for each texel of the tile, 0 where no field reads it");
+#endif
+} material_held_surface;
+
+static_assert(sizeof(material_followed) == 16U && sizeof(material_following) == 32U && sizeof(material_held_surface) == 8U);
+
+#ifdef __METAL_VERSION__
+
+struct Bake_pixel {
+    uint2 pixel;
+    uint index;
+    uint2 stored;
+
+    explicit Bake_pixel(const constant Material_region& region)
+        : pixel{grid_position()}, index{(pixel.y - region.first.y) * region.stride + pixel.x - region.first.x}, stored{region.whole != 0U ? pixel : pixel - uint2(region.first.x, region.first.y)} {}
+};
+
+constant bool material_is_varied [[function_constant(0)]];
+constant bool material_is_carried [[function_constant(1)]];
+
+template <typename Stage>
+struct Stage_controls {
+    const device Stage& record;
+    constant material_following& following;
+    uint texel;
+
+    auto level(const uint entry) const -> Dual<2> {
+        const material_followed followed = following.followed.first[entry];
+        const Field_sample sample = followed.samples[texel];
+        return sample.lane(followed.lane);
+    }
+
+    [[gnu::always_inline]] auto at(const uint moved, const float step) const -> Stage {
+        Stage own = record;
+        thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
+        each(Steps<field_controls_limit>(following.controls.count), [&](const uint index) {
+            const field_control control = following.controls.first[index];
+            const uint entry = control.field - 1U;
+            const Field_sample sample = following.followed.first[entry].samples[texel];
+            const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
+            const bool moves = entry == moved && control.scalar == parameter_scalar_float32;
+            control.store(control(sample, knots, moves ? step : 0.0F), bytes);
+        });
+        return own;
+    }
+};
+
+struct Material_host {
+    const thread Surface_state& held;
+    const device material_held_surface* surfaces;
+    constant Material_region& region;
+    Field_textures textures;
+    Bake_pixel texel;
+
+    auto extent() const -> float2 { return textures.extent(); }
+
+    auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
+
+    auto volume(const uint slot) const -> Texture_volume { return textures.volume(slot); }
+
+    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+        switch (basis) {
+        case field_basis_site:
+            return at;
+        case field_basis_stock:
+            return Field_site(held.stock, at.time, at.shutter);
+        case field_basis_piece:
+            return Field_site(held.unit.within, at.time, at.shutter);
+        case field_basis_frame:
+            return textures.placed(at, basis);
+        }
+    }
+
+    [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state { return number != 0U ? surfaces[number - 1U].texels[texel.index] : held; }
+
+    auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
+        const bool windowed = region.windowed != 0U;
+        const uint2 place = windowed ? texel.pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y) : texel.pixel;
+        const auto found = [&]() -> Field_sample {
+            const auto lanes = image_duals(map, windowed ? region.measured : region.domain, shading::sample_position(place));
+            return {lanes[0], lanes[1], lanes[2], lanes[3]};
+        };
+        return metal::is_null_texture(map) ? Field_sample(absent) : found();
+    }
+};
+
+struct Carried_relief {
+    Dual<2> height;
+    Dual<2> coat;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto whole_piece(const thread Surface_state& held) -> Surface_location {
+    const Surface_location within = held.unit.within;
+    const float2 half_extent = float3(held.unit.half_extent).xy;
+    const metal::float2x2 rates(within.dx.xy, within.dy.xy);
+    const auto inverse = metal::float2x2(float2(rates[1].y, -rates[0].y), float2(-rates[1].x, rates[0].x)) * safe_div(1.0F, metal::determinant(rates));
+    const metal::float2x3 sides = metal::float2x3(held.site.dx, held.site.dy) * inverse;
+    return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(
+        held.site, held.site.point - sides * within.point.xy, sides[0] * (2.0F * half_extent.x), sides[1] * (2.0F * half_extent.y));
+}
+
+template <typename Stage, typename Form>
+[[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
+    constexpr float least_share = 0x1p-10F;
+    const uint moves = material_is_carried ? controls.following.followed.count : 0U;
+    const Carried_relief carried = fold(Steps<field_controls_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
+        const uint entry = round - 1U;
+        const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
+        const float change = metal::sqrt(metal::length_squared(level.slope) + level.slope_variance());
+        const float step = metal::max(change, least_share * metal::abs(level.value));
+        const auto moved = [&]() __attribute__((always_inline)) -> Carried_relief {
+            const Surface_state found = form(controls.at(entry, step));
+            const auto settled = [&]() -> Carried_relief {
+                const Dual<2> height = after.height;
+                const Dual<2> coat = after.coat;
+                const bool same = found.element == after.element && found.constituent == after.constituent;
+                const float2 rate = float(same) * float2(found.height.value - height.value, found.coat.value - coat.value) / step;
+                return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y)};
+            };
+            return round > 0U ? settled() : (after = found, held);
+        };
+        return round == 0U || change > 0.0F ? moved() : held;
+    });
+    const auto carry = [&] {
+        const Dual<2> height = after.height;
+        const Dual<2> coat = after.coat;
+        after.height = height + carried.height;
+        after.coat = coat + carried.coat;
+    };
+    moves > 0U ? carry() : void();
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+template <typename Stage, uint Surfaces = Stage::surfaces>
+[[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
+    constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Surface_state* after [[buffer(4)]],
+    const device Surface_state* second [[buffer(5)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const Surface_state held = before[index];
+    const auto form = [&](const Stage& own) __attribute__((always_inline)) {
+        if constexpr (Surfaces == 2U) {
+            return own(held, second[index]);
+        } else {
+            return own(held);
+        }
+    };
+    material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
+}
+
+template <typename... Type>
+[[kernel]] void material_fields(const device uchar* chain [[buffer(0)]],
+    constant field_reach& reach [[buffer(1)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Field_sample* after [[buffer(4)]],
+    const device Texture_picture* pictures [[buffer(5)]],
+    const device material_held_surface* surfaces [[buffer(6)]]) {
+    const Bake_pixel texel{region};
+    const Surface_state held = before[texel.index];
+    const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
+    const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
+    const Material_host host{held, surfaces, region, {pictures, extent}, texel};
+    const Field_site at(whole ? whole_piece(held) : held.site);
+    fields_read(chain, Field_types<void, Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
+        const uint place = read.step().result;
+        place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
+        return count + 1U;
+    });
+}
+
+#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+
+#else
+
+#define MATERIAL_STAGE(stage) typedef stage material_formed_##stage
+
+#endif

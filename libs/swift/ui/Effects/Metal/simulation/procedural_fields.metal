@@ -3,21 +3,21 @@
 #include <metal_stdlib>
 
 #include "color/views.h"
-#include "effect.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/clouds.h"
 #include "graphics/imaging/procedural/flames.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "surface.h"
+#include "view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -29,7 +29,8 @@ constexpr constant uint population_most_visits = 448U;
 struct Starfield {
     shader_starfield record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const Starfield_layer sky = record.sky;
         const auto color = [&](const float2 position) { return at.clamped(position); };
@@ -111,7 +112,7 @@ struct Lightning {
         return float4(base.rgb * record.flash + light, metal::max(base.a, metal::saturate(metal::max3(light.r, light.g, light.b))));
     }
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const metal::float3x2 frame = transform(record.field.frame);
         const float pixel = noise_footprint(frame);
         const Shape_sample<float> found = record.path.length > 0.0F && record.path.thickness > 0.0F && record.radiance > 0.0F ? field(frame * float3(at.texel(), 1.0F), pixel) : shape_empty();
@@ -122,7 +123,7 @@ struct Lightning {
 struct Pattern_grid {
     Grid_layer record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const float4 layer = grid_shade(record, at.ink(0U), at.ink(1U), at.ink(2U), transform(record.frame) * float3(at.texel(), 1.0F));
         return at.shown(source_over(at.linear(at.color), layer));
     }
@@ -131,14 +132,14 @@ struct Pattern_grid {
 struct Shape {
     shader_shape record;
 
-    auto operator()(const Site at) const -> half4 {
+    auto operator()(const Site at) const -> float4 {
         const metal::float3x2 frame = transform(record.style.frame);
         const float2 point = frame * float3(at.texel(), 1.0F);
-        const float panel = rounded_rectangle(point.x, point.y, float2(record.half_size), record.corner, true);
+        const float panel = Rounded_rectangle{float2(record.half_size), float4(record.corner), 1.0F}(point.x, point.y).distance;
         const float disc = metal::length(point - float2(record.disc)) - record.disc_radius;
-        const float2 joined = sdf_smin_cubic_blend(panel, disc, record.melting);
-        const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.y);
-        const float2 cover = shape_coverages(record.style, Shape_sample<float>{joined.x, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
+        const Shape_join<float> joined = Shape_join<float>{record.melting, 0.0F}.joined({panel, float2(0.0F)}, 0.0F).joined({disc, float2(0.0F)}, 1.0F);
+        const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.mixed());
+        const float2 cover = shape_coverages(record.style, Shape_sample<float>{joined.contour().distance, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
         return at.shown(source_over(at.linear(at.color), shape_paint(cover, float4(ink.rgb, ink.a * record.fill), ink)));
     }
 };
@@ -146,7 +147,8 @@ struct Shape {
 struct Population_field {
     shader_population_field record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const auto read = scatter_reader(record.elements, site, [&](const float2 position) { return at.clamped(position); });
         const auto tint = [&](const float draw) { return metal::mix(site.ink(0U), site.ink(1U), draw); };
@@ -167,7 +169,8 @@ struct Alpha_outline {
         return outline_coverage(distance - 0.5F * (outer - inner), inner + outer, edge.pixel);
     }
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto layer = at.site;
         const auto distance = [&](const float2 position) {
@@ -175,7 +178,7 @@ struct Alpha_outline {
             return (2.0F * float(layer.image.sample(linear, uv).a) - 1.0F) * record.range;
         };
         const float d = distance(layer.position);
-        const half4 center = at.center();
+        const float4 center = at.center();
         const auto coverage = [&] {
             const auto edge_point = [&] {
                 const float2 step(layer.pixel, 0.0F);
@@ -195,15 +198,16 @@ struct Alpha_outline {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("starfield", SwiftUI::Layer, Starfield);
-INSTANTIATE_EFFECT("cloud", half4, Layer_view<cloud_picture_from<Table_texels>>);
-INSTANTIATE_EFFECT("flame", half4, Layer_view<flame_from<Table_texels>>);
-INSTANTIATE_EFFECT("embers", half4, Layer_view<embers_from<Table_texels>>);
-INSTANTIATE_EFFECT("lightning", half4, Lightning);
-INSTANTIATE_EFFECT("pattern_grid", half4, Pattern_grid);
-INSTANTIATE_IMAGE_EFFECT("shape", half4, Shape);
-INSTANTIATE_EFFECT("population_field", SwiftUI::Layer, Population_field);
-INSTANTIATE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
+INSTANTIATE_NAMED_VIEW("starfield", Starfield);
+INSTANTIATE_NAMED_VIEW("imaging_density_step", Layer_view<density_layer<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_from<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("lightning", Lightning);
+INSTANTIATE_NAMED_VIEW("pattern_grid", Pattern_grid);
+INSTANTIATE_NAMED_VIEW("shape", Shape);
+INSTANTIATE_NAMED_EFFECT("image_shape", Shape);
+INSTANTIATE_NAMED_VIEW("population_field", Population_field);
+INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
 
 [[kernel]] void lightning_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],
@@ -232,7 +236,7 @@ INSTANTIATE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
     const Alpha_outline outline{record};
     const float4 center = source.read(pixel);
     const auto coverage = [&] {
-        const int4 seeds = flood_sites(field.read(pixel));
+        const int4 seeds = labeled_sites(field.read(pixel));
         const bool inside = metal::all(seeds.xy == int2(pixel));
         const float2 nearest = float2(inside ? seeds.zw : seeds.xy);
         const float2 delta = float2(pixel) - nearest;

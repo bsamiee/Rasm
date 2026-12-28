@@ -247,7 +247,7 @@ typedef struct material_bake {
     const material_plane* _Nullable planes;
     size_t plane_count;
     void* _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
-    uint32_t row_mask;
+    uint64_t row_mask;
     scheduling_pace pace;
     metal_grid_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
     uint32_t reduction MEANING("Source texels per side of each output texel, 0 or 1 for native size. Each square must fit inside the domain and the device's working memory");

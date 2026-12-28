@@ -62,8 +62,12 @@ static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t reconstruction_history_plan(
-    const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+#define RECONSTRUCTION_HISTORY_OPERATIONS(OPERATION) \
+    OPERATION(history_plan, size_t, (const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal))
+
+#define RECONSTRUCTION_DECLARATION(name, result, parameters) [[gnu::nothrow]] result reconstruction_##name parameters;
+
+RECONSTRUCTION_HISTORY_OPERATIONS(RECONSTRUCTION_DECLARATION)
 
 #ifdef __cplusplus
 }

@@ -43,7 +43,7 @@
         "mill_scale": {
             "film": { "colorants": [{ "pigment": { "color": [0.075, 0.082, 0.094], "scattering": 500000.0 }, "share": 1.0 }], "thickness": 1.4e-5, "leveling": 2e-5, "cling": 0.8, "unevenness": 0.3, "reach": 0.06, "roughness": 0.42, "haze": 0.2, "haze_spread": 0.35, "ior": 2.4 },
             "cracks": {
-                "network": { "walls": { "amplitude": 0.0004, "reach": 0.006, "hurst": 0.7 }, "across": 0.007, "along": 0.016, "turn": 0.5, "spread": 0.8, "bend": 0.4, "share": 0.7, "aperture": 4e-5, "aperture_spread": 0.6, "scaling": 0.7, "zone": 0.12, "zoning": 1.0, "divisions": 8, "division": 0.85, "seed": 86 },
+                "network": { "walls": { "amplitude": 0.0004, "reach": 0.006, "hurst": 0.7 }, "across": 0.007, "along": 0.016, "turn": 0.5, "spread": 0.8, "bend": 0.4, "share": 0.7, "aperture": 4e-5, "aperture_spread": 0.6, "scaling": 0.7, "zone": 0.12, "zoning": 1.0, "finest": 0.00066, "division": 0.85, "seed": 86 },
                 "motion": { "curl": 6e-5, "curl_reach": 0.0015 }
             },
             "loss": { "fronts": { "preference": { "edge": 1.5, "reach": 0.004, "clustering": 1.3, "cluster": 0.2 }, "sites": { "spacing": 0.09, "delay": 5.0, "speed": 0.009, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 87 }, "dose": 1.6, "breakage": 0.85, "scatter": 0.003, "crazing": 0.02 },
@@ -52,7 +52,7 @@
         "forge_scale": {
             "film": { "colorants": [{ "pigment": { "color": [0.06, 0.06, 0.064], "scattering": 400000.0 }, "share": 1.0 }], "thickness": 9e-5, "leveling": 0.0001, "cling": 0.7, "unevenness": 0.45, "reach": 0.03, "roughness": 0.6, "ior": 2.4 },
             "cracks": {
-                "network": { "walls": { "amplitude": 0.0008, "reach": 0.008, "hurst": 0.7 }, "across": 0.012, "along": 0.02, "turn": 0.8, "spread": 0.8, "bend": 0.4, "share": 0.9, "aperture": 0.0002, "aperture_spread": 0.7, "scaling": 0.7, "divisions": 8, "division": 0.85, "seed": 88 },
+                "network": { "walls": { "amplitude": 0.0008, "reach": 0.008, "hurst": 0.7 }, "across": 0.012, "along": 0.02, "turn": 0.8, "spread": 0.8, "bend": 0.4, "share": 0.9, "aperture": 0.0002, "aperture_spread": 0.7, "scaling": 0.7, "finest": 0.00097, "division": 0.85, "seed": 88 },
                 "motion": { "curl": 0.0004, "curl_reach": 0.003 }
             },
             "loss": { "fronts": { "preference": { "edge": 1.5, "reach": 0.005, "clustering": 1.0, "cluster": 0.15 }, "sites": { "spacing": 0.05, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 4 }, "seed": 89 }, "dose": 1.8, "breakage": 0.9, "scatter": 0.005 },
@@ -61,7 +61,7 @@
         "chipped_red": {
             "film": { "colorants": [{ "pigment": { "color": [0.92, 0.022, 0.02], "scattering": 90000.0 }, "share": 0.4 }], "thickness": 9e-5, "leveling": 0.003, "cling": 0.4, "unevenness": 0.05, "reach": 0.1, "roughness": 0.13, "haze": 0.2, "haze_spread": 0.3, "ior": 1.5 },
             "strokes": "spray",
-            "cracks": { "network": { "walls": { "amplitude": 0.0006, "reach": 0.006, "hurst": 0.6 }, "across": 0.006, "along": 0.012, "turn": 0.6, "spread": 0.9, "bend": 0.3, "scaling": 0.7, "divisions": 8, "division": 0.8, "seed": 101 } },
+            "cracks": { "network": { "walls": { "amplitude": 0.0006, "reach": 0.006, "hurst": 0.6 }, "across": 0.006, "along": 0.012, "turn": 0.6, "spread": 0.9, "bend": 0.3, "scaling": 0.7, "finest": 0.00053, "division": 0.8, "seed": 101 } },
             "loss": {
                 "fronts": { "preference": { "edge": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.15 }, "sites": { "spacing": 0.09, "delay": 6.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "drift": [0.004, 0.008], "seed": 102 },
                 "dose": 1.5,
@@ -97,10 +97,45 @@
         "scores": { "length": 0.05, "length_spread": 1.5, "width": 0.00025, "width_spread": 1.5, "depth": -6e-5, "depth_spread": 1.0, "curvature_spread": 12.0, "orientation_spread": 3.1416, "density": 0.012, "density_spread": 2.0, "taper": 0.6, "displaced": 0.3, "effaced": 0.8, "seed": 104 },
         "scuffs": { "length": 0.08, "length_spread": 1.5, "width": 0.0002, "width_spread": 1.0, "depth": -4e-5, "depth_spread": 1.0, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 0.0015, "density_spread": 2.0, "taper": 0.7, "displaced": 0.3, "effaced": 0.8, "seed": 105 }
     },
+    "material_pass": {
+        "scoring": { "tool": { "grit": { "grooves": "scores", "grades": 1 }, "share": 1.0 }, "roughness": 0.2, "mottle_size": 0.02 },
+        "scuffing": { "tool": { "grit": { "grooves": "scuffs", "grades": 1 }, "share": 1.0 }, "roughness": 0.24, "mottle_size": 0.02 },
+        "engraving": {
+            "tool": { "cut": { "feed": 0.006, "nose": 0.0002, "flank": 1.0, "burr": 3e-6, "burr_width": 5e-5, "chatter_wavelength": 0.0035 }, "lay": { "center": [0.05, 0.05], "spot": 100.0 }, "share": 1.0, "removal": 8e-5, "span": 100.0 },
+            "roughness": 0.1,
+            "mottle_size": 0.02,
+            "haze": 0.04,
+            "haze_spread": 0.3
+        }
+    },
+    "material_heat": { "torch": { "temperature": 600.0, "ambient": 450.0, "origin": 0.02, "reach": 0.09, "unevenness": 0.02, "patch": 0.03, "seed": 94 }, "oven": { "temperature": 568.0, "ambient": 568.0, "unevenness": 0.012, "patch": 0.05, "seed": 95 } },
     "material_glow": {
-        "forging": { "temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "chill": 170.0, "unevenness": 0.05, "patch": 0.05, "seed": 91 },
-        "pouring": { "temperature": 1830.0, "ambient": 1200.0, "chill": 380.0, "unevenness": 0.04, "patch": 0.03, "seed": 93 },
-        "cherry": { "temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "chill": 60.0, "unevenness": 0.04, "patch": 0.08, "seed": 92 }
+        "forging": { "heat": { "temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "unevenness": 0.05, "patch": 0.05, "seed": 91 }, "chill": 170.0 },
+        "pouring": { "heat": { "temperature": 1830.0, "ambient": 1200.0, "unevenness": 0.04, "patch": 0.03, "seed": 93 }, "chill": 380.0 },
+        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "unevenness": 0.04, "patch": 0.08, "seed": 92 }, "chill": 60.0 }
+    },
+    "material_heat_tint": {
+        "temper": {
+            "source": "Fujimura, J. Japan Soc. Precision Eng. 38 (1972) 902: straw 26 nm, purple 38 nm, blue 54 nm. Shop colors at 493, 538 and 568 K. Time law of McAdam and Geil, NBS RP1221 (1939)",
+            "heat": "torch",
+            "film": { "matter": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 }, "thickness": 5.4e-8, "spread": 0.05, "size": 0.05, "seed": 96 },
+            "hold": 2400.0,
+            "period": 2400.0,
+            "reference": 568.0,
+            "order": 0.16,
+            "activation": 2730.0
+        },
+        "blued": { "base": "temper", "heat": "oven" },
+        "stainless_weld": {
+            "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K",
+            "heat": { "temperature": 900.0, "ambient": 420.0, "origin": 0.008, "reach": 0.05, "unevenness": 0.02, "patch": 0.02, "seed": 97 },
+            "film": { "matter": { "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 150000.0, "ior": 2.5 }, "thickness": 5.4e-8, "spread": 0.05, "size": 0.03, "seed": 98 },
+            "hold": 3600.0,
+            "period": 3600.0,
+            "reference": 813.0,
+            "order": 0.16,
+            "activation": 1330.0
+        }
     },
     "material_treated_metal": {
         "anodized_black": { "metal": { "alloy": "aluminum", "finish": "bead_blasted" }, "coating": "anodic_black" },
@@ -111,7 +146,12 @@
         "forged_steel": { "metal": { "alloy": "carbon_steel", "finish": "hammered" }, "coating": "forge_scale" },
         "forging": { "metal": { "alloy": "carbon_steel", "finish": "hammered" }, "coating": "forge_scale", "glow": "forging" },
         "cherry_steel": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "mill_scale", "glow": "cherry" },
-        "scratched_red": { "metal": { "alloy": "carbon_steel", "finish": "grit_blasted" }, "coating": "chipped_red", "scores": "scores" },
-        "painted_plate": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "plate_blue", "scores": "scuffs" }
+        "scratched_red": { "metal": { "alloy": "carbon_steel", "finish": "grit_blasted" }, "coating": "chipped_red", "rework": "scoring" },
+        "painted_plate": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "plate_blue", "rework": "scuffing" },
+        "temper_colors": { "metal": { "alloy": "carbon_steel", "finish": "polished_grain" }, "tint": "temper" },
+        "blued_steel": { "metal": { "alloy": "carbon_steel", "finish": "mirror" }, "tint": "blued" },
+        "welded_stainless": { "metal": { "alloy": "stainless_steel", "finish": "satin" }, "tint": "stainless_weld" },
+        "ground_mill_scale": { "metal": { "alloy": "carbon_steel", "finish": "rolled" }, "coating": "mill_scale", "rework": { "base": "belt_80", "tool": { "removal": 1.4e-5, "span": 0.02 } } },
+        "engraved_anodized": { "metal": { "alloy": "aluminum", "finish": "bead_blasted" }, "coating": "anodic_black", "rework": "engraving" }
     }
 }

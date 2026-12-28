@@ -6,6 +6,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using MathNet.Numerics;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
@@ -101,10 +102,13 @@ public closed record ImageFilter {
         [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
     }
     public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
-    public sealed record Hatched(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+    public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
         [Description("Pixels over which the form is averaged")] public double Smoothing { get; init; } = 1.5d;
+        [Description("Normals, positions, drawn strokes or other pictures rows follow together, in place of the picture itself")] public Seq<(Structure_source Kind, PixelPass Picture)> Guides { get; init; }
+        [Description("Share in which widths are set so that all layers lay as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
+        [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, PixelPass Picture, float Bend)> Relief { get; init; }
         public uint Seed { get; init; }
     }
     public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
@@ -138,20 +142,14 @@ public closed record ImageFilter {
         public uint Seed { get; init; }
     }
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
-    public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
+    public sealed record Guided(PixelPass Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
+        [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;
+        [Description("Light added before the guide is read in stops, 0 to read light as it is")] public float Black { get; init; }
+        [Description("Averages the red channel alone")] public bool Scalar { get; init; }
+        [Description("Pixels a side that share one average. Follows the radius when empty")] public Option<int> Downsample { get; init; }
+        public Option<PixelPass> Weights { get; init; }
+    }
 }
-
-public readonly record struct HatchLayer(
-    [property: Description("From the direction of the hand to the strokes")] Angle Turn,
-    [property: Description("Pixels between rows of strokes")] float Spacing,
-    [property: Description("Pixels of the longest stroke")] float Length,
-    [property: Description("Pixels of the widest line")] float Width,
-    [property: Description("Darkness from which the layer is drawn")][property: Range(0f, 1f)] float Onset,
-    [property: Description("Darkness over which its lines grow to full width")][property: Range(0f, 1f)] float Softness = 0.2f,
-    [property: Range(0f, 1f)] float Jitter = 0.5f,
-    [property: Description("Share of the length the shortest strokes lack")][property: Range(0f, 1f)] float Shortening = 0.5f,
-    [property: Description("Share of the width the thinnest strokes lack")][property: Range(0f, 1f)] float Thinning = 0.45f,
-    [property: Description("Share of a stroke over which it narrows to its ends")][property: Range(0f, 1f)] float Taper = 0.4f);
 
 public sealed record ToneEqualization(
     int Columns, int Rows,

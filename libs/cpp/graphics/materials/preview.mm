@@ -286,7 +286,7 @@ auto make_studio(const Library& library, const material_lighting& lighting) -> s
 
 // --- [MAPS]
 
-auto has_row(std::uint32_t rows, std::uint32_t row) -> bool { return (rows >> row & 1U) != 0U; }
+auto has_row(std::uint64_t rows, std::uint32_t row) -> bool { return (rows >> row & 1U) != 0U; }
 
 auto part_of(const material_maps& maps) -> material_part {
     return {.uniform_texel = maps.uniform_texel, .rows = {handle(borrowed(maps.rows))}, .extent = maps.extent, .varying = maps.rows != nullptr ? maps.row_mask : 0U};
@@ -304,7 +304,7 @@ struct Map_cache {
 
     std::reference_wrapper<const Library> library;
     scheduling_pace pace;
-    std::uint32_t wanted{traced_rows};
+    std::uint64_t wanted{traced_rows};
     std::map<Key, Baked_maps> baked{};
 
     auto formed(const material_maps& maps) -> std::expected<Baked_maps, Failure> {
@@ -353,7 +353,7 @@ auto relief_layer(const Library& library, const material_shape& shape, const Bak
     relief.height_slice = has_row(part.varying, coat_row) ? material_row_slice(part.varying, coat_row) : UINT32_MAX;
     const auto& surface = made.maps.uniform_texel.surface;
     const auto varies = [&](material_property property) { return has_row(part.varying, material_row(property)); };
-    const bool sheet = surface.thin_wall >= 1.0F || varies(material_property_thin_wall);
+    const bool sheet = surface.thin_wall >= 1.0F || varies(material_property_geometry_thin_walled);
     const bool clear = surface.transmission.w >= 1.0F || varies(material_property_transmission);
     const bool scatters = surface.subsurface.w > 0.0F || simd_reduce_max(surface.scattering.xyz) > 0.0F || varies(material_property_subsurface) || varies(material_property_scattering);
     const auto nodes = std::size_t{relief.columns} * relief.rows;
@@ -370,7 +370,7 @@ auto relief_layer(const Library& library, const material_shape& shape, const Bak
         geometry.indexBuffer = MTL4BufferRange{part.indices, indices.length};
         geometry.indexType = MTLIndexTypeUInt32;
         geometry.triangleCount = corners / 3U;
-        geometry.opaque = surface.opacity >= 1.0F && !varies(material_property_opacity) && !(sheet && clear);
+        geometry.opaque = surface.opacity >= 1.0F && !varies(material_property_geometry_opacity) && !(sheet && clear);
         return Scene_geometry{
             .part = part,
             .geometry = geometry,

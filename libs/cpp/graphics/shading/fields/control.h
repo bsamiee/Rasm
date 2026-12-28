@@ -4,10 +4,14 @@
 #include "graphics/shading/primitives.h"
 #include "response.h"
 #include "sample.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_reach : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t {
     field_reach_texel,
     field_reach_piece MEANING("Once for a whole piece, at its middle and over its size"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),
@@ -25,10 +29,6 @@ typedef struct field_control {
     uint32_t rows MEANING("Place in the record of the list the control lies in, counted from 1, 0 for the record itself");
     uint32_t row;
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-
     template <typename Knots>
     auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
     auto store(float4 answer, thread uchar* record) const -> void;

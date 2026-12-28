@@ -2,15 +2,11 @@
     "material_ground": {
         "carrara": {
             "foliation": { "laminae": { "thickness": 0.002, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.2708 },
-            "grading": { "contrast": 0.4, "coherence": 0.3 },
+            "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.25, "stretch": 2.5, "contrast": 0.6, "persistence": 0.5 }, "straining": 0.7 },
             "matrix": { "base": "calcite", "color": [0.85, 0.848, 0.835] },
             "impurity": { "base": "clouded_calcite", "color": [0.2, 0.21, 0.23] },
             "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
             "share": 0.07,
-            "clouding": 0.6,
-            "cloud": 0.25,
-            "stretch": 2.5,
-            "straining": 0.7,
             "clarity": 0.002,
             "seed": 2
         }
@@ -162,7 +158,7 @@
                             "scaling": 0.6,
                             "zone": 0.5,
                             "zoning": 1.0,
-                            "divisions": 12,
+                            "finest": 0.022,
                             "division": 0.92,
                             "taper": 0.5,
                             "seed": 51
@@ -171,23 +167,18 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "statuario": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.15, "spread": 0.4, "strain": 1.2, "scatter": 0.8 }, "attitude": { "strike": -1.1, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.4708 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.8, "stretch": 3.0, "contrast": 1.1, "persistence": 0.5 }, "straining": 0.8 },
                 "matrix": { "base": "calcite", "color": [0.93, 0.935, 0.93] },
                 "impurity": { "base": "clouded_calcite", "color": [0.4, 0.44, 0.46] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.018,
-                "clouding": 1.1,
-                "cloud": 0.8,
-                "stretch": 3.0,
-                "straining": 0.8,
                 "clarity": 0.006,
                 "seed": 2
             },
@@ -254,7 +245,7 @@
                             "bias": 0.7,
                             "zone": 0.6,
                             "zoning": 1.6,
-                            "divisions": 6,
+                            "finest": 0.18,
                             "division": 0.9,
                             "taper": 0.5,
                             "seed": 18
@@ -281,7 +272,7 @@
                             "bias": 0.95,
                             "zone": 1.5,
                             "zoning": 0.2,
-                            "divisions": 2,
+                            "finest": 2.1,
                             "division": 0.6,
                             "rounding": 0.1,
                             "taper": 0.5,
@@ -330,7 +321,7 @@
                             "scaling": 0.6,
                             "zone": 0.5,
                             "zoning": 1.0,
-                            "divisions": 12,
+                            "finest": 0.022,
                             "division": 0.92,
                             "taper": 0.5,
                             "seed": 53
@@ -339,26 +330,19 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "calacatta_gold": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.1, "hinge": 1.65, "persistence": 1.1, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.8, "width": 0.24, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.52, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.004, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.0908 },
-                "grading": { "contrast": 0.7, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.7, "coherence": 0.3 }, "clouds": { "size": 0.5, "stretch": 3.0, "contrast": 1.0, "persistence": 0.5 }, "veils": { "size": 0.034, "stretch": 3.0, "contrast": 0.85, "persistence": 0.5 }, "straining": 0.8 },
                 "matrix": { "base": "calcite", "color": [0.86, 0.855, 0.81] },
                 "impurity": { "base": "clouded_calcite", "color": [0.62, 0.5, 0.31] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.13,
-                "clouding": 1.0,
-                "cloud": 0.5,
-                "stretch": 3.0,
-                "veil": 0.034,
-                "veiling": 0.85,
                 "variety": 0.9,
-                "straining": 0.8,
                 "clarity": 0.006,
                 "seed": 2
             },
@@ -384,9 +368,9 @@
                             "bias": 0.8,
                             "zone": 0.5,
                             "zoning": 0.8,
-                            "divisions": 5,
+                            "finest": 0.36,
                             "division": 0.92,
-                            "healing": 0.3,
+                            "maturity": 0.3,
                             "rounding": 0.12,
                             "taper": 0.5,
                             "seed": 15
@@ -428,7 +412,7 @@
                             "scaling": 0.6,
                             "zone": 0.5,
                             "zoning": 1.0,
-                            "divisions": 12,
+                            "finest": 0.022,
                             "division": 0.92,
                             "taper": 0.5,
                             "seed": 55
@@ -437,24 +421,19 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "calacatta_viola": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 1.0, "hinge": 1.5, "persistence": 1.0, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 1.3, "width": 0.3, "spread": 0.4, "strain": 1.0, "scatter": 0.8 }, "attitude": { "strike": -1.05, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.5208 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.6, "stretch": 1.6, "contrast": 0.8, "persistence": 0.5 }, "straining": 0.6 },
                 "matrix": { "base": "calcite", "color": [0.84, 0.835, 0.83] },
                 "impurity": { "base": "clouded_calcite", "color": [0.6, 0.45, 0.47] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.025,
-                "clouding": 0.8,
-                "cloud": 0.6,
-                "stretch": 1.6,
                 "variety": 0.5,
-                "straining": 0.6,
                 "clarity": 0.004,
                 "seed": 2
             },
@@ -478,7 +457,7 @@
                             "scaling": 0.8,
                             "zone": 0.8,
                             "zoning": 2.6,
-                            "divisions": 8,
+                            "finest": 0.11,
                             "division": 0.94,
                             "rounding": 0.1,
                             "taper": 0.5,
@@ -524,9 +503,9 @@
                             "bias": 0.75,
                             "zone": 0.6,
                             "zoning": 0.4,
-                            "divisions": 4,
+                            "finest": 0.45,
                             "division": 0.9,
-                            "healing": 0.3,
+                            "maturity": 0.3,
                             "rounding": 0.15,
                             "taper": 0.5,
                             "seed": 5
@@ -555,24 +534,19 @@
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "arabescato": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.03, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": 1.05, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.6208 },
-                "grading": { "contrast": 0.3, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.3, "coherence": 0.3 }, "clouds": { "size": 0.4, "stretch": 2.0, "contrast": 0.6, "persistence": 0.5 }, "straining": 0.4 },
                 "matrix": { "base": "calcite", "color": [0.87, 0.86, 0.81] },
                 "impurity": { "base": "clouded_calcite", "color": [0.55, 0.5, 0.4] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.02,
-                "clouding": 0.6,
-                "cloud": 0.4,
-                "stretch": 2.0,
                 "variety": 0.5,
-                "straining": 0.4,
                 "clarity": 0.004,
                 "seed": 2
             },
@@ -596,9 +570,9 @@
                             "bias": 0.5,
                             "zone": 0.28,
                             "zoning": 3.0,
-                            "divisions": 4,
+                            "finest": 0.031,
                             "division": 0.88,
-                            "healing": 0.4,
+                            "maturity": 0.4,
                             "rounding": 0.14,
                             "taper": 0.5,
                             "seed": 6
@@ -635,9 +609,9 @@
                             "bias": 0.6,
                             "zone": 0.5,
                             "zoning": 0.6,
-                            "divisions": 3,
+                            "finest": 0.33,
                             "division": 0.85,
-                            "healing": 0.6,
+                            "maturity": 0.6,
                             "rounding": 0.2,
                             "taper": 0.5,
                             "seed": 5
@@ -661,24 +635,19 @@
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "bardiglio": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.06, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.5, "width": 0.16, "spread": 0.4, "strain": 2.4, "scatter": 0.8 }, "attitude": { "strike": 0.2, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.008, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.7708 },
-                "grading": { "contrast": 1.1, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 1.1, "coherence": 0.3 }, "clouds": { "size": 0.6, "stretch": 4.0, "contrast": 1.1, "persistence": 0.5 }, "straining": 1.0 },
                 "matrix": { "base": "clouded_calcite", "color": [0.27, 0.275, 0.295] },
                 "impurity": { "base": "dense", "color": [0.04, 0.041, 0.045] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.55,
-                "clouding": 1.1,
-                "cloud": 0.6,
-                "stretch": 4.0,
                 "variety": 0.5,
-                "straining": 1.0,
                 "seed": 2
             },
             "veins": [
@@ -701,7 +670,7 @@
                             "bias": 0.9,
                             "zone": 0.8,
                             "zoning": 0.5,
-                            "divisions": 3,
+                            "finest": 0.51,
                             "division": 0.85,
                             "rounding": 0.12,
                             "taper": 0.5,
@@ -746,7 +715,7 @@
                             "bias": 0.9,
                             "zone": 0.6,
                             "zoning": 0.6,
-                            "divisions": 4,
+                            "finest": 0.38,
                             "division": 0.9,
                             "rounding": 0.06,
                             "taper": 0.5,
@@ -831,21 +800,17 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "skyros": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.6708 },
-                "grading": { "contrast": 0.6, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.6, "coherence": 0.3 }, "clouds": { "size": 0.16, "stretch": 1.3, "contrast": 1.2, "persistence": 0.5 } },
                 "matrix": { "base": "calcite", "color": [0.86, 0.82, 0.78] },
                 "impurity": { "base": "clouded_calcite", "color": [0.78, 0.48, 0.22] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.85,
-                "clouding": 1.2,
-                "cloud": 0.16,
-                "stretch": 1.3,
                 "variety": 0.9,
                 "clarity": 0.004,
                 "seed": 2
@@ -870,7 +835,7 @@
                             "scaling": 0.8,
                             "zone": 0.3,
                             "zoning": 0.6,
-                            "divisions": 4,
+                            "finest": 0.063,
                             "division": 0.9,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -898,7 +863,7 @@
                             "bias": 0.6,
                             "zone": 0.3,
                             "zoning": 1.4,
-                            "divisions": 6,
+                            "finest": 0.045,
                             "division": 0.92,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -950,24 +915,19 @@
                         "filling": { "body": { "base": "clouded_calcite", "color": [0.35, 0.2, 0.28] }, "margin": { "base": "dense", "color": [0.1, 0.06, 0.1], "roughness": 0.14 }, "opacity": 0.7, "batter": 0.9, "bead": 0.01, "beading": 0.9 }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "greco_scritto": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.045, "wavelength": 0.17, "hinge": 0.22, "persistence": 0.1, "roughness": 0.45, "octaves": 3 }], "shear": { "spacing": 0.12, "width": 0.04, "spread": 0.5, "strain": 1.2, "scatter": 0.9 }, "attitude": { "strike": 1.5, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 3.0708 },
-                "grading": { "contrast": 0.6, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.6, "coherence": 0.3 }, "clouds": { "size": 0.09, "stretch": 2.0, "contrast": 1.1, "persistence": 0.5 }, "straining": 0.4 },
                 "matrix": { "base": "calcite", "color": [0.4, 0.4, 0.345] },
                 "impurity": { "base": "clouded_calcite", "color": [0.14, 0.145, 0.125] },
                 "grain": { "size": 0.0012, "elongation": 1.0, "shade": 0.16, "polish": 0.1 },
                 "share": 0.3,
-                "clouding": 1.1,
-                "cloud": 0.09,
-                "stretch": 2.0,
                 "variety": 0.5,
-                "straining": 0.4,
                 "clarity": 0.003,
                 "seed": 2
             },
@@ -991,7 +951,7 @@
                             "bias": 0.95,
                             "zone": 0.25,
                             "zoning": 1.0,
-                            "divisions": 3,
+                            "finest": 0.053,
                             "division": 0.85,
                             "rounding": 0.04,
                             "taper": 0.5,
@@ -1014,21 +974,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "nuvolato": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.7208 },
-                "grading": { "contrast": 0.5, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.5, "coherence": 0.3 }, "clouds": { "size": 0.05, "stretch": 1.4, "contrast": 1.4, "persistence": 0.5 } },
                 "matrix": { "base": "clouded_calcite", "color": [0.52, 0.525, 0.6] },
                 "impurity": { "base": "clouded_calcite", "color": [0.22, 0.22, 0.255] },
                 "grain": { "size": 0.0014, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.3,
-                "clouding": 1.4,
-                "cloud": 0.05,
-                "stretch": 1.4,
                 "clarity": 0.002,
                 "seed": 2
             },
@@ -1051,7 +1007,7 @@
                             "scaling": 0.8,
                             "zone": 0.4,
                             "zoning": 1.2,
-                            "divisions": 5,
+                            "finest": 0.14,
                             "division": 0.92,
                             "rounding": 0.06,
                             "taper": 0.5,
@@ -1074,21 +1030,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "dolomite": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.8708 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.3, "stretch": 1.5, "contrast": 1.2, "persistence": 0.5 } },
                 "matrix": { "base": "calcite", "color": [0.93, 0.925, 0.91] },
                 "impurity": { "base": "clouded_calcite", "color": [0.6, 0.52, 0.45] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.07, "polish": 0.1 },
                 "share": 0.012,
-                "clouding": 1.2,
-                "cloud": 0.3,
-                "stretch": 1.5,
                 "clarity": 0.006,
                 "seed": 2
             },
@@ -1111,7 +1063,7 @@
                             "scaling": 0.8,
                             "zone": 0.25,
                             "zoning": 1.2,
-                            "divisions": 4,
+                            "finest": 0.06,
                             "division": 0.9,
                             "taper": 0.5,
                             "seed": 7
@@ -1137,7 +1089,7 @@
                             "scaling": 0.8,
                             "zone": 0.35,
                             "zoning": 1.4,
-                            "divisions": 5,
+                            "finest": 0.13,
                             "division": 0.92,
                             "taper": 0.5,
                             "seed": 5
@@ -1157,8 +1109,7 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "thassos": {
             "slabs": { "kerf": 0.024 },
@@ -1167,28 +1118,21 @@
                 "impurity": { "color": [0.6, 0.63, 0.65], "free_path": [0.0003, 0.0003, 0.0003], "scattering": 1.0, "roughness": 0.03, "ior": 1.6 },
                 "grain": { "size": 0.0028, "elongation": 1.0, "shade": 0.09, "polish": 0.1 },
                 "share": 0.015,
-                "clouding": 0.8,
-                "cloud": 0.3,
-                "stretch": 1.5,
                 "clarity": 0.008,
-                "seed": 2
-            },
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+                "seed": 2,
+                "content": { "clouds": { "size": 0.3, "stretch": 1.5, "contrast": 0.8, "persistence": 0.5 } }
+            }
         },
         "volakas": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.04, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.7, "width": 0.2, "spread": 0.4, "strain": 1.8, "scatter": 0.8 }, "attitude": { "strike": 0.75, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.3208 },
-                "grading": { "contrast": 0.7, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.7, "coherence": 0.3 }, "clouds": { "size": 0.7, "stretch": 3.0, "contrast": 1.2, "persistence": 0.5 }, "straining": 0.8 },
                 "matrix": { "base": "calcite", "color": [0.84, 0.835, 0.815] },
                 "impurity": { "base": "clouded_calcite", "color": [0.5, 0.46, 0.43] },
                 "grain": { "size": 0.0009, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
                 "share": 0.09,
-                "clouding": 1.2,
-                "cloud": 0.7,
-                "stretch": 3.0,
-                "straining": 0.8,
                 "clarity": 0.004,
                 "seed": 4
             },
@@ -1212,7 +1156,7 @@
                             "bias": 0.75,
                             "zone": 0.6,
                             "zoning": 0.8,
-                            "divisions": 10,
+                            "finest": 0.1,
                             "division": 0.94,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -1235,24 +1179,19 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "onice": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.05, "wavelength": 0.9, "hinge": 1.35, "persistence": 0.9, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.3, "spread": 0.4, "strain": 0.8, "scatter": 0.8 }, "attitude": { "strike": -0.95, "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.02, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.6208 },
-                "grading": { "contrast": 0.5, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.5, "coherence": 0.3 }, "clouds": { "size": 0.6, "stretch": 1.6, "contrast": 1.1, "persistence": 0.5 }, "straining": 0.5 },
                 "matrix": { "color": [0.62, 0.55, 0.49], "free_path": [0.0024, 0.0018, 0.0011], "scattering": 1.0, "roughness": 0.02, "ior": 1.6 },
                 "impurity": { "color": [0.55, 0.35, 0.15], "free_path": [0.001, 0.0006, 0.0003], "scattering": 1.0, "roughness": 0.03, "ior": 1.6 },
                 "grain": { "size": 0.0006, "elongation": 1.0, "shade": 0.02, "polish": 0.1 },
                 "share": 0.14,
-                "clouding": 1.1,
-                "cloud": 0.6,
-                "stretch": 1.6,
                 "variety": 0.5,
-                "straining": 0.5,
                 "clarity": 0.01,
                 "seed": 2
             },
@@ -1276,7 +1215,7 @@
                             "bias": 0.6,
                             "zone": 0.7,
                             "zoning": 0.8,
-                            "divisions": 3,
+                            "finest": 0.39,
                             "division": 0.85,
                             "taper": 0.5,
                             "seed": 11
@@ -1317,7 +1256,7 @@
                             "bias": 0.7,
                             "zone": 0.9,
                             "zoning": 0.4,
-                            "divisions": 2,
+                            "finest": 1.1,
                             "division": 0.6,
                             "rounding": 0.06,
                             "taper": 0.5,
@@ -1395,21 +1334,17 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "nero_marquina": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.7708 },
-                "grading": { "contrast": 0.2, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.2, "coherence": 0.3 }, "clouds": { "size": 0.08, "stretch": 1.3, "contrast": 1.2, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.016, 0.016, 0.017] },
                 "impurity": { "base": "dense", "color": [0.09, 0.09, 0.092] },
                 "grain": { "size": 0.0012, "elongation": 1.0, "shade": 0.15, "polish": 0.1 },
                 "share": 0.24,
-                "clouding": 1.2,
-                "cloud": 0.08,
-                "stretch": 1.3,
                 "seed": 2
             },
             "flecks": [
@@ -1523,7 +1458,7 @@
                             "scaling": 0.8,
                             "zone": 0.7,
                             "zoning": 0.3,
-                            "divisions": 4,
+                            "finest": 0.5,
                             "division": 0.85,
                             "taper": 0.5,
                             "seed": 45
@@ -1545,21 +1480,17 @@
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "nero_saint_laurent": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.9708 },
-                "grading": { "contrast": 0.2, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.2, "coherence": 0.3 }, "clouds": { "size": 0.15, "stretch": 1.5, "contrast": 0.9, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.027, 0.027, 0.033] },
                 "impurity": { "base": "dense", "color": [0.06, 0.052, 0.05] },
                 "grain": { "size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1 },
                 "share": 0.2,
-                "clouding": 0.9,
-                "cloud": 0.15,
-                "stretch": 1.5,
                 "seed": 3
             },
             "veins": [
@@ -1624,7 +1555,7 @@
                             "scaling": 0.8,
                             "zone": 0.6,
                             "zoning": 0.3,
-                            "divisions": 4,
+                            "finest": 0.36,
                             "division": 0.93,
                             "taper": 0.5,
                             "seed": 11
@@ -1664,7 +1595,7 @@
                             "scaling": 0.8,
                             "zone": 0.6,
                             "zoning": 0.3,
-                            "divisions": 4,
+                            "finest": 0.33,
                             "division": 0.93,
                             "taper": 0.5,
                             "seed": 21
@@ -1775,22 +1706,18 @@
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "portoro": {
             "slabs": { "kerf": 0.024 },
             "motions": [{ "folds": [{ "name": "major", "amplitude": 0.02, "wavelength": 0.8, "hinge": 1.2, "persistence": 0.8, "roughness": 0.35, "octaves": 2 }], "shear": { "spacing": 0.9, "width": 0.25, "spread": 0.4, "strain": 0.5, "scatter": 0.8 }, "attitude": { "lean": 0.3 }, "seed": 1 }],
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.5708 },
-                "grading": { "contrast": 0.6, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.6, "coherence": 0.3 }, "clouds": { "size": 0.08, "stretch": 1.5, "contrast": 0.8, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.004, 0.006, 0.008] },
                 "impurity": { "base": "dense", "color": [0.045, 0.04, 0.036] },
                 "grain": { "size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1 },
                 "share": 0.2,
-                "clouding": 0.8,
-                "cloud": 0.08,
-                "stretch": 1.5,
                 "variety": 0.5,
                 "seed": 3
             },
@@ -1814,9 +1741,9 @@
                             "bias": 0.4,
                             "zone": 0.45,
                             "zoning": 1.5,
-                            "divisions": 2,
+                            "finest": 0.2,
                             "division": 0.75,
-                            "healing": 0.7,
+                            "maturity": 0.7,
                             "rounding": 0.24,
                             "taper": 0.5,
                             "seed": 5
@@ -1900,21 +1827,17 @@
                     },
                     "after": 1
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "belvedere": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.008, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.4708 },
-                "grading": { "contrast": 0.6, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.6, "coherence": 0.3 }, "clouds": { "size": 0.03, "stretch": 1.6, "contrast": 1.5, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.0025, 0.0025, 0.0025] },
                 "impurity": { "base": "dense", "color": [0.06, 0.062, 0.055] },
                 "grain": { "size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1 },
                 "share": 0.32,
-                "clouding": 1.5,
-                "cloud": 0.03,
-                "stretch": 1.6,
                 "seed": 2
             },
             "veins": [
@@ -1937,7 +1860,7 @@
                             "bias": 0.6,
                             "zone": 0.35,
                             "zoning": 1.2,
-                            "divisions": 4,
+                            "finest": 0.11,
                             "division": 0.9,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -1958,21 +1881,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "grigio_carnico": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.008, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.8708 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.018, "stretch": 1.3, "contrast": 1.5, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.02, 0.021, 0.02] },
                 "impurity": { "base": "dense", "color": [0.12, 0.125, 0.12] },
                 "grain": { "size": 0.0008, "elongation": 1.0, "shade": 0.1, "polish": 0.1 },
                 "share": 0.26,
-                "clouding": 1.5,
-                "cloud": 0.018,
-                "stretch": 1.3,
                 "seed": 2
             },
             "veins": [
@@ -1994,7 +1913,7 @@
                             "scaling": 0.8,
                             "zone": 0.2,
                             "zoning": 1.4,
-                            "divisions": 4,
+                            "finest": 0.032,
                             "division": 0.9,
                             "taper": 0.5,
                             "seed": 7
@@ -2020,7 +1939,7 @@
                             "scaling": 0.8,
                             "zone": 0.4,
                             "zoning": 0.9,
-                            "divisions": 4,
+                            "finest": 0.16,
                             "division": 0.9,
                             "rounding": 0.04,
                             "taper": 0.5,
@@ -2041,8 +1960,7 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "crema_marfil": {
             "slabs": { "kerf": 0.024 },
@@ -2051,12 +1969,10 @@
                 "impurity": { "color": [0.5, 0.39, 0.265], "free_path": [0.00015, 0.00012, 8e-5], "scattering": 1.0, "roughness": 0.04, "ior": 1.58 },
                 "grain": { "size": 0.0003, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
                 "share": 0.2,
-                "clouding": 0.9,
-                "cloud": 0.12,
-                "stretch": 1.4,
                 "variety": 0.35,
                 "clarity": 0.0015,
-                "seed": 6
+                "seed": 6,
+                "content": { "clouds": { "size": 0.12, "stretch": 1.4, "contrast": 0.9, "persistence": 0.5 } }
             },
             "flecks": [
                 {
@@ -2095,7 +2011,7 @@
                             "scaling": 0.8,
                             "zone": 0.5,
                             "zoning": 1.2,
-                            "divisions": 11,
+                            "finest": 0.039,
                             "division": 0.94,
                             "rounding": 0.03,
                             "taper": 0.5,
@@ -2132,21 +2048,17 @@
                         "filling": { "body": { "base": "calcite", "color": [0.8, 0.75, 0.66] }, "opacity": 0.9, "batter": 0.4 }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "emperador": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.0708 },
-                "grading": { "contrast": 0.2, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.2, "coherence": 0.3 }, "clouds": { "size": 0.35, "stretch": 1.2, "contrast": 1.1, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.028, 0.017, 0.0095] },
                 "impurity": { "base": "dense", "color": [0.12, 0.076, 0.042] },
                 "grain": { "size": 0.001, "elongation": 1.0, "shade": 0.12, "polish": 0.1 },
                 "share": 0.24,
-                "clouding": 1.1,
-                "cloud": 0.35,
-                "stretch": 1.2,
                 "variety": 0.6,
                 "seed": 3
             },
@@ -2170,7 +2082,7 @@
                             "scaling": 0.8,
                             "zone": 0.4,
                             "zoning": 2.6,
-                            "divisions": 6,
+                            "finest": 0.036,
                             "division": 0.9,
                             "rounding": 0.14,
                             "taper": 0.5,
@@ -2294,21 +2206,17 @@
                     },
                     "grain": { "size": 0.002, "elongation": 1.0, "shade": 0.12, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "emperador_gris": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.0708 },
-                "grading": { "contrast": 0.3, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.3, "coherence": 0.3 }, "clouds": { "size": 0.3, "stretch": 1.2, "contrast": 1.1, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.02, 0.0165, 0.015] },
                 "impurity": { "base": "dense", "color": [0.075, 0.062, 0.055] },
                 "grain": { "size": 0.001, "elongation": 1.0, "shade": 0.1, "polish": 0.1 },
                 "share": 0.24,
-                "clouding": 1.1,
-                "cloud": 0.3,
-                "stretch": 1.2,
                 "variety": 0.5,
                 "seed": 3
             },
@@ -2331,7 +2239,7 @@
                             "scaling": 0.8,
                             "zone": 0.3,
                             "zoning": 1.0,
-                            "divisions": 4,
+                            "finest": 0.028,
                             "division": 0.9,
                             "taper": 0.5,
                             "seed": 5
@@ -2357,7 +2265,7 @@
                             "scaling": 0.8,
                             "zone": 0.45,
                             "zoning": 2.2,
-                            "divisions": 6,
+                            "finest": 0.065,
                             "division": 0.92,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -2451,21 +2359,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "verde_guatemala": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.02, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.7708 },
-                "grading": { "contrast": 0.3, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.3, "coherence": 0.3 }, "clouds": { "size": 0.2, "stretch": 1.3, "contrast": 0.9, "persistence": 0.5 } },
                 "matrix": { "color": [0.02, 0.06, 0.032], "free_path": [0.0001, 0.0002, 0.0001], "scattering": 0.4, "ior": 1.56 },
                 "impurity": { "base": "dense", "color": [0.007, 0.021, 0.012] },
                 "grain": { "size": 0.0009, "elongation": 1.0, "shade": 0.05, "polish": 0.1 },
                 "share": 0.35,
-                "clouding": 0.9,
-                "cloud": 0.2,
-                "stretch": 1.3,
                 "variety": 0.5,
                 "seed": 2
             },
@@ -2489,7 +2393,7 @@
                             "bias": 0.5,
                             "zone": 0.5,
                             "zoning": 0.6,
-                            "divisions": 3,
+                            "finest": 0.19,
                             "division": 0.88,
                             "taper": 0.5,
                             "seed": 5
@@ -2652,21 +2556,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "azul": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 1.9708 },
-                "grading": { "contrast": 0.3, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.3, "coherence": 0.3 }, "clouds": { "size": 0.3, "stretch": 1.2, "contrast": 1.0, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.005, 0.024, 0.055] },
                 "impurity": { "base": "dense", "color": [0.02, 0.03, 0.05] },
                 "grain": { "size": 0.0006, "elongation": 1.0, "shade": 0.05, "polish": 0.1 },
                 "share": 0.25,
-                "clouding": 1.0,
-                "cloud": 0.3,
-                "stretch": 1.2,
                 "variety": 0.4,
                 "seed": 3
             },
@@ -2727,7 +2627,7 @@
                             "scaling": 0.8,
                             "zone": 0.6,
                             "zoning": 0.4,
-                            "divisions": 6,
+                            "finest": 0.16,
                             "division": 0.94,
                             "rounding": 0.02,
                             "taper": 0.5,
@@ -2751,21 +2651,17 @@
                     },
                     "grain": { "size": 0.0015, "elongation": 1.0, "shade": 0.15, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "ming": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.0025, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 3.0708 },
-                "grading": { "contrast": 0.55, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.55, "coherence": 0.3 }, "clouds": { "size": 0.035, "stretch": 6.0, "contrast": 1.0, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.17, 0.19, 0.15] },
                 "impurity": { "base": "dense", "color": [0.05, 0.066, 0.048] },
                 "grain": { "size": 0.0018, "elongation": 1.0, "shade": 0.16, "polish": 0.1 },
                 "share": 0.4,
-                "clouding": 1.0,
-                "cloud": 0.035,
-                "stretch": 6.0,
                 "variety": 0.3,
                 "seed": 2
             },
@@ -2862,7 +2758,7 @@
                             "bias": 0.4,
                             "zone": 0.8,
                             "zoning": 0.6,
-                            "divisions": 4,
+                            "finest": 0.56,
                             "division": 0.85,
                             "rounding": 0.03,
                             "taper": 0.5,
@@ -2882,21 +2778,17 @@
                     }
                 }
             ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 },
             "flecks": [{ "name": "specks", "body": { "base": "dense", "color": [0.012, 0.014, 0.012] }, "share": 0.006, "size": 0.004, "least": 0.3, "levels": 2, "elongation": 0.6, "shell": 1.0, "raggedness": 0.5, "hurst": 0.7, "ductility": 0.7, "grading": 0.15, "opacity": 0.85, "seed": 3 }]
         },
         "dorata": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.012, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.4208 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.13, "stretch": 2.4, "contrast": 1.3, "persistence": 0.5 } },
                 "matrix": { "base": "clouded_calcite", "color": [0.4, 0.27, 0.14] },
                 "impurity": { "base": "dense", "color": [0.085, 0.06, 0.027] },
                 "grain": { "size": 0.0007, "elongation": 1.0, "shade": 0.04, "polish": 0.1 },
                 "share": 0.4,
-                "clouding": 1.3,
-                "cloud": 0.13,
-                "stretch": 2.4,
                 "variety": 0.5,
                 "seed": 2
             },
@@ -2920,7 +2812,7 @@
                             "bias": 0.4,
                             "zone": 0.4,
                             "zoning": 0.6,
-                            "divisions": 4,
+                            "finest": 0.097,
                             "division": 0.9,
                             "taper": 0.5,
                             "seed": 11
@@ -2947,7 +2839,7 @@
                             "bias": 0.6,
                             "zone": 0.6,
                             "zoning": 0.8,
-                            "divisions": 5,
+                            "finest": 0.12,
                             "division": 0.92,
                             "rounding": 0.03,
                             "taper": 0.5,
@@ -2971,21 +2863,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "rosso_levanto": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.01, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 2.4708 },
-                "grading": { "contrast": 0.3, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.3, "coherence": 0.3 }, "clouds": { "size": 0.6, "stretch": 1.4, "contrast": 0.6, "persistence": 0.5 } },
                 "matrix": { "base": "dense", "color": [0.021, 0.0075, 0.0085] },
                 "impurity": { "base": "dense", "color": [0.1, 0.045, 0.03] },
                 "grain": { "size": 0.001, "elongation": 1.0, "shade": 0.15, "polish": 0.1 },
                 "share": 0.12,
-                "clouding": 0.6,
-                "cloud": 0.6,
-                "stretch": 1.4,
                 "variety": 1.1,
                 "seed": 3
             },
@@ -3008,7 +2896,7 @@
                             "scaling": 0.8,
                             "zone": 0.3,
                             "zoning": 2.2,
-                            "divisions": 3,
+                            "finest": 0.025,
                             "division": 0.85,
                             "rounding": 0.14,
                             "taper": 0.5,
@@ -3046,7 +2934,7 @@
                             "scaling": 0.8,
                             "zone": 0.5,
                             "zoning": 0.8,
-                            "divisions": 3,
+                            "finest": 0.17,
                             "division": 0.85,
                             "rounding": 0.16,
                             "taper": 0.5,
@@ -3088,7 +2976,7 @@
                             "scaling": 0.8,
                             "zone": 0.5,
                             "zoning": 0.7,
-                            "divisions": 5,
+                            "finest": 0.14,
                             "division": 0.92,
                             "rounding": 0.05,
                             "taper": 0.5,
@@ -3195,21 +3083,17 @@
                         }
                     }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         },
         "breccia": {
             "slabs": { "kerf": 0.024 },
             "ground": {
                 "foliation": { "laminae": { "thickness": 0.006, "variation": 0.9, "correlation": 0.3, "extent": 25.0, "pinching": 1.1, "gradation": 0.5, "doublings": 5 }, "inclination": 1.27, "azimuth": 0.8708 },
-                "grading": { "contrast": 0.4, "coherence": 0.3 },
+                "content": { "grading": { "contrast": 0.4, "coherence": 0.3 }, "clouds": { "size": 0.12, "stretch": 1.6, "contrast": 0.6, "persistence": 0.5 } },
                 "matrix": { "base": "calcite", "color": [0.6, 0.52, 0.41] },
                 "impurity": { "base": "clouded_calcite", "color": [0.33, 0.21, 0.16] },
                 "grain": { "size": 0.0008, "elongation": 1.0, "shade": 0.06, "polish": 0.1 },
                 "share": 0.12,
-                "clouding": 0.6,
-                "cloud": 0.12,
-                "stretch": 1.6,
                 "variety": 0.8,
                 "seed": 3
             },
@@ -3262,7 +3146,7 @@
                             "scaling": 0.8,
                             "zone": 0.3,
                             "zoning": 2.0,
-                            "divisions": 2,
+                            "finest": 0.031,
                             "division": 0.8,
                             "rounding": 0.2,
                             "taper": 0.5,
@@ -3309,7 +3193,7 @@
                             "scaling": 0.8,
                             "zone": 0.35,
                             "zoning": 1.4,
-                            "divisions": 2,
+                            "finest": 0.13,
                             "division": 0.75,
                             "rounding": 0.2,
                             "taper": 0.5,
@@ -3356,7 +3240,7 @@
                             "scaling": 0.8,
                             "zone": 0.5,
                             "zoning": 0.6,
-                            "divisions": 2,
+                            "finest": 0.49,
                             "division": 0.7,
                             "rounding": 0.2,
                             "taper": 0.5,
@@ -3385,8 +3269,7 @@
                     },
                     "grain": { "size": 0.0018, "elongation": 1.0, "shade": 0.32, "polish": 0.14 }
                 }
-            ],
-            "finish": { "roughness": 0.1, "relief": 0.02, "swell_pitch": 0.02, "easing": 0.0002 }
+            ]
         }
     }
 }

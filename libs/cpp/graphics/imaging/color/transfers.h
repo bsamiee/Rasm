@@ -23,7 +23,7 @@ constexpr constant float hlg_c = 0.55991073F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Lower_segment_code : uint32_t { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
+typedef enum __attribute__((enum_extensibility(closed))) Lower_segment_code : uint32_t { lower_segment_code_logarithmic, lower_segment_code_power } Lower_segment_code;
 
 typedef struct Log_curve_parameters {
     packed_float3 log2_slope;
@@ -111,7 +111,7 @@ static inline Log_curve_parameters agx_log_curve(void) {
     const float black = 0.18F * __builtin_exp2f(-below);
     const float offset = -slope * __builtin_log2f(black);
 #endif
-    const float toe = slope / (black * 0x1.62e430p-1F);
+    const float toe = slope / (black * 0x1.62E430p-1F);
     const Log_curve_parameters curve = {
         .log2_slope = {slope, slope, slope},
         .log_side_offset = {offset, offset, offset},

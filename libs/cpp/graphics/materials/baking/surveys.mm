@@ -1,0 +1,348 @@
+#include "surveys.hpp"
+
+#include <simd/simd.h>
+
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <utility>
+
+#include "erosion.hpp"
+#include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/transport.h"
+#include "regions.hpp"
+
+using graphics::scheduling::bytes;
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Surveys::Support {
+    std::int64_t margin{1};
+    std::int64_t level{};
+
+    auto joined(Support other) const -> Support { return {.margin = std::max(margin, other.margin), .level = std::max(level, other.level)}; }
+
+    static auto disc(float radius, float texel) -> Support {
+        constexpr auto box = 1.0 / 12.0;
+        constexpr auto spline = 4.0 * box;
+        const auto reach = static_cast<double>(radius) / static_cast<double>(texel);
+        const auto level = static_cast<std::int64_t>(std::ceil(std::max(0.0, 0.5 * std::log2((0.25 * reach * reach + box) / (box + spline))) + precision));
+        return {.margin = std::int64_t{3} << level, .level = level};
+    }
+
+    static auto horizon(const Relief_sky_view& search, float texel) -> Support {
+        const auto distance = std::min(static_cast<double>(relief_side), static_cast<double>(search.radius) / static_cast<double>(texel));
+        const auto farthest = std::log2(std::max(distance, 1.0));
+        const auto pace = farthest / (std::max(search.steps, 2U) - 1U);
+        const auto breadth = std::log2(std::max(std::numbers::ln2 * pace, static_cast<double>(std::numeric_limits<float>::min())));
+        const auto level = static_cast<std::int64_t>(std::ceil(std::max(0.0, farthest + breadth) + precision));
+        return distance < 1.0 ? Support{} : Support{.margin = static_cast<std::int64_t>(std::ceil(distance)) + (std::int64_t{1} << level), .level = level};
+    }
+
+private:
+    static constexpr auto precision = 1.0 / 256.0;
+};
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto reads_heights(const Relief_requests& requests, const Relief_survey& survey) -> bool {
+    return requests.opens || requests.finest > 0.0F || requests.weathering || requests.wash || !survey.fields.empty() || requests.supplied.ground != nullptr;
+}
+
+}
+
+// --- [PLANNING]
+
+auto Surveys::plan(const Program& program) -> void {
+    held.clear();
+    const auto add_survey = [&](Relief_survey survey) -> std::size_t {
+        const auto found =
+            std::ranges::find_if(held, [&](const Relief_survey& known) { return Relief_survey{.source = known.source, .external = known.external, .exposure = known.exposure}.answers(survey); });
+        const auto added = [&] {
+            held.push_back(std::move(survey));
+            return held.size() - 1U;
+        };
+        return found == held.end() ? added() : static_cast<std::size_t>(found - held.begin());
+    };
+    const auto& surfaces = program.surfaces;
+    const auto external = [&](std::size_t at) -> std::optional<std::size_t> { return at == surfaces.formed ? std::optional{add_survey({.source = at, .external = true})} : std::nullopt; };
+    const auto reads_relief = [](const material_varying& control) static { return control.field.kind == material_field_kind_cavity || control.field.kind == material_field_kind_curvature; };
+    sites.assign(surfaces.nodes.size() + 1U, {});
+    sites[0].output = external(0U);
+    std::vector<std::optional<std::size_t>> history(sites.size());
+    history[0] = sites[0].output;
+    std::ranges::for_each(program.upstream[surfaces.nodes.size()], [&](std::size_t index) {
+        const auto& node = surfaces.nodes[index];
+        const auto at = index + 1U;
+        auto& site = sites[at];
+        const auto exposure = [&] {
+            material_weathering found{};
+            std::ranges::copy(node.record, std::as_writable_bytes(std::span{&found, 1UZ}).begin());
+            found.burnish = 0.0F;
+            return add_survey({.source = node.before, .exposure = found});
+        };
+        site.input = node.stage == weathering_stage ? std::optional{exposure()} : std::nullopt;
+        const auto inherited = site.input.or_else([&] { return history[node.before]; });
+        auto varying = node.varying | std::views::filter(reads_relief) | std::views::transform(&material_varying::field);
+        const auto measured_fields = [&] { return std::ranges::empty(varying) ? std::nullopt : std::optional{add_survey({.source = node.before})}; };
+        site.fields = inherited.or_else(measured_fields);
+        std::ranges::for_each(site.fields, [&](std::size_t survey) {
+            auto& fields = held[survey].fields;
+            std::ranges::for_each(varying | std::views::filter([&](const material_field& field) {
+                return std::ranges::none_of(fields, [&](const material_field& known) { return known.kind == field.kind && std::is_eq(known.radius <=> field.radius); });
+            }),
+                [&](const material_field& field) { fields.push_back({.kind = field.kind, .radius = field.radius}); });
+        });
+        site.output = external(at);
+        history[at] = site.output.or_else([&] { return node.second == 0U || inherited == history[node.second] ? inherited : std::nullopt; });
+    });
+}
+
+auto Surveys::inherit(std::vector<Relief_survey> earlier, std::size_t unchanged) -> void {
+    std::ranges::for_each(held | std::views::filter([=](const Relief_survey& survey) { return survey.source <= unchanged; }), [&](Relief_survey& survey) {
+        const auto found = std::ranges::find_if(earlier, [&](const Relief_survey& known) { return known.answers(survey); });
+        std::ranges::for_each(found != earlier.end() ? std::optional{std::move(*found)} : std::nullopt, [&](Relief_survey& known) { survey = std::move(known); });
+    });
+}
+
+auto Surveys::forget() -> void {
+    forming.clear();
+    measured = false;
+    std::ranges::for_each(held, &Relief_survey::forget);
+}
+
+// --- [REQUESTS]
+
+auto Surveys::search_of(Relief_sky_view stated) const -> Relief_sky_view {
+    constexpr auto radius_share = 1.0F / 16.0F;
+    const auto& domain = recorder.domain;
+    const auto& texel = domain.relief.texel_size;
+    const auto reach = radius_share * std::min(texel.x * static_cast<float>(domain.raster.width), texel.y * static_cast<float>(domain.raster.height));
+    return {
+        .radius = stated.radius > 0.0F ? stated.radius : reach,
+        .slices = stated.slices > 0U ? stated.slices : relief_directions,
+        .steps = stated.steps > 0U ? std::max(2U, stated.steps) : relief_directions
+    };
+}
+
+auto Surveys::search_of(const Relief_requests& requests, const material_field& field) const -> Relief_sky_view {
+    auto search = requests.search;
+    search.radius = field.radius;
+    return search_of(search);
+}
+
+auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests {
+    const auto process = [](const material_weathering& exposure) static {
+        const material_wash wash{
+            .property = material_property_deposit,
+            .slope = {.drift = exposure.weather.drift, .radius = exposure.weather.scale},
+            .path = {.distance = exposure.run, .decay = exposure.reach > 0.0F ? exposure.reach : exposure.run, .carried = transport_code_highest}
+        };
+        return Relief_requests{
+            .search = exposure.sky,
+            .opens = true,
+            .weathering = exposure.weather.mobility > 0.0F ? std::optional{exposure.weather} : std::nullopt,
+            .wash = exposure.run > 0.0F ? std::optional{wash} : std::nullopt,
+            .finest = exposure.finest
+        };
+    };
+    const auto stated = [&] {
+        const auto& given = environment.given;
+        return Relief_requests{
+            .supplied = given,
+            .search = environment.exposure.value_or(Relief_sky_view{}),
+            .opens = given.sky == nullptr && environment.exposure,
+            .weathering = given.ground == nullptr ? environment.weathering : std::nullopt,
+            .wash = environment.wash,
+            .grouping = given.regions == nullptr ? environment.grouping : std::nullopt,
+            .finest = given.curvature == nullptr ? environment.finest : 0.0F
+        };
+    };
+    return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
+}
+
+// --- [WINDOWS]
+
+auto Surveys::support_of(const Relief_survey& survey) const -> Support {
+    const auto texel = recorder.domain.relief.texel_size.x;
+    const auto requests = requests_of(survey);
+    const auto washed = [&](const material_wash& wash) {
+        const auto slope = Support::disc(wash.slope.radius, texel);
+        return Support{.margin = static_cast<std::int64_t>(std::ceil(std::abs(wash.path.distance) / texel)) + slope.margin + 2, .level = slope.level};
+    };
+    const auto stated = Support{}
+                            .joined(requests.opens ? Support::horizon(search_of(requests.search), texel) : Support{})
+                            .joined(requests.finest > 0.0F ? Support::disc(std::ldexp(requests.finest, material_shape_octaves * (material_shape_scales - 1)), texel) : Support{})
+                            .joined(requests.wash.transform(washed).value_or(Support{}));
+    return std::ranges::fold_left(survey.fields, stated, [&](Support joined, const material_field& field) {
+        return joined.joined(field.kind == material_field_kind_cavity ? Support::horizon(search_of(requests, field), texel) : Support::disc(field.radius, texel));
+    });
+}
+
+auto Surveys::window_over(const Relief_survey& survey, const Window& need) const -> Window {
+    const auto& domain = recorder.domain;
+    const auto support = support_of(survey);
+    const bool entire = whole(survey);
+    const auto axis = [&](int at, metal_wrap_mode_code wrap) {
+        const auto length = domain.extent[at];
+        const auto block = std::int64_t{1} << support.level;
+        const auto begins = floor_of(need.first[at] - support.margin, block);
+        const auto ends = floor_of(need.end()[at] + support.margin + block - 1, block);
+        const bool closes = wrap == metal_wrap_mode_code_periodic;
+        const std::pair inside{closes ? begins : std::max(begins, std::int64_t{0}), closes ? ends : std::min(ends, length)};
+        return entire || length % block != 0 || inside.second - inside.first >= length ? std::pair{std::int64_t{0}, length} : std::pair{inside.first, inside.second - inside.first};
+    };
+    const auto [left, width] = axis(0, domain.relief.across);
+    const auto [top, height] = axis(1, domain.relief.down);
+    return {.first = {.x = left, .y = top}, .size = {.x = width, .y = height}};
+}
+
+auto Surveys::covers(const Relief_survey& survey, const Window& need) const -> bool {
+    const auto axis = [&](int at) { return survey.mapped.spans(at, recorder.domain.extent) || (survey.covered->first[at] <= need.first[at] && need.end()[at] <= survey.covered->end()[at]); };
+    return survey.covered && axis(0) && axis(1);
+}
+
+auto Surveys::needs_of(const Program& program, const Window& window, std::size_t count) const -> std::map<std::size_t, Window> {
+    std::map<std::size_t, Window> needs{};
+    const auto require = [&](std::size_t before, const Window& need) {
+        const auto surfaces = std::views::concat(std::views::single(0UZ), program.upstream[before] | std::views::transform([](std::size_t index) static { return index + 1U; }));
+        std::ranges::for_each(surfaces, [&](std::size_t surface) {
+            const auto found = sites[surface].each();
+            std::ranges::for_each(found | std::views::join, [&](std::size_t survey) {
+                const auto [known, fresh] = needs.try_emplace(survey, need);
+                known->second = fresh ? need : known->second.joined(need);
+            });
+        });
+    };
+    require(count, window);
+    std::ranges::for_each(std::views::indices(held.size()) | std::views::reverse | std::views::filter([&](std::size_t survey) { return needs.contains(survey); }),
+        [&](std::size_t survey) { require(held[survey].source, window_over(held[survey], needs.at(survey))); });
+    return needs;
+}
+
+auto Surveys::bytes_over(const Relief_survey& survey, const Window& over) const -> Held_bytes {
+    constexpr auto pyramid_share = 4.0 / 3.0;
+    constexpr auto sky = 4.0 * sizeof(std::uint16_t);
+    const auto requests = requests_of(survey);
+    const auto erosion = requests.weathering.transform([&](const Relief_erosion& weather) { return erosion_bytes(recorder.domain, weather); }).value_or(Held_bytes{});
+    const auto lanes = requests.wash.transform([](const material_wash& wash) static { return wash.lane == 0U ? sizeof(float) : sizeof(simd_float4); }).value_or(0U);
+    const auto heights = reads_heights(requests, survey) ? pyramid_share * sizeof(float) : 0.0;
+    const auto fields =
+        std::ranges::fold_left(survey.fields, 0.0, [&](double sum, const material_field& field) { return sum + (field.kind == material_field_kind_cavity ? sky : sizeof(simd_float4)); });
+    const auto grouped = requests.grouping ? sizeof(simd_float4) + sizeof(std::uint32_t) + region_bytes() : 0.0;
+    const bool keeps = requests.finest > 0.0F || requests.weathering || requests.supplied.ground != nullptr;
+    const auto kept = (keeps ? heights : 0.0) + (requests.opens ? sky : 0.0) + fields + static_cast<double>(lanes) + erosion.kept + (requests.grouping ? sizeof(std::uint32_t) : 0.0);
+    const auto working = (keeps ? 0.0 : heights) + static_cast<double>(lanes) + (lanes > 0U ? sizeof(std::uint32_t) : 0.0) + std::max(erosion.working, grouped);
+    return {.kept = over.texels() * kept, .working = over.texels() * working};
+}
+
+// --- [MEASURING]
+
+auto Surveys::begin(std::size_t index, const Window& over) -> void {
+    auto& survey = held[index];
+    const auto requests = requests_of(survey);
+    survey.forget();
+    survey.mapped = over;
+    const auto full = static_cast<std::size_t>(std::bit_width(static_cast<std::size_t>(over.size.longest())));
+    const auto levels = requests.whole() ? full : std::min(full, static_cast<std::size_t>(support_of(survey).level) + 1U);
+    const auto size = MTLSizeMake(static_cast<std::size_t>(over.size.x), static_cast<std::size_t>(over.size.y), 1U);
+    const id<MTLTexture> heights = reads_heights(requests, survey) ? recorder.storing.image({.format = MTLPixelFormatR32Float, .extent = size, .levels = levels}) : nil;
+    forming[index] = {
+        .heights = heights,
+        .relief = levels_of(heights, 0U),
+        .taken = requests.wash ? recorder.image(requests.wash->lane == 0U ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float, size) : nil,
+        .divided = requests.grouping ? recorder.image(MTLPixelFormatRGBA32Float, size) : nil
+    };
+}
+
+auto Surveys::planes_of(std::size_t index) const -> std::vector<material_plane> {
+    const auto& made = forming.at(index);
+    const auto requests = requests_of(held[index]);
+    const std::array formed{
+        material_plane{.texture = (__bridge void*)made.relief, .property = material_property_coat_height},
+        material_plane{.texture = (__bridge void*)made.taken, .property = requests.wash ? requests.wash->property : material_property_base},
+        material_plane{.texture = (__bridge void*)made.divided, .property = requests.grouping ? requests.grouping->property : material_property_base}
+    };
+    return formed | std::views::filter([](const material_plane& plane) static { return plane.texture != nullptr; }) | std::ranges::to<std::vector>();
+}
+
+auto Surveys::measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture> {
+    const auto& domain = recorder.domain;
+    const auto mesh = borrowed(environment.given.mesh);
+    const auto distance = std::min(static_cast<double>(relief_side), static_cast<double>(search.radius) / static_cast<double>(simd_reduce_min(domain.relief.texel_size)));
+    const auto spacing = std::log2(std::max(1.0, distance)) / (search.steps - 1U);
+    const auto refinements = std::min<double>(std::numeric_limits<float>::digits, std::ceil(std::log2(std::max(1.0, distance * spacing * std::numbers::ln2))));
+    const auto samples = distance < 1.0 ? 0.0 : search.steps + 2.0 * refinements;
+    const auto sky = recorder.image(MTLPixelFormatRGBA16Float, over.size);
+    const auto inside = domain.interior(over, need);
+    recorder.dispatch(mesh != nil ? "material_sky" : "relief_sky_view",
+        inside.grid,
+        {sky, relief, mesh},
+        {{.slot = 0U, .value = bytes(search)}, {.slot = 1U, .value = bytes(domain.over(over))}, {.slot = 2U, .value = bytes(domain.origin_of(over))}},
+        search.slices * (1.0 + 2.0 * samples),
+        inside.origin);
+    return sky;
+}
+
+auto Surveys::measure_curvature(id<MTLTexture> relief, float radius, const Window& over, const Window& need) -> id<MTLTexture> {
+    const auto& domain = recorder.domain;
+    const auto mesh = borrowed(environment.given.mesh);
+    const auto curvature = recorder.image(MTLPixelFormatRGBA32Float, over.size);
+    const auto inside = domain.interior(over, need);
+    recorder.dispatch(mesh != nil ? "material_curvature" : "relief_curvature",
+        inside.grid,
+        {curvature, relief, mesh},
+        {{.slot = 0U, .value = bytes(Relief_curvature{.radius = radius})}, {.slot = 1U, .value = bytes(domain.over(over))}, {.slot = 2U, .value = bytes(domain.origin_of(over))}},
+        1.0,
+        inside.origin);
+    return curvature;
+}
+
+auto Surveys::finish(std::size_t index, const Window& over, const Window& need) -> void {
+    auto& survey = held[index];
+    const auto requests = requests_of(survey);
+    const auto& given = requests.supplied;
+    const auto [heights, relief, taken, divided] = std::exchange(forming[index], {});
+    std::ranges::for_each(std::views::iota(1UZ, heights != nil ? heights.mipmapLevelCount : 1UZ), [&](std::size_t level) {
+        const id<MTLTexture> coarse = levels_of(heights, level);
+        recorder.dispatch("relief_statistics", MTLSizeMake(coarse.width, coarse.height, 1U), {coarse, levels_of(heights, level - 1U)}, {{.slot = 0U, .value = bytes(Relief_level{})}});
+    });
+    const id<MTLTexture> sky = requests.opens ? measure_sky(heights, search_of(requests.search), over, need) : borrowed(given.sky);
+    std::ranges::for_each(survey.fields, [&](const material_field& field) {
+        const auto opening = [&] {
+            const auto search = search_of(requests, field);
+            return requests.opens && std::is_eq(search.radius <=> search_of(requests.search).radius) ? sky : measure_sky(heights, search, over, need);
+        };
+        const id<MTLTexture> mapped = field.kind == material_field_kind_cavity ? opening() : measure_curvature(heights, field.radius, over, need);
+        survey.derived.push_back({.kind = field.kind, .radius = field.radius, .texture = mapped});
+    });
+    const auto grouping = [&](const material_grouping& rule) {
+        return number_regions(
+            recorder, label_regions(recorder, divided, {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}));
+    };
+    const auto [ground, runoff] =
+        requests.weathering ? erode(recorder, environment.given, heights, sky, *requests.weathering) : Erosion_maps{.ground = borrowed(given.ground), .runoff = borrowed(given.runoff)};
+    const auto bit = [](std::uint32_t slot, bool measures) static { return static_cast<std::uint32_t>(measures) << slot; };
+    const Exposure_maps found{
+        .sky = sky,
+        .curvature = borrowed(given.curvature),
+        .ground = ground,
+        .runoff = given.runoff != nullptr ? borrowed(given.runoff) : runoff,
+        .regions = requests.grouping ? grouping(*requests.grouping) : borrowed(given.regions),
+        .heights = requests.finest > 0.0F || ground != nil ? heights : nil,
+        .washed = requests.wash ? transport(recorder, heights, taken, *requests.wash, recorder.domain.over(over)) : nil,
+        .finest = requests.finest,
+        .lane = requests.wash ? requests.wash->lane : 0U,
+        .windowed = bit(material_surrounding_sky, requests.opens) | bit(material_surrounding_heights, true) | bit(material_surrounding_washed, true)
+    };
+    const bool stated = found.sky != nil || found.curvature != nil || found.runoff != nil || found.regions != nil;
+    survey.around = stated || found.ground != nil || requests.finest > 0.0F || requests.wash ? std::optional{found} : std::nullopt;
+    survey.covered = need;
+}
+
+}

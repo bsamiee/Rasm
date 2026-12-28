@@ -3,6 +3,7 @@
 #include "cordage.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -17,8 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "deformation.hpp"
 #include "rhino/values/arguments.hpp"
@@ -68,8 +68,8 @@ auto compare_cage(const ON_NurbsCage& source, const rhino_cage_definition& refin
     const auto side = static_cast<int>(state.range(0));
     const ON_BoundingBox box{ON_3dPoint{-cage_extent, -cage_extent, -cage_extent}, ON_3dPoint{cage_extent, cage_extent, cage_extent}};
     ON_NurbsCage source{box, cage_order, cage_order, cage_order, side, side, side};
-    Deterministic_lcg lcg{deformation_seed ^ static_cast<std::uint32_t>(side)};
-    const auto at = [&](int step) { return -cage_extent + 2.0 * cage_extent * step / (side - 1) + lcg.next_signed_unit() * 0.25; };
+    std::mt19937 engine{deformation_seed ^ static_cast<std::uint32_t>(side)};
+    const auto at = [&](int step) { return -cage_extent + 2.0 * cage_extent * step / (side - 1) + std::uniform_real_distribution<>{-0.25, 0.25}(engine); };
     std::vector<double> coordinates;
     coordinates.reserve(point_width * static_cast<std::size_t>(source.CVCount()));
     const auto prepared = rhino::values::each(lattice_indices({side, side, side}), [&](const auto& cell) {
@@ -126,7 +126,7 @@ auto compare_cage(const ON_NurbsCage& source, const rhino_cage_definition& refin
     const auto outcome = prepared.and_then([&] { return rhino::values::require(source.IsValid(), rhino::values::Rhino_error::invalid); })
                              .transform_error([](rhino::values::Rhino_error) static { return std::string{"ON_NurbsCage refused the cage fixture"}; })
                              .and_then(refine);
-    verify_oracle(state, outcome.has_value(), outcome ? std::string_view{} : std::string_view{outcome.error()});
+    verify(state, outcome.has_value(), outcome ? std::string_view{} : std::string_view{outcome.error()});
     processed(state, source.CVCount(), std::span{coordinates}.size_bytes());
 }
 

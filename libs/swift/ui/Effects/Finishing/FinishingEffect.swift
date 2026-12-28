@@ -13,11 +13,20 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum FinishingFunction: String, EffectFunction {
-    case gainMap = "gain_decode"
+    case gainMap = "effect_gain_decode"
     case lightLeak = "light_leak"
-    case deband
-    case antialias
+    case deband = "effect_deband"
+    case antialias = "effect_antialias"
     case engraving
+
+    var name: String { textureName.map { kernel in "\(kernel)_view" } ?? rawValue }
+
+    var textureName: String? {
+        switch self {
+        case .gainMap, .deband, .antialias: rawValue
+        case .lightLeak, .engraving: nil
+        }
+    }
 
     var usage: Shader.UsageType {
         switch self {
@@ -75,10 +84,7 @@ public enum FinishingEffect: Sendable {
             let source = try textures.content()
             try refuseFault()
             try RenderingError.require(image != nil, .requiredInput)
-            let settings = record(weight: weight(on: frame.context.headroom))
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("gain_decode", bindings: Pass.bindings([output, input, image], buffers: [.value(settings)]), library: .rendering)]
-            }
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: image)
         }
 
         public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
@@ -142,19 +148,16 @@ public enum FinishingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Deband: KernelEffect {
+    @MemberwiseInit(.public) public struct Deband: DrawnEffect {
         public var radius: Float = 16 / 1080
         public var threshold: Float = 2 / 255
         public var dither: Float = 1
 
-        internal func kernel(in size: CGSize) -> ImagingLayout.Deband {
-            let side = Float(max(1, min(size.width, size.height)))
-            return ImagingLayout.Deband(
-                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
-        }
-
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = kernel(in: frame.bounds.size)
+            let size = frame.bounds.size
+            let side = Float(max(1, min(size.width, size.height)))
+            let record = ImagingLayout.Deband(
+                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
             return EffectDraw(FinishingFunction.deband, record, reach: .square(record.radius))
         }
     }
@@ -200,9 +203,10 @@ public enum FinishingEffect: Sendable {
         }
 
         public var spacing: Float
-        public var first: Engraved_lines = .first
-        public var crossing: Engraved_lines = .crossing
+        public var first: Hatch_layer = .engraved
+        public var crossing: Hatch_layer = .engravedCrossing
         public var bend: Float
+        public var toning: Float = 0
         public var ink: Color
         public var paper: Color
         public var relief: Relief = .height
@@ -216,25 +220,31 @@ public enum FinishingEffect: Sendable {
             EffectDraw(FinishingFunction.engraving, record(isBent: isBent), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)], images: [map])
         }
 
-        private func record(isBent: Bool) -> Engraving {
-            let kind: UInt32 =
+        private func record(isBent: Bool, ink: SIMD4<Float> = .zero, paper: SIMD4<Float> = .zero) -> Engraving {
+            let kind: Hatch_relief =
                 switch (isBent, relief) {
-                case (false, _): 0
-                case (true, .height): 1
-                case (true, .encodedNormal): 2
+                case (false, _): hatch_relief_none
+                case (true, .height): hatch_relief_height
+                case (true, .encodedNormal): hatch_relief_normal
                 }
-            return Engraving(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
+            func spaced(_ layer: Hatch_layer) -> Hatch_layer {
+                var spaced = layer
+                spaced.spacing = spacing.held(from: 1, or: 1)
+                return spaced
+            }
+            let hatching = ImagingLayout.Hatching(
+                ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0,
+                bend: bend.isFinite ? bend : 0, relief: kind, layers: 2, seed: 0)
+            return Engraving(hatching: hatching, layers: (spaced(first), spaced(crossing)))
         }
 
         public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try RenderingError.require(map == nil || image != nil, .requiredInput)
-            let record = record(isBent: image != nil)
-            let space = frame.context.destination.stored(in: source.pixelFormat).linear
-            let palette = try EffectLibrary.table(
-                .init([[ink, paper].map { color in EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: space) }]), on: graph.commandQueue.device)
+            let engraving = record(
+                isBent: image != nil, ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("engraving", bindings: Pass.bindings([output, input, palette, image], buffers: [.value(record)]), library: .rendering)]
+                [Pass("imaging_hatching", bindings: Pass.bindings([output, input, image], buffers: [.value(engraving.hatching), .array([engraving.layers.0, engraving.layers.1])]), library: .rendering)]
             }
         }
     }
@@ -242,7 +252,7 @@ public enum FinishingEffect: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Engraved_lines { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Hatch_layer { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Angle { internal var turned: Float { radians.isFinite ? Float(radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0 } }
 

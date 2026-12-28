@@ -6,17 +6,15 @@
 using data::outcomes::each;
 using graphics::scheduling::bytes;
 using graphics::scheduling::Pass;
+using graphics::scheduling::reported;
 using graphics::scheduling::Storing;
-using graphics::scheduling::target_of;
 using graphics::scheduling::viewed;
 using graphics::simulation::allocatable;
 using graphics::simulation::along;
-using graphics::simulation::borrowed;
 using graphics::simulation::bounded;
 using graphics::simulation::cleared;
 using graphics::simulation::dimensions;
 using graphics::simulation::extent;
-using graphics::simulation::reported;
 using graphics::simulation::resolved;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
@@ -39,8 +37,8 @@ struct simulation_waves {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_waves_create(simulation_library* library, const simulation_domain* domain, float cell, simulation_waves** waves, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         return valid({bounded(*domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(*domain, cell)); }).and_then([&](MTLSize cells) {
             Storing storing{.device = library->device()};
             const auto made = [&](MTLPixelFormat format) { return storing.image(volume(format, cells)); };
@@ -59,12 +57,13 @@ auto simulation_waves_create(simulation_library* library, const simulation_domai
 
 auto simulation_waves_advance(simulation_waves* waves,
     const wave_step* step,
-    void* _Nullable forcing,
-    void* _Nullable depth,
+    METAL_OBJECT(MTLTexture) _Nullable forcing,
+    METAL_OBJECT(MTLTexture) _Nullable depth,
     const fluid_obstacle* _Nullable obstacles,
     size_t obstacle_count,
-    const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+    scheduling_pace pace,
+    void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         constexpr auto stable = 0.8;
         constexpr auto most_steps = 4096U;
         auto& [library, domain, blank, state, drafts, surface, surface_draft, faces] = *waves;
@@ -75,7 +74,7 @@ auto simulation_waves_advance(simulation_waves* waves,
         });
         const auto crossed = std::ceil(static_cast<double>(step->interval) * static_cast<double>(step->speed) * std::sqrt(steepness) / stable);
         const auto advanced = [&](const Shapes& standing) {
-            auto schedule = library.schedule();
+            auto schedule = library.schedule(pace);
             const auto steps = static_cast<std::size_t>(std::max(crossed, 1.0));
             auto divided = *step;
             divided.domain = domain;
@@ -88,11 +87,8 @@ auto simulation_waves_advance(simulation_waves* waves,
             return schedule
                 .finish([&] {
                     return schedule.run(std::array{cleared(blank ? state : nil), walled(domain, standing, open, nil)})
-                        .and_then([&] {
-                            return each(
-                                std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, borrowed<>(forcing), borrowed<>(depth)}); });
-                        })
-                        .and_then([&] { return run("wave_slopes", {surface_draft, after(steps), open, borrowed<>(depth)}); });
+                        .and_then([&] { return each(std::views::indices(steps), [&](std::size_t taken) { return run("wave_equation", {after(taken + 1U), after(taken), open, forcing, depth}); }); })
+                        .and_then([&] { return run("wave_slopes", {surface_draft, after(steps), open, depth}); });
                 })
                 .transform([&] {
                     std::swap(state, drafts[(steps - 1U) % drafts.size()]);

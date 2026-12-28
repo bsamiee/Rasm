@@ -1,11 +1,8 @@
 #let (accumulate, series, plot) = {
-  import "scales.typ": scale
+  import "scales.typ": scale, finite
 
-  let defined(value) = if type(value) != float or not (value.is-nan() or value.is-infinite()) { value }
-  let endpoints(interval) = if interval != none {
-    let (start, end) = interval
-    (defined(start), defined(end))
-  }
+  let defined(value) = if finite(value) { value }
+  let endpoints(interval) = if interval != none { interval.map(defined) }
   let complete(pair) = if pair != none and not pair.contains(none) { pair }
   let coordinate(row, axis) = row.at(if type(row) == dictionary { ("x", "y").at(axis) } else { axis }, default: none)
 
@@ -16,12 +13,12 @@
       let interval = if key != none {
         let index = ends.position(pair => pair.first() == key)
         let prior = if index == none { start } else { ends.at(index).last() }
-        let interval = complete(endpoints(step(prior, record)))
-        if interval != none {
+        let interval = endpoints(step(prior, record))
+        if complete(interval) != none {
           let entry = (key, interval.last())
           if index == none { ends.push(entry) } else { ends.at(index) = entry }
-          interval
         }
+        interval
       }
       ((record: record, interval: interval),)
     }
@@ -39,11 +36,9 @@
     mark: marks => (marks.line)() + (marks.points)(row => circle(radius: 1pt, fill: black), isolated: true),
   ) = (
     label: label, clip: clip, mark: mark, along: int(along.axis() == ttb.axis()),
-    data: rows.map(row => if row == none {
-      (record: row, x: none, y: none, interval: none, group: none)
-    } else {
-      (record: row, x: defined(x(row)), y: defined(y(row)),
-        interval: endpoints(interval(row)), group: defined(group(row)))
+    data: rows.map(row => {
+      let field(read) = if row != none { defined(read(row)) }
+      (record: row, x: field(x), y: field(y), interval: endpoints(field(interval)), group: field(group))
     }),
   )
 
@@ -53,15 +48,17 @@
     let cross = 1 - layer.along
     let orient(pair) = if cross == 0 { pair } else { pair.rev() }
     let slot = axes.at(cross).slot
-    let project(point, group: none) = complete(axes.zip(point).enumerate().map(((dimension, (axis, value))) => {
-      if dimension == cross { (axis.center)(value, group) } else { (axis.center)(value, none) }
-    }))
+    let through(anchor, group) = {
+      let center = (axes.at(cross).center)(anchor, group)
+      value => complete(orient((center, (axes.at(layer.along).center)(value, none))))
+    }
+    let project(point, group: none) = (through(point.at(cross), group))(point.at(layer.along))
     let invert(point) = axes.zip(point).map(((axis, position)) => (axis.invert)(position))
     let records = layer.data.map(row => {
       let anchor = coordinate(row, cross)
-      let locate(value) = project(orient((anchor, value)), group: row.group)
+      let locate = through(anchor, row.group)
       row + (point: locate(coordinate(row, layer.along)), slot: slot(anchor, group: row.group),
-        bounds: if row.interval != none { complete(row.interval.map(locate)) })
+        bounds: if row.interval != none { row.interval.map(locate) })
     })
     let runs(select) = records.map(select).split(none).filter(run => run.len() > 0)
     let connect(points) = points.slice(1).map(curve.line)
@@ -73,12 +70,12 @@
     let line(select: row => row.point, interpolate: connect, ..style) = trace(
       select, run => path(run, interpolate), ..style,
     )
-    let band(fill: gray.lighten(70%), interpolate: connect, ..style) = trace(row => row.bounds, run => {
+    let band(fill: gray.lighten(70%), interpolate: connect, ..style) = trace(row => complete(row.bounds), run => {
       let first = run.map(bounds => bounds.first())
       let second = run.map(bounds => bounds.last()).rev()
       path(first, interpolate) + (curve.line(second.first()),) + interpolate(second) + (curve.close(),)
     }, fill: fill, ..style)
-    let bars(width: 80%, draw: auto, ..style) = records.filter(row => row.bounds != none and row.slot != none).map(row => {
+    let bars(width: 80%, draw: auto, ..style) = records.filter(row => complete(row.bounds) != none and row.slot != none).map(row => {
       let (left, right) = row.slot
       let (start, end) = row.bounds.map(point => point.at(layer.along)).sorted()
       let width = width + 0pt + 0%
@@ -125,20 +122,21 @@
     )
   }
 
-  let viewport(axis, positions, groups, factor, extent) = {
+  let viewport(axis, slots, factor, extent) = {
+    let groups = slots.map(pair => pair.last()).filter(group => group != none).dedup()
     let span = if "width" in axis { axis.width } else {
-      positions.sorted().windows(2).fold(extent, (span, (a, b)) => if a < b { calc.min(span, b - a) } else { span })
+      slots.map(pair => pair.first()).sorted().windows(2).fold(extent, (span, (a, b)) => if a < b { calc.min(span, b - a) } else { span })
     }
     let scale(position) = if position != none {
       let position = position * factor
-      if defined(position.pt()) != none { position }
+      if finite(position.pt()) { position }
     }
     let slot(value, group: none) = {
       let position = (axis.map)(value)
-      let index = if group != none { groups.position(current => current == group) }
-      if position != none and (group == none or index != none) {
-        let (start, step) = if group == none { (0pt, span) } else { (index * span / groups.len(), span / groups.len()) }
-        let start = position - span / 2 + start
+      let index = if group == none { 0 } else { groups.position(current => current == group) }
+      if position != none and index != none {
+        let step = if group == none { span } else { span / groups.len() }
+        let start = position - span / 2 + index * step
         complete((scale(start), scale(start + step)))
       }
     }
@@ -162,6 +160,33 @@
       } else { state }
     }).ticks
 
+  let dataset(layer, axes) = {
+    let column(heading, read, format) = (heading, row => {
+      let value = read(row)
+      if value == none { [—] } else { [#format(value)] }
+    })
+    let columns = axes.enumerate().map(((index, axis)) => {
+      let read(row) = coordinate(row, index)
+      if layer.along != index or layer.data.any(row => read(row) != none) {
+        column(if axis.label == none { ([x], [y]).at(index) } else { axis.label }, read, axis.value)
+      }
+    }).filter(it => it != none) + (if layer.data.any(row => row.group != none) {
+      (column([Group], row => row.group, display),)
+    }) + (if layer.data.any(row => row.interval != none) {
+      let axis = axes.at(layer.along)
+      ([Start], [End]).enumerate().map(((index, heading)) => column(
+        if axis.label == none { heading } else { [#axis.label · #heading] },
+        row => if row.interval != none { row.interval.at(index) }, axis.value,
+      ))
+    })
+    let cells = layer.data.map(row => columns.map(((_, read)) => read(row))).flatten()
+    let body = table(columns: columns.len(), table.header(..columns.map(column => column.first())), ..cells)
+    if layer.label == none { body } else {
+      show figure: set block(breakable: true)
+      figure(body, caption: layer.label, numbering: none)
+    }
+  }
+
   let plot(
     ..sources,
     x: (:),
@@ -174,30 +199,26 @@
     fallback: auto,
   ) = context {
     let layers = sources.pos().map(layer => if type(layer) == array { series(layer) } else { layer })
-    let data = layers.map(layer => layer.data.map(row => row + (along: layer.along,))).flatten()
-    let samples(index) = data.map(row => {
-      let value = coordinate(row, index)
-      let interval = complete(row.interval)
-      if row.along != index { (value,) } else if coordinate(row, 1 - index) != none {
-        (value,) + if interval != none { interval } else { () }
-      } else { () }
-    }).join(default: ())
-    let axis(samples, options, extent) = {
+    let data = layers.map(layer => layer.data.map(row => (layer.along, row))).join(default: ())
+    let axis(index, options, extent) = {
       let (label, grid, value, kind, ..settings) = (label: none, grid: none, value: display, kind: auto) + options
-      let values = samples.filter(sample => sample != none)
+      let values = data.map(((along, row)) => {
+        let sample = (coordinate(row, index),)
+        if along != index { sample } else if coordinate(row, 1 - index) != none { sample + row.interval } else { () }
+      }).join(default: ()).filter(finite)
       let domain = settings.at("domain", default: auto)
       let first = (if domain == auto { values } else { domain }).at(0, default: none)
       let discrete = kind == "band" or (kind == auto and type(first) not in (none, int, float, decimal, datetime))
       let axis = if discrete { bands(values, extent, ..settings) } else { scale(values, extent, kind: kind, ..settings) }
-      let map(sample) = if defined(sample) != none {
+      let map(sample) = if finite(sample) {
         let position = (axis.map)(sample)
-        if position != none and defined(position.pt()) != none { position }
+        if position != none and finite(position.pt()) { position }
       }
       axis + (map: map, label: label, grid: grid, value: value)
     }
     let height = height.to-absolute()
-    let horizontal = axis(samples(0), x, (0pt, 1pt))
-    let vertical = axis(samples(1), y, (height, 0pt))
+    let horizontal = axis(0, x, (0pt, 1pt))
+    let vertical = axis(1, y, (height, 0pt))
     let gap = gap.to-absolute()
 
     let chart = layout(available => {
@@ -215,8 +236,8 @@
       let max-size(ticks, dimension) = calc.max(0pt, ..ticks.map(tick => tick.size.at(dimension)))
       let y-gutter = max-size(y-ticks, "width") + 2 * gap
       let y-title-width = y-title-size.width + if y-title != none { gap } else { 0pt }
-      let left-inset = calc.max(max-size(x-ticks, "width") / 2, y-gutter + y-title-width)
       let right-inset = max-size(x-ticks, "width") / 2
+      let left-inset = calc.max(right-inset, y-gutter + y-title-width)
       let edge-inset = calc.max(max-size(y-ticks, "height"), y-title-size.height - height) / 2
       let width-base = if available.width.pt().is-infinite() { 2 * height + left-inset + right-inset } else { available.width }
       let relative-width = if width == auto { 100% } else { width } + 0pt + 0%
@@ -226,15 +247,13 @@
         block(width: plot-width, spacing: 0pt, align(center, horizontal.label))
       }
       let x-title-height = measure([#x-title]).height + if x-title != none { gap } else { 0pt }
-      let x-position(value) = value / 1pt * plot-width
       let axes = ((horizontal, plot-width / 1pt, 1pt), (vertical, 1, height)).enumerate()
         .map(((index, (axis, factor, extent))) => {
-          let slots = data.filter(row => row.along != index).map(row => ((axis.map)(coordinate(row, index)), row.group))
+          let slots = data.filter(((along, _)) => along != index).map(((_, row)) => ((axis.map)(coordinate(row, index)), row.group))
             .filter(((position, _)) => position != none)
-          let groups = slots.map(pair => pair.last()).filter(group => group != none).dedup()
-          viewport(axis, slots.map(pair => pair.first()), groups, factor, extent)
+          viewport(axis, slots, factor, extent)
         })
-      let x-ticks = x-ticks.map(tick => tick + (pos: x-position(tick.pos),))
+      let x-ticks = x-ticks.map(tick => tick + (pos: tick.pos / 1pt * plot-width,))
       let x-gutter = max-size(x-ticks, "height") + 2 * gap
       let baseline = edge-inset + height
       let size = (width: plot-width, height: height)
@@ -272,39 +291,14 @@
       )
     })
 
+    let accessible = if fallback == auto { layers.map(layer => dataset(layer, (horizontal, vertical))).join() } else { fallback }
     if target() == "paged" {
       if alt == none { chart } else { figure(chart, numbering: none, alt: alt) }
+      accessible
     } else {
-      let accessible = if fallback == auto {
-        let value(axis, sample) = if sample == none { [—] } else {
-          let body = (axis.value)(sample)
-          [#body]
-        }
-        let datasets = layers.map(layer => {
-          let axes = (horizontal, vertical)
-          let columns = axes.enumerate().map(((index, axis)) => {
-            if layer.along != index or layer.data.any(row => coordinate(row, index) != none) {
-              let heading = if axis.label == none { ([x], [y]).at(index) } else { axis.label }
-              (heading, row => value(axis, coordinate(row, index)))
-            }
-          }).filter(column => column != none) + (if layer.data.any(row => row.group != none) {
-            (([Group], row => value((value: display,), row.group)),)
-          }) + (if layer.data.any(row => row.interval != none) {
-            let axis = axes.at(layer.along)
-            (
-              ([Start], row => value(axis, if row.interval != none { row.interval.first() })),
-              ([End], row => value(axis, if row.interval != none { row.interval.last() })),
-            )
-          })
-          let headings = columns.map(column => column.first())
-          let cells = layer.data.map(row => columns.map(column => (column.last())(row))).flatten()
-          [#layer.label #table(columns: headings.len(), table.header(..headings), ..cells)]
-        }).join()
-        html.elem("details", [#html.elem("summary")[Chart data] #datasets])
-      } else { fallback }
       html.elem("figure", {
         html.elem("div", attrs: ("aria-hidden": "true", style: "overflow-x: auto"), html.frame(chart))
-        accessible
+        if fallback == auto { html.elem("details", [#html.elem("summary")[Chart data] #accessible]) } else { accessible }
         if alt != none { html.elem("figcaption", [#alt]) }
       })
     }

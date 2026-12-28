@@ -1,0 +1,144 @@
+#include <malloc.h>
+#include <pthread.h>
+#include <unwind.h>
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <optional>
+
+#include "counters.hpp"
+#include "heap.hpp"
+
+extern "C" {
+auto system_malloc(std::size_t size) noexcept -> void* __asm__("__libc_malloc");
+auto system_calloc(std::size_t count, std::size_t size) noexcept -> void* __asm__("__libc_calloc");
+auto system_memalign(std::size_t alignment, std::size_t size) noexcept -> void* __asm__("__libc_memalign");
+auto system_valloc(std::size_t size) noexcept -> void* __asm__("__libc_valloc");
+auto system_pvalloc(std::size_t size) noexcept -> void* __asm__("__libc_pvalloc");
+auto system_realloc(void* block, std::size_t size) noexcept -> void* __asm__("__libc_realloc");
+auto system_free(void* block) noexcept -> void __asm__("__libc_free");
+auto system_mutex_lock(pthread_mutex_t* mutex) noexcept -> int;
+#ifdef __aarch64__
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.17");
+#else
+__asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
+#endif
+}
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Tracing {
+    static inline constinit std::atomic<std::uint64_t> contended{};
+    [[gnu::tls_model("initial-exec")]] static inline constinit thread_local bool walking{};
+};
+
+struct Walk {
+    std::uintptr_t caller;
+    bench::Call_stack stack{};
+    std::size_t depth{};
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extern "C" {
+static auto visit_frame(_Unwind_Context* const context, void* const argument) noexcept -> _Unwind_Reason_Code {
+    auto& walk = *static_cast<Walk*>(argument);
+    const auto address = _Unwind_GetIP(context);
+    const bool calls = address != 0U && (walk.depth != 0U || address == walk.caller);
+    walk.stack[walk.depth] = calls ? std::bit_cast<const void*>(address) : nullptr;
+    walk.depth += calls ? 1U : 0U;
+    return address == 0U || walk.depth == walk.stack.size() ? _URC_END_OF_STACK : _URC_NO_REASON;
+}
+}
+
+auto stack_from(const void* caller) noexcept -> bench::Call_stack {
+    Walk walk{.caller = std::bit_cast<std::uintptr_t>(caller)};
+    Tracing::walking = true;
+    static_cast<void>(_Unwind_Backtrace(&visit_frame, &walk));
+    Tracing::walking = false;
+    return walk.stack;
+}
+
+auto interval() noexcept -> std::optional<std::uint64_t> { return Tracing::walking ? std::nullopt : bench::open_interval(); }
+
+extern "C" {
+static auto changed(std::optional<std::uint64_t> began, void* taken, std::size_t released, const void* caller) noexcept -> void {
+    std::ranges::for_each(began, [=](std::uint64_t open) noexcept {
+        const bench::Saved_errno saved;
+        bench::record(open, {.taken = malloc_usable_size(taken), .released = released}, taken == nullptr ? bench::Call_stack{} : stack_from(caller));
+    });
+}
+
+static auto allocated(void* const block [[clang::lifetimebound]], const void* caller) noexcept -> void* {
+    changed(interval(), block, 0U, caller);
+    return block;
+}
+}
+
+}
+
+auto bench::attach() noexcept -> void {}
+
+auto bench::events() noexcept -> Counters { return {.lock_contention = static_cast<double>(Tracing::contended.load(std::memory_order_relaxed))}; }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+extern "C" {
+
+// --- [ALLOCATIONS]
+
+auto malloc(std::size_t size) noexcept -> void* { return allocated(system_malloc(size), __builtin_return_address(0)); }
+
+auto calloc(std::size_t count, std::size_t size) noexcept -> void* { return allocated(system_calloc(count, size), __builtin_return_address(0)); }
+
+auto memalign(std::size_t alignment, std::size_t size) noexcept -> void* { return allocated(system_memalign(alignment, size), __builtin_return_address(0)); }
+
+auto valloc(std::size_t size) noexcept -> void* { return allocated(system_valloc(size), __builtin_return_address(0)); }
+
+auto pvalloc(std::size_t size) noexcept -> void* { return allocated(system_pvalloc(size), __builtin_return_address(0)); }
+
+auto aligned_alloc(std::size_t alignment, std::size_t size) noexcept -> void* {
+    const bool valid = std::has_single_bit(alignment);
+    errno = valid ? errno : EINVAL;
+    return valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
+}
+
+auto posix_memalign(void** block, std::size_t alignment, std::size_t size) noexcept -> int {
+    const bool valid = alignment >= sizeof(void*) && std::has_single_bit(alignment);
+    auto* const made = valid ? allocated(system_memalign(alignment, size), __builtin_return_address(0)) : nullptr;
+    *block = made != nullptr ? made : *block;
+    return made != nullptr ? 0 : valid ? ENOMEM : EINVAL;
+}
+
+auto realloc(void* block, std::size_t size) noexcept -> void* {
+    const auto began = interval();
+    const auto held = malloc_usable_size(block);
+    auto* const made = system_realloc(block, size);
+    changed(began, made, made != nullptr || size == 0U ? held : 0U, __builtin_return_address(0));
+    return made;
+}
+
+auto free(void* block) noexcept -> void {
+    changed(interval(), nullptr, malloc_usable_size(block), nullptr);
+    system_free(block);
+}
+
+auto free_sized(void* block, std::size_t) noexcept -> void { free(block); }
+
+auto free_aligned_sized(void* block, std::size_t, std::size_t) noexcept -> void { free(block); }
+
+// --- [CONTENTION]
+
+auto pthread_mutex_lock(pthread_mutex_t* mutex) noexcept -> int {
+    const int tried = pthread_mutex_trylock(mutex);
+    Tracing::contended.fetch_add(tried == EBUSY ? 1U : 0U, std::memory_order_relaxed);
+    return tried == EBUSY ? system_mutex_lock(mutex) : tried;
+}
+}

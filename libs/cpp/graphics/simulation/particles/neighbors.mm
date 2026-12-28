@@ -12,10 +12,8 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
+using graphics::scheduling::reported;
 using graphics::scheduling::Schedule;
-using graphics::scheduling::target_of;
-using graphics::simulation::borrowed;
-using graphics::simulation::reported;
 using graphics::simulation::valid;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,39 +54,42 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> st
 
 auto simulation_neighbors_size_read(const neighbor_grid* grid) noexcept -> size_t { return blocks_of(entries_of(*grid)) * prefix_block * sizeof(std::uint32_t); }
 
-auto simulation_neighbors_index(simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error** error) noexcept
-    -> simulation_status {
-    return reported(target_of(error), [&] {
-        const auto placed = borrowed<id<MTLBuffer>>(points);
-        const auto starts = borrowed<id<MTLBuffer>>(offsets);
-        const auto sorted = borrowed<id<MTLBuffer>>(ordered);
+auto simulation_neighbors_index(simulation_library* library,
+    METAL_OBJECT(MTLBuffer) points,
+    uint32_t count,
+    const neighbor_grid* grid,
+    METAL_OBJECT(MTLBuffer) offsets,
+    METAL_OBJECT(MTLBuffer) ordered,
+    scheduling_pace pace,
+    void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto read = count > 0U ? (count - 1UZ) * grid->stride + std::min(grid->stride, 3U) : 0UZ;
         return valid({
                          {.holds = entries_of(*grid) > 0U, .reason = "a grid has cells on every axis, and fewer than 2^32 in all"},
                          {.holds = grid->reach > 0.0F && std::isfinite(grid->reach) && grid->stride >= 2U, .reason = "a grid states a finite reach of a neighbor and at least 2 floats a point"},
-                         {.holds = placed.length / sizeof(float) >= read, .reason = "the points end before their count"},
-                         {.holds = starts.length >= simulation_neighbors_size_read(grid), .reason = "the offsets need the bytes simulation_neighbors_size_read states"},
-                         {.holds = sorted.length >= count * sizeof(std::uint32_t), .reason = "the order needs 4 bytes a point"},
+                         {.holds = points.length / sizeof(float) >= read, .reason = "the points end before their count"},
+                         {.holds = offsets.length >= simulation_neighbors_size_read(grid), .reason = "the offsets need the bytes simulation_neighbors_size_read states"},
+                         {.holds = ordered.length >= count * sizeof(std::uint32_t), .reason = "the order needs 4 bytes a point"},
                      })
             .and_then([&] { return buffer(library->device(), count * sizeof(simd_uint2)); })
             .and_then([&](id<MTLBuffer> slots) {
-                auto schedule = library->schedule();
+                auto schedule = library->schedule(pace);
                 const auto pass = [&](const char* kernel, std::vector<Argument> arguments) {
                     return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {.width = count, .height = 1U, .depth = 1U}, .arguments = std::move(arguments)});
                 };
                 return schedule.finish([&] {
-                    return schedule.fill(Range{.buffer = starts})
+                    return schedule.fill(Range{.buffer = offsets})
                         .and_then([&] {
                             return pass("neighbor_grid_count",
-                                {{.slot = 0U, .value = Range{.buffer = placed}},
-                                    {.slot = 1U, .value = Range{.buffer = starts}},
+                                {{.slot = 0U, .value = Range{.buffer = points}},
+                                    {.slot = 1U, .value = Range{.buffer = offsets}},
                                     {.slot = 2U, .value = Range{.buffer = slots}},
                                     {.slot = 3U, .value = bytes(*grid)}});
                         })
-                        .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })
+                        .and_then([&] { return summed(schedule, offsets, entries_of(*grid)); })
                         .and_then([&] {
                             return pass("neighbor_grid_scatter",
-                                {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}});
+                                {{.slot = 0U, .value = Range{.buffer = offsets}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = ordered}}});
                         });
                 });
             });

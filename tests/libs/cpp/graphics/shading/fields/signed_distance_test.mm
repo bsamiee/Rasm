@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -12,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -21,7 +23,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 }
 
 namespace {
@@ -163,6 +165,94 @@ TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc con
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "The way along an outline measures its length through a continuous corner", "[gpu][shading][fields]") {
+    constexpr std::array rectangle{60.0F, 40.0F, 16.0F, 1.0F};
+    constexpr double extent = 16.0 * 1.52866495;
+    constexpr double exponent = 3.2588473;
+    constexpr int steps = 4096;
+    constexpr int stride = 128;
+    const auto outline = std::views::indices(steps + 1) | std::views::transform([](int step) static {
+        const double turn = std::numbers::pi / 2.0 * step / steps;
+        const double across = std::abs(std::sin(turn));
+        const double up = std::abs(std::cos(turn));
+        const double reach = extent * std::pow(std::pow(across, exponent) + std::pow(up, exponent), -1.0 / exponent);
+        return std::array{rectangle[0] - extent + (reach * across), rectangle[1] - extent + (reach * up)};
+    }) | std::ranges::to<std::vector>();
+    const auto pieces = std::views::indices(steps)
+                        | std::views::transform([&](int step) { return std::hypot(outline[step + 1][0] - outline[step][0], outline[step + 1][1] - outline[step][1]); })
+                        | std::ranges::to<std::vector>();
+    std::vector<double> passed(pieces.size());
+    std::exclusive_scan(pieces.begin(), pieces.end(), passed.begin(), rectangle[0] - extent);
+    const auto points = outline | std::views::take(steps) | std::views::stride(stride) | std::views::transform([](const auto& point) static {
+        return std::array{float(point[0]), -float(point[1])};
+    }) | std::ranges::to<std::vector>();
+    const auto actual = probe<std::array<float, 4>>("outline_probe", points.size(), std::array{rectangle}, points);
+    std::ranges::for_each(std::views::zip(points, passed | std::views::stride(stride), actual), [](const auto& entry) static {
+        const auto& [point, expected, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(double(got[0]), WithinAbs(expected, 0.01));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "Shapes joined in any order share one outline and one mixture", "[gpu][shading][fields]") {
+    constexpr std::array near{3.0F, 0.0F, 2.0F, 0.25F};
+    constexpr std::array middle{0.0F, 4.0F, 2.0F, 0.5F};
+    constexpr std::array far{-3.0F, -4.0F, 2.0F, 1.0F};
+    constexpr std::array orders{near, middle, far, far, near, middle, middle, far, near};
+    const auto joined = probe<std::array<float, 2>>("join_probe", 3, orders, std::array{8.0F});
+    CHECK(joined[0][0] < 1.0F);
+    CHECK_THAT(joined[1], Catch::Matchers::RangeEquals(joined[0], test::Tolerance{1e-5}));
+    CHECK_THAT(joined[2], Catch::Matchers::RangeEquals(joined[0], test::Tolerance{1e-5}));
+    const auto apart = probe<std::array<float, 2>>("join_probe", 3, orders, std::array{0.0F});
+    CHECK(std::ranges::all_of(apart, [](std::array<float, 2> nearest) static { return nearest == std::array{1.0F, 0.25F}; }));
+}
+
+TEST_CASE_METHOD(shading::Probes, "A pulse seen through a pixel is the average of its level over that pixel", "[gpu][shading][fields]") {
+    constexpr periodic_pulse pulse{.rise = 0.1F, .hold = 0.2F, .fall = 0.4F};
+    constexpr int samples = 4096;
+    constexpr std::array<std::array<float, 2>, 7> rows{{{0.0F, 0.0F}, {-0.15F, 0.0F}, {0.3F, 0.0F}, {0.3F, 0.25F}, {0.9F, 0.6F}, {2.4F, 1.0F}, {0.2F, 3.5F}}};
+    const auto actual = probe<float>("pulse_probe", rows.size(), std::array{pulse}, rows);
+    std::ranges::for_each(std::views::zip(rows, actual), [&](const auto& entry) {
+        const auto& [row, got] = entry;
+        const auto [turns, footprint] = row;
+        CAPTURE(turns, footprint);
+        const auto levels = std::views::indices(samples) | std::views::transform([=](int sample) { return double(pulse_level(pulse, turns + footprint * ((float(sample) + 0.5F) / samples - 0.5F))); });
+        CHECK_THAT(double(got), WithinAbs(std::ranges::fold_left(levels, 0.0, std::plus{}) / samples, 5e-4));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A program repeats a figure over a pattern and draws its outline as a line", "[gpu][shading][fields]") {
+    constexpr std::array<float, 2> middle{2.0F, 3.0F};
+    const std::array records{
+        record(primitive(metal_distance_field_code_repeated, {}, {1, 0, 1, 0}, {{{10, 0}, {0, 10}, middle}})),
+        record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}})),
+        record(primitive(metal_distance_field_code_banded, {0.5F, 0, 0, 0}))
+    };
+    const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 1}};
+    constexpr std::array<std::array<float, 2>, 4> points{{{2, 3}, {23, 33}, {-6.5F, 3}, {12, -5}}};
+    constexpr std::array<std::array<float, 2>, 4> expected{{{0.75F, 0.5F}, {-0.25F, 0.5F}, {0.25F, 0.5F}, {0.75F, 0.5F}}};
+    const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
+    std::ranges::for_each(std::views::zip(points, expected, actual), [](const auto& entry) static {
+        const auto& [point, wanted, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(got, Catch::Matchers::RangeEquals(wanted, test::Tolerance{1e-5}));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
+    constexpr int side = 48;
+    constexpr float step = 0.0625F;
+    const auto points = std::views::indices(side * side)
+                        | std::views::transform([](int at) static { return std::array{(float(at % side) - 23.5F) * step, (float(at / side) - 23.5F) * step}; })
+                        | std::ranges::to<std::vector>();
+    const auto [size, round] = GENERATE(std::array{0.1F, 1.0F}, std::array{0.25F, 1.0F}, std::array{0.5F, 1.0F}, std::array{0.1F, 0.0F}, std::array{0.25F, 0.0F});
+    CAPTURE(size, round);
+    const auto covered = probe<float>("figure_probe", points.size(), std::array{std::array{size, round}}, points);
+    const double ink = std::ranges::fold_left(covered, 0.0, std::plus{}) * double{step} * double{step};
+    const double area = double{size} * double{size} * (round > 0.0F ? std::numbers::pi : 4.0);
+    CHECK_THAT(ink, Catch::Matchers::WithinRel(area, 0.05));
+}
+
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
@@ -178,19 +268,6 @@ TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds unifor
             CHECK_THAT(double(std::ranges::count_if(cell, [level](std::array<float, 2> sample) { return double(sample[0]) < level; })) / double(area), WithinAbs(level, 0.008));
         });
         CHECK_THAT(std::ranges::fold_left(cell | std::views::transform([](std::array<float, 2> sample) { return double(sample[1]); }), 0.0, std::plus{}) / double(area), WithinAbs(coverage, 0.008));
-    });
-}
-
-TEST_CASE_METHOD(shading::Probes, "The share a depth removes holds near zero, across its series and where a medium gains light", "[gpu][shading][numerics]") {
-    const std::array depths{-2.0F, -1e-3F, 0.0F, 1e-7F, 1e-5F, 0.0101F, 0.149F, 0.151F, 0.5F, 10.0F};
-    const auto actual = probe<std::array<float, 2>>("exponential_probe", depths.size(), depths);
-    std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {
-        const auto [depth, got] = entry;
-        CAPTURE(depth);
-        const double removed = -std::expm1(-double(depth));
-        const double mean = depth == 0.0F ? 1.0 : removed / double(depth);
-        CHECK_THAT(double(got[0]), WithinAbs(removed, std::abs(removed) * 1e-6));
-        CHECK_THAT(double(got[1]), WithinAbs(mean, std::abs(mean) * 1e-6));
     });
 }
 

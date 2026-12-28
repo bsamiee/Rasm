@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "bloom.h"
+#include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -61,7 +61,7 @@ constexpr constant uint ghost_limit = 64U;
     const bool2 reduced = scale != 1.0F;
     const auto tap = [&](const float2 at, const float weight) { return weight * metal::float2x4(finer.sample(linear_clamp, at), float4(1.0F)); };
     const auto response = [&](const float4 color) { return record.weighted != 0U ? 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) : 1.0F; };
-    const auto averaged = [&] { return blur_karis(tap, (float2(position) + 0.5F) * scale, metal::select(float2(0.0F), 0.5F * scale, reduced), response); };
+    const auto averaged = [&] { return restrained_mean(tap, (float2(position) + 0.5F) * scale, metal::select(float2(0.0F), 0.5F * scale, reduced), response); };
     output.write(metal::any(reduced) ? averaged() : finer.read(position), position);
 }
 

@@ -54,11 +54,11 @@ struct Outline {
     simd_float4 bounds;
     std::uint32_t first;
     std::uint32_t count;
-    float longest;
 };
 
 struct Drawing {
     simd_uint2 viewport{};
+    metal_packed_float3x3 scene{.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}};
     std::uint32_t tile_size = 8;
     simd_float4 background{0, 0, 1, 0.25F};
     std::vector<vector_curve> curves{};
@@ -75,22 +75,13 @@ struct Drawing {
         const auto first = static_cast<std::uint32_t>(curves.size());
         const auto count = static_cast<std::uint32_t>(pieces.size());
         curves.append_range(pieces);
-        contours.push_back({.first_curve = first, .curve_count = count, .closed = closed ? 1U : 0U, .length = 0});
+        contours.push_back({.first_curve = first, .curve_count = count, .closed = closed ? 1U : 0U});
         const auto grown = [](simd_float4 box, const vector_curve& piece) static {
             const std::array<simd_float2, 4> points{piece.start, piece.start_control, piece.end_control, piece.end};
             return std::ranges::fold_left(points, box, [](simd_float4 held, simd_float2 at) static { return simd_make_float4(simd_min(held.xy, at), simd_max(held.zw, at)); });
         };
         constexpr float limit = std::numeric_limits<float>::infinity();
-        const auto way = [](const vector_curve& piece) static {
-            return simd_distance(simd_float2(piece.start), simd_float2(piece.start_control)) + simd_distance(simd_float2(piece.start_control), simd_float2(piece.end_control))
-                   + simd_distance(simd_float2(piece.end_control), simd_float2(piece.end));
-        };
-        return {
-            .bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown),
-            .first = first,
-            .count = count,
-            .longest = std::ranges::fold_left(pieces | std::views::transform(way), 0.0F, std::ranges::max)
-        };
+        return {.bounds = std::ranges::fold_left(pieces, simd_float4{limit, limit, -limit, -limit}, grown), .first = first, .count = count};
     }
 
     auto paint(std::invocable<vector_paint&> auto change) -> std::uint32_t {
@@ -116,7 +107,6 @@ struct Drawing {
         return shapes.emplace_back(vector_shape{
             .transform = identity,
             .bounds = path.bounds,
-            .longest_curve = path.longest,
             .first_curve = path.first,
             .curve_count = path.count,
             .stroke = vector_none,
@@ -131,7 +121,7 @@ struct Drawing {
 
     auto view() const -> vector_view {
         return {
-            .transform = {.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 0, .y = 1, .z = 0}, .c2 = {.x = 0, .y = 0, .z = 1}},
+            .transform = scene,
             .background = background,
             .width = viewport.x,
             .height = viewport.y,
@@ -197,20 +187,38 @@ auto uploaded(const Compute_harness& harness, const Values& values) -> id<MTLBuf
 auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scene {
     auto view = drawing.view();
     std::vector<vector_placement> placements(drawing.shapes.size());
-    const auto placed = [&](vector_storage before, std::uint32_t index) {
-        return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), drawing.dashes.data(), placements.data(), before, index);
-    };
+    const auto placed = [&](vector_storage before, std::uint32_t index) { return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), placements.data(), before, index); };
     const auto storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, placed);
     REQUIRE(vector_drawable(view, storage));
+    const auto curve_count = static_cast<std::uint32_t>(drawing.curves.size());
+    const auto contour_count = static_cast<std::uint32_t>(drawing.contours.size());
+    std::vector<vector_span> measured(curve_count);
+    std::vector<vector_span> measured_in_view(storage.spans);
+    vector_paths_measure(drawing.curves.data(), curve_count, drawing.contours.data(), contour_count, 0U, matrix_identity_float3x3, measured.data());
+    const auto listed = std::max(1U,
+        vector_placed_measure(view,
+            drawing.shapes.data(),
+            drawing.strokes.data(),
+            drawing.dashes.data(),
+            placements.data(),
+            drawing.curves.data(),
+            curve_count,
+            drawing.contours.data(),
+            contour_count,
+            measured.data(),
+            measured_in_view.data()));
     const auto grid = vector_tile_grid(view);
     const auto curves = uploaded(harness, drawing.curves);
     const auto contours = uploaded(harness, drawing.contours);
-    const auto stations = uploaded(harness, std::vector<vector_station>(drawing.curves.size()));
+    const auto spans = uploaded(harness, measured);
+    const auto placed_spans = uploaded(harness, measured_in_view);
+    const auto pieces = uploaded(harness, std::vector<vector_piece>(listed));
+    const auto unused = uploaded(harness, std::vector<std::uint32_t>{});
     const auto strokes = uploaded(harness, drawing.strokes);
     const auto dashes = uploaded(harness, drawing.dashes);
     const auto widths = uploaded(harness, drawing.widths);
-    constexpr std::uint32_t arcs_a_curve = 256U;
-    const auto capacity = arcs_a_curve * storage.curves * storage.dash_slices;
+    constexpr std::uint32_t arcs_a_piece = 256U;
+    const auto capacity = arcs_a_piece * listed;
     const auto arcs = uploaded(harness, std::vector<vector_arc>(capacity));
     const auto totals = uploaded(harness, std::vector<vector_totals>(1U));
     const auto dense = uploaded(harness, std::vector<vector_tile_reference>(storage.tiles + 1UZ));
@@ -245,14 +253,21 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         }};
     };
     const std::vector<Step> counting{
-        Step{Dispatch{.entry = "vector_measure", .buffers = numbered(std::array{contours, curves, stations}), .threadgroups = MTLSizeMake(drawing.contours.size(), 1, 1)}},
         Step{test::metal::Fill{.buffer = scene.tiles, .value = 0U}},
         Step{test::metal::Fill{.buffer = totals, .value = 0U}},
         Step{Dispatch{
+            .entry = "vector_pieces",
+            .grid = MTLSizeMake(storage.curves, 1, 1),
+            .buffers = numbered(std::array{
+                scene.view, scene.shapes, scene.placements, totals, pieces, curves, contours, spans, strokes, dashes, unused, placed_spans, checked(harness.upload(std::views::single(listed)))
+            })
+        }},
+        Step{Dispatch{
             .entry = "vector_arcs",
-            .grid = MTLSizeMake(storage.curves, storage.dash_slices, 1),
-            .buffers = numbered(
-                std::array{scene.view, scene.shapes, scene.placements, totals, arcs, curves, contours, stations, strokes, dashes, widths, checked(harness.upload(std::views::single(capacity)))})
+            .grid = MTLSizeMake(listed, 1, 1),
+            .buffers = numbered(std::array{
+                scene.view, scene.shapes, scene.placements, totals, arcs, curves, contours, spans, strokes, pieces, widths, placed_spans, checked(harness.upload(std::views::single(capacity)))
+            })
         }},
         placing(),
         Step{Dispatch{
@@ -267,6 +282,7 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         }}
     };
     const auto found = checked(harness.run(counting).and_then([&](const auto&) { return harness.read<vector_totals>(totals); })).front();
+    REQUIRE(found.pieces <= listed);
     REQUIRE(found.arcs <= capacity);
     view.segment_capacity = found.segments + 1U;
     scene.view = checked(harness.upload(std::views::single(view)));
@@ -469,6 +485,41 @@ TEST_CASE("A single curve that ends where it starts encloses its loop", "[gpu][v
     check_alpha(rendered(drawing), expected, 0.08);
 }
 
+TEST_CASE("A circle of four conics keeps its radius at a size four cubics miss by two pixels", "[gpu][vector]") {
+    constexpr float radius = 8'000;
+    const float turn = GENERATE(0.33F, 0.785F);
+    CAPTURE(turn);
+    const float weight = std::numbers::sqrt2_v<float> / 2;
+    const simd_float2 center = simd_float2{16, 16} - radius * simd_float2{std::cos(turn), std::sin(turn)};
+    const auto at = [=](float x, float y) -> packed_float2 { return center + radius * simd_float2{x, y}; };
+    const std::array verbs{vector_verb_move, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_close};
+    const std::array points{at(1, 0), at(1, 1), at(0, 1), at(-1, 1), at(-1, 0), at(-1, -1), at(0, -1), at(1, -1), at(1, 0)};
+    const std::array weights{weight, weight, weight, weight};
+    const vector_path path{.verb_count = verbs.size(), .sample_count = 0U, .seed = 0U, .revision = 0U};
+    const vector_paths paths{
+        .paths = &path,
+        .path_count = 1,
+        .verbs = verbs.data(),
+        .verb_count = verbs.size(),
+        .points = points.data(),
+        .point_count = points.size(),
+        .weights = weights.data(),
+        .weight_count = weights.size(),
+        .samples = nullptr,
+        .sample_count = 0U
+    };
+    std::array<vector_curve, 4> curves{};
+    std::array<vector_contour, 1> contours{};
+    const auto made = vector_paths_outline(paths, curves.data(), contours.data(), nullptr);
+    REQUIRE(made.curve_count == curves.size());
+    REQUIRE(made.contour_count == contours.size());
+    CHECK(contours.front().closed == 1U);
+    Drawing drawing{.viewport = {32, 32}, .background = {}};
+    drawing.draw(drawing.outline(curves), drawing.solid(1, 1, 1, 1));
+    const auto inside = [=](simd_double2 point) { return simd_distance(point, simd_double(center)) <= static_cast<double>(radius); };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
+}
+
 TEST_CASE("Strokes drawn over themselves cover each point once, level runs included", "[gpu][vector]") {
     const std::array<simd_float2, 4> bend{{{2, 7.1F}, {11.4F, 8.47F}, {20, 8.47F}, {29, 12}}};
     const auto passes = GENERATE(1U, 2U, 3U);
@@ -478,7 +529,7 @@ TEST_CASE("Strokes drawn over themselves cover each point once, level runs inclu
     const auto there = std::views::repeat(pieces, passes) | std::views::join | std::ranges::to<std::vector>();
     const auto first = drawing.outline(there, false);
     drawing.contours = std::views::indices(passes)
-                       | std::views::transform([](std::uint32_t pass) static { return vector_contour{.first_curve = 3U * pass, .curve_count = 3U, .closed = 0U, .length = 0}; })
+                       | std::views::transform([](std::uint32_t pass) static { return vector_contour{.first_curve = 3U * pass, .curve_count = 3U, .closed = 0U}; })
                        | std::ranges::to<std::vector>();
     drawing.draw(first, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
         pen.width = 2.2F;
@@ -549,12 +600,76 @@ TEST_CASE("Dashes measure a straight curve by its length wherever its controls s
     const auto controls = GENERATE(simd_float2{4, 6}, simd_float2{22, 42}, simd_float2{50, 60});
     CAPTURE(controls.x, controls.y);
     Drawing drawing{.viewport = {64, 16}, .background = {}, .dashes = {5, 3}};
-    drawing.draw(drawing.outline(std::views::single(vector_cubic({2, 8}, {controls.x, 8}, {controls.y, 8}, {62, 8})), false), drawing.solid(1, 1, 1, 1)).stroke =
-        drawing.stroke([](vector_stroke& pen) static {
-            pen.width = 3;
-            pen.dash_count = 2;
-        });
+    drawing.draw(drawing.outline(std::views::single(vector_cubic(simd_float2{2, 8}, simd_float2{controls.x, 8}, simd_float2{controls.y, 8}, simd_float2{62, 8})), false), drawing.solid(1, 1, 1, 1))
+        .stroke = drawing.stroke([](vector_stroke& pen) static {
+        pen.width = 3;
+        pen.dash_count = 2;
+    });
     const auto inside = [](simd_double2 at) static { return std::abs(at.y - 8) <= 1.5 && at.x >= 2 && at.x <= 62 && std::fmod(at.x - 2, 8.0) < 5; };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
+}
+
+TEST_CASE("Dashes in pixels keep their length along a line and a curve that recede", "[gpu][vector]") {
+    const auto controls = GENERATE(std::array<simd_double2, 4>{{{-20, 2}, {-8, 14}, {4, 26}, {16, 38}}}, std::array<simd_double2, 4>{{{-24, 2}, {30, 6}, {-20, 40}, {24, 44}}});
+    constexpr double on = 5;
+    constexpr double off = 3;
+    constexpr int steps = 1'000;
+    const auto shown = [](simd_double2 at) static {
+        const double depth = 1 + 0.03 * at.y;
+        return simd_double2{(at.x + 32 * depth) / depth, (4 * depth + 1.6 * at.y) / depth};
+    };
+    const auto line = std::views::indices(steps + 1) | std::views::transform([&](int step) {
+        const double t = static_cast<double>(step) / steps;
+        const double left = 1 - t;
+        return shown(left * left * left * controls[0] + 3 * left * left * t * controls[1] + 3 * left * t * t * controls[2] + t * t * t * controls[3]);
+    }) | std::ranges::to<std::vector>();
+    const auto pieces = line | std::views::pairwise_transform([](simd_double2 one, simd_double2 other) static { return simd_distance(one, other); }) | std::ranges::to<std::vector>();
+    std::vector<double> traveled(line.size());
+    std::partial_sum(pieces.begin(), pieces.end(), std::next(traveled.begin()));
+    Drawing drawing{
+        .viewport = {64, 48},
+        .scene = {.c0 = {.x = 1, .y = 0, .z = 0}, .c1 = {.x = 32 * 0.03F, .y = 4 * 0.03F + 1.6F, .z = 0.03F}, .c2 = {.x = 32, .y = 4, .z = 1}},
+        .background = {},
+        .dashes = {static_cast<float>(on), static_cast<float>(off)}
+    };
+    const auto path = std::views::single(vector_cubic(simd_float(controls[0]), simd_float(controls[1]), simd_float(controls[2]), simd_float(controls[3])));
+    drawing.draw(drawing.outline(path, false), drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
+        pen.width = 3;
+        pen.dash_count = 2;
+        pen.space = vector_width_space_pixels;
+    });
+    const auto inside = [&](simd_double2 at) {
+        const auto nearest = std::ranges::min_element(line, {}, [at](simd_double2 point) { return simd_distance_squared(at, point); });
+        const bool beyond = nearest == line.begin() || std::next(nearest) == line.end();
+        return !beyond && simd_distance(at, *nearest) <= 1.5 && std::fmod(traveled[static_cast<std::size_t>(nearest - line.begin())], on + off) < on;
+    };
+    check_alpha(rendered(drawing), supersampled<8>(drawing.viewport, inside), 0.08);
+}
+
+TEST_CASE("Dash patterns longer than a line are drawn whole, and one that ends at a path's start leaves no mark", "[gpu][vector]") {
+    Drawing drawing{.viewport = {80, 24}, .background = {}};
+    const auto lengths = std::views::indices(70) | std::views::transform([](int at) static { return at % 2 == 0 ? 1.0F + static_cast<float>(at % 3) : 1.0F; }) | std::ranges::to<std::vector>();
+    drawing.dashes = lengths;
+    drawing.dashes.append_range(std::array{5.0F, 3.0F});
+    const auto dashed = [&](float height, std::uint32_t first, std::uint32_t count, float phase) {
+        drawing.draw(drawing.outline(std::views::single(vector_line(simd_float2{4, height}, simd_float2{76, height})), false), drawing.solid(1, 1, 1, 1)).stroke =
+            drawing.stroke([&](vector_stroke& pen) {
+                pen.width = 3;
+                pen.first_dash = first;
+                pen.dash_count = count;
+                pen.dash_phase = phase;
+            });
+    };
+    dashed(6, 0, 70, 0);
+    dashed(18, 70, 2, 5);
+    std::vector<double> ends(lengths.size());
+    std::partial_sum(lengths.begin(), lengths.end(), ends.begin());
+    const auto inside = [&](simd_double2 at) {
+        const double along = at.x - 4;
+        const bool within = along >= 0 && along <= 72;
+        const auto entry = std::ranges::upper_bound(ends, along) - ends.begin();
+        return within && ((std::abs(at.y - 6) <= 1.5 && entry % 2 == 0) || (std::abs(at.y - 18) <= 1.5 && std::fmod(along + 5, 8.0) < 5));
+    };
     check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
 }
 

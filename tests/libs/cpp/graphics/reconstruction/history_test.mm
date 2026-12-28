@@ -3,16 +3,21 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/image.hpp"
 
 extern "C" {
@@ -223,6 +228,32 @@ TEST_CASE("A pixel with short history borrows light from its own surface alone",
             CHECK((!inside || std::abs(texel[0] - expected) < 1e-4F));
         });
     });
+}
+
+TEST_CASE("Each round of a gathered view reads what the last one wrote, twice as far, and none reaches past the picture", "[reconstruction]") {
+    using graphics::scheduling::listed;
+    const Frame_history history{
+        .gathering = {.accumulation = unlimited, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}, .motion = frame_motion_field}, .settled = 32, .rounds = 5
+    };
+    const scheduling_request request{.width = side, .height = side, .held = 1ULL << history_role_light | 1ULL << history_role_depth | 1ULL << history_role_motion};
+    std::vector<std::max_align_t> storage(reconstruction_history_plan(&history, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
+    REQUIRE(reconstruction_history_plan(&history, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
+    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto passes = listed(plan.passes, plan.pass_count);
+    const auto textures = [](const scheduling_pass& pass, std::uint32_t slot) static {
+        return listed(pass.arguments, pass.argument_count)
+               | std::views::filter([slot](const scheduling_argument& argument) { return argument.kind == scheduling_argument_kind_texture && argument.slot >= slot && argument.slot < slot + 2U; })
+               | std::views::transform(&scheduling_argument::resource)
+               | std::ranges::to<std::vector>();
+    };
+    const auto stride = [](const scheduling_pass& pass) static {
+        const auto arguments = listed(pass.arguments, pass.argument_count);
+        return static_cast<const History_filter*>(std::ranges::find(arguments, scheduling_argument_kind_record, &scheduling_argument::kind)->bytes)->stride;
+    };
+    REQUIRE(passes.size() == 4UZ);
+    CHECK_THAT(passes | std::views::drop(1) | std::views::transform(stride), Catch::Matchers::RangeEquals(std::array{1U, 2U, 4U}));
+    CHECK(std::ranges::all_of(passes | std::views::adjacent<2>, [&](const auto& pair) { return textures(std::get<1>(pair), 2U) == textures(std::get<0>(pair), 0U); }));
+    CHECK(listed(plan.resources, plan.resource_count)[textures(passes.back(), 0U).front() - 1U].role == history_role_picture);
 }
 
 }

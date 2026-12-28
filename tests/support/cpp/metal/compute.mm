@@ -17,12 +17,19 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/kernel.h"
 
 namespace test::metal {
 
 namespace {
+
+using data::outcomes::each;
+using data::outcomes::fold;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -223,17 +230,8 @@ auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool
 
 namespace {
 
-auto stated_layout() -> std::string {
-    constexpr std::size_t digits = 16U;
-    unsigned long size = 0U;
-    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
-    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
-           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
-           | std::ranges::to<std::string>();
-}
-
 auto alike(id<MTLLibrary> _Nonnull library, const std::filesystem::path& path) -> std::expected<id<MTLLibrary>, Compute_error> {
-    const auto layout = stated_layout();
+    const auto layout = companion_layout();
     return require(!layout.empty() && [library.functionNames containsObject:ns_string(std::format("layout_{}", layout))],
         Compute_failure::library,
         std::format("{} was built from other sources than this program, which states layout '{}'", path.string(), layout))
@@ -263,6 +261,15 @@ auto answers(id<MTL4CommandQueue> _Nonnull queue, id<MTLSharedEvent> _Nonnull wr
 }
 
 auto companion_library() -> std::filesystem::path { return std::filesystem::path{NSBundle.mainBundle.executablePath.fileSystemRepresentation} += ".metallib"; }
+
+auto companion_layout() -> std::string {
+    constexpr std::size_t digits = 16U;
+    unsigned long size = 0U;
+    const auto* const stated = getsectiondata(&_mh_execute_header, "__TEXT", "__layout", &size);
+    return std::views::counted(stated, static_cast<std::ptrdiff_t>(std::min<std::size_t>(size, digits)))
+           | std::views::transform([](std::uint8_t byte) static { return static_cast<char>(byte); })
+           | std::ranges::to<std::string>();
+}
 
 auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevice> _Nullable owner) -> std::expected<Compute_harness, Compute_error> {
     @autoreleasepool {
@@ -463,7 +470,7 @@ auto library_function(id<MTLLibrary> _Nonnull library, std::string_view entry, s
 }
 
 auto linked_functions(id<MTLLibrary> _Nonnull library, const std::set<std::string, std::less<>>& names) -> std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error> {
-    return collected(names, [library](const std::string& name) {
+    return traverse(names, [library](const std::string& name) {
         return library_function(library, name);
     }).transform([](const std::vector<MTL4FunctionDescriptor*>& found) -> NSArray<MTL4FunctionDescriptor*>* { return [NSArray arrayWithObjects:found.data() count:found.size()]; });
 }
@@ -885,7 +892,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
             [](const Fill& fill) static -> std::expected<Compiled_command, Compute_error> { return fill; },
             [&](const Render_pass& render) -> std::expected<Compiled_command, Compute_error> {
                 const auto formats = render.colors | std::views::transform([](const Render_attachment& color) static { return color.texture.pixelFormat; }) | std::ranges::to<std::vector>();
-                return collected(render.draws, [&](const Render_draw& draw) {
+                return traverse(render.draws, [&](const Render_draw& draw) {
                     return require(distinct(draw.vertex_buffers) && distinct(draw.vertex_textures) && distinct(draw.fragment_buffers) && distinct(draw.fragment_textures),
                         Compute_failure::binding,
                         std::format("{} + {} bind one slot twice", draw.vertex_entry, draw.fragment_entry))
@@ -900,7 +907,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                 });
             }
         };
-        return collected(steps, [&resolve](const Step& step) { return step.visit(resolve); });
+        return traverse(steps, [&resolve](const Step& step) { return step.visit(resolve); });
     }
 }
 
@@ -963,15 +970,13 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle,
                     [&] {
                         [command_buffer useResidencySet:residency.membership_->set];
                         [(mode == Commit_mode::unmeasured ? nil : resources.timeline.heap) invalidateCounterRange:NSMakeRange(0U, counters)];
-                        return std::ranges::fold_left(recording_passes(commands, mode), std::expected<void, Compute_error>{}, [&](auto done, const auto& batch) {
-                            return std::move(done).and_then([&] {
-                                const auto& command = batch.front();
-                                return command.visit(Overloaded{
-                                    [&](const Compiled_render& render) {
-                                        return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, command.label(), resources.retained_objects, resources.timeline);
-                                    },
-                                    [&](const auto&) { return encode_compute(command_buffer, held.compute_table, batch, resources.timeline); }
-                                });
+                        return each(recording_passes(commands, mode), [&](const auto& batch) {
+                            const auto& command = batch.front();
+                            return command.visit(Overloaded{
+                                [&](const Compiled_render& render) {
+                                    return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, command.label(), resources.retained_objects, resources.timeline);
+                                },
+                                [&](const auto&) { return encode_compute(command_buffer, held.compute_table, batch, resources.timeline); }
                             });
                         });
                     },
@@ -1007,13 +1012,12 @@ auto Compute_harness::run(std::span<const Step> steps, Commit_mode mode, const s
     };
     return compile(steps).and_then([&](const auto& commands) {
         return residency_scope(std::span{&commands, 1U}).and_then([&](const Residency_scope& residency) {
-            const auto alone = [&](const std::expected<std::optional<Commit_timing>, Compute_error>& before, std::size_t at) {
-                return before.and_then([&](const std::optional<Commit_timing>& held) {
-                    return commit(commands, at, 1U, residency, mode, clock).and_then(&Gpu_commit::wait).transform([&](const Commit_timing& next) { return std::optional{joined(held, next)}; });
-                });
+            const auto alone = [&](const std::optional<Commit_timing>& held, std::size_t at) {
+                return commit(commands, at, 1U, residency, mode, clock).and_then(&Gpu_commit::wait).transform([&](const Commit_timing& next) { return std::optional{joined(held, next)}; });
             };
-            return std::ranges::fold_left(std::views::indices(commands.size()), std::expected<std::optional<Commit_timing>, Compute_error>{}, alone)
-                .and_then([](const std::optional<Commit_timing>& held) { return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run"); });
+            return fold(std::views::indices(commands.size()), std::optional<Commit_timing>{}, alone).and_then([](const std::optional<Commit_timing>& held) {
+                return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run");
+            });
         });
     });
 }

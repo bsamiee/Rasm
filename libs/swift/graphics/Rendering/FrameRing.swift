@@ -49,8 +49,7 @@ public struct GPUSubmission: Sendable {
         let last = try await result.value()
         let commands = earlier + [last]
         let idleTime = zip(commands, commands.dropFirst()).reduce(0) { idle, pair in idle + max(0, pair.1.gpuStartTime - pair.0.gpuEndTime) }
-        return GPUCommitMetrics(
-            id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
+        return GPUCommitMetrics(id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
@@ -261,7 +260,7 @@ public final class FrameRing: Sendable {
         try await schedule.waitingForMemory(attempts: depth.rawValue, submit)
     }
 
-    func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
+    package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { !$0.isSatisfied }
         switch pending.count {
         case 0: ()

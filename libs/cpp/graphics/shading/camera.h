@@ -21,7 +21,7 @@ constexpr constant float2 image_to_view_axis(1.0F, -1.0F);
 extern "C" {
 #endif
 
-typedef enum metal_projection_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_projection_code {
     metal_projection_code_rectilinear,
     metal_projection_code_fitted,
     metal_projection_code_orthographic,
@@ -49,12 +49,6 @@ typedef struct metal_projection_parameters {
     packed_float2 panini;
     float alpha;
 } metal_projection_parameters;
-
-typedef struct metal_print_projection {
-    float sharpness;
-    float gamma;
-    float minimum_aspect;
-} metal_print_projection;
 
 typedef struct metal_camera_parameters {
     metal_packed_float4x4 view_to_world;
@@ -92,7 +86,6 @@ typedef struct metal_depth_view {
 
 static_assert(sizeof(metal_projection_code) == 4U && alignof(metal_projection_code) == 4U);
 static_assert(sizeof(metal_projection_parameters) == 88U && alignof(metal_projection_parameters) == 4U);
-static_assert(sizeof(metal_print_projection) == 12U && alignof(metal_print_projection) == 4U);
 static_assert(sizeof(metal_camera_parameters) == 152U && alignof(metal_camera_parameters) == 4U);
 static_assert(sizeof(metal_depth_coding) == 16U && alignof(metal_depth_coding) == 4U);
 static_assert(sizeof(metal_depth_view) == 176U && alignof(metal_depth_view) == 4U);
@@ -106,11 +99,6 @@ static_assert(__builtin_offsetof(metal_depth_view, depth) == 152U && __builtin_o
 struct Window {
     float2 center;
     float2 size;
-};
-
-struct Ray {
-    float3 origin;
-    float3 direction;
 };
 
 struct Projected {

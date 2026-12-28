@@ -8,11 +8,11 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <utility>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
@@ -75,19 +75,19 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
 
 [[gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{widget_seed ^ count};
-    auto fixture = display_list_of(count, 1U, lcg, [](std::uint32_t part) static { return part % 4U == 0U ? marker_of() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
+    std::mt19937 engine{widget_seed ^ count};
+    auto fixture = display_list_of(count, 1U, engine, [](std::uint32_t part) static { return part % 4U == 0U ? marker_of() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) { fixture.parts[part].origin = scalar_point(part_origin(part)); });
     constexpr rhino::widgets::drawing::Clock::time_point now{};
     with_scene_list(state, fixture, [&](rhino::widgets::drawing::List& held) {
         CRhinoViewport viewport;
         const auto view = perspective_view(viewport);
-        verify_oracle(state, view.has_value(), "could not configure perspective viewport for picking");
+        verify(state, view.has_value(), "could not configure perspective viewport for picking");
         std::ranges::for_each(view, [&](const rhino::widgets::drawing::View& active) {
             const auto& evaluation = rhino::widgets::drawing::prepare(held, active, now);
-            verify_oracle(state, evaluation.placements.size() == count, "display-list preparation missed parts before picking");
+            verify(state, evaluation.placements.size() == count, "display-list preparation missed parts before picking");
             std::array<std::uint32_t, pick_queries> expected_parts{};
-            std::ranges::generate(expected_parts, [&] { return static_cast<std::uint32_t>(lcg.next_index(count)); });
+            std::ranges::generate(expected_parts, [&] { return std::uniform_int_distribution<std::uint32_t>{0U, count - 1U}(engine); });
             std::array<ON_2dPoint, pick_queries> pointers{};
             std::ranges::transform(expected_parts, pointers.begin(), [&active](std::uint32_t target) { return ON_2dPoint{active.device * pick_target(target)}; });
             std::array<std::uint32_t, pick_queries> picked{};
@@ -100,8 +100,8 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
                 });
                 return picked.back();
             });
-            verify_oracle(state, last == expected_parts.back(), "projected pick missed or misidentified a part");
-            verify_oracle(state, digest(expected_parts), digest(picked));
+            verify(state, last == expected_parts.back(), "projected pick missed or misidentified a part");
+            verify(state, digest(expected_parts), digest(picked));
             processed(state, count, count * sizeof(rhino_part));
         });
     });

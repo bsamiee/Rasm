@@ -5,6 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/sequences.h"
 #include "media.h"
 #endif
 
@@ -164,14 +165,15 @@ struct Daylight {
 
 static inline auto difference_of_squares(const float greater, const float lesser) -> float { return (greater - lesser) * (greater + lesser); }
 
-static inline auto sphere_interval(const float radius, const float projection, const float boundary) -> Ray_interval {
-    const float outside = difference_of_squares(radius, boundary);
+static inline auto sphere_interval(const float outside, const float projection) -> Ray_interval {
     const float discriminant = metal::fma(projection, projection, -outside);
     const float delta = metal::precise::sqrt(metal::max(0.0F, discriminant));
     const float farthest = -projection - metal::copysign(delta, projection);
     const float nearest = farthest == 0.0F ? 0.0F : outside / farthest;
     return discriminant >= 0.0F ? Ray_interval{metal::min(farthest, nearest), metal::max(farthest, nearest)} : Ray_interval{INFINITY, -INFINITY};
 }
+
+static inline auto sphere_interval(const float radius, const float projection, const float boundary) -> Ray_interval { return sphere_interval(difference_of_squares(radius, boundary), projection); }
 
 static inline auto box_interval(const float3 origin, const float3 direction, const float3 lower, const float3 upper) -> Ray_interval {
     const float3 inverse = 1.0F / metal::select(direction, metal::copysign(float3(FLT_MIN), direction), metal::abs(direction) < FLT_MIN);
@@ -417,12 +419,10 @@ static inline auto unfinished(const float cutoff) {
     return [=](const auto held) { return metal::any(held.light.transmission > cutoff); };
 }
 
-static inline auto spread_draw(const float draw, const uint index) -> float { return metal::fract(draw + float(index) * (math_golden_angle / math_tau)); }
-
 template <typename Media, typename Source, typename... Record>
 static inline auto transported(const Ray_path path, const metal_march_parameters march, const float2 draws, const Media media, const Source source, const Record... record) {
     const auto advance = [&](const uint index, const auto held, const float first, const float place, const float width) {
-        const auto passed = held.through(media(place, width), first, place, width, spread_draw(draws.y, index), source);
+        const auto passed = held.through(media(place, width), first, place, width, golden_sequence(index, draws.y), source);
         return (record(index, passed.light), ..., passed);
     };
     return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Traversal<decltype(media(0.0F, 0.0F))::lanes>{}, advance, unfinished(march.cutoff)).light;
@@ -443,8 +443,8 @@ static inline auto traced(const Field field, const Ray view, const Ray_path path
         const auto here = field.strode(view.origin + view.direction * place, place, channel_mean(at.held.depth));
         const auto lit = [&](const auto, const auto segment) { return source(here, segment); };
         const float owed = length * step_edge(float(index + 1U) / float(steps.count), march.growth) - at.travelled;
-        const float width = metal::min(metal::max(here.stride * metal::mix(least_stride, 1.0F, spread_draw(draws.x, index)), owed), length - at.travelled);
-        return Traveller{at.held.through(here.medium, place, place, width, spread_draw(draws.y, index), lit), at.travelled + width};
+        const float width = metal::min(metal::max(here.stride * metal::mix(least_stride, 1.0F, golden_sequence(index, draws.x)), owed), length - at.travelled);
+        return Traveller{at.held.through(here.medium, place, place, width, golden_sequence(index, draws.y), lit), at.travelled + width};
     };
     const auto continuing = [&, open = unfinished(march.cutoff)](const Traveller at) { return at.travelled < length && open(at.held); };
     return fold(length > 0.0F ? steps : Steps<Most>(0U), Traveller{}, advance, continuing).held.light;

@@ -9,6 +9,7 @@
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/location.h"
 #include "textures.h"
 #endif
 
@@ -198,7 +199,7 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
                     const float3 delta = hit.xyz - origin;
                     const float x = metal::dot(delta, across);
                     const float z = metal::dot(delta, facing);
-                    const bool solid = hit.w > metal::fract(dither + float(at) * (math_golden_angle / math_tau));
+                    const bool solid = hit.w > golden_sequence(at, dither);
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
                     const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness)) - upright) & ~found.mask : 0U;
                     return hidden != 0U ? Searched{found.mask | hidden, found.light + brought(radiance, hidden, leaning, texel, -delta)} : found;

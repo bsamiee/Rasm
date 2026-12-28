@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import Effects
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -25,6 +26,29 @@ private let comparisons: KeyValuePairs<String, RasterVisualization.Comparison> =
 ]
 
 private let atlasGlyphs = 32
+
+private let charcoal: vector_medium = {
+    var medium = vector_medium()
+    (medium.compliance, medium.response, medium.softness) = (0.9, 1.2, 4e-6)
+    (medium.tilt_loss, medium.tilt_reach) = (0.5, 1.5e-4)
+    (medium.grain, medium.grain_size, medium.grain_detail) = (2.5e-5, SIMD2(6e-4, 2.5e-4), 2)
+    (medium.pigment, medium.hiding, medium.seed) = (6, 1.2, 3)
+    return medium
+}()
+
+private let screenPage: vector_page = {
+    let pixel: Float = 0.0254 / 96
+    var page = vector_page()
+    (page.across, page.down, page.unit) = (packed_float3(x: pixel, y: 0, z: 0), packed_float3(x: 0, y: pixel, z: 0), pixel)
+    (page.tooth, page.felt, page.detail, page.roughness) = (6e-5, SIMD2(1.6e-3, 1.6e-3), 5, 0.6)
+    return page
+}()
+
+private func pageHeights(on device: any MTLDevice) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
+    let picture = try scalarR16Texture(device: device, width: 256, height: 256, frame: 0)
+    let heights = try MipPyramid(width: 256, height: 256, pixelFormat: .rgba16Float, on: device).texture
+    return (heights, try VectorDeposit.heights(of: picture, into: heights))
+}
 
 private let gaugeValues: [Float] = [0.35, 1.6]
 
@@ -62,7 +86,6 @@ private func sampleTreemapNodes(_ leaves: Int) throws(RenderingError) -> [ChartV
 }
 
 private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) -> [PathVisualization.Track] {
-    let medium = DryMedium(color: SIMD4(0.18, 0.14, 0.12, 0.9), grainSize: 3, pressureCurve: 1.2, tiltResponse: 0.4, opacity: 0.9, seed: 5)
     return (0..<count).map { index in
         let baseline = Float(resolution.height) * (Float(index) + 0.5) / Float(max(1, count))
         let points = (0..<12).map { step -> PlotStroke.Point in
@@ -75,7 +98,7 @@ private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) 
         let treatment: PathVisualization.Treatment =
             switch index % 3 {
             case 0: .reveal(progress: frame == 0 ? 0.65 : 0.9, color: SIMD4(0.2, 0.75, 0.95, 1))
-            case 1: .pigment(medium: medium, pressureRadius: 4, tilt: SIMD2(0.2, -0.15), progress: frame == 0 ? 0.75 : 1)
+            case 1: .pigment(medium: charcoal, color: SIMD4(0.18, 0.14, 0.12, 0.9), pressureRadius: 4, tilt: SIMD2(0.2, -0.15), progress: frame == 0 ? 0.75 : 1)
             default: .link(color: SIMD4(0.95, 0.6, 0.2, 0.9), highlight: SIMD4(1, 0.95, 0.6, 1), spacing: 32, pulseLength: 10, speed: 60, time: Float(frame) * 0.4, arrow: SIMD2(6, 4))
             }
         return PathVisualization.Track(stroke, treatment: treatment)
@@ -236,11 +259,9 @@ internal enum VisualizationSuite {
         [32, 256].forEach { trackCount in
             registerMetalWorkload("PathVisualization.draw", tags: ["tracks": "\(trackCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let output = try resolution.output()
-                let paper = try scalarR16Texture(device: output.device, width: 256, height: 256, frame: 0)
-                let substrate = try DryMedium.Substrate(height: paper, heightRange: 0...1)
                 let tracks = (0...1).map { frame in samplePlotTracks(trackCount, resolution: resolution, frame: frame) }
-                return WorkloadDescriptor(label: "Viz.paths", outputTexture: output, inputs: [paper]) { frame, graph throws(RenderingError) in
-                    try graph.encode(try PathVisualization.draw(tracks[frame], into: output, substrate: substrate, load: .clear))
+                return WorkloadDescriptor(label: "Viz.paths", outputTexture: output) { frame, graph throws(RenderingError) in
+                    try graph.encode(try PathVisualization.draw(tracks[frame], into: output, page: screenPage, load: .clear))
                 }
             }
         }
@@ -283,13 +304,16 @@ internal enum VisualizationSuite {
             }
         }
 
-        registerMetalWorkload("GlyphVisualization.dryMedia", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let paper = try scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0)
-            let medium = DryMedium(color: SIMD4(0.16, 0.14, 0.12, 0.92), grainSize: 3, pressureCurve: 1.15, tiltResponse: 0.35, opacity: 0.9, seed: 3)
-            let substrate = try DryMedium.Substrate(height: paper, heightRange: 0...1)
-            return WorkloadDescriptor(label: "Viz.dryMedia", outputTexture: surfaces.output, inputs: surfaces.natural + [paper]) { frame, graph throws(RenderingError) in
-                try graph.encode(GlyphVisualization.dryMedia(surfaces.natural[frame], into: surfaces.output, medium: medium, substrate: substrate))
+        [false, true].forEach { pictured in
+            registerMetalWorkload("VectorDeposit.drawn", tags: ["page": pictured ? "picture" : "felt", "resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let heights = try pictured ? pageHeights(on: surfaces.device) : nil
+                var page = screenPage
+                page.picture = pictured ? SIMD2(repeating: 0.02) : .zero
+                let deposit = VectorDeposit(medium: charcoal, page: page, heights: heights?.texture, color: SIMD4(0.16, 0.14, 0.12, 0.92))
+                return WorkloadDescriptor(label: "Viz.deposit", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
+                    try graph.encode((heights?.passes ?? []) + [deposit.drawn(VectorDeposit.Stroke(coverage: surfaces.natural[frame]), into: surfaces.output)])
+                }
             }
         }
 

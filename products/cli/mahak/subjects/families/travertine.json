@@ -148,7 +148,7 @@
                 "slabs": { "dip": 1.3 },
                 "finish": { "roughness": 0.7, "relief": 1 }
             },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "color": [0.13, 0.12, 0.11] }, "joint": { "recess": 0.002 } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.13, 0.12, 0.11] } }, "joint": { "recess": 0.002 } },
             { "stage": "material_unit_variety", "base": "slight", "density": [0.18, 0.2, 0.24] }
         ]
     }

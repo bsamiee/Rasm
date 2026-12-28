@@ -342,7 +342,7 @@ inline auto material_brick::operator()(const Surface_state held) const -> Surfac
     const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
     const Dual<2> hole = perforations.opening(laid);
     const Dual<2> wear = mix(laid.wear, 1.0F, hole);
-    const Formed_clay piece = forming.shaped(clay.formed(laid.state, wear), wear);
+    const Formed_clay piece = forming.shaped(clay.formed(laid.state, {.wear = wear}).surface(), wear);
     const Surface_state wall = firing.fired(piece.state, kiln) >> pointing;
     return laid.clipped(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
 }

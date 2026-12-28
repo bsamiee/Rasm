@@ -4,6 +4,13 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,13 +32,6 @@ typedef struct ROLE(finish, 1.0F) material_flow {
     material_attitude attitude MEANING("Direction of the bands and of the travel along them");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-
     auto undone(const struct Surface_location at) const -> struct Flowed;
 #endif
     STAGE

@@ -46,6 +46,16 @@ struct Pattern_copy {
         return inverse * (at - origin);
     }
 
+    template <typename Corner>
+    [[gnu::always_inline]] auto outlined(const uint count, const Corner corner) const {
+        return [=, own = *this](const uint index) {
+            const bool turned = own.mirrored < 0.0F;
+            const float3 place = corner(turned ? count - 1U - index : index);
+            const float bulge = turned ? corner((2U * count - 2U - index) % count).z : place.z;
+            return float3(own.placed(place.xy), bulge);
+        };
+    }
+
     auto key(const uint figure, const uint field) const -> uint4 { return pcg(uint4(as_type<uint2>(step), metal::insert_bits(turn, figure, 8U, 24U), field)); }
 };
 
@@ -299,14 +309,17 @@ static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2
     return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
 }
 
-static inline auto repeating(const plane_symmetry symmetry, const metal::float2x2 steps, const float2 period = 0.0F) -> Repeating_pattern {
+static inline auto repeating(const plane_symmetry symmetry, const metal::float2x2 steps, const Pattern_period period = {}) -> Repeating_pattern {
     const bool2 open(metal::all(steps[0] == 0.0F), metal::all(steps[1] == 0.0F));
     const float2 first = !open.x ? steps[0] : !open.y ? float2(steps[1].y, -steps[1].x) : float2(1.0F, 0.0F);
     const metal::float2x2 cell(first, open.y ? float2(-first.y, first.x) : steps[1]);
-    const auto inverted = [](const metal::float2x2 held) { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); };
-    const Repeating_lattice lattice = repeating(cell, metal::all(open) ? float2(0.0F) : period);
+    const float2 heading = metal::normalize(first);
+    const metal::float2x2 upright = metal::transpose(rotation(heading));
+    const float2 run = metal::abs(open.x ? heading.yx : heading);
+    const bool2 closed = metal::any(open) ? !metal::all(open) && run > 1.0F - 0x1p-14F : bool2(true);
+    const Repeating_lattice lattice = repeating(upright * cell, {metal::select(float2(0.0F), period.length, closed), period.stretch}, metal::precise::atan2(heading.y, heading.x));
     const metal::float2x2 shortest = metal::any(open) ? lattice.cell : shortest_steps(lattice.cell);
-    return {symmetry, lattice, lattice.cell * inverted(cell), shortest, inverted(shortest), steps * float2(symmetry.glide), open};
+    return {symmetry, lattice, lattice.laid * upright, shortest, inverted(shortest), steps * float2(symmetry.glide), open};
 }
 
 #endif

@@ -10,7 +10,7 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-void emulation_rows_dispatch(uint32_t count, void (*form)(const void* kernel, uint32_t row), const void* kernel);
+void emulation_rows_dispatch(uint32_t count, uint32_t workers, void (*form)(const void* kernel, uint32_t row), const void* kernel);
 
 #pragma clang assume_nonnull end
 

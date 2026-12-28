@@ -6,8 +6,9 @@ public import Desktop
 internal import Encoding
 internal import Foundation
 internal import ImageIO
+public import Imaging
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 internal import Synchronization
 internal import Tagged
 

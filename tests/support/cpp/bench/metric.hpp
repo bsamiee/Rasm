@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
-#include <span>
 #include <string_view>
 
 namespace bench {
@@ -18,7 +18,6 @@ enum class Sampling : std::uint8_t { sampled, exact, context };
 enum class Unit : std::uint8_t { nanoseconds, nanojoules, bytes, megapixels_per_second };
 
 struct Metric {
-    std::string_view name;
     Budget budget{Budget::latency};
     Polarity polarity{Polarity::lower};
     Sampling sampling{Sampling::sampled};
@@ -27,6 +26,6 @@ struct Metric {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto describe(std::string_view owner, std::span<const Metric> metrics) -> void;
+auto describe(std::string_view owner, const std::map<std::string_view, Metric>& metrics) -> void;
 
 }

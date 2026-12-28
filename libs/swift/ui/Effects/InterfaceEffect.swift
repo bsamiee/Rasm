@@ -33,63 +33,6 @@ internal enum InterfaceFunction: String, EffectFunction {
     }
 }
 
-public struct SurfaceRegion: Equatable, Sendable {
-    public let frame: CGRect
-    public let radii: RectangleCornerRadii
-
-    public init(_ frame: CGRect, radii: RectangleCornerRadii = .init()) {
-        self.frame = frame.standardized
-        self.radii = radii
-    }
-
-    public init(_ frame: CGRect, radius: CGFloat) { self.init(frame, radii: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)) }
-
-    fileprivate static func whole(_ size: CGSize, in context: EffectContext) -> Self { Self(CGRect(origin: .zero, size: size), radius: CGFloat(context.theme.cornerRadius)) }
-
-    fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
-
-    fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> shader_region {
-        shader_region(rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL))
-    }
-
-    private func corners(isRTL: Bool) -> SIMD4<Float> {
-        let normal = SIMD4(Float(radii.topLeading), Float(radii.topTrailing), Float(radii.bottomLeading), Float(radii.bottomTrailing))
-        return isRTL ? SIMD4(normal.y, normal.x, normal.w, normal.z) : normal
-    }
-
-    fileprivate func fillRadius(from press: CGPoint, progress: CGFloat, isRTL: Bool) -> CGFloat {
-        let point = CGPoint(x: min(max(press.x, frame.minX), frame.maxX) - frame.minX, y: min(max(press.y, frame.minY), frame.maxY) - frame.minY)
-        let far = hypot(max(point.x, frame.width - point.x), max(point.y, frame.height - point.y))
-        let width = frame.width
-        let height = frame.height
-        let radii = corners(isRTL: isRTL)
-        let count = 64
-        let rows = (0..<count).map { row in
-            let y = (CGFloat(row) + 0.5) * height / CGFloat(count)
-            let top = y < height / 2
-            let left = CGFloat(top ? radii.x : radii.z)
-            let right = CGFloat(top ? radii.y : radii.w)
-            let distance = top ? y : height - y
-            let inset = { (radius: CGFloat) -> CGFloat in
-                let r = min(max(radius * 1.52866495, 0), min(width, height) / 2)
-                let offset = r > 0 ? max(0, 1 - distance / r) : 0
-                return r * (1 - pow(1 - pow(offset, 3.2588473), 1 / 3.2588473))
-            }
-            return (y: y - point.y, left: inset(left) - point.x, right: width - inset(right) - point.x)
-        }
-        let target = rows.reduce(0) { area, row in area + row.right - row.left } * progress
-        let interval = (0..<16).reduce((lower: CGFloat.zero, upper: far)) { range, _ in
-            let radius = (range.lower + range.upper) / 2
-            let area = rows.reduce(CGFloat.zero) { area, row in
-                let half = sqrt(max(0, (radius - abs(row.y)) * (radius + abs(row.y))))
-                return area + max(0, min(row.right, half) - max(row.left, -half))
-            }
-            return area < target ? (radius, range.upper) : (range.lower, radius)
-        }
-        return (interval.lower + interval.upper) / 2
-    }
-}
-
 @MemberwiseInit(.public) public struct SelectionAnts: Equatable, Sendable {
     public enum Distance: Equatable, Sendable {
         case signed
@@ -191,7 +134,7 @@ extension VoiceOrbActivity.State {
 }
 
 public enum InterfaceEffect: Sendable {
-    fileprivate static let mostRegions = Int(shader_most_regions)
+    fileprivate static let mostRegions = Int(effect_layer_most_regions)
 
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
@@ -516,6 +459,40 @@ private func unit(_ value: CGFloat) -> Float { Float(min(max(0, value), 1)) }
 
 private func positive(_ value: CGFloat) -> Float { Float(max(0, value)) }
 
+extension SurfaceRegion {
+    fileprivate func fillRadius(from press: CGPoint, progress: CGFloat, isRTL: Bool) -> CGFloat {
+        let point = CGPoint(x: min(max(press.x, frame.minX), frame.maxX) - frame.minX, y: min(max(press.y, frame.minY), frame.maxY) - frame.minY)
+        let far = hypot(max(point.x, frame.width - point.x), max(point.y, frame.height - point.y))
+        let width = frame.width
+        let height = frame.height
+        let radii = corners(isRTL: isRTL)
+        let count = 64
+        let rows = (0..<count).map { row in
+            let y = (CGFloat(row) + 0.5) * height / CGFloat(count)
+            let top = y < height / 2
+            let left = CGFloat(top ? radii.x : radii.z)
+            let right = CGFloat(top ? radii.y : radii.w)
+            let distance = top ? y : height - y
+            let inset = { (radius: CGFloat) -> CGFloat in
+                let r = min(max(radius * 1.52866495, 0), min(width, height) / 2)
+                let offset = r > 0 ? max(0, 1 - distance / r) : 0
+                return r * (1 - pow(1 - pow(offset, 3.2588473), 1 / 3.2588473))
+            }
+            return (y: y - point.y, left: inset(left) - point.x, right: width - inset(right) - point.x)
+        }
+        let target = rows.reduce(0) { area, row in area + row.right - row.left } * progress
+        let interval = (0..<16).reduce((lower: CGFloat.zero, upper: far)) { range, _ in
+            let radius = (range.lower + range.upper) / 2
+            let area = rows.reduce(CGFloat.zero) { area, row in
+                let half = sqrt(max(0, (radius - abs(row.y)) * (radius + abs(row.y))))
+                return area + max(0, min(row.right, half) - max(row.left, -half))
+            }
+            return area < target ? (radius, range.upper) : (range.lower, radius)
+        }
+        return (interval.lower + interval.upper) / 2
+    }
+}
+
 extension InterfaceEffect.MergeRim {
     fileprivate func draw(_ regions: [shader_merge_region], function: InterfaceFunction, radius: CGFloat, context: EffectContext) -> EffectDraw {
         let radius = max(0, radius)
@@ -527,7 +504,7 @@ extension InterfaceEffect.MergeRim {
         let room = MaterialLighting(roughness: 0.4, environment: 0, lights: [lamp]).illumination(in: context)
         let record = EffectsLayout.shader_control_merge(
             rim_color: context.resolveLinearSRGB(color), room: room.record, radius: Float(radius), rim: positive(width), reach: Float(reach),
-            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), support: Float(support), regions: UInt32(regions.count))
+            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), regions: UInt32(regions.count))
         return EffectDraw(function, record, payload: Data(elements: regions) + room.lamps, reach: CGSize(width: reach, height: reach))
     }
 }

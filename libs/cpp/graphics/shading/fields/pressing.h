@@ -26,7 +26,8 @@ typedef struct field_pressing {
     float corners PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height where two seams cross, level with the seams at 1 and as far below them as the crown stands above at 0") SUBJECT(relief);
     float weave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which every other cell sinks as far as its neighbor rises") SUBJECT(relief);
 #ifdef __METAL_VERSION__
-    auto operator()(Field_site at) const -> Field_sample;
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
     auto operator()(Dual<2> across, Dual<2> along) const -> Dual<2>;
     auto section(Dual<2> across, float distance) const -> struct Pressed_section;
 #endif
@@ -162,7 +163,8 @@ inline auto field_pressing::operator()(const Dual<2> across, const Dual<2> along
     return pitch.x > 0.0F && depth != 0.0F ? figured() : Dual<2>();
 }
 
-inline auto field_pressing::operator()(const Field_site at) const -> Field_sample {
+template <typename Read>
+[[gnu::always_inline]] inline auto field_pressing::operator()(const Field_site at, const Read) const -> Field_sample {
     const Surface_location place = at.location();
     const float2 heading = bearing(turn);
     const float2 beside(-heading.y, heading.x);

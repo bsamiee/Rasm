@@ -25,16 +25,16 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
-#include "graphics/imaging/procedural/atmosphere.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/painting/glyphs.h"
 #include "graphics/imaging/painting/mosaics.h"
-#include "graphics/imaging/procedural/clouds.h"
+#include "graphics/imaging/patterns/density.h"
+#include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
-#include "graphics/imaging/camera/aperture.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -441,7 +441,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
             id<MTLTexture> field,
             id<MTLTexture> motes,
             id<MTLTexture> output) {
-            const auto order = kernel({.entry = "sort_rows",
+            const auto order = kernel({.entry = "imaging_sort_rows",
                                           .threadgroup_memory = {{.index = 0, .length = network * sizeof(std::uint64_t)}},
                                           .threadgroup = MTLSizeMake(std::min(network / 2U, 256U), 1U, 1U),
                                           .threadgroups = MTLSizeMake(1U, candidates.height, 1U)},
@@ -556,35 +556,31 @@ auto bolt_workload(const Compute_harness& harness, const benchmark::State& state
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto cloud_picture_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto density_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
         const auto layer = [&](std::uint32_t frame) {
-            return Cloud_picture{
-                .colors = table_handle(colors),
-                .glow = {},
+            return imaging_density_picture{
+                .paint = {.colors = table_handle(colors), .extinction = {.x = 1.4F, .y = 1.4F, .z = 1.4F}, .absorbed = 1.0F},
                 .cover = {.coverage = {}, .value = 1.0F, .least = 1.0F},
-                .noise = default_noise(),
-                .bend = default_noise(),
+                .matter =
+                    {.noise = default_noise(),
+                        .bend = default_noise(),
+                        .seed = default_seed(frame),
+                        .bend_reach = 0.25F,
+                        .vortex_radius = 0.9F,
+                        .vortex_twist = 1.2F,
+                        .vortex_tunnel = 0.4F,
+                        .vortex_turns = 0.2F + (0.5F * static_cast<float>(frame)),
+                        .vortex_arms = 3U,
+                        .envelope = {.x = 1.0F, .y = 1.0F, .z = 0.0F},
+                        .contrast = 1.0F},
                 .frame = {.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}},
-                .within = identity_frame(),
-                .seed = default_seed(frame),
-                .bend_reach = 0.25F,
-                .vortex_radius = 0.9F,
-                .vortex_twist = 1.2F,
-                .vortex_tunnel = 0.4F,
-                .vortex_turns = 0.2F + (0.5F * static_cast<float>(frame)),
-                .vortex_arms = 3U,
-                .envelope = {1.0F, 1.0F},
-                .contrast = 1.0F,
-                .extinction = {.x = 1.4F, .y = 1.4F, .z = 1.4F},
-                .absorbed = 1.0F,
-                .toward_light = {0.0F, 0.0F},
-                .shadow = 0.0F,
-                .bank = 0.0F
+                .within = identity_frame()
             };
         };
-        return generator_of(harness, extent, {.entry = "cloud_picture", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
+        return generator_of(
+            harness, extent, {.entry = "imaging_density", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
     });
 }
 
@@ -611,7 +607,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     register_workload(context, "imaging/procedural/particle_layer", particle_layer_workload, Parameter{.name = "samples", .values = shutter_samples});
     register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
     register_workload(context, "imaging/procedural/bolt", bolt_workload);
-    register_workload(context, "imaging/procedural/cloud_picture", cloud_picture_workload);
+    register_workload(context, "imaging/patterns/density", density_workload);
 }
 
 }

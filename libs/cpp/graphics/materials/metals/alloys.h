@@ -5,8 +5,9 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/materials/weathering/soiling.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -121,12 +122,12 @@ inline auto material_alloy::operator()(const Surface_state held) const -> Surfac
 }
 
 inline auto material_metal::operator()(const Surface_state held) const -> Surface_state {
-    const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * finish.etch);
-    const Dual<2> waves = finish.swell(held.stock);
-    const Surface_state made = finish.worked(alloy.substrate(held), waves) >> bared;
-    const Surface_state marked = marks.strokes.active() ? made >> marks : made;
-    const Surface_state aired = alloy.tarnish.over(marked, marked.height.value - held.height.value - waves.value, alloy.metal);
-    return prints.share > 0.0F ? aired >> prints : aired;
+    const Worked_metal made = finish.worked(alloy.substrate(held), finish.swell(held.stock));
+    const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * made.open);
+    const Surface_state grained = bared(made.state);
+    const Surface_state marked = marks.strokes.active() ? marks(grained) : grained;
+    const Surface_state aired = alloy.tarnish.over(marked, made.relief.value + marked.height.value - made.state.height.value, alloy.metal);
+    return prints.share > 0.0F ? prints(aired) : aired;
 }
 
 #endif

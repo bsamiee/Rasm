@@ -57,7 +57,6 @@ endif()
 
 # --- [EVERY_SYSTEM] ---------------------------------------------------------------------
 
-add_subdirectory(libs/cpp/data/handles)
 add_subdirectory(libs/cpp/data/outcomes)
 add_subdirectory(libs/cpp/geometry/meshes)
 add_subdirectory(libs/cpp/graphics/shading)

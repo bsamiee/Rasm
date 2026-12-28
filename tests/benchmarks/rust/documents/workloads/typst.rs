@@ -16,10 +16,11 @@ use itertools::{Either, Itertools as _, iproduct};
 use merman::{OperationControl, Renderer, SvgRequest};
 use merman::svg::export::NativeFontLimits;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
+use rasm_typst::compilation::inputs;
+use rasm_typst::export::{Output, Plan, publication::Publication, raster::Raster};
 use rasm_typst::files::Files;
-use rasm_typst::{Document, Project, diagrams, fonts};
-use rasm_typst::export::{publication::Publication, raster::Raster};
-use rayon::iter::ParallelIterator as _;
+use rasm_typst::{Document, Project, TypstError, diagrams, fonts};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 use typst_bundle::{BundleOptions, VirtualFs};
@@ -84,7 +85,7 @@ fn project(files: HashMap<FileId, Bytes>) -> Project {
 fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
 
 fn paginated(preamble: &str, sections: Vec<(FileId, Bytes)>) -> HashMap<FileId, Bytes> {
-    let includes = sections.iter().format_with("#pagebreak()\n", |(id, _), write| write(&format_args!("#include \"{}\"\n", id.vpath().get_without_slash())));
+    let includes = sections.iter().format_with("#pagebreak()\n", |(id, _), write| write(&format_args!("#include \"{}\"\n", id.get().vpath().get_without_slash())));
     let main = Bytes::from_string(format!("{preamble}{includes}"));
     iter::once((file_id(MAIN), main)).chain(sections).collect()
 }
@@ -120,6 +121,19 @@ fn section(page: u32, revision: u32) -> String {
 }
 
 // --- [OUTPUTS] -------------------------------------------------------------------------
+
+impl Rendition {
+    fn request(&self) -> Output<'_> {
+        let stem = self.document.world.main.get().vpath();
+        match self.format {
+            PagedFormat::Pdf => Output::Pdf { path: stem.with_extension("pdf"), document: (&self.document).into(), options: &self.options.pdf },
+            PagedFormat::Png => Output::Png {
+                stem: stem.clone(), document: &self.document.output, ranges: None, options: &self.options.png, raster: self.raster,
+            },
+            PagedFormat::Svg => Output::Svg { stem: stem.clone(), document: &self.document.output, ranges: None, options: &self.options.svg },
+        }
+    }
+}
 
 fn picture(frame: &Frame) -> Option<&Image> {
     frame.items().find_map(|(_, item)| match item {
@@ -238,9 +252,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                 raster: Raster::default(),
             },
             |_| Publication::new(Mutex::<VirtualFs>::default()),
-            |rendition, mut publication| {
-                rendition.document.export(rendition.format, &rendition.options, rendition.raster).map(|plan| (publication.publish(&plan), publication))
-            },
+            |rendition, mut publication| Plan::new([rendition.request()]).map(|plan| (publication.publish(&plan), publication)),
             |rendition, exported| {
                 let (report, mut publication) = exported.ok().map_err(Refused::joining("typst export"))?;
                 report.errors.is_empty().then_some(()).ok_or_else(|| Refused::joined("every file exports", report.errors.iter().map(std::error::Report::new)))?;
@@ -249,11 +261,11 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                     PagedFormat::Png | PagedFormat::Svg => rendition.document.output.pages().len(),
                 };
                 Refused::equal(report.written.len(), expected, "one file per document or page")?;
-                let plan = rendition.document.export(rendition.format, &rendition.options, rendition.raster).ok().map_err(Refused::joining("typst export rerun"))?;
+                let plan = Plan::new([rendition.request()]).ok().map_err(Refused::joining("typst export rerun"))?;
                 let rerun = publication.publish(&plan);
                 Refused::unless(rerun.retired.is_empty() && rerun.written.is_empty() && rerun.errors.is_empty(), "a rerun with the prior cache writes nothing")?;
-                let sink = publication.sink.lock();
-                let files = plan.entries.iter().map(|entry| sink.get(&entry.path).or_refuse("file exists at its planned path")).collect::<Result<Vec<_>, _>>()?;
+                let sink = &*publication.sink.lock();
+                let files = plan.entries().map(|entry| sink.get(entry.path).or_refuse("file exists at its planned path")).collect::<Result<Vec<_>, _>>()?;
                 inspect_rendition(rendition, &files)?;
                 Ok(digest(files.into_iter().map(Bytes::as_slice)))
             },
@@ -329,11 +341,20 @@ fn batches() -> impl Iterator<Item = Case> {
         }
     }
 
-    fn render(ledger: &Ledger) -> Box<[(u32, Result<Document<PagedDocument>, rasm_typst::TypstError>)]> {
-        ledger.project.compile_records::<PagedDocument, _>(&ledger.records).map(|(record, output)| (record.number, output)).collect()
+    fn render(ledger: &Ledger) -> Box<[(u32, Result<Document<PagedDocument>, TypstError>)]> {
+        ledger.records.par_iter()
+            .map_init(
+                || ledger.project.records::<PagedDocument, &Sheet>(|project, &record| {
+                    project.set_inputs(inputs(record)?);
+                    Ok(())
+                }),
+                |compile, record| compile(record),
+            )
+            .map(|(record, output)| (record.number, output))
+            .collect()
     }
 
-    fn inspect(ledger: &Ledger, compiled: &[(u32, Result<Document<PagedDocument>, rasm_typst::TypstError>)]) -> Result<u64, Refused> {
+    fn inspect(ledger: &Ledger, compiled: &[(u32, Result<Document<PagedDocument>, TypstError>)]) -> Result<u64, Refused> {
         Refused::equal(compiled.len(), ledger.records.len(), "one document per record")?;
         let found = Selector::Label(Label::new(PicoStr::intern(RECORD)).or_refuse("record label")?);
         let titles = iter::zip(compiled, &ledger.records)

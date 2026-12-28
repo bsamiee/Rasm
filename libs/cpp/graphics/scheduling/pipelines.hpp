@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/MTLDataType.h>
+#import <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <bitset>
@@ -10,12 +10,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,29 +43,57 @@ struct Constant {
     auto operator<=>(const Constant&) const = default;
 };
 
+struct Chain {
+    std::string name;
+    std::vector<std::string> steps;
+    std::string advance{};
+    std::uint32_t inputs{2U};
+
+    auto operator<=>(const Chain&) const = default;
+};
+
 struct Kernel {
     std::string name;
     std::vector<Constant> constants{};
     std::vector<std::string> reachable{};
+    std::optional<Chain> chain{};
+    id<MTLLibrary> _Nullable library{};
 
-    auto operator<=>(const Kernel&) const = default;
+    auto operator<(const Kernel& other) const -> bool {
+        const auto key = [](const Kernel& kernel) static {
+            return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const void*>{
+                kernel.name, kernel.constants, kernel.reachable, kernel.chain, (__bridge const void*)kernel.library
+            };
+        };
+        return key(*this) < key(other);
+    }
 };
 
 // --- [COMPILED_PIPELINES]
 
 struct Cost {
-    double measured{};
+    double work{};
     double seconds{};
     double rate{};
-    bool isolate{};
+    double largest{};
+    double proven{};
 
-    auto estimate(double work) const -> double;
-    auto same_size(double work) const -> bool;
-    auto observed(double work, double elapsed) const -> Cost;
+    auto known() const -> bool { return work > 0.0; }
+
+    auto estimate(double size) const -> double;
+    auto permits(double size, double budget) const -> bool;
+    auto observed(double size, double elapsed) const -> Cost;
+    auto scaled(double change, double size) const -> Cost;
+
+private:
+    auto fixed() const -> double;
 };
 
 class Timing {
 public:
+    Timing() = default;
+    explicit Timing(const Cost& neighbor);
+
     auto read() const -> Cost {
         const std::unique_lock held{lock_};
         return cost_;
@@ -86,7 +115,7 @@ public:
 
     auto state() const -> id<MTLComputePipelineState> { return state_; }
 
-    auto timing() const -> const std::shared_ptr<Timing>& { return timing_; }
+    auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 
@@ -99,13 +128,23 @@ public:
     auto needs_scratch() const -> bool { return needs_scratch_; }
 
 private:
+    struct Workload {
+        std::uint64_t key;
+        std::shared_ptr<Timing> timing;
+    };
+
+    struct Workloads {
+        std::mutex lock{};
+        std::vector<Workload> recent{};
+    };
+
     id<MTLComputePipelineState> state_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
     std::bitset<buffer_slots> buffers_{};
     std::bitset<texture_slots> textures_{};
     bool needs_scratch_{};
-    std::shared_ptr<Timing> timing_{std::make_shared<Timing>()};
+    std::shared_ptr<Workloads> workloads_{std::make_shared<Workloads>()};
 };
 
 class Pipelines {
@@ -122,25 +161,35 @@ public:
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
-    auto prepare(std::span<const Kernel> kernels) -> std::expected<void, Failure>;
+    auto prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled = nullptr) -> std::expected<void, Failure>;
     auto save() -> void;
 
 private:
-    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<id<MTL4Archive>> archives, std::optional<std::uint64_t> layout)
-        : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout} {}
+    struct Archive {
+        id<MTL4Archive> stored;
+        std::filesystem::path path;
+    };
 
-    auto function(const std::string& name, std::span<const Constant> constants = {}) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    struct Compilation;
+
+    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout);
+
+    auto function(const Kernel& kernel, const std::string& name, std::span<const Constant> constants = {}) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
+    auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;
+    auto renew_archives() -> void;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
-    std::vector<id<MTL4Archive>> archives_;
+    std::vector<Archive> archives_;
     std::optional<std::uint64_t> layout_;
     std::vector<id<MTLLibrary>> libraries_{};
-    std::map<Kernel, Pipeline> cache_{};
+    std::shared_ptr<Compilation> compilation_;
+    std::set<std::filesystem::path> read_archives_{};
     std::filesystem::path staged_archive_{};
-    bool archive_dirty_{};
     mutable std::mutex lock_{};
+    std::mutex saving_{};
 };
 
 }

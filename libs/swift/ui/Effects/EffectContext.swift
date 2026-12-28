@@ -1,9 +1,10 @@
 internal import Color
 internal import ColorUI
 public import CoreGraphics
+public import Imaging
 public import Interface
 @unsafe @preconcurrency internal import Metal
-public import Rendering
+internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -40,6 +41,7 @@ public struct EffectContext: Equatable, Sendable {
         public let isRTL: Bool
         public let destination: PixelColorSpace
         public let colors: [SIMD4<Float>]
+        public let lighting: LayerLighting?
         fileprivate let resolvedColors: [Color: ResolvedColor]
     }
 
@@ -90,31 +92,33 @@ public struct EffectContext: Equatable, Sendable {
     public let frameTiming: FrameTiming?
     public let headroom: Float
     public let colors: [SIMD4<Float>]
+    public let lighting: LayerLighting?
     private let resolvedColors: [Color: ResolvedColor]
 
     public init(
         interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1,
-        reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1
+        reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1,
+        lighting: LayerLighting? = nil
     ) {
         let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1
         let resolvedAppearance = ResolvedAppearance(colorScheme: colorScheme, contrast: contrast, displayScale: 1 / validPixelLength, reduceTransparency: reduceTransparency)
         self.init(
             interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: resolvedAppearance.environmentValues), appearance: resolvedAppearance, pixelLength: validPixelLength,
-            isRTL: isRTL, destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], resolvedColors: [:])
+            isRTL: isRTL, destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], lighting: lighting, resolvedColors: [:])
     }
 
     public init(
         appearance: ResolvedAppearance, interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, isRTL: Bool = false,
-        destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1
+        destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1, lighting: LayerLighting? = nil
     ) {
         self.init(
             interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: appearance.environmentValues), appearance: appearance, pixelLength: appearance.pixelLength, isRTL: isRTL,
-            destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], resolvedColors: [:])
+            destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], lighting: lighting, resolvedColors: [:])
     }
 
     private init(
         interaction: SurfaceInteraction, time: Double, theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, frameTiming: FrameTiming?,
-        headroom: Float, colors: [SIMD4<Float>], resolvedColors: [Color: ResolvedColor]
+        headroom: Float, colors: [SIMD4<Float>], lighting: LayerLighting?, resolvedColors: [Color: ResolvedColor]
     ) {
         self.interaction = interaction
         self.time = time.isFinite ? time : 0
@@ -126,6 +130,7 @@ public struct EffectContext: Equatable, Sendable {
         self.frameTiming = frameTiming
         self.headroom = headroom.isFinite ? max(1, headroom) : 1
         self.colors = colors
+        self.lighting = lighting
         self.resolvedColors = resolvedColors
     }
 
@@ -135,13 +140,14 @@ public struct EffectContext: Equatable, Sendable {
 
     internal init(resolving environment: EnvironmentValues, colors: [Color] = [], authoredColors: Set<Color> = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
         let resolvedAppearance = environment.resolvedAppearance
+        let lighting = environment.sceneLighting?.lighting
         let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
         let resolved = { (color: Color) in ResolvedColor(color.resolvedHDR(in: environment)) }
-        let authored = Dictionary(uniqueKeysWithValues: authoredColors.lazy.map { color in (color, resolved(color)) })
+        let authored = Dictionary(uniqueKeysWithValues: authoredColors.union(lighting?.colors ?? []).lazy.map { color in (color, resolved(color)) })
         self.init(
             interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), appearance: resolvedAppearance, pixelLength: pixel,
             isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, headroom: 1, colors: colors.map { (authored[$0] ?? resolved($0)).displayP3 },
-            resolvedColors: authored)
+            lighting: lighting, resolvedColors: authored)
     }
 
     public var colorScheme: ColorScheme { appearance.colorScheme }
@@ -149,7 +155,7 @@ public struct EffectContext: Equatable, Sendable {
     public var reduceTransparency: Bool { appearance.reduceTransparency }
 
     public var contentIdentity: ContentIdentity {
-        ContentIdentity(theme: theme, appearance: appearance, pixelLength: pixelLength, isRTL: isRTL, destination: destination, colors: colors, resolvedColors: resolvedColors)
+        ContentIdentity(theme: theme, appearance: appearance, pixelLength: pixelLength, isRTL: isRTL, destination: destination, colors: colors, lighting: lighting, resolvedColors: resolvedColors)
     }
 
     public func isContentEqual(to other: Self) -> Bool { contentIdentity == other.contentIdentity }
@@ -168,7 +174,7 @@ public struct EffectContext: Equatable, Sendable {
                 reduceTransparency: appearance.reduceTransparency, differentiateWithoutColor: appearance.differentiateWithoutColor)
         return Self(
             interaction: interaction ?? self.interaction, time: newTime, theme: theme, appearance: nextAppearance, pixelLength: nextPixel, isRTL: isRTL, destination: destination ?? self.destination,
-            frameTiming: frameTiming ?? self.frameTiming, headroom: headroom ?? self.headroom, colors: colors, resolvedColors: resolvedColors)
+            frameTiming: frameTiming ?? self.frameTiming, headroom: headroom ?? self.headroom, colors: colors, lighting: lighting, resolvedColors: resolvedColors)
     }
 
     internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }

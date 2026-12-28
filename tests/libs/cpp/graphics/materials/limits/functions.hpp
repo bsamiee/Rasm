@@ -13,7 +13,7 @@ inline constexpr std::uint32_t most_rounds = 12;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
-    std::array<float, 68> lanes;
+    std::array<float, 80> lanes;
 };
 
 struct Octaves {

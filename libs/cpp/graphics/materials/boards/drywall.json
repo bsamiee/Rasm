@@ -1,37 +1,43 @@
 {
-    "material_units": { "drywall": { "cell": "running", "tolerance": { "tilt": [0.0004, 0.0004], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [2.4, 1.2], "joint": [0.002, 0.002], "cut": [10.0, 10.0, 1.0], "turns": 2, "seed": 3 } },
+    "material_units": {
+        "drywall": {
+            "source": "studies/evidence/masonry/cement.md, Taper of 0.51 to 2.29 mm. Board of 2.4 by 1.2 m",
+            "cell": "running",
+            "tolerance": { "tilt": [0.0004, 0.0004], "reach": 0.1, "span": 1.0 },
+            "edge": { "width": 0.05, "depth": 0.0012, "fullness": 1.0 },
+            "size": [2.4, 1.2],
+            "joint": [0.002, 0.002],
+            "cut": [10.0, 10.0, 1.0],
+            "turns": 2,
+            "seed": 3
+        }
+    },
     "material_drywall": {
         "taped": {
+            "source": "studies/evidence/masonry/cement.md, First coat 150 mm wide, second 180 to 250 mm, third 280 to 350 mm, 2 to 3 coats over a fastener, fasteners at most 406 mm apart, 0.8 mm of filler under the tape at most. Tape of 50 mm, screw spots, the crown of an end joint, pores and colors are estimates",
             "boards": "drywall",
             "face": { "color": [0.5, 0.49, 0.45], "roughness": 0.85, "ior": 1.5 },
-            "compound": { "color": [0.78, 0.77, 0.74], "roughness": 0.9, "ior": 1.52, "relief": 0.0007 },
-            "paint": { "color": [0.8, 0.79, 0.76], "roughness": 0.7, "ior": 1.5 },
-            "band": 0.14,
+            "compound": { "color": [0.78, 0.77, 0.74], "roughness": 0.9, "ior": 1.52, "relief": 0.0003 },
+            "pores": [0.15, 0.45],
+            "coats": 3,
+            "band": 0.16,
+            "butt": 1.8,
+            "crown": 0.001,
+            "ridge": 5e-5,
             "feather": 0.45,
             "wander": 0.006,
-            "fixings": [0.4, 0.3],
-            "spot": 0.035,
+            "tape": 0.05,
+            "print": 5e-5,
+            "fixings": { "spacing": [0.406, 0.305], "radius": 0.035, "margin": 0.0095 },
             "dish": -0.0002,
+            "popped": 0.01,
+            "pop": 0.0008,
+            "sanding": { "length": 0.05, "length_spread": 1.0, "width": 0.0003, "width_spread": 0.6, "depth": -1e-5, "depth_spread": 0.8, "curvature_spread": 6.0, "orientation_spread": 0.7, "density": 0.6, "density_spread": 0.8, "taper": 0.8, "seed": 4 },
             "seed": 1
         },
-        "untaped": { "base": "taped", "boards": { "edge": { "width": 0.05, "depth": 0.001, "fullness": 1.0 }, "depth": 0.0125 }, "band": 0.0, "fixings": [0.0, 0.0] },
-        "painted": {
-            "boards": "drywall",
-            "face": { "color": [0.5, 0.49, 0.45], "roughness": 0.85, "ior": 1.5 },
-            "compound": { "color": [0.78, 0.77, 0.74], "roughness": 0.9, "ior": 1.52, "relief": 0.0006 },
-            "paint": { "color": [0.8, 0.79, 0.755], "roughness": 0.62, "ior": 1.5 },
-            "hiding": 1.0,
-            "flashing": 0.07,
-            "band": 0.15,
-            "feather": 0.8,
-            "wander": 0.004,
-            "fixings": [0.4, 0.3],
-            "spot": 0.035,
-            "dish": -0.0002,
-            "stipple": 5e-5,
-            "nap": 0.0028,
-            "persistence": 0.45,
-            "seed": 2
-        }
+        "untaped": { "base": "taped", "coats": 0, "fixings": { "radius": 0.004 }, "dish": -0.0008, "popped": 0.0 },
+        "first_coat": { "base": "taped", "source": "studies/evidence/masonry/cement.md, Tape in a first coat of 150 mm at least", "coats": 1, "band": 0.075, "feather": 0.2, "ridge": 0.00015, "print": 0.0002, "fixings": { "radius": 0.025 }, "dish": 0.0003, "sanding": { "density": 0.0 } },
+        "skimmed": { "base": "taped", "source": "A thin coat of filler over the whole board, which hides joints and paper alike. The thickness is an estimate", "face": { "color": [0.76, 0.75, 0.72], "roughness": 0.9 }, "pores": [0.42, 0.45], "crown": 0.0005, "ridge": 0.0, "print": 0.0, "dish": 0.0 },
+        "popped": { "base": "taped", "source": "Screws that worked loose as the framing dried. Share and height are estimates", "popped": 0.25, "pop": 0.0015, "seed": 6 }
     }
 }

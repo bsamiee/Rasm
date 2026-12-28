@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <iterator>
 #include <ranges>
@@ -27,6 +28,11 @@ struct Groups {
         pass.counted = std::to_underlying(counted);
         return pass;
     }
+};
+
+struct Indexed {
+    Resource starts;
+    Resource sorted;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -89,6 +95,18 @@ inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, R
         plan.update(groups.over({.function = "scheduling_sort_scatter"}), next, reads({held, offsets}), scheduling_access_written);
         return next;
     });
+}
+
+// --- [BUCKETS]
+
+constexpr auto bounds(std::uint32_t buckets) -> scheduling_resource { return buffer((std::uint64_t{buckets} + 1U) * sizeof(std::uint32_t)); }
+
+inline auto indexed(Plan& plan, Resource unsorted, const scheduling_index& index, Resource count = Resource::none, Resource bounded = Resource::none, Resource into = Resource::none) -> Indexed {
+    const auto last = static_cast<std::uint32_t>(std::bit_width(index.buckets));
+    const auto ordered = sorted(plan, unsorted, {.capacity = index.capacity, .first = 0U, .last = last, .descending = 0U}, count, into);
+    const auto starts = bounded == Resource::none ? plan.scratch(bounds(index.buckets)) : bounded;
+    plan.update({.function = "scheduling_starts", .grid = {index.buckets + 1U, 1U, 1U}}, starts, counting({.resources = {ordered}}, index.capacity, count), scheduling_access_written);
+    return {.starts = starts, .sorted = ordered};
 }
 
 }

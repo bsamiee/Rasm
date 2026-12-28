@@ -1,0 +1,115 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <ranges>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "depth/surface.hpp"
+#include "metal/image.hpp"
+#include "testing/tolerance.hpp"
+
+extern "C" {
+#include "graphics/imaging/depth/relighting.h"
+}
+
+namespace imaging {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr metal_depth_coding metered{.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto relighting = [](const Image& image, metal_depth_coding coding, float retained, std::uint32_t lamps) static {
+    return Relighting{
+        .view = {.camera = Surface{.image = image}.camera(), .depth = coding, .jitter = {}},
+        .level = {.x = 1, .y = 1, .z = 1},
+        .retained = retained,
+        .ambient = 1.0F,
+        .discontinuity = 0.5F,
+        .shadow_bias = 0.01F,
+        .roughness = 0.5F,
+        .lamps = lamps
+    };
+};
+
+constexpr auto planned = [](const Relit_scene& scene, const scheduling_request& request) static {
+    std::vector<std::byte> storage(imaging_relight_plan(&scene, &request, nullptr, 0U, nullptr));
+    REQUIRE(!storage.empty());
+    REQUIRE(imaging_relight_plan(&scene, &request, storage.data(), storage.size(), nullptr) == storage.size());
+    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+#pragma clang unsafe_buffer_usage begin
+    const std::span passes{plan.passes, plan.pass_count};
+#pragma clang unsafe_buffer_usage end
+    return std::ranges::count(passes, std::string_view{"imaging_present_light"}, [](const scheduling_pass& pass) static { return std::string_view{pass.function}; });
+};
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("An old shadow leaves the picture before a new lamp is lit", "[gpu][depth]") {
+    constexpr NSUInteger side = 8;
+    with_image(side, side, [](const Image& image) static {
+        constexpr std::array paint{0.6F, 0.4F, 0.2F};
+        const auto shade = [](NSUInteger x) static { return x < side / 2 ? 0.25F : 1.0F; };
+        const auto scene = image.plane(side, side, [&](NSUInteger x, NSUInteger) { return std::array{paint[0] * shade(x), paint[1] * shade(x), paint[2] * shade(x), 1.0F}; });
+        const auto light = image.plane(side, side, [&](NSUInteger x, NSUInteger) { return std::array{shade(x), shade(x), shade(x), 1.0F}; });
+        const auto depth = image.solid({10, 0, 0, 1}, side, side);
+        const auto normals = image.solid({0, 0, 1, 0}, side, side);
+        const Relighting_lamp lamp{.place = {.x = 0, .y = 0.3F, .z = 1}, .range = 0, .radiance = {.x = 1, .y = 1, .z = 1}};
+        const std::vector<test::metal::Buffer_binding> buffers{{.index = 0, .buffer = image.uniform(relighting(image, metered, 0.0F, 1U))}, {.index = 1, .buffer = image.uniform(lamp)}};
+        const auto relit = image.pass(
+            {.entry = "imaging_relight",
+                .buffers = buffers,
+                .textures = {{.index = 1, .texture = scene}, {.index = 2, .texture = depth}, {.index = 3, .texture = normals}, {.index = 5, .texture = light}}});
+        const auto lit = relit.back();
+        CHECK(lit[0] > paint[0]);
+        image.each_pixel(relit, [&](NSUInteger x, NSUInteger y, const auto& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(lit, test::Tolerance{.absolute = 1e-4}));
+        });
+    });
+}
+
+TEST_CASE("Relighting reads a depth buffer as it reads a picture of depth", "[gpu][depth]") {
+    constexpr NSUInteger side = 8;
+    with_image(side, side, [](const Image& image) static {
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:side height:side mipmapped:NO];
+        descriptor.storageMode = MTLStorageModePrivate;
+        descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        const id<MTLTexture> buffer = [image.gpu.device() newTextureWithDescriptor:descriptor];
+        REQUIRE(buffer != nil);
+        constexpr metal_depth_coding coding{.scale = 20.0F, .offset = 0.0F, .empty = 1.0F, .reciprocal = 0U};
+        const Relighting_lamp lamp{.place = {.x = 0, .y = 0, .z = -7}, .range = 6, .radiance = {.x = 1, .y = 1, .z = 1}};
+        const auto relit = [&](id<MTLTexture> depth, std::vector<Step> leading) {
+            return image.pass({.entry = "imaging_relight",
+                                  .buffers = {{.index = 0, .buffer = image.uniform(relighting(image, coding, 1.0F, 1U))}, {.index = 1, .buffer = image.uniform(lamp)}},
+                                  .textures = {{.index = 1, .texture = image.solid({0.5F, 0.5F, 0.5F, 1}, side, side)}, {.index = 2, .texture = depth}}},
+                std::move(leading));
+        };
+        const auto pictured = relit(image.solid({0.5F, 0, 0, 1}, side, side), {});
+        CHECK(pictured.front()[0] > 0.5F);
+        CHECK(relit(buffer, {test::metal::Render_pass{.depth = test::metal::Depth_attachment{.texture = buffer, .clear = 0.5}}}) == pictured);
+    });
+}
+
+TEST_CASE("Present light is estimated only where a caller asks for it and holds none", "[depth]") {
+    const Relighting_lamp lamp{.radiance = {.x = 1, .y = 1, .z = 1}};
+    const auto passes = [&](float retained, std::uint32_t taps, std::uint64_t also) {
+        const Relit_scene scene{.relighting = {.retained = retained, .lamps = 1U}, .present = {.reach = 0.4F, .likeness = 0.08F, .taps = taps}, .lamps = &lamp};
+        return planned(scene, {.width = 64U, .height = 64U, .held = (1U << relighting_role_scene) | (1U << relighting_role_depth) | also});
+    };
+    CHECK(passes(0.0F, 96U, 0U) == 4);
+    CHECK(passes(0.0F, 0U, 0U) == 0);
+    CHECK(passes(0.0F, 96U, 1U << relighting_role_light) == 0);
+    CHECK(passes(1.0F, 96U, 1U << relighting_role_albedo) == 0);
+}
+
+}

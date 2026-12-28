@@ -3,8 +3,8 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "coverage.h"
 #include "graphics/shading/random/hash.h"
-#include "signed_distance.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

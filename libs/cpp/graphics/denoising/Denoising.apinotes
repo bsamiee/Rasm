@@ -4,7 +4,3 @@ Tags:
     - { Name: metal_error, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe }
     - { Name: metal_denoiser, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
     - { Name: metal_illumination_filter, SwiftImportAs: reference, SwiftRetainOp: immortal, SwiftReleaseOp: immortal, SwiftSafety: unsafe, SwiftConformsTo: Swift.Sendable }
-    - { Name: metal_pixel_format, EnumKind: CFClosedEnum }
-    - { Name: metal_denoise_kind, EnumKind: CFClosedEnum }
-    - { Name: metal_denoise_quality, EnumKind: CFClosedEnum }
-    - { Name: metal_status, EnumKind: CFClosedEnum }

@@ -73,7 +73,7 @@ auto observe(const std::vector<std::array<std::array<float, 2>, 4>>& curves, aut
         const std::vector steps{
             test::metal::Step{test::metal::Dispatch{.entry = "bezier_probe", .grid = MTLSizeMake(curves.size(), 1, 1), .buffers = {{.index = 0, .buffer = output}, {.index = 1, .buffer = input}}}}
         };
-        const auto actual = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<std::array<float, 2>>(output); }));
+        const auto actual = checked(harness.run(steps).and_then([&](const auto&) { return harness.template read<std::array<float, 2>>(output); }));
         std::ranges::for_each(std::views::zip(curves, actual), [&compare](const auto& entry) {
             const auto& [curve, got] = entry;
             CAPTURE(curve);
