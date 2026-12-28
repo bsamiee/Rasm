@@ -276,7 +276,7 @@ internal sealed class PipelineArchive(IMTLDevice device, IMTL4Compiler compiler,
             Span<byte> header = stackalloc byte[8];
             file.ReadExactly(header);
             using NSUrl location = NSUrl.FromFilename(path);
-            return BinaryPrimitives.ReadUInt32BigEndian(header) == 0xCBFEBABE && file.Length >= header.Length + 20L * BinaryPrimitives.ReadUInt32BigEndian(header[4..])
+            return BinaryPrimitives.ReadUInt32BigEndian(header) is 0xCBFEBABE && file.Length >= header.Length + 20L * BinaryPrimitives.ReadUInt32BigEndian(header[4..])
                 ? Optional(device.CreateArchive(location, out _)) : None;
         }).Run().IfFail(None);
 
