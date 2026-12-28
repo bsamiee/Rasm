@@ -1,0 +1,25 @@
+{
+    "material_sawing": {
+        "plain": { "distance": 0.12, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "seed": 3 },
+        "rift": { "distance": 0.19, "angle": 0.785, "stem_scatter": 3.0, "face_scatter": 0.06, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
+        "quarter": { "distance": 0.14, "angle": 1.5708, "stem_scatter": 3.0, "face_scatter": 0.02, "pith_scatter": 0.06, "turn_scatter": 6.2832, "seed": 3 },
+        "end": { "distance": 0.08, "pitch": 1.5708, "stem_scatter": 3.0, "face_scatter": 0.1, "pith_scatter": 0.1, "turn_scatter": 6.2832, "seed": 3 },
+        "center": { "seed": 3 },
+        "panel_edge": { "angle": 1.5708, "heading": 1.5708 },
+        "crown_book": { "leaf": [2.6, 0.19], "distance": 0.11, "feed": 0.0006, "match": "book", "seed": 3 },
+        "crown_slip": { "leaf": [2.6, 0.19], "distance": 0.11, "feed": 0.0006, "seed": 3, "match": "slip" },
+        "crown_box": { "leaf": [0.45, 0.35], "distance": 0.16, "feed": 0.0006, "match": "box", "seed": 3 },
+        "crown_random": { "leaf": [2.6, 0.15], "distance": 0.12, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "match": "random", "seed": 3 },
+        "crown_diagonal": { "leaf": [0.3, 0.3], "distance": 0.11, "heading": 0.7854, "feed": 0.0006, "match": "box", "seed": 3 },
+        "continuous": { "distance": 0.12, "match": "continuous", "seed": 3 },
+        "half_round": { "leaf": [2.6, 0.3], "distance": 0.16, "arc": 3.0, "feed": 0.0006, "match": "book", "seed": 3 },
+        "round": { "leaf": [0.45, 0.45], "pitch": 1.5708, "stem_scatter": 3.0, "turn_scatter": 6.2832, "match": "random", "seed": 3 },
+        "rotary": { "distance": 0.14, "arc": 7.1429, "feed": 0.0015, "seed": 3 },
+        "laminated": { "distance": 0.12, "crossing": 0.5, "stem_scatter": 3.0, "face_scatter": 0.16, "pith_scatter": 0.16, "turn_scatter": 6.2832, "seed": 3 },
+        "burl": { "distance": 0.2, "stem_scatter": 3.0, "turn_scatter": 6.2832, "seed": 3 },
+        "flitch": { "distance": 0.11, "feed": 0.028, "flitch": 6, "match": "slip", "stem_scatter": 3.0, "pith_scatter": 0.03, "turn_scatter": 6.2832, "seed": 3 },
+        "through_and_through": { "distance": 0.13, "feed": 0.03, "flitch": 9, "match": "slip", "stem_scatter": 3.0, "turn_scatter": 6.2832, "flipped": 0.0, "seed": 3 },
+        "resawn": { "distance": 0.12, "feed": 0.006, "flitch": 2, "match": "book", "stem_scatter": 3.0, "pith_scatter": 0.03, "turn_scatter": 6.2832, "seed": 3 },
+        "pith_up": { "base": "plain", "flipped": 0.5 }
+    }
+}

@@ -7,8 +7,8 @@
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/wood/finishing.h"
 #include "graphics/materials/wood/log.h"
-#include "graphics/materials/wood/surfaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

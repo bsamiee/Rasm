@@ -5,7 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "log.h"
 #include "panels.h"
-#include "surfaces.h"
+#include "timber.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

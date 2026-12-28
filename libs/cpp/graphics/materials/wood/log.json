@@ -3,11 +3,17 @@
         "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 },
         "knotty_oak": { "base": "oak", "stem": "limby" },
         "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 },
-        "sapele_burl": { "wood": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl", "trees": 12 }
+        "sapele_burl": { "wood": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl", "trees": 12 },
+        "walnut": { "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+        "wormy_oak": { "base": "knotty_oak", "defects": { "borers": "furniture_beetle" } },
+        "shaken_oak": { "base": "oak", "defects": { "shakes": "heart" } },
+        "spalted_beech": { "wood": "beech", "stem": "broadleaf", "grain": "straight", "defects": { "stain": "spalted" }, "trees": 12 },
+        "blue_pine": { "base": "pine", "defects": { "stain": "blue_stain" } },
+        "leaning_larch": { "wood": "larch", "stem": { "base": "conifer", "eccentricity": 0.35, "reaction": 0.4 }, "grain": "straight", "trees": 12 }
     },
     "material_log_anatomy": {
         "oak": {
-            "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017",
+            "source": "Quercus robur, petraea, alba. Vessels, rays: Richter and Dallwitz fagqu-wh. Years: Wood Research 57(4) 2012. Density: hal-02630990. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, white oak. Pore band: dips of Poly Haven wood_floor. Plugs: dash lengths of the same floor",
             "broad_rays": { "pitch": 0.001, "height": 0.012, "width": 0.0002, "spread": 1.0 },
             "fine_rays": { "pitch": 0.00012, "height": 0.0004, "width": 1.5e-5, "spread": 1.0 },
             "heartwood": [0.494, 0.335, 0.211],
@@ -17,7 +23,7 @@
             "deposit_share": 0.4,
             "earlywood_density": 0.61,
             "latewood_density": 0.79,
-            "extractive_share": 0.08,
+            "extractive_share": 0.35,
             "ring": 0.0021,
             "latewood": 0.61,
             "onset": 0.2,
@@ -29,10 +35,16 @@
             "latewood_crowding": 25.0,
             "rows": 1.5,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.056,
+            "tangential_shrinkage": 0.105,
+            "affinity": -0.7,
+            "vessel_run": 0.004,
+            "plugged": 0.35,
+            "ray_tone": -0.4
         },
         "ash": {
-            "source": "Fraxinus excelsior. Vessels: Annals of Forest Science 67 2010. Rays: Richter and Dallwitz olefr-as. Density: The Wood Database",
+            "source": "Fraxinus excelsior. Vessels: Annals of Forest Science 67 2010. Rays: Richter and Dallwitz olefr-as. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, white ash",
             "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 3e-5, "spread": 1.0 },
             "heartwood": [0.7, 0.53, 0.37],
             "deposit": [0.2, 0.12, 0.07],
@@ -51,10 +63,14 @@
             "latewood_crowding": 25.0,
             "rows": 2.5,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.049,
+            "tangential_shrinkage": 0.078,
+            "vessel_run": 0.005,
+            "plugged": 0.1
         },
         "teak": {
-            "source": "Tectona grandis. Vessels, rays: Richter and Dallwitz vertegra. Color: hal-00883553. Density: The Wood Database",
+            "source": "Tectona grandis. Vessels, rays: Richter and Dallwitz vertegra. Color: hal-00883553. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.00017, "height": 0.0005, "width": 4e-5, "spread": 1.0 },
             "heartwood": [0.411, 0.231, 0.114],
             "sapwood": [0.632, 0.436, 0.244],
@@ -75,17 +91,19 @@
             "latewood_crowding": 6.0,
             "rows": 1.5,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.025,
+            "tangential_shrinkage": 0.058
         },
         "walnut": {
-            "source": "Juglans nigra. Vessels, rays: Richter and Dallwitz jugjureg. Years: PMC10926496. Color: Bremaud thesis 2006. Density: The Wood Database",
+            "source": "Juglans nigra. Vessels, rays: Richter and Dallwitz jugjureg. Years: PMC10926496. Color: Bremaud thesis 2006. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 5e-5, "spread": 1.0 },
             "heartwood": [0.252, 0.163, 0.12],
             "sapwood": [0.6, 0.47, 0.33],
             "extractive": [0.095, 0.056, 0.04],
             "earlywood_density": 0.57,
             "latewood_density": 0.65,
-            "extractive_share": 0.18,
+            "extractive_share": 0.35,
             "ring": 0.0025,
             "latewood": 0.4,
             "onset": 0.7,
@@ -97,10 +115,15 @@
             "latewood_crowding": 6.0,
             "rows": 4.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.055,
+            "tangential_shrinkage": 0.078,
+            "affinity": -0.7,
+            "vessel_run": 0.006,
+            "plugged": 0.15
         },
         "maple": {
-            "source": "Acer saccharum, color of A. pseudoplatanus. Vessels, rays: Richter and Dallwitz aceac-ma. Color: Maderas 19(2) 2017. Density: The Wood Database",
+            "source": "Acer saccharum, color of A. pseudoplatanus. Vessels, rays: Richter and Dallwitz aceac-ma. Color: Maderas 19(2) 2017. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "broad_rays": { "pitch": 0.0004, "height": 0.0009, "width": 9e-5, "spread": 1.0 },
             "fine_rays": { "pitch": 0.00015, "height": 0.0003, "width": 2e-5, "spread": 1.0 },
             "heartwood": [0.6, 0.42, 0.29],
@@ -117,10 +140,13 @@
             "earlywood_crowding": 38.0,
             "latewood_crowding": 38.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.048,
+            "tangential_shrinkage": 0.099,
+            "ray_tone": 0.5
         },
         "cherry": {
-            "source": "Prunus serotina, color of P. avium. Vessels, rays: Richter and Dallwitz rospravi. Color: Bremaud thesis 2006. Density: The Wood Database",
+            "source": "Prunus serotina, color of P. avium. Vessels, rays: Richter and Dallwitz rospravi. Color: Bremaud thesis 2006. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "broad_rays": { "pitch": 0.0005, "height": 0.0008, "width": 6e-5, "spread": 1.0 },
             "fine_rays": { "pitch": 0.00013, "height": 0.0003, "width": 2e-5, "spread": 1.0 },
             "heartwood": [0.536, 0.297, 0.151],
@@ -142,10 +168,13 @@
             "latewood_crowding": 70.0,
             "rows": 6.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.037,
+            "tangential_shrinkage": 0.071,
+            "ray_tone": -0.2
         },
         "birch": {
-            "source": "Betula pendula, alleghaniensis. Vessels, rays: Richter and Dallwitz betbe-bi. Years: PMC6940356. Color: Acta Facultatis Xylologiae 65(1) 2023",
+            "source": "Betula pendula, alleghaniensis. Vessels, rays: Richter and Dallwitz betbe-bi. Years: PMC6940356. Color: Acta Facultatis Xylologiae 65(1) 2023. Shrinkage: Wood Handbook tables 4-3 and 4-4, yellow birch",
             "fine_rays": { "pitch": 6e-5, "height": 0.0003, "width": 3e-5, "spread": 1.0 },
             "heartwood": [0.7, 0.47, 0.31],
             "sapwood": [0.781, 0.55, 0.374],
@@ -161,10 +190,12 @@
             "earlywood_crowding": 50.0,
             "latewood_crowding": 50.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.073,
+            "tangential_shrinkage": 0.095
         },
         "beech": {
-            "source": "Fagus sylvatica. Vessels, rays: Richter and Dallwitz fagfasyl. Years: PMC9024210. Color: Forests 14(6) 1103 2023. Density: The Wood Database",
+            "source": "Fagus sylvatica. Vessels, rays: Richter and Dallwitz fagfasyl. Years: PMC9024210. Color: Forests 14(6) 1103 2023. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, American beech",
             "broad_rays": { "pitch": 0.0007, "height": 0.002, "width": 0.00016, "spread": 1.0 },
             "fine_rays": { "pitch": 0.0003, "height": 0.0004, "width": 3e-5, "spread": 1.0 },
             "heartwood": [0.733, 0.512, 0.355],
@@ -181,10 +212,13 @@
             "earlywood_crowding": 125.0,
             "latewood_crowding": 100.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.055,
+            "tangential_shrinkage": 0.119,
+            "ray_tone": 0.6
         },
         "mahogany": {
-            "source": "Swietenia macrophylla. Vessels, rays: Richter and Dallwitz melswmac. Color: Bremaud thesis 2006. Interlock: hal-01850456 for its span",
+            "source": "Swietenia macrophylla. Vessels, rays: Richter and Dallwitz melswmac. Color: Bremaud thesis 2006. Interlock: hal-01850456 for its span. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.00014, "height": 0.0005, "width": 4e-5, "spread": 1.0 },
             "heartwood": [0.414, 0.183, 0.086],
             "sapwood": [0.62, 0.45, 0.3],
@@ -206,10 +240,12 @@
             "interlock": 0.1,
             "interlock_span": 0.05,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.03,
+            "tangential_shrinkage": 0.041
         },
         "meranti": {
-            "source": "Shorea, dark red. Color: mean of Poly Haven plywood. Vessels as Swietenia, in no rows",
+            "source": "Shorea, dark red. Color: mean of Poly Haven plywood. Vessels as Swietenia, in no rows. Shrinkage: Wood Handbook tables 4-3 and 4-4, dark red lauan",
             "fine_rays": { "pitch": 0.00014, "height": 0.0006, "width": 4e-5, "spread": 1.0 },
             "heartwood": [0.25, 0.145, 0.066],
             "sapwood": [0.45, 0.32, 0.2],
@@ -229,10 +265,12 @@
             "interlock": 0.1,
             "interlock_span": 0.05,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.038,
+            "tangential_shrinkage": 0.079
         },
         "sapele": {
-            "source": "Entandrophragma cylindricum. Vessels, rays: Richter and Dallwitz melencyl. Color: Forests 10(4) 322 2019. Years: PMC4373839. Interlock: hal-01850456 for its span",
+            "source": "Entandrophragma cylindricum. Vessels, rays: Richter and Dallwitz melencyl. Color: Forests 10(4) 322 2019. Years: PMC4373839. Interlock: hal-01850456 for its span. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.00017, "height": 0.0004, "width": 5e-5, "spread": 1.0 },
             "heartwood": [0.35, 0.179, 0.117],
             "sapwood": [0.6, 0.44, 0.31],
@@ -254,7 +292,9 @@
             "interlock": 0.3,
             "interlock_span": 0.035,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.046,
+            "tangential_shrinkage": 0.074
         },
         "wenge": {
             "source": "Millettia laurentii, its years being bands of pale parenchyma. Vessels, rays: Richter and Dallwitz papmilau. Color: Forests 10(4) 322 2019",
@@ -283,7 +323,7 @@
             "vessel_weave": 0.15
         },
         "ebony": {
-            "source": "Diospyros crassiflora. Vessels, rays: Richter and Dallwitz ebedi-bl. Color: Bremaud thesis 2006. Density: The Wood Database",
+            "source": "Diospyros crassiflora. Vessels, rays: Richter and Dallwitz ebedi-bl. Color: Bremaud thesis 2006. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, African ebony",
             "fine_rays": { "pitch": 6e-5, "height": 0.0004, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.057, 0.049, 0.046],
             "sapwood": [0.55, 0.4, 0.28],
@@ -305,10 +345,12 @@
             "interlock": 0.05,
             "interlock_span": 0.04,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.092,
+            "tangential_shrinkage": 0.108
         },
         "rosewood": {
-            "source": "Dalbergia nigra. Vessels, rays: Richter and Dallwitz papdanig. Color: Bremaud thesis 2006. Density: Wood Handbook GTR-190",
+            "source": "Dalbergia nigra. Vessels, rays: Richter and Dallwitz papdanig. Color: Bremaud thesis 2006. Density: Wood Handbook GTR-190. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.0001, "height": 0.0003, "width": 3e-5, "spread": 1.0 },
             "heartwood": [0.27, 0.1, 0.05],
             "sapwood": [0.62, 0.47, 0.31],
@@ -329,7 +371,9 @@
             "earlywood_crowding": 2.0,
             "latewood_crowding": 2.0,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.029,
+            "tangential_shrinkage": 0.046
         },
         "zebrawood": {
             "source": "Microberlinia brazzavillensis. Vessels, rays: Richter and Dallwitz caemibra. Color: Forests 10(4) 322 2019, dark zones apart. Interlock: hal-01850456 for its span",
@@ -357,7 +401,7 @@
             "vessel_weave": 0.15
         },
         "pine": {
-            "source": "Pinus sylvestris. Years, density, spiral: PMC4267932. Canals: IAWA softwood list, SGGW 94 2016. Color: Maderas 19(2) 2017",
+            "source": "Pinus sylvestris. Years, density, spiral: PMC4267932. Canals: IAWA softwood list, SGGW 94 2016. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, red pine",
             "fine_rays": { "pitch": 0.0002, "height": 0.0002, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.826, 0.623, 0.394],
             "sapwood": [0.849, 0.66, 0.445],
@@ -376,10 +420,12 @@
             "latewood_crowding": 0.69,
             "spiral": 0.014,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.038,
+            "tangential_shrinkage": 0.072
         },
         "spruce": {
-            "source": "Picea abies. Years: PMC9024210. Density: arXiv 1509.04012. Spiral: Sall 2002. Canals: SGGW 94 2016. Color: Maderas 19(2) 2017",
+            "source": "Picea abies. Years: PMC9024210. Density: arXiv 1509.04012. Spiral: Sall 2002. Canals: SGGW 94 2016. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, red spruce",
             "fine_rays": { "pitch": 0.0002, "height": 0.00025, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.8, 0.62, 0.42],
             "sapwood": [0.81, 0.64, 0.45],
@@ -398,10 +444,12 @@
             "latewood_crowding": 0.2,
             "spiral": 0.055,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.038,
+            "tangential_shrinkage": 0.078
         },
         "larch": {
-            "source": "Larix decidua. Years: Forest and Landscape Working Papers 23 2007. Density: PMC10168074. Canals: SGGW 94 2016. Color: Maderas 19(2) 2017",
+            "source": "Larix decidua. Years: Forest and Landscape Working Papers 23 2007. Density: PMC10168074. Canals: SGGW 94 2016. Color: Maderas 19(2) 2017. Shrinkage: Wood Handbook tables 4-3 and 4-4, western larch",
             "fine_rays": { "pitch": 0.0002, "height": 0.00025, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.635, 0.389, 0.248],
             "sapwood": [0.75, 0.57, 0.38],
@@ -420,10 +468,12 @@
             "latewood_crowding": 0.16,
             "spiral": 0.05,
             "vessel_disorder": 0.2,
-            "vessel_weave": 0.15
+            "vessel_weave": 0.15,
+            "radial_shrinkage": 0.045,
+            "tangential_shrinkage": 0.091
         },
         "cedar": {
-            "source": "Thuja plicata. Density: Properties of western red cedar, Forintek. Color: Bremaud thesis 2006. Rays: InsideWood",
+            "source": "Thuja plicata. Density: Properties of western red cedar, Forintek. Color: Bremaud thesis 2006. Rays: InsideWood. Shrinkage: Wood Handbook tables 4-3 and 4-4",
             "fine_rays": { "pitch": 0.0002, "height": 0.0002, "width": 1.2e-5, "spread": 1.0 },
             "heartwood": [0.377, 0.196, 0.105],
             "sapwood": [0.74, 0.61, 0.45],
@@ -434,7 +484,9 @@
             "ring": 0.0015,
             "latewood": 0.15,
             "onset": 0.15,
-            "living": 0.025
+            "living": 0.025,
+            "radial_shrinkage": 0.024,
+            "tangential_shrinkage": 0.05
         }
     },
     "material_years": {
@@ -448,7 +500,7 @@
         "conifer": {
             "years": "northern",
             "swells": { "amplitude": 0.0025, "wavelength": 0.08, "hinge": 0.35, "persistence": 0.08, "roughness": 0.42, "octaves": 4 },
-            "branches": { "color": [0.24, 0.095, 0.035], "stain": 0.5, "spacing": 0.32, "stagger": 0.25, "count": 5, "size": 0.075, "spread": 1.8, "rise": 0.17, "lead": 0.1, "life": 0.09, "shed": 0.16, "collar": 1.2, "bark": 0.0009 },
+            "branches": { "color": [0.24, 0.095, 0.035], "stain": 0.5, "spacing": 0.32, "stagger": 0.25, "count": 5, "size": 0.075, "spread": 1.8, "rise": 0.17, "lead": 0.1, "life": 0.09, "shed": 0.16, "collar": 1.6, "bark": 0.0009, "trail": 0.8 },
             "radius": 0.17,
             "taper": 0.011,
             "eccentricity": 0.1,
@@ -459,14 +511,14 @@
         "limby": {
             "years": "even",
             "swells": { "amplitude": 0.006, "wavelength": 0.09, "hinge": 0.25, "persistence": 0.09, "roughness": 0.5, "octaves": 4 },
-            "branches": { "color": [0.13, 0.06, 0.028], "stain": 0.7, "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "lead": 0.1, "life": 0.14, "shed": 0.3, "collar": 1.5, "bark": 0.0012 },
+            "branches": { "color": [0.13, 0.06, 0.028], "stain": 0.7, "spacing": 0.5, "stagger": 0.25, "count": 2, "size": 0.13, "spread": 1.4, "rise": 0.5, "lead": 0.1, "life": 0.14, "shed": 0.3, "collar": 1.6, "bark": 0.0012, "trail": 1.5 },
             "radius": 0.3,
             "taper": 0.012,
             "eccentricity": 0.18,
             "sweep": 0.016,
             "sweep_span": 0.8
         },
-        "burl": { "years": "uneven", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.17, 0.04, 0.014] } },
+        "burl": { "years": "even", "swells": { "amplitude": 0.012, "wavelength": 0.07, "hinge": 0.07, "persistence": 0.06, "roughness": 0.5, "octaves": 4 }, "radius": 0.3, "taper": 0.01, "eccentricity": 0.12, "sweep": 0.012, "sweep_span": 0.9, "branches": { "color": [0.12, 0.06, 0.034] } },
         "forked": {
             "years": "even",
             "swells": { "amplitude": 0.005, "wavelength": 0.08, "hinge": 0.2, "persistence": 0.08, "roughness": 0.5, "octaves": 4 },
@@ -490,75 +542,16 @@
         },
         "burl": {
             "waves": { "amplitude": 0.005, "wavelength": 0.05, "hinge": 0.045, "persistence": 0.05, "bearing": 1.5708, "roughness": 0.35, "octaves": 3 },
-            "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0075, "depth": 0.003, "spread": 0.6, "core": 0.75, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.8 },
+            "buds": { "spacing": 0.0085, "share": 0.22, "size": 0.0078, "depth": 0.0048, "spread": 0.6, "core": 0.32, "cluster": 0.055, "clustering": 2.5, "swelling": 0.012, "raggedness": 0.35 },
             "fibers": "clean",
             "direction": 0.8
         }
     },
-    "material_timber": {
-        "oak": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": "oak", "tooling": "brushed", "oiling": "hardwax", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "oak_quarter": { "base": "oak", "sawing": "quarter", "tooling": "planed" },
-        "oak_rift": { "base": "oak", "sawing": "rift", "tooling": "planed" },
-        "oak_scraped": { "base": "oak", "wood": "knotty_oak", "tooling": "scraped", "oiling": "linseed" },
-        "oak_carved": { "sawing": "plain", "wood": "oak", "tooling": "carved", "oiling": "linseed" },
-        "oak_limed": { "base": "oak", "oiling": "limed" },
-        "oak_herringbone": { "base": "oak", "boards": "herringbone", "tooling": "planed" },
-        "oak_basket": { "base": "oak", "boards": "basket", "tooling": "planed" },
-        "oak_blocks": { "base": "oak", "boards": "blocks", "sawing": "end", "tooling": "sanded", "oiling": "linseed" },
-        "oak_end": { "sawing": "end", "wood": "oak", "tooling": "sanded" },
-        "oak_beam_end": { "base": "oak_end", "tooling": "circular_sawn", "greying": "seasoned" },
-        "ash": { "sawing": "crown_book", "wood": { "wood": "ash", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "sanded", "oiling": "hardwax" },
-        "teak": { "base": "oak", "wood": { "wood": "teak", "stem": "tropical" }, "tooling": "planed", "oiling": "linseed" },
-        "walnut": { "base": "oak", "wood": { "wood": "walnut" }, "tooling": "planed", "oiling": "linseed" },
-        "walnut_book": { "base": "ash", "wood": { "wood": "walnut" }, "oiling": "linseed" },
-        "walnut_burl": { "base": "walnut_book", "sawing": "burl", "wood": { "stem": "burl", "grain": "burl" } },
-        "walnut_burl_bookmatched": { "base": "walnut_burl", "sawing": "crown_box" },
-        "walnut_crotch": { "base": "walnut_book", "sawing": "center", "wood": { "stem": "forked", "grain": "curly" } },
-        "maple": { "base": "oak", "wood": { "wood": "maple" }, "tooling": "planed" },
-        "maple_curly": { "base": "ash", "sawing": "quarter", "wood": { "wood": "maple", "grain": "curly" }, "oiling": "linseed" },
-        "maple_quilted": { "base": "maple_curly", "sawing": "plain", "wood": { "grain": "quilted" } },
-        "maple_birdseye": { "base": "maple_curly", "sawing": "plain", "wood": { "grain": "birdseye" } },
-        "cherry": { "base": "oak", "wood": { "wood": "cherry" }, "tooling": "planed", "oiling": "linseed" },
-        "birch": { "sawing": "rotary", "wood": { "wood": "birch", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "sanded" },
-        "beech": { "base": "oak", "wood": { "wood": "beech" }, "tooling": "planed" },
-        "mahogany": { "base": "oak", "sawing": "quarter", "wood": { "wood": "mahogany", "stem": "tropical" }, "tooling": "planed", "oiling": "linseed" },
-        "sapele": { "base": "oak", "sawing": "quarter", "wood": { "wood": "sapele", "stem": "tropical" }, "tooling": "sanded", "oiling": "linseed" },
-        "wenge": { "base": "oak", "sawing": "quarter", "wood": { "wood": "wenge", "stem": "tropical" }, "tooling": "planed" },
-        "ebony": { "base": "oak", "wood": { "wood": "ebony", "stem": "tropical" }, "tooling": "sanded", "oiling": "linseed" },
-        "rosewood": { "base": "ash", "wood": { "wood": "rosewood", "stem": "tropical" }, "oiling": "linseed" },
-        "zebrawood": { "base": "oak", "sawing": "quarter", "wood": { "wood": "zebrawood", "stem": "tropical" }, "tooling": "sanded" },
-        "pine": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": "pine", "tooling": "planed", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "pine_end": { "sawing": "end", "wood": "pine", "tooling": "sanded" },
-        "spruce": { "boards": "plank_floor", "profile": "floor", "sawing": "plain", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "bandsawn", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "larch": { "boards": "cladding", "profile": "cladding", "sawing": "plain", "wood": { "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "bandsawn", "greying": "fresh", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "larch_silvered": { "base": "larch", "greying": "silver" },
-        "larch_charred": { "boards": "cladding", "profile": "cladding", "sawing": "plain", "wood": { "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 }, "tooling": "brushed", "charring": "brushed", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "cedar": { "base": "oak", "sawing": "rift", "wood": { "wood": "cedar", "stem": "conifer" }, "tooling": "planed" },
-        "cedar_charred": { "base": "larch_charred", "wood": { "wood": "cedar" }, "tooling": "planed", "charring": "alligator" },
-        "oak_book": { "base": "oak_carved", "sawing": "crown_book", "tooling": "sanded" },
-        "oak_honey": { "base": "oak", "oiling": "honey" },
-        "oak_brown": { "base": "oak", "wood": "knotty_oak", "oiling": "brown" },
-        "oak_strips": { "base": "oak", "boards": "strips", "tooling": "sanded", "oiling": "golden" },
-        "oak_chevron_smoked": { "base": "oak", "boards": "chevron", "oiling": "smoked" },
-        "oak_chevron_rustic": { "base": "oak", "boards": "chevron", "wood": "knotty_oak", "tooling": "bandsawn", "greying": "fresh", "oiling": "brown" },
-        "oak_herringbone_smoked": { "base": "oak", "boards": "herringbone", "oiling": "smoked" },
-        "oak_hammered": { "base": "oak_carved", "tooling": "hammered", "oiling": "golden" },
-        "ash_red": { "base": "ash", "oiling": "red_brown" },
-        "ash_ebonized": { "base": "ash", "sawing": "plain", "tooling": "brushed", "oiling": "ebonized" },
-        "ash_whitened": { "base": "ash", "oiling": "whitened" },
-        "ash_waney": { "boards": "waney", "profile": "cladding", "sawing": "plain", "wood": { "wood": "ash", "stem": "limby", "grain": "straight", "trees": 12 }, "tooling": "sanded", "joint": [0.03, 0.02, 0.013], "joint_roughness": 0.9 },
-        "teak_chevron": { "base": "teak", "boards": "chevron_veneer", "tooling": "sanded", "oiling": "honey" },
-        "maple_burl": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "amber", "sawing": "burl" },
-        "maple_burl_dark": { "base": "walnut_burl", "wood": { "wood": "maple" }, "oiling": "antique", "sawing": "burl" },
-        "maple_chiseled": { "sawing": "plain", "wood": { "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 }, "tooling": "chiseled" },
-        "cherry_carved": { "base": "ash", "sawing": "plain", "wood": { "wood": "cherry", "stem": "limby" }, "tooling": "fluted" },
-        "mahogany_antique": { "sawing": "crown_slip", "wood": { "wood": "mahogany", "stem": "tropical", "grain": "curly", "trees": 12 }, "tooling": "scraped", "oiling": "antique" },
-        "meranti_rotary": { "sawing": "rotary", "wood": { "wood": "meranti", "stem": "tropical", "grain": "straight", "trees": 12 }, "tooling": "sanded" },
-        "pine_cerused": { "base": "pine_end", "sawing": "plain", "tooling": "brushed", "oiling": "cerused" },
-        "larch_fence": { "base": "larch", "boards": "fence", "greying": "silver", "opening": 1.0 },
-        "larch_deck": { "base": "larch", "oiling": "brown" },
-        "larch_ebonized": { "base": "larch", "tooling": "planed", "greying": "seasoned", "oiling": "ebonized" },
-        "spruce_laminated": { "base": "spruce", "boards": "lamellae", "sawing": "laminated", "tooling": "sanded" },
-        "pine_round": { "sawing": "round", "wood": { "wood": "pine", "stem": "pole", "grain": "straight", "trees": 12 }, "tooling": "circular_sawn", "greying": "seasoned", "rind_thickness": 0.008, "rind": [0.1, 0.065, 0.04], "rind_roughness": 0.92 }
+    "material_shakes": { "heart": { "count": 3, "reach": 0.07, "spread": 0.8, "width": 0.0025, "depth": 6.0 }, "star": { "count": 6, "reach": 0.12, "spread": 0.6, "width": 0.0018, "depth": 6.0 } },
+    "material_borers": { "furniture_beetle": { "dust": [0.62, 0.45, 0.28], "diameter": 0.0018, "spread": 0.25, "spacing": 0.022, "run": 0.05, "packed": 0.55, "sapwood": 0.7 }, "ambrosia_beetle": { "dust": [0.03, 0.022, 0.016], "diameter": 0.0011, "spread": 0.2, "spacing": 0.045, "run": 0.2, "packed": 0.2 } },
+    "material_log_stain": {
+        "mineral_streak": { "color": [0.13, 0.12, 0.075], "border": [0.13, 0.12, 0.075], "share": 0.05, "strength": 0.55, "width": 0.006, "length": 30.0, "raggedness": 0.4, "fading": 0.6 },
+        "blue_stain": { "color": [0.2, 0.22, 0.22], "border": [0.2, 0.22, 0.22], "share": 0.55, "strength": 0.6, "width": 0.03, "length": 12.0, "raggedness": 0.55, "fading": 1.6, "sapwood": 1.0 },
+        "spalted": { "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "share": 0.45, "strength": 0.55, "width": 0.035, "length": 3.0, "raggedness": 0.5, "fading": 0.25, "line": 0.0009 }
     }
 }
