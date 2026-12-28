@@ -13,6 +13,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "populations.h"
+#include "sprites.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,22 +130,44 @@ INSTANTIATE_EFFECT(effect_population_layer);
     output.write(relaxation.round == 0U ? drawn() : relaxed(), position);
 }
 
-INSTANTIATE("population_cull", object, element_cull, population_sprite);
-INSTANTIATE("population_quads", mesh, element_quads, population_sprite);
-
-[[fragment]] auto population_fragment(const Drawn_element drawn [[stage_in]],
-    metal::texture2d<float, metal::access::read> colors [[texture(0)]],
-    const device population_element* const elements [[buffer(0)]],
-    constant population_sprite& sprite [[buffer(1)]],
-    const device uchar* const outline [[buffer(2)]]) -> float4 {
-    const population_element element = elements[drawn.index];
-    const Sprite stamp{sprite, outline, pixel_length(sprite.frame)};
-    const Scattered held = scattered(element);
-    const bool shown = stamp.framed(held, stamp.reach(held.size, element.scale));
-    const auto painted = [&] {
-        const float4 fill = ramp_sample(colors, 0U, sprite.colors, 0.0F, held.draw.x);
-        const Stamp placed{held, unpacked_turn(element.attitude), drawn.place - held.site - stamp.swayed(held.site), element.scale};
-        return stamp.painted(float4(0.0F), placed, fill, colors.read(uint2(sprite.colors, 0U)));
+[[kernel]] void population_sprites(device effect_sprite* const sprites [[buffer(0)]],
+    device uint& shown [[buffer(1)]],
+    constant population_draw& draw [[buffer(2)]],
+    const device population_element* const elements [[buffer(3)]],
+    constant effect_population_sprites& drawing [[buffer(4)]],
+    const metal::texture2d<float, metal::access::read> colors [[texture(0)]]) {
+    const uint index = grid_index().x;
+    const uint count = metal::min3(draw.count, draw.capacity, drawing.capacity);
+    const auto inverted = [](const metal::float2x2 turn) { return metal::float2x2(float2(turn[1].y, -turn[0].y), float2(-turn[1].x, turn[0].x)) * (1.0F / metal::determinant(turn)); };
+    const auto placed = [&] {
+        const population_sprite look = drawing.drawn;
+        const population_element element = elements[index];
+        const Scattered held = scattered(element);
+        const Sprite stamp{look, nullptr, pixel_length(look.frame)};
+        const metal::float3x2 frame = transform(look.frame);
+        const metal::float2x2 pixels = inverted(metal::float2x2(frame[0], frame[1]));
+        const Facing facing(unpacked_turn(element.attitude), look.thinness);
+        const float nearer = stamp.lensed() ? metal::powr(metal::max(look.lens.spread, 1.0F), -held.draw.y) : 1.0F;
+        const float size = held.size * nearer;
+        const float opened = stamp.lensed() ? look.lens.iris.circumradius * look.lens.defocus * metal::abs(element.scale * nearer - look.lens.focus) : 0.0F;
+        const metal::float2x2 axes = pixels * inverted(metal::float2x2(facing.local(float2(1.0F, 0.0F)), facing.local(float2(0.0F, 1.0F)))) * size;
+        const float4 fill = ramp_sample(colors, 0U, look.colors, 0.0F, held.draw.x);
+        const float presence = stamp.framed(held, stamp.reach(held.size, element.scale)) ? held.share * fill.a : 0.0F;
+        return effect_sprite{
+            .place = pixels * (held.site + stamp.swayed(held.site) - frame[2]),
+            .depth = 1.0F / element.scale,
+            .number = element.key,
+            .axes = float4(axes[0], axes[1]),
+            .slope = float2(0.0F),
+            .blur = opened / stamp.pixel,
+            .softness = look.softness,
+            .travel = float3(0.0F),
+            .shape = drawing.shape,
+            .picture = drawing.picture,
+            .light = presence * held.gain * fill.rgb,
+            .opacity = presence * (1.0F - look.additivity)
+        };
     };
-    return shown ? painted() : float4(0.0F);
+    index < count ? void(sprites[index] = placed()) : void();
+    index == 0U ? void(shown = count) : void();
 }
