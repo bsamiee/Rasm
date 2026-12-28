@@ -73,15 +73,15 @@ struct Fixing {
 
     auto distance() const -> Dual<2> { return length(along, across); }
 
-    auto covered(const float radius, const float corner = 1.0F) const -> Dual<2> {
+    auto covered(const float2 half_size, const float corner = INFINITY, const float blend = 0.0F) const -> Dual<2> {
         const auto met = [&] {
-            const float2 half_size(radius);
-            const Dual<2> edge = rounded_box(half_size, corner * radius)(along, across).distance;
-            const Dual<2> seen = frequency_clamp(2.0F * length(gradient(edge.without_unresolved_variance())) / metal::min(apart.x, apart.y));
-            const float filled = 4.0F * radius * radius * Shape_bounds::box(half_size, corner * radius).filled;
-            return shape_coverage(edge) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
+            const float radius = corner_extent(half_size, corner);
+            const Dual<2> edge = rounded_box(half_size, radius)(along, across).distance;
+            const Dual<2> seen = frequency_clamp(2.0F * max(length(gradient(along)) / apart.x, length(gradient(across)) / apart.y));
+            const float filled = 4.0F * half_size.x * half_size.y * Shape_bounds::box(half_size, radius).filled;
+            return shape_coverage(edge, blend) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
         };
-        return own && radius > 0.0F ? met() : Dual<2>();
+        return own && metal::all(half_size > 0.0F) ? met() : Dual<2>();
     }
 };
 

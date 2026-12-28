@@ -55,7 +55,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
     };
     const auto punched = [&](const Surface_state face) {
         constexpr float3 shadow(0.02F);
-        const Dual<2> hole = perforation.nearest(tile).covered(radius, corner);
+        const Dual<2> hole = perforation.nearest(tile).covered(radius, corner * radius);
         const auto behind = fleece.stated() ? fleece.surface() : dielectric_surface(shadow, 1.0F);
         return hole.value > 0.0F ? face.replaced(behind, hole, 3U, 1.0F).with<&Surface_state::pore_depth>(face.pore_depth + (bore - face.pore_depth) * hole).raised(-hole * bore) : face;
     };
