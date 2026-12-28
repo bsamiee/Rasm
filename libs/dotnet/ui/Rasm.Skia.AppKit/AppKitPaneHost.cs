@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using AppKit;
 using CoreAnimation;
 using CoreFoundation;
@@ -21,7 +22,7 @@ namespace Rasm.Skia.AppKit;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class AppKitPaneHost : OverlayHost {
+public sealed partial class AppKitPaneHost : OverlayHost {
     private sealed record Overlay(NSWindow Window, AppKitHostView Seat, Seq<(CoveredView Covered, NSView View)> Regions, IDisposable Watched);
 
     private readonly TimeProvider _clock;
@@ -66,11 +67,10 @@ public sealed class AppKitPaneHost : OverlayHost {
                           .Iter(_ => ignore(Restaged())))
                       from resigned in AppKitAppearance.Observing(NSApplication.DidResignActiveNotification, _ => Deactivated())
                       from activated in AppKitAppearance.Observing(NSApplication.DidBecomeActiveNotification, _ => ignore(Restaged()))
-                      from monitored in use(() => NSEvent.AddLocalMonitorForEventsMatchingMask(NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged,
-                          raised => Monitored(raised).ValueUnsafe()!), static monitor => {
-                              NSEvent.RemoveMonitor(monitor);
-                              monitor.Dispose();
-                          })
+                      from monitored in use(IO.lift(Monitor), static monitor => {
+                          NSEvent.RemoveMonitor(monitor);
+                          monitor.Dispose();
+                      })
                       select unit).Retained.Run();
     }
 
@@ -395,6 +395,24 @@ public sealed class AppKitPaneHost : OverlayHost {
     }
 
     // --- [KEYS]
+
+    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    private static unsafe partial nint AddMonitor(nint receiver, nint selector, NSEventMask mask, BlockLiteral* handler);
+
+    private unsafe Fin<NSObject> Monitor() {
+        delegate* unmanaged<nint, nint, nint> invoke = &Filtered;
+        Func<NSEvent, Option<NSEvent>> filter = Monitored;
+        using BlockLiteral handler = new(invoke, filter, "@@?@");
+        nint monitor = AddMonitor(Class.GetHandle(nameof(NSEvent)), Selector.GetHandle("addLocalMonitorForEventsMatchingMask:handler:"),
+            NSEventMask.KeyDown | NSEventMask.KeyUp | NSEventMask.FlagsChanged, &handler);
+        return Optional(Runtime.GetNSObject<NSObject>(monitor)).ToFin(Fault.Of(SkiaReason.Refused, nameof(Monitored)));
+    }
+
+    [UnmanagedCallersOnly]
+    private static nint Filtered(nint block, nint raised)
+        => HostFaults.Observed(Try.lift(() => Runtime.GetNSObject<NSEvent>(raised) is { } input
+            ? BlockLiteral.GetTarget<Func<NSEvent, Option<NSEvent>>>(block)(input).Map(static next => (nint)next.Handle).IfNone(0)
+            : raised).Run(), nameof(Monitored), None).IfFail(raised);
 
     internal bool Sent(Key pane, InputEvent input) => Sent(input with { Pane = pane });
 
