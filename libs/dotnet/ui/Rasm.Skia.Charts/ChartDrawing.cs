@@ -201,8 +201,8 @@ internal sealed class ChartDrawing {
         return _color.Map(color => color.Placed(data)).IfNone(data);
     }
 
-    private View.Mark Traced(Layer layer, Figure figure, HashSet<StyleState> states, Option<double> value)
-        => new(figure) { Inspect = false, Style = new(layer.Series.Role | Some(StyleRole.Series)) { Series = Data(layer, value), States = states } };
+    private View.Mark Traced(Layer layer, Figure figure, HashSet<StyleState> states, Option<double> value, Option<StyleRole> role = default)
+        => new(figure) { Inspect = false, Style = new(role | layer.Series.Role | Some(StyleRole.Series)) { Series = Data(layer, value), States = states } };
 
     private View Faced(Layer layer, Observation held, HashSet<StyleState> states) {
         View face = held.Face switch {
@@ -214,7 +214,7 @@ internal sealed class ChartDrawing {
             Key = held.Key,
             Accessibility = face.Accessibility with { Label = face.Accessibility.Label || held.Name },
             Style = (face.Style with {
-                Role = face.Style.Role | layer.Series.Role | Some(StyleRole.Series),
+                Role = face.Style.Role | held.Role | layer.Series.Role | Some(StyleRole.Series),
                 States = face.Style.States + states,
                 Series = Data(layer, held.Value || layer.Series.Value),
             }).Combine(layer.Series.Styled(held)),
@@ -412,7 +412,7 @@ internal sealed class ChartDrawing {
         return (layer.Marks.Traced || layer.Series.Overview.Filter(_ => !rows.IsEmpty).Map(draw => draw(rows.Map(static row => row.Of))))
             .Map(figure => Seq(Traced(layer, figure, [], layer.Series.Value)))
             .IfNone(() => rows.ForAll(static row => row.Of.Traced.IsSome)
-                ? rows.Choose(row => row.Of.Traced.Map(figure => Traced(layer, figure, row.States, row.Of.Value)))
+                ? rows.Choose(row => row.Of.Traced.Map(figure => Traced(layer, figure, row.States, row.Of.Value, row.Of.Role)))
                 : toSeq(rows.GroupBy(static row => row.States).OrderBy(static group => group.Key.Contains(StyleState.Chosen)))
                     .Bind(group => Summarized(group.Key, toSeq(group).Map(static row => row.Of).Strict())));
 

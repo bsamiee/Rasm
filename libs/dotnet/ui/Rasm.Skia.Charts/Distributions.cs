@@ -4,12 +4,14 @@ using MathNet.Numerics;
 using MathNet.Numerics.Random;
 using MathNet.Numerics.Statistics;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Operation.Linemerge;
 using NetTopologySuite.Operation.Polygonize;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
@@ -87,15 +89,14 @@ public sealed record Histogram {
     }
 }
 
-file sealed class Isolines(PlotPlane plane, Figure.Field field) {
+file sealed class Isolines(PlotFrame frame, Figure.Field field, bool lines, float least) {
     private const int Corners = 4;
 
     private static readonly (int From, int To)[][] s_parted = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, Corners - 1))];
     private static readonly (int From, int To)[][] s_joined = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, 1))];
 
-    private readonly Figure.Field _field = field;
     private readonly int _width = field.Columns + 2;
-    private readonly float[] _heights = Padded(field);
+    private readonly float[] _heights = Padded(field, lines);
 
     private static (int From, int To)[] Cuts(int shape, int turn)
         => [.. from leaving in Enumerable.Range(0, Corners)
@@ -104,31 +105,49 @@ file sealed class Isolines(PlotPlane plane, Figure.Field field) {
 
     private static bool Corner(int shape, int corner) => ((shape >> (corner % Corners)) & 1) is 1;
 
-    private static float[] Padded(Figure.Field field) {
+    private static float[] Padded(Figure.Field field, bool lines) {
         float[] heights = new float[(field.Columns + 2) * (field.Rows + 2)];
         System.Array.Fill(heights, float.NegativeInfinity);
-        field.Values.Values.Span.AsSpan2D(field.Rows, field.Columns).CopyTo(new Span2D<float>(heights, field.Rows + 2, field.Columns + 2)[1..^1, 1..^1]);
+        Span2D<float> padded = new(heights, field.Rows + 2, field.Columns + 2);
+        field.Values.Values.Span.AsSpan2D(field.Rows, field.Columns).CopyTo(padded[1..^1, 1..^1]);
+        if (!lines) return heights;
+
+        padded.GetRowSpan(1).CopyTo(padded.GetRowSpan(0));
+        padded.GetRowSpan(field.Rows).CopyTo(padded.GetRowSpan(field.Rows + 1));
+        for (int row = 0; row < padded.Height; row++) (padded[row, 0], padded[row, field.Columns + 1]) = (padded[row, 1], padded[row, field.Columns]);
         return heights;
     }
 
-    internal Seq<(Figure.Path Path, float Threshold)> At(float threshold)
-        => Some(threshold).Filter(float.IsFinite).Map(level => {
-            Polygonizer polygons = new(extractOnlyPolygonal: true);
-            GeometryFactory geometry = GeometryFactory.Default;
-            polygons.Add([.. from row in Enumerable.Range(0, _field.Rows + 1)
-                          from column in Enumerable.Range(0, _field.Columns + 1)
-                          let node = row * _width + column
-                          let shape = Inside(node, level) | (Inside(node + 1, level) << 1)
-                              | (Inside(node + _width + 1, level) << 2) | (Inside(node + _width, level) << 3)
-                          where shape is > 0 and < 15
-                          from cut in Cut(node, shape, level)
-                          let start = Crossed(node, cut.From, level)
-                          let end = Crossed(node, cut.To, level)
-                          where start != end
-                          select geometry.CreateLineString([new(start.X, start.Y), new(end.X, end.Y)])]);
-            return toSeq(polygons.GetPolygons().OrderBy(static polygon => polygon.Area)).Bind(static polygon => Figure.Path.Of(polygon))
-                .Map(path => (path with { Vertices = Placed(path.Vertices), Holes = path.Holes.Map(Placed).Strict() }, level));
-        }).IfNone([]);
+    internal Seq<(Figure.Path Path, Tick Level)> At(Tick level)
+        => Some(level.Value).Filter(float.IsFinite).Map(at => (lines ? Merged(Segments(at)) : Enclosed(Segments(at)))
+            .Map(path => path with { Vertices = Placed(path.Vertices), Holes = path.Holes.Map(Placed).Filter(Reaches).Strict() })
+            .Filter(path => !path.Closed || Reaches(path.Vertices)).Map(path => (path, level)).Strict()).IfNone([]);
+
+    private static Seq<Figure.Path> Enclosed(LineString[] segments) {
+        Polygonizer polygons = new(extractOnlyPolygonal: true);
+        polygons.Add(segments);
+        return toSeq(polygons.GetPolygons().OrderBy(static polygon => polygon.Area)).Bind(static polygon => Figure.Path.Of(polygon));
+    }
+
+    private static Seq<Figure.Path> Merged(LineString[] segments) {
+        LineMerger merger = new();
+        merger.Add(segments);
+        return toSeq(merger.GetMergedLineStrings()).Bind(static line => Figure.Path.Of(line));
+    }
+
+    private LineString[] Segments(float threshold)
+        => [.. from row in Enumerable.Range(0, field.Rows + 1)
+               from column in Enumerable.Range(0, field.Columns + 1)
+               let node = row * _width + column
+               let shape = Inside(node, threshold) | (Inside(node + 1, threshold) << 1)
+                   | (Inside(node + _width + 1, threshold) << 2) | (Inside(node + _width, threshold) << 3)
+               where shape is > 0 and < 15 && (!lines || (float.IsFinite(_heights[node]) && float.IsFinite(_heights[node + 1])
+                   && float.IsFinite(_heights[node + _width]) && float.IsFinite(_heights[node + _width + 1])))
+               from cut in Cut(node, shape, threshold)
+               let start = Crossed(node, cut.From, threshold)
+               let end = Crossed(node, cut.To, threshold)
+               where start != end
+               select GeometryFactory.Default.CreateLineString([new(start.X, start.Y), new(end.X, end.Y)])];
 
     private int Inside(int node, float threshold) => float.IsFinite(_heights[node]) && _heights[node] >= threshold ? 1 : 0;
 
@@ -151,9 +170,18 @@ file sealed class Isolines(PlotPlane plane, Figure.Field field) {
         return Vector2.Lerp(Center(low), Center(high), share);
     }
 
-    private Vector2 Center(int node) => new((node % _width - 0.5f) / _field.Columns, (node / _width - 0.5f) / _field.Rows);
+    private Vector2 Center(int node) {
+        Vector2 center = new((node % _width - 0.5f) / field.Columns, (node / _width - 0.5f) / field.Rows);
+        return lines ? Vector2.Clamp(center, Vector2.Zero, Vector2.One) : center;
+    }
 
-    private Seq<Vector2> Placed(Seq<Vector2> ring) => plane.Valued([.. ring]);
+    private Seq<Vector2> Placed(Seq<Vector2> line) => frame.Plane.Valued([.. line]);
+
+    private bool Reaches(Seq<Vector2> loop) {
+        if (!(least > 0f)) return true;
+        SKPoint[] placed = frame.Placed(loop);
+        return float.Max(placed.Max(static at => at.X) - placed.Min(static at => at.X), placed.Max(static at => at.Y) - placed.Min(static at => at.Y)) >= least;
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -198,9 +226,12 @@ internal static class Distributions {
 
     // --- [CONTOURS]
 
-    internal static Seq<Observation> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds)
-        => thresholds.Bind(new Isolines(plane, field).At).Map(static (held, index) =>
-            new Observation(new Key.Ordinal((uint)index), held.Path) { At = held.Path.Vertices[0], Value = (double)held.Threshold }).Strict();
+    internal static Seq<Observation> Contours(PlotFrame frame, Figure.Field field, Seq<Tick> levels, bool lines, float least)
+        => levels.Bind(new Isolines(frame, field, lines, least).At).Map((held, index) => new Observation(new Key.Ordinal((uint)index), held.Path) {
+            At = held.Path.Vertices[0],
+            Value = (double)held.Level.Value,
+            Role = lines ? Some(held.Level.Major ? StyleRole.IndexContour : StyleRole.Contour) : None,
+        }).Strict();
 
     // --- [BINS]
 

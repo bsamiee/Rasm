@@ -4,6 +4,7 @@ using MathNet.Numerics.LinearAlgebra;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -146,11 +147,12 @@ public sealed class SeriesLayoutTests {
     [Fact]
     public void AContourKeepsTheHoleInsideTheIslandItBelongsTo() {
         const int Size = 11;
-        Seq<Observation> islands = Contoured(Size, [..
+        float[] heights = [..
             from y in Enumerable.Range(0, Size)
             from x in Enumerable.Range(0, Size)
             let radius = float.Hypot(x - 5f, y - 5f)
-            select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f]);
+            select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f];
+        Seq<Observation> islands = Contoured(Size, heights);
 
         Assert.Equal(2, islands.Count);
         Figure.Path[] paths = [.. islands.Map(Plotted<Figure.Path>)];
@@ -159,6 +161,22 @@ public sealed class SeriesLayoutTests {
         Assert.All(Assert.Single(ring.Holes), static boundary => {
             Assert.InRange(boundary.X, 0.25f, 0.75f);
             Assert.InRange(boundary.Y, 0.25f, 0.75f);
+        });
+        Assert.Single(Plotted<Figure.Path>(Assert.Single(Contoured(Size, heights, least: 25f))).Holes);
+    }
+
+    [Fact]
+    public void ALevelLineRunsFromBorderToBorderInThePenOfItsLevel() {
+        Figure.Field slope = Figure.Field.Validated(4, 3, new Samples((float[])[0f, 1f, 2f, 3f, 0f, 1f, 2f, 3f, 0f, 1f, 2f, 3f])).ThrowIfFail();
+
+        Seq<Observation> lines = Series.Contours("Height", slope, Some<Seq<Tick>>([new(0.5f, Major: false), new(1.5f, Major: true)]), lines: true).Observations(s_frame).ThrowIfFail();
+
+        Assert.Equal([Some(StyleRole.Contour), Some(StyleRole.IndexContour)], lines.Map(static line => line.Role));
+        Assert.All(lines, static line => {
+            Figure.Path drawn = Plotted<Figure.Path>(line);
+            Assert.False(drawn.Closed);
+            Expect.Close([0f, 1f], [.. Seq(drawn.Vertices[0].Y, drawn.Vertices[^1].Y).Order()], 1e-6f);
+            Assert.All(drawn.Vertices, vertex => Assert.Equal((line.Value.IfNone(0d) + 0.5d) / 4d, vertex.X, 1e-6));
         });
     }
 
@@ -231,6 +249,7 @@ public sealed class SeriesLayoutTests {
         => Flow.Between(groups, Matrix<float>.Build.DenseOfRowArrays(first, second))
             .Bind(flows => Series.Chord("Trade", flows, Some(groups), Fraction.Clamped(gap), Fraction.Half).Observations(s_circle));
 
-    private static Seq<Observation> Contoured(int size, float[] values)
-        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<float>>([0.5f])).Observations(s_frame).ThrowIfFail();
+    private static Seq<Observation> Contoured(int size, float[] values, float least = 0f)
+        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<Tick>>([new(0.5f, Major: true)]), least: least)
+            .Observations(s_frame).ThrowIfFail();
 }
