@@ -115,7 +115,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
              from found in read(frame, world.Solver)
              from lent in IO.lift(found switch {
                  KernelVolume.Held { Resource: TextureLease { Texture: var texture } } => Fin.Succ<IGpuResource>(TextureLease.Lent(texture, owner: frame)),
-                 KernelRows.Held { Resource: BufferLease { Buffer: var buffer } } => Fin.Succ<IGpuResource>(BufferLease.Lent(buffer, owner: frame)),
+                 KernelRows.Held { Resource: BufferLease { Buffer: var buffer } } => BufferLease.Lent(buffer, owner: frame),
                  _ => Fault.Of(MetalReason.Unsupported, found.GetType()),
              })
              select lent).BracketFail()).Bracket()));
@@ -135,12 +135,12 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
             select new Standing<(Solver<OceanSea> Sea, Solver<OceanFoam> Foam)>(world, (sea, foam), [foam, sea, world])).BracketFail();
 
     [Description("Once more with the room of every world no picture reads now, where a Mac has none left. A caller that spares them gets an answer from the room there is")]
-    private IO<T> Roomed<T>(IO<T> solving, bool clears = true) => solving | @catch(error => clears && MetalReason.OutOfMemory.IsCauseOf(error), _ => IO.lift(Clear) >> solving);
+    private IO<T> Roomed<T>(IO<T> solving, bool clears = true) => solving | @catch(error => clears && error.HasReason(MetalReason.OutOfMemory), _ => IO.lift(Clear) >> solving);
 
     private static IO<Standing<TSolver>> Leased<TScene, TSolver>(IScopedAsyncCache<TScene, Standing<TSolver>> worlds, TScene scene, Func<TScene, IO<Standing<TSolver>>> opened) where TScene : SolvedScene {
-        return use(IO.liftVAsync(_ => worlds.ScopedGetOrAddAsync(scene, MadeAsync))).Map(static lease => lease.Value);
+        return use(IO.liftVAsync(environment => worlds.ScopedGetOrAddAsync(scene, missing => MadeAsync(missing, environment)))).Map(static lease => lease.Value);
 
-        async Task<Scoped<Standing<TSolver>>> MadeAsync(TScene missing) => new(await opened(missing).RunAsync().ConfigureAwait(false));
+        async Task<Scoped<Standing<TSolver>>> MadeAsync(TScene missing, EnvIO environment) => new(await opened(missing).RunAsync(environment).ConfigureAwait(false));
     }
 
     private static IScopedAsyncCache<TScene, Standing<TSolver>> Kept<TScene, TSolver>(int capacity) where TScene : SolvedScene
