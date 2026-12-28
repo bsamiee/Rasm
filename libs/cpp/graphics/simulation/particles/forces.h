@@ -505,10 +505,10 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
     const Flow flow = around.flow;
     const Grid sides = flow.grid;
     const float3 start(held.particle.before);
-    const auto rebounded = [&](const float3 velocity, const float3 wall, const float3 normal) {
-        const float3 relative = velocity - wall;
+    const auto rebounded = [&](const float3 arriving, const float3 wall, const float3 normal) {
+        const float3 relative = arriving - wall;
         const float speed = metal::dot(relative, normal);
-        return speed < 0.0F ? wall + (relative - speed * normal) * (1.0F - grip) - bounce * speed * normal : velocity;
+        return speed < 0.0F ? wall + (relative - speed * normal) * (1.0F - grip) - bounce * speed * normal : arriving;
     };
     const auto enclosed = [&] {
         const float3 position(held.particle.position);
@@ -553,12 +553,12 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
             const float4 beside = surface(slid);
             return flown.going(slid + metal::max(grain - beside.w, 0.0F) * beside.xyz, left);
         };
-        return metal::any(float3(extent) != 0.0F) && near.w <= grain ? touched() : flown;
+        return metal::any(float3(extent) != 0.0F) && (share < 1.0F || near.w <= grain) ? touched() : flown;
     };
     const auto confined = [&](const Particle_flight flown) {
-        const float3 radius = metal::min(0.5F * around.size, flown.particle.radius);
-        const float3 lower = metal::select(radius, float3(-INFINITY), sides.open_below | sides.joined);
-        const float3 upper = metal::select(around.size - radius, float3(INFINITY), sides.open_above | sides.joined);
+        const float3 margin = metal::min(0.5F * around.size, flown.particle.radius);
+        const float3 lower = metal::select(margin, float3(-INFINITY), sides.open_below | sides.joined);
+        const float3 upper = metal::select(around.size - margin, float3(INFINITY), sides.open_above | sides.joined);
         const float3 at = float3(flown.particle.position) - sides.origin;
         const float3 speed(flown.particle.velocity);
         const float3 contact = metal::clamp(at, lower, upper);
