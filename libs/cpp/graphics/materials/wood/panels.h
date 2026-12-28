@@ -252,6 +252,10 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 
     // --- [PLIES]
 
+    const auto bound = [](const material_constituent adhesive, const Surface_state beneath) __attribute__((always_inline)) {
+        return beneath.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
+            adhesive.surface(), uint(material_wood_joint), 0.0F, Dual<2>(), 0.0F, adhesive.resistance(beneath.hardness));
+    };
     const auto laid = [&](const uint step, const Surface_state body) __attribute__((always_inline)) -> Surface_state {
         const bool outer = step > 0U;
         const material_layup plies = outer ? band : layup;
@@ -261,8 +265,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const auto matted = [&]() __attribute__((always_inline)) {
                 const Laid_ply next = plies.laid(metal::min(ply.index + 1U, order.count - 1U), order);
                 const bool alike = next.ply.body == ply.ply.body && next.ply.substance == ply.ply.substance;
-                const Surface_state binder = start.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-                    plies.adhesive.surface(), uint(material_wood_joint), 0.0F, 0.0F, plies.adhesive.resistance(start.hardness));
+                const Surface_state binder = bound(plies.adhesive, start);
                 return substance.flaked(ply, alike ? next : ply, start, binder, wet);
             };
             switch (ply.ply.body) {
@@ -276,8 +279,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         };
         const Surface_state cut = plies.cut(outer ? held.with<&Surface_state::stock>(turned()) : held, uint(material_wood_joint), formed, outer ? inward : level, outer ? Dual<2>() : parting);
         const auto glued = [&] {
-            const Surface_state glue = held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::hardness>(
-                band.adhesive.surface(), uint(material_wood_joint), 0.0F, band.adhesive.resistance(held.hardness));
+            const Surface_state glue = bound(band.adhesive, held);
             return covered(covered(body, cut, strip), glue, outline_coverage(inward - strips.depth, band.bond));
         };
         return outer ? glued() : cut;
