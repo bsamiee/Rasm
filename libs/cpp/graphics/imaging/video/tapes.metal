@@ -32,7 +32,8 @@ static inline auto driving_line(const metal::texture2d<float, metal::access::rea
     const uint2 at = grid_position();
     const auto clock = video::Raster_clock::of(sent, component.get_width());
     const float driving = clock.seen(int(at.x), at.y) ? driving_level(drive, at) : 0.0F;
-    const float4 value = video::recorded(clock, tape, {weights, samples, own, group.x, int(at.x)}, at.y, driving, video::Scanlines{component});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::recorded(clock, tape, stretch, at.y, driving, video::Scanlines{component});
     metal::all(at < texture_extent(track)) ? track.write(value, at) : void();
 }
 
@@ -47,6 +48,7 @@ static inline auto driving_line(const metal::texture2d<float, metal::access::rea
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
     const auto clock = video::Raster_clock::of(sent, track.get_width());
-    const float4 value = video::played(clock, tape, {weights, samples, own, group.x, int(at.x)}, at.y, driving_line(drive, at.y, clock), video::Scanlines{track});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::played(clock, tape, stretch, at.y, driving_line(drive, at.y, clock), video::Scanlines{track});
     metal::all(at < texture_extent(component)) ? component.write(value, at) : void();
 }

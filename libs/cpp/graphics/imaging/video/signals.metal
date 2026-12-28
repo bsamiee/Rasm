@@ -83,7 +83,8 @@
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const float4 value = video::encoded(video::Raster_clock::of(sent, component.get_width()), {weights, samples, own, group.x, int(at.x)}, at.y, video::Scanlines{component});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::encoded(video::Raster_clock::of(sent, component.get_width()), stretch, at.y, video::Scanlines{component});
     metal::all(at < texture_extent(wires)) ? wires.write(value, at) : void();
 }
 
@@ -100,7 +101,8 @@
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
     const auto driving = [&](const int column, const int line) { return metal::is_null_texture(drive) ? float4(0.0F) : video::Scanlines{drive}(column, line); };
-    const float4 value = video::patched(video::Raster_clock::of(sent, wires.get_width()), patch, {weights, samples, own, group.x, int(at.x)}, at.y, video::Scanlines{wires}, driving);
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::patched(video::Raster_clock::of(sent, wires.get_width()), patch, stretch, at.y, video::Scanlines{wires}, driving);
     metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
 }
 
@@ -113,7 +115,8 @@
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const float4 value = video::transmitted(video::Raster_clock::of(sent, wires.get_width()), channel, {weights, samples, own, group.x, int(at.x)}, at.y, video::Scanlines{wires});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::transmitted(video::Raster_clock::of(sent, wires.get_width()), channel, stretch, at.y, video::Scanlines{wires});
     metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
 }
 
@@ -128,7 +131,8 @@
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const float4 value = video::demodulated(video::Raster_clock::of(sent, wires.get_width()), decoder, {weights, samples, own, group.x, int(at.x)}, at.y, video::Scanlines{wires});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::demodulated(video::Raster_clock::of(sent, wires.get_width()), decoder, stretch, at.y, video::Scanlines{wires});
     metal::all(at < texture_extent(colors)) ? colors.write(value, at) : void();
 }
 
@@ -141,7 +145,8 @@
     threadgroup float4 weights[video_tap_limit];
     threadgroup float4 samples[video_window_limit];
     const uint2 at = grid_position();
-    const float4 value = video::decoded(video::Raster_clock::of(sent, colors.get_width()), decoder, {weights, samples, own, group.x, int(at.x)}, at.y, video::Scanlines{colors});
+    const video::Line_group stretch{weights, samples, own, group.x, int(at.x)};
+    const float4 value = video::decoded(video::Raster_clock::of(sent, colors.get_width()), decoder, stretch, at.y, video::Scanlines{colors});
     metal::all(at < texture_extent(component)) ? component.write(value, at) : void();
 }
 

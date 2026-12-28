@@ -524,7 +524,7 @@ static inline auto folded_level(const float level, const float limit) -> float {
 // --- [ENCODING]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto encoded(const Raster_clock clock, const Line_group group, const uint line, const Read component) -> float4 {
+[[gnu::always_inline]] static inline auto encoded(const Raster_clock clock, const thread Line_group& group, const uint line, const Read component) -> float4 {
     const float2 heading = bearing(clock.signal.standard.source.axis);
     const metal::float2x2 basis(float2(-heading.y, heading.x), heading);
     const auto filter = symmetric(clock.pass(clock.signal.standard.source));
@@ -547,7 +547,7 @@ template <typename Read>
 // --- [PATCHING]
 
 template <typename Read, typename Drive>
-[[gnu::always_inline]] static inline auto patched(const Raster_clock clock, const Video_patch patch, const Line_group group, const uint line, const Read wires, const Drive drive) -> float4 {
+[[gnu::always_inline]] static inline auto patched(const Raster_clock clock, const Video_patch patch, const thread Line_group& group, const uint line, const Read wires, const Drive drive) -> float4 {
     const auto between = clock.between();
     const auto driving = [&](const int column) { return clock.seen(column, line) ? drive(column, int(line)) : float4(0.0F); };
     const auto pulled = [&](const int column) {
@@ -582,7 +582,7 @@ template <typename Read, typename Drive>
 // --- [TRANSMISSION]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto transmitted(const Raster_clock clock, const Video_channel channel, const Line_group group, const uint line, const Read wires) -> float4 {
+[[gnu::always_inline]] static inline auto transmitted(const Raster_clock clock, const Video_channel channel, const thread Line_group& group, const uint line, const Read wires) -> float4 {
     const bool airborne = clock.signal.wiring == video_wiring_composite && (channel.carrier_noise > 0.0F || channel.echo > 0.0F || channel.beat > 0.0F);
     const float2 echo = channel.echo * bearing(channel.echo_phase);
     const int late = int(metal::rint(channel.echo_delay * clock.rate));
@@ -608,7 +608,7 @@ template <typename Read>
 // --- [DECODING]
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto demodulated(const Raster_clock clock, const Video_decoder decoder, const Line_group group, const uint line, const Read wires) -> float4 {
+[[gnu::always_inline]] static inline auto demodulated(const Raster_clock clock, const Video_decoder decoder, const thread Line_group& group, const uint line, const Read wires) -> float4 {
     const bool shared = clock.signal.wiring == video_wiring_composite;
     const auto axes = clock.axes(line);
     const auto filter = symmetric(clock.pass(decoder.band.chroma[0], decoder.band.lobes));
@@ -620,7 +620,7 @@ template <typename Read>
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto decoded(const Raster_clock clock, const Video_decoder decoder, const Line_group group, const uint line, const Read colors) -> float4 {
+[[gnu::always_inline]] static inline auto decoded(const Raster_clock clock, const Video_decoder decoder, const thread Line_group& group, const uint line, const Read colors) -> float4 {
     const bool sequential = clock.sequential();
     const bool combs = sequential || (clock.signal.wiring != video_wiring_component && decoder.comb > 0.0F);
     const float shared = clock.signal.wiring == video_wiring_composite && !sequential ? decoder.comb_luma : 0.0F;

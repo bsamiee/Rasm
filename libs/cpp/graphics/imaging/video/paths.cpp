@@ -31,6 +31,7 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto settling = 4.2F;
+constexpr auto outside = plane(scheduling_format_any, 0U, 0U);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,7 +51,6 @@ struct Route {
 
 struct Studio {
     const Video_path& path;
-    const scheduling_request& request;
     scheduling_resource signal;
     std::uint32_t frame;
 };
@@ -196,13 +196,11 @@ auto seen(const Studio& studio, std::vector<Resource> pictures, const Video_came
     return {.resources = std::move(pictures), .records = {signal_at(studio, video_wiring_component, 0U), Record{camera}}};
 }
 
-auto outside(Plan& plan, const Studio& studio, std::uint32_t role) -> Resource { return plan.supplied(role, plane(scheduling_format_any, studio.request.width, studio.request.height)); }
-
 auto driving(Plan& plan, const Studio& studio, const std::vector<Stage>& stages, Resource shown) -> std::vector<Resource> {
     return std::views::indices(std::uint32_t{video_drive_shown} + 1U) | std::views::transform([&](std::uint32_t drive) {
         const auto named = drive != video_drive_none && std::ranges::any_of(stages, [&](const Stage& stage) { return stage.drive == drive; });
         const auto role = std::uint32_t{video_role_first_drive} + drive - std::uint32_t{video_drive_first};
-        const auto light = !named ? Resource::none : drive == video_drive_shown ? shown : outside(plan, studio, role);
+        const auto light = !named ? Resource::none : drive == video_drive_shown ? shown : plan.required(role, outside);
         return light == Resource::none ? Resource::none : plan.run(scan(studio), studio.signal, seen(studio, {light, Resource::none, Resource::none}, {}));
     }) | std::ranges::to<std::vector>();
 }
@@ -244,12 +242,7 @@ auto planned(const Video_path& path, const scheduling_request& request) -> Plan 
     const auto& raster = path.standard.raster;
     const auto width = samples_in_line(path);
     const auto frames = std::max(std::floor(path.seconds / (double{raster.line} * raster.lines)), 0.0);
-    const Studio studio{
-        .path = path,
-        .request = request,
-        .signal = plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(width), raster.lines),
-        .frame = static_cast<std::uint32_t>(std::fmod(frames, 0x1p32))
-    };
+    const Studio studio{.path = path, .signal = plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(width), raster.lines), .frame = static_cast<std::uint32_t>(std::fmod(frames, 0x1p32))};
     const auto picture = plane(scheduling_format_rgba16_float, static_cast<std::uint32_t>(std::ceil(width * double{raster.picture} / double{raster.line})), raster.active);
     const auto route = routed(path);
     const auto returns = std::ranges::any_of(route.stages, [](const Stage& stage) static { return stage.drive == video_drive_shown; });
@@ -258,7 +251,7 @@ auto planned(const Video_path& path, const scheduling_request& request) -> Plan 
         const auto source =
             path.camera.lag > 0.0F ? plan.kept(video_pair_source, as_role(video_role_source, studio.signal)) : Kept{.previous = Resource::none, .next = plan.result(video_role_source, studio.signal)};
         plan.update(
-            scan(studio), source.next, seen(studio, {outside(plan, studio, video_role_picture), outside(plan, studio, video_role_later), source.previous}, path.camera), scheduling_access_written);
+            scan(studio), source.next, seen(studio, {plan.required(video_role_picture, outside), plan.supplied(video_role_later, outside), source.previous}, path.camera), scheduling_access_written);
         return source.next;
     };
     const auto wire = [&] {

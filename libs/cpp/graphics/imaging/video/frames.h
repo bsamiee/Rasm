@@ -38,7 +38,19 @@ typedef struct Display_frame {
     uint32_t height;
 } Display_frame;
 
+typedef struct Display_tube_showing {
+    Display_tube display;
+    Display_frame frame;
+} Display_tube_showing;
+
+typedef struct Display_panel_showing {
+    Display_panel display;
+    Display_frame frame;
+} Display_panel_showing;
+
 static_assert(sizeof(Display_frame) == 112U && alignof(Display_frame) == 8U);
+static_assert(sizeof(Display_tube_showing) == 968U && alignof(Display_tube_showing) == 8U);
+static_assert(sizeof(Display_panel_showing) == 1064U && alignof(Display_panel_showing) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,10 +72,10 @@ static inline Display_view display_panel_view(const Display_panel panel) {
 #pragma clang diagnostic pop
 
 [[gnu::nothrow]] MEANING("Passes that show a picture on a tube and look at it") size_t
-    imaging_tube_plan(const Display_tube* tube, const Display_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_tube_plan(const Display_tube_showing* showing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that show a picture on a panel, an LED wall or through a projector and look at it") size_t
-    imaging_panel_plan(const Display_panel* panel, const Display_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_panel_plan(const Display_panel_showing* showing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
