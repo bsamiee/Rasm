@@ -37,7 +37,7 @@ constexpr constant float heat_hurst = 0.7F;
 typedef struct SUBJECT(form) material_clay {
     uint32_t name WORD("Name a lot or a figure finds it by");
     material_mix body MEANING("Fines, sand and grit it was mixed of, with the color, pores and hardness it fires to where its tint and its pores are 1");
-    packed_float3 band TINT("Color of the thin band between its rim and a heart starved of air, over that of the rim, black for none");
+    packed_float3 band TINT("Color of the pale band around a heart or a flash that starved of air and burned clean again, over that of the clay beside it, black for none");
     field_response tint TINT("Color a firing in clean air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response starved TINT("Color a firing starved of air gives it over that color, by the kelvin it reached") FOLLOWS(parameter_unit_kelvin, 800.0F, 2000.0F);
     field_response pores PARAMETER(
@@ -136,7 +136,7 @@ typedef struct SUBJECT(pattern) material_kiss_marks {
 
 typedef struct SUBJECT(color) material_kiln {
     material_fired_lot_rows lots MEANING("What each lot of the layout was made of, how it was shaped and its place in the fire");
-    float temperature PARAMETER(parameter_unit_kelvin, 800.0F, 2000.0F, "Peak in the middle of the setting, held for three hours. Each doubling of that time tells like 11 K more")
+    float temperature PARAMETER(parameter_unit_kelvin, 800.0F, 2000.0F, "Peak in the middle of the setting, held for three hours. Four times as long tells like 10 K more")
         USUAL(1100.0F, 1500.0F) PER_PIECE;
     float gradient PARAMETER(parameter_unit_kelvin_difference, -500.0F, 500.0F, "Heat from the foot of the setting to its top") USUAL(0.0F, 120.0F) PER_PIECE;
     float drift PARAMETER(parameter_unit_kelvin_difference, 0.0F, 300.0F, "Standard deviation of heat across one face") USUAL(0.0F, 40.0F);
@@ -181,7 +181,7 @@ struct Kiln_heat {
     Dual<2> temperature;
     Dual<2> reduction;
     Dual<2> skin MEANING("Share that still has the face it was fired with");
-    float band MEANING("How far the place lies in the band between rim and heart");
+    float band MEANING("How far the place lies in the band around a heart or a flash");
     Dual<2> ashed MEANING("Share the flame that left most ash reached");
     uint flame;
 };
@@ -242,8 +242,11 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         Dual<2> heat;
         Dual<2> air = 1.0F;
         Dual<2> ashed;
+        float band = 0.0F;
         uint flame = 0U;
     };
+
+    const auto bordered = [](const Dual<2> share) { return metal::max(4.0F * share.value * (1.0F - share.value) - math_tau * share.variance, 0.0F); };
 
     const Opened_body body = Opened_body::of(held);
     const Dual<2> face = 1.0F - body.deeper(0.0F, metal::max(rind, finest_relief));
@@ -260,7 +263,13 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         const auto met = [&] {
             const Dual<2> share = flame.reach(held.element, held.stock, stream) * (1.0F - covered) * (1.0F - body.deeper(0.0F, metal::max(flame.depth, finest_relief)));
             const bool glazed = flame.ash > 0.0F && share.value > before.ashed.value;
-            return Fire{before.heat + share * flame.heat, before.air * (1.0F - share * flame.reduction), glazed ? share : before.ashed, glazed ? index : before.flame};
+            return Fire{
+                before.heat + share * flame.heat,
+                before.air * (1.0F - share * flame.reduction),
+                glazed ? share : before.ashed,
+                before.band + bordered(share) * flame.reduction,
+                glazed ? index : before.flame
+            };
         };
         return flame.pieces.holds(held.unit, stream) ? met() : before;
     });
@@ -271,7 +280,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         piece.temperature + uneven + rimmed + fire.heat - covered * kissed.heat,
         1.0F - fire.air * (1.0F - core * heart) * (1.0F - piece.lot.reduction),
         1.0F - body.deeper(0.0F, finest_relief),
-        4.0F * core.value * (1.0F - core.value) * heart,
+        metal::min(fire.band + bordered(core) * heart, 1.0F),
         fire.ashed,
         fire.flame
     };
