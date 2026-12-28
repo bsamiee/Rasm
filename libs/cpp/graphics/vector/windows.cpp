@@ -400,7 +400,7 @@ auto leaves_of(std::span<const Window> windows, std::span<const vector_totals> t
 
 class Picture_plan {
 public:
-    Picture_plan(Plan& plan, const Block& block, const vector_viewing& viewing, std::span<const Window> windows)
+    Picture_plan(Plan& plan, const Block& block, const vector_viewing& viewing, std::span<const Window> windows [[clang::lifetimebound]])
         : plan_{std::ref(plan)}, block_{block}, viewing_{viewing}, windows_{windows}, drawing_{.resource = plan.supplied(vector_picture_role_drawing, buffer(block.bytes.size()))} {
         std::ranges::transform(kept_buffers, std::back_inserter(kept_), [&](const Kept_buffer& held) { return Shared_buffer{held.role, windows | std::views::transform(held.bytes)}; });
     }

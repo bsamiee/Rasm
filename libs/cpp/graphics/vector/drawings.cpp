@@ -315,7 +315,7 @@ private:
 
 class Preparation {
 public:
-    Preparation(Drawing_rows rows, std::span<const Look> before, std::span<vector_change> changed)
+    Preparation(Drawing_rows rows, std::span<const Look> before [[clang::lifetimebound]], std::span<vector_change> changed [[clang::lifetimebound]])
         : rows_{std::move(rows)}, before_{before}, changed_{changed}, first_items_(rows_.nodes.size() + 1U) {
         const auto& [curves, contours, before] = rows_.outlines;
         std::ranges::transform(std::views::zip(before, before | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
