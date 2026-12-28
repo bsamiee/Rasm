@@ -434,7 +434,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal (StageLayout Next, Dispatch Dispatch) Listing(StageLayout prior, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered, NodaTime.Duration now) {
         HashSet<LiveState> states = live(this);
         return Relaid(Panes.Filter(pane => !prior.Trees.Find(pane.Pane).Exists(tree => ReferenceEquals(tree, pane.Tree))
-            && !Layouts.Listed(Pass(Some(pane.Tree), pane.Content, pane.Frame.Frame.Width, states, hovered), pane.Tree.Layout))
+            && !Lattice.Covers(Pass(Some(pane.Tree), pane.Content, pane.Frame.Frame.Width, states, hovered), pane.Tree.Layout))
             .Map(static pane => pane.Pane), live, hovered, now);
     }
 

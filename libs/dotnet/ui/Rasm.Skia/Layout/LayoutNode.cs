@@ -120,8 +120,36 @@ internal closed record LayoutNode {
 
     internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
 
+    // --- [MEASUREMENT]
+
+    internal float Basis(PhysicalAxis along, float space) => Sized(along).Based(along.Of(Intrinsic), space, Cascade.Theme);
+
+    internal float Occupied(PhysicalAxis along, float space) {
+        (float basis, float most, float weight, float least, _) = Sized(along).Track(along.Of(Intrinsic), space, Cascade.Theme);
+        return float.Min(most, float.MaxNumber(least, weight > 0f ? space : float.Min(basis, space)));
+    }
+
     internal Lazy<float> Least => s_minimumWidths.GetValue(this, static node => new(
         () => Layouts.Measure(node, PhysicalAxis.Horizontal, float.PositiveInfinity, minimum: true)));
+
+    internal float MinimumWidth {
+        get {
+            Sizing sizing = Sized(PhysicalAxis.Horizontal);
+            return sizing.Definite(Cascade.Theme).IfNone(() => sizing.Limits.Clamped(Least.Value, Cascade.Theme));
+        }
+    }
+
+    internal Option<float> Aspect
+        => (View.BoxSizing.Aspect || View.Style.Role.Bind(_ => Style.Cascaded.Aspect)
+                || View.Case<View.Plotted>().Bind(static plotted => plotted.Plane.Aspect)).Map(static ratio => (float)ratio)
+            || View.Case<View.Image>().Map(static image => image.Rules.NaturalSize(image.Source.Info.Size))
+                .Map(static size => size.Width / size.Height).Filter(static ratio => ratio is > 0f and < float.PositiveInfinity);
+
+    internal float Gap
+        => View.Case<View.Flex>()
+            .Filter(_ => !(View.Style.Role.IsSome && Style.Cascaded.Lengths.ContainsKey(LengthProperty.Gap)))
+            .Map(stack => Cascade.Theme.Points(stack.Gap))
+            .IfNone(() => Style[LengthProperty.Gap]);
 
     // --- [BOUNDS]
 
@@ -288,6 +316,11 @@ internal closed record LayoutNode {
                 Limits: state.Limits.AddOrUpdate(child, axis.Of(state.Next)),
                 Next: axis.With(state.Next, Mirrors && axis == PhysicalAxis.Horizontal ? child.Frame.Right : axis.Of(child.Frame.Location)))).IfNone(state)).Limits;
     }
+
+    internal LayoutNode Moved(PhysicalAxis along, float start)
+        => along.Of(Frame.Location).CompareTo(start) is 0 ? this : this with { Frame = along.Spanned(Frame, start, along.Of(Frame.Size)) };
+
+    internal LayoutNode Shown(Seq<LayoutNode> placed) => this with { Members = placed, Children = placed };
 
     internal LayoutNode WithChildren(Seq<LayoutNode> children)
         => Children == children ? this : this with { Children = children, Members = Corresponding(Members, Children, children) };

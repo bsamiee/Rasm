@@ -359,7 +359,7 @@ public closed partial record Part {
 
         private Option<Key> Advanced(HitTarget aim, Key lead, Bearing toward, int sign) {
             Option<(LayoutNode Layout, View.List List)> listing = Listing(aim.Owner.Layout, lead);
-            int tracks = listing.Map(static held => Layouts.LineTrackCount(held.Layout, held.List)).IfNone(1);
+            int tracks = listing.Map(static held => Lattice.PerLine(held.Layout, held.List)).IfNone(1);
             bool across = listing.Exists(held => held.List.Axis != toward.Along);
             return (toward.Granularity == Granularity.Page ? Rowed(Seen(aim.Tree, aim.Owner.Layout))
                 : across && tracks is 1 && Entry(lead) == lead ? None

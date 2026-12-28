@@ -86,7 +86,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             (float spacing, Seq<float> settled, SKSize footprint) = slices.Match(
                 Some: slice => {
                     float gap = float.Min(film.Spacing.Map(theme.Points).IfNone(1f), size.Width / count);
-                    float available = Layouts.WithoutGaps(size.Width, gap, count);
+                    float available = Extents.WithoutGaps(size.Width, gap, count);
                     float floor = float.Min(1f / count, film.Rest.Limits.Solved(theme).Least / available);
                     float limit = 1f - (count - 1) * floor;
                     Option<int> anchor = lead.Filter(_ => count > 1 && slice.ChosenShare.IsSome);
@@ -104,14 +104,14 @@ public sealed partial record CollectionView<T> where T : notnull {
             TrackPartition target = TrackPartition.FromWidths(settled);
             (TrackPartition sampled, Option<double> points) = SamplePartition(target, shown.Keys, None, theme);
             Seq<(float Start, float End)> spans = sampled.Spans.Strict();
-            float naturalExtent = Layouts.Summed(settled, 0f);
+            float naturalExtent = Extents.Summed(settled, 0f);
             float extent = points.Map(float.CreateSaturating).IfNone(naturalExtent);
             Seq<float> widths = sampled == target && extent.CompareTo(naturalExtent) is 0
                 ? settled : spans.Map(span => (span.End - span.Start) * extent).Strict();
             (Seq<OutlineRow<CollectionItem>> tracked, Seq<float> lengths) = mirrored ? (shown.Rows.Rev(), widths.Rev()) : (shown.Rows, widths);
             Seq<Key> tiles = shown.Keys + addition.Map(static _ => s_added).ToSeq();
             float height = square ? widths.Max(addition.Map(_ => size.Height).IfNone(0f)) : size.Height;
-            float total = Layouts.Summed(tiles.Map(Extent), spacing);
+            float total = Extents.Summed(tiles.Map(Extent), spacing);
             return FrameSurface(choose.Drawn(member => new List(PhysicalAxis.Horizontal, tiles, key => shown.ByKey.Find(key)
                 .Map(tile => member(Tile(tile.Row, tile.Index, widths[tile.Index]), key)).IfNone(() => addition.IfNone(Empty))) {
                 BoxSizing = FixedSize(slices.IsSome ? size : new SKSize(total, height)),
@@ -171,9 +171,9 @@ public sealed partial record CollectionView<T> where T : notnull {
         Seq<float> neighbors = film.Neighbours.Map(theme.Points).Strict();
         float gap = film.Spacing.Map(theme.Points).IfNone(() => theme.Points(Gap.Cell));
         bool dense = Weight.IsNone && film.Widths != FramePolicy.Preserved && least < rest &&
-            count * rest + (lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Layouts.WithoutGaps(size.Width, gap, count);
+            count * rest + (lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Extents.WithoutGaps(size.Width, gap, count);
         float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
-        float room = float.Max(0f, Layouts.WithoutGaps(size.Width, spacing, count) - (adding ? size.Height + spacing : 0f));
+        float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, count) - (adding ? size.Height + spacing : 0f));
         double totalWeight = weights.Sum(static weight => (double)weight);
         float Clamped(float width) => float.Clamp(width, least, float.Max(rest, least));
         int siblings = count - (lead.IsSome ? 1 : 0);

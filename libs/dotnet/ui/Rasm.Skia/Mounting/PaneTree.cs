@@ -109,7 +109,7 @@ internal sealed record PaneTree {
                 from list in At(prefix)
                 from node in list.Layout.View.Case<View.List>()
                 from key in path.At(prefix.Count)
-                from reserved in Layouts.Reserved(list.Layout, node, key)
+                from reserved in Lattice.Reserved(list.Layout, node, key)
                 select NodePlace.Absolute(reserved, list.Frame.Location)).Head).Map(target => ScrollAncestors(path).Fold(
                 (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
                 (held, scroller) => At(scroller.Owner).Map(owner => scroller.Revealing(NodePlace.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
@@ -392,7 +392,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
             (true, true) => state.Damaged(Reaching()),
             (false, true) => Inside(state.Damaged(Reaching()) with { Covered = true }) with { Covered = state.Covered },
             (false, false) => Inside((before.Corners != after.Corners || !before.Style.Equals(after.Style)
-                || (before.Children.IsEmpty && after.Children.IsEmpty && !Layouts.VisuallySame(before.View, after.View))) switch {
+                || (before.Children.IsEmpty && after.Children.IsEmpty && !ViewComparison.SameLook(before.View, after.View))) switch {
                     true => state.Damaged([Damage.Painted(before, was), Damage.Painted(after, now)]),
                     false => state,
                 }),

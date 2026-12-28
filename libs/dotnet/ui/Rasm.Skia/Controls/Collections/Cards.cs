@@ -85,7 +85,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         Sizing track = fitted.Map<Sizing>(static fit => new Sizing.Fixed(new Metric.Points(fit.Width))).IfNone(Sizing.Fill);
         Tracks columns = new(toSeq(Enumerable.Repeat(track, count)));
         ElementStyle spacing = gallery.Spacing.Map(metric => ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, metric)] })).IfNone(ElementStyle.None);
-        float cellWidth = fitted.Map(static fit => fit.Width).IfNone(() => float.Max(1f, Layouts.WithoutGaps(context.Width, gap, count) / count));
+        float cellWidth = fitted.Map(static fit => fit.Width).IfNone(() => float.Max(1f, Extents.WithoutGaps(context.Width, gap, count) / count));
         SKSize Tile(int span) {
             float width = span * cellWidth + (span - 1) * gap;
             return new(width, fitted.Map(static fit => fit.Height)

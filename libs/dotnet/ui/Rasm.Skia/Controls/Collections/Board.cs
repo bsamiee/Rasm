@@ -42,7 +42,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
             > 0f and < float.PositiveInfinity and var size => int.Clamp(int.CreateSaturating((context.Width + gap) / (float.Max(size, 1f) + gap)), 1, requested),
             _ => 1,
         };
-        float width = float.Max(1f, Layouts.WithoutGaps(context.Width, gap, columns) / columns);
+        float width = float.Max(1f, Extents.WithoutGaps(context.Width, gap, columns) / columns);
         float height = float.Max(1f, width / (float)Cell);
         Tracks tracks = new(toSeq(Enumerable.Repeat(Sizing.Fill, columns)));
         Seq<TilePosition> cells = items.Fold((Free: HashMap<int, int>(), Row: 0, Column: 0, Band: 0, End: 0, Cells: Seq<TilePosition>()), (state, entry) => {
