@@ -7,7 +7,6 @@
 #include "growth.h"
 #include "leaks.h"
 #include "liquids.h"
-#include "stains.h"
 #include "vines.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
