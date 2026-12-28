@@ -228,7 +228,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             Accessibility = row.Placed(hierarchical: true) with {
                 Role = AccessibilityRole.TreeItem,
                 Label = name,
-                Expanded = row.Disclosure.Expanded,
+                Expanded = row.Expanded,
             },
         };
 

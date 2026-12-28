@@ -8,7 +8,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -286,7 +285,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     private Option<View> Chevron(Key owner, string title) {
         bool collapsed = Graph.Collapsed.Contains(owner);
-        return Folds ? Some(DisclosureState.Of(!collapsed).Drawn(
+        return Folds ? Some(Buttons.Disclosure(!collapsed,
             Committed(owner, Say(collapsed ? "Graph.Expand" : "Graph.Collapse"), graph => graph.Folded(!collapsed, owner)), owner, title)) : None;
     }
 

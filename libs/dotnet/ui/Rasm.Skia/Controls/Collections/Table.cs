@@ -169,7 +169,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
                 Accessibility = row.Placed(Collection.Hierarchical, Collection.Selected.Contains(row.Key)) with {
                     Role = Collection.Hierarchical ? AccessibilityRole.TreeItem : AccessibilityRole.Row,
                     Label = name,
-                    Expanded = row.Disclosure.Expanded,
+                    Expanded = row.Expanded,
                     Grid = new AccessibilityGrid { RowIndex = index },
                 },
             };

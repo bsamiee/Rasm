@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -103,7 +102,7 @@ internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) wher
         => new(Sections.Map(section => section with { Rows = section.Rows.Filter(row => kept(row.Item.Item)).Strict() }).Strict()) { Ranked = Ranked };
 }
 
-internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure) where T : notnull {
+internal sealed record OutlineRow<T>(T Item, Key Key, Option<bool> Expanded) where T : notnull {
     internal Seq<T> Above { get; init; }
     internal int ChildCount { get; init; }
     internal Seq<Key> Path { get; init; } = [Key];
@@ -126,7 +125,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
         }) : None;
 
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
-        => toSeq(Enumerable.Repeat(DisclosureState.Spacer, Depth)).Add(Disclosure.Drawn(toggle(Key), Key, label));
+        => toSeq(Enumerable.Repeat(Buttons.Disclosure(None), Depth)).Add(Buttons.Disclosure(Expanded, toggle(Key), Key, label));
 
     [Description("Changes or drops the items the paths lead to, and hands their parents the children that are left")]
     internal static Fin<Seq<T>> Rewritten(Seq<T> items, Seq<Seq<Key>> paths, Func<T, Key> key, Option<(Func<T, Seq<T>> Read, Func<T, Seq<T>, Fin<T>> Write)> children, Func<T, Fin<Option<T>>> change) {
@@ -145,7 +144,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
 
     internal static Seq<OutlineRow<T>> Listed(Seq<T> items, Func<T, Key> identity) {
         Seq<(T Item, Key Key)> keyed = toSeq(items.Map(item => (Item: item, Key: identity(item))).DistinctBy(static entry => entry.Key)).Strict();
-        return keyed.Map((entry, index) => new OutlineRow<T>(entry.Item, entry.Key, DisclosureState.Leaf) { Position = index + 1, SetSize = keyed.Count }).Strict();
+        return keyed.Map((entry, index) => new OutlineRow<T>(entry.Item, entry.Key, None) { Position = index + 1, SetSize = keyed.Count }).Strict();
     }
 
     internal static Seq<OutlineRow<T>> Flatten(Seq<T> roots, Func<T, Seq<T>> children, Func<T, Key> key,
@@ -166,7 +165,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, DisclosureState Disclosure
             Seq<OutlineRow<T>> descendants = expanded ? Level(kids, above.Add(item), path, seen) : [];
             bool branches = kept.Match(Some: matches => expanded ? !descendants.IsEmpty : AnyMatch(kids, matches, seen), None: () => !kids.IsEmpty);
             return branches || kept.ForAll(matches => matches(item))
-                ? Some((new OutlineRow<T>(item, at, branches ? DisclosureState.Of(expanded) : DisclosureState.Leaf) { Above = above, ChildCount = kids.Count, Path = path }, descendants)) : None;
+                ? Some((new OutlineRow<T>(item, at, branches ? Some(expanded) : None) { Above = above, ChildCount = kids.Count, Path = path }, descendants)) : None;
         }
 
         bool AnyMatch(Seq<T> items, Func<T, bool> matches, HashSet<Key> seen)

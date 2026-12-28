@@ -278,7 +278,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<View> Heading(CollectionSection<T> section, CultureInfo culture)
         => section.Heading.Map<View>(heading => new Flex(PhysicalAxis.Horizontal, [
-            .. heading.Group.Map(key => DisclosureState.Of(section.Open).Drawn(Toggling(key).Filter(_ => Asked.Terms.IsEmpty), key, heading.Name)).ToSeq(),
+            .. heading.Group.Map(key => Buttons.Disclosure(section.Open, Toggling(key).Filter(_ => Asked.Terms.IsEmpty), key, heading.Name)).ToSeq(),
             .. (from key in heading.Group from draw in GroupFace select Seq(draw(key, section.Found))).IfNone(() => [
                 new Text(heading.Name) { Role = TypeRole.Label, MaxLines = 1 },
                 CommandAppearance.Badge(culture.Figure(section.Found.Count, "N0")),

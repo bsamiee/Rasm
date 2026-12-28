@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
@@ -83,11 +84,11 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         bool hierarchical = Collection.Hierarchical;
         bool open = Unfolded(row.Key);
         Option<BoxSizing> thumbnail = List.Thumbnail.Filter(_ => item.Face.Picture.IsSome);
-        bool bodied = !item.Face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
-        DisclosureState disclosure = bodied ? DisclosureState.Of(open) : row.Disclosure;
+        bool bodied = !item.Face.Body.IsEmpty && (!hierarchical || row.Expanded.IsNone);
+        Option<bool> expanded = bodied ? open : row.Expanded;
         View line = new View.Flex(PhysicalAxis.Horizontal, [
-            .. hierarchical || bodied ? (row with { Disclosure = disclosure }).Indented(
-                key => hierarchical && !Collection.Asked.Terms.IsEmpty && row.Disclosure == DisclosureState.Open ? None : Toggled(key), item.Face.Name) : [],
+            .. hierarchical || bodied ? (row with { Expanded = expanded }).Indented(
+                key => hierarchical && !Collection.Asked.Terms.IsEmpty && row.Expanded == Some(true) ? None : Toggled(key), item.Face.Name) : [],
             item.Faced(thumbnail),
             .. row.Item.Index.Section.Filter(_ => hierarchical).Map<View>(static section => new View.Text(section) { Role = TypeRole.Note }).ToSeq(),
             .. row.Count(culture).ToSeq(),
@@ -102,14 +103,14 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
             .. item.Body.Filter(_ => open).ToSeq(),
             .. separated ? Seq(View.Divider(PhysicalAxis.Vertical)) : [],
         ]) {
-            BoxSizing = new BoxSizing(Sizing.Fill, List.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
+            BoxSizing = new BoxSizing(Sizing.Fill, List.RowHeight) { Sticks = row.Expanded.Map(static _ => PhysicalAxis.Vertical) },
             Style = ElementStyle.None with { States = item.Marks },
             Behavior = Behavior.None with { Menu = item.Menu, Drop = Collection.Receiving(Rows, row.Key) },
             Accessibility = row.Placed(hierarchical, Collection.Selected.Contains(row.Key)) with {
                 Role = hierarchical ? AccessibilityRole.TreeItem : AccessibilityRole.ListItem,
                 Label = item.Face.Name,
                 Help = row.Item.Match.Map(match => match.Said(culture)),
-                Expanded = disclosure.Expanded,
+                Expanded = expanded,
             },
         };
     }

@@ -258,7 +258,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                         .. link.ToSeq(),
                         .. (from more in folded
                            from held in Layout
-                           let chevron = DisclosureState.Of(open).Drawn(Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
+                           let chevron = Buttons.Disclosure(open, Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
                            select open || more.Rows.Exists(Owner.Configured) ? chevron.WithState(StyleState.Changed) : chevron).ToSeq(),
                         .. field.Action.Filter(action => Owner.Shown(action.Command)).Map(action => {
                             View button = action.Command.Button(State);
