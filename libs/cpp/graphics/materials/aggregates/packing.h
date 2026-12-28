@@ -489,7 +489,8 @@ struct Particle_window {
 // --- [SHAPE]
 
 static inline auto sample_orientation(const float3 draw, const float alignment) -> metal::float3x3 {
-    const float cosine = metal::mix(2.0F * draw.x - 1.0F, 1.0F, alignment);
+    const float side = 2.0F * draw.x - 1.0F;
+    const float cosine = metal::copysign(metal::mix(metal::abs(side), 1.0F, alignment), side);
     const float3 pole(metal::sqrt(1.0F - cosine * cosine) * bearing(math_tau * draw.y), cosine);
     const float3 aside = metal::normalize(metal::cross(metal::abs(pole.z) < M_SQRT1_2_F ? float3(0.0F, 0.0F, 1.0F) : float3(1.0F, 0.0F, 0.0F), pole));
     const float2 turn = bearing(math_tau * draw.z);
