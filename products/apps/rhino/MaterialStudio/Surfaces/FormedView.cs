@@ -30,6 +30,6 @@ internal static class FormedView {
         : Fault.Of(RhinoReason.Unsupported, nameof(FormedView))) with {
         Shown = static _ => OperatingSystem.IsMacOS(),
         Help = "Draws the active view as its materials are formed, under the sun, sky and lamps of the model. "
-            + "The environment for skylight is also what mirrors show and what stands behind the model.",
+            + "Rhino sets the sky, reflections and background separately.",
     };
 }

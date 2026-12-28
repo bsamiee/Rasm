@@ -45,11 +45,10 @@ internal sealed class ModelScene {
     private sealed record Part(MeshBody Body, Point3d At);
 
     [Description("What Rhino has stated up to its last batch, ahead of what the passes hold")]
-    private sealed record Stated(float Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, Option<SceneEnvironment> Sky) {
+    private sealed record Stated(float Gamma, HashMap<uint, uint> Worn, Option<uint> Floor, HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments) {
+        internal HashSet<SceneEnvironment> Skies => toHashSet(Environments.Values);
         internal HashSet<uint> Materials => toHashSet(toSeq(Worn.Values) + Floor.ToSeq());
     }
-
-    private sealed record Sky(SceneEnvironment Shown, Func<SceneSurroundings> Light);
 
     private sealed record Model(float Gamma, MaterialScene Scene) {
         internal HashMap<uint, SceneInstance> Instances { get; init; }
@@ -64,12 +63,10 @@ internal sealed class ModelScene {
         internal bool Grounded { get; init; }
         internal HashMap<Guid, Func<float, SceneLamp>> Lamps { get; init; }
         internal Option<Func<float, SceneLamp>> Sun { get; init; }
-        internal HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments { get; init; }
+        internal HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> Environments { get; init; }
+        internal HashMap<SceneEnvironment, SceneSurroundings> Around { get; init; }
         internal bool Skylit { get; init; }
-        internal Option<SceneEnvironment> Sky { get; init; }
-
-        [Description("The last sky that was turned into light, on while skylight is")]
-        internal (Option<SceneEnvironment> Shown, SceneSurroundings Light) Around { get; init; } = (None, Dark);
+        internal bool Backdrop { get; init; }
         internal (Color4f Top, Color4f Bottom) Behind { get; init; } = (Color4f.Black, Color4f.Black);
     }
 
@@ -89,7 +86,7 @@ internal sealed class ModelScene {
     private readonly double _meters;
     private readonly Point3d _origin;
     private readonly LanguageExt.Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
-    private readonly LanguageExt.Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
+    private readonly LanguageExt.Ref<HashMap<SceneEnvironment, Owned<Func<SceneSurroundings>>>> _skies = Ref(HashMap<SceneEnvironment, Owned<Func<SceneSurroundings>>>());
     private readonly LanguageExt.Ref<HashMap<uint, Owned<Cover>>> _read = Ref(HashMap<uint, Owned<Cover>>());
     private readonly Func<(double Altitude, Option<Transform> Laid), MeshBody> _levels;
     private readonly Atom<Stated> _stated;
@@ -100,7 +97,7 @@ internal sealed class ModelScene {
         (_start, _library, _sampling, _run, _tolerances) = (start, library, sampling, run, tolerances);
         (_meters, _origin) = (Quantities.From(1d, start.Document.ModelUnits).Meters.ToDouble(), start.Camera.Target);
         _levels = memoUnsafe<(double Altitude, Option<Transform> Laid), MeshBody>(Level);
-        _stated = Atom(new Stated(gamma, [], None, None));
+        _stated = Atom(new Stated(gamma, [], None, []));
         _model = Atom(new Model(gamma, new MaterialScene { Light = new SceneLighting(Dark), Origin = Some(Metric(_origin)) }));
     }
 
@@ -160,7 +157,7 @@ internal sealed class ModelScene {
                select uint.Min(samples, caught);
 
         IO<uint> Lit(SceneRenderer scenes, MaterialScene scene, PixelExtent extent, Memory<float> target, int part) {
-            SceneLighting dark = light with { Lamps = [], Surroundings = Dark };
+            SceneLighting dark = light with { Lamps = [], Surroundings = Dark, Reflection = None, Background = None };
             return from first in Draw(scene.Light, target, 0)
                    from other in more.IsEmpty ? IO.pure(first) : (
                        from buffer in use(() => MemoryOwner<float>.Allocate(target.Length))
@@ -195,7 +192,7 @@ internal sealed class ModelScene {
         Span2D<Vector4> rows = MemoryMarshal.Cast<float, Vector4>(pixels.AsSpan()).AsSpan2D(size.Height, size.Width);
         ReadOnlySpan<Vector4> open = MemoryMarshal.Cast<float, Vector4>(bare);
         ReadOnlySpan<Vector4> held = MemoryMarshal.Cast<float, Vector4>(cast);
-        bool sky = model.Sky.IsSome && !model.Scene.Shapes.IsEmpty;
+        bool sky = model.Backdrop && !model.Scene.Shapes.IsEmpty;
         Vector3 top = sky ? default : Linear(model.Behind.Top, model.Gamma);
         Vector3 bottom = sky ? default : Linear(model.Behind.Bottom, model.Gamma);
         for (int row = 0; row < size.Height; row++) {
@@ -217,13 +214,13 @@ internal sealed class ModelScene {
 
     // --- [READING]
 
-    [Description("Reads the materials, the sky and the gamma that changes bring, and answers what hands them to the pass that takes the changes")]
+    [Description("Reads the materials, the environments and the gamma that changes bring, and answers what hands them to the pass that takes the changes")]
     private IO<IO<Unit>> Read(SceneChanges changes) {
         (Stated held, bool every) = (_stated.Value, changes.Workflow.IsSome);
         Stated stated = held with {
             Worn = changes.Materials.AsIterable().Fold(Edited(held.Worn, changes.Instances, static found => Some(found.MaterialId)), static (rows, row) => rows.TrySetItem(row.Key, row.Value)),
             Floor = changes.Ground.Map(static ground => ground.MaterialId).IfNone(held.Floor),
-            Sky = changes.Environments.Find(RenderSettings.EnvironmentUsage.Skylighting).IfNone(held.Sky),
+            Environments = Edited(held.Environments, changes.Environments, static sky => Some(sky)),
         };
         return !every && stated == held ? IO.pure(unitIO)
             : from gamma in every ? Lights.PreProcessGamma(_start.Document) : IO.pure(held.Gamma)
@@ -231,20 +228,23 @@ internal sealed class ModelScene {
               let materials = stated.Materials
               from covers in toSeq(materials).Filter(id => !known.Contains(id)).Strict().MapM(id =>
                   Scopes.Owned(Else(Covered(id), Plain, nameof(RenderMaterial))).Scoped(Some(_run)).Map(cover => (id, cover)))
-              from lent in stated.Sky.Filter(sky => every || held.Sky != Some(sky)).Traverse(sky => Scopes.Owned(
-                  Else(Lit(sky, gamma), () => new Sky(sky, static () => Dark), nameof(RenderEnvironment))).Scoped(Some(_run))).As()
+              let skies = stated.Skies
+              let preceding = held.Skies
+              from lent in toSeq(skies).Filter(sky => every || !preceding.Contains(sky)).Strict().MapM(sky =>
+                  Scopes.Owned(Else(Lit(sky, gamma), static () => static () => Dark, nameof(RenderEnvironment))).Scoped(Some(_run)).Map(light => (sky, light)))
               from kept in _stated.SwapIO(_ => stated with { Gamma = gamma })
               select from prior in _read.Exchange(rows => rows.Filter((id, _) => materials.Contains(id)).AddOrUpdateRange(covers))
                      from dropped in toSeq(prior.AsIterable()).Filter(row => !materials.Contains(row.Key) || every).Strict().IterM(static row => row.Value.Release)
-                     from replaced in lent.Traverse(sky => _sky.Exchange(_ => Some(sky)).Bind(static prior => prior.Traverse(static spent => spent.Release).As())).As()
+                     from replaced in _skies.Exchange(rows => rows.Filter((sky, _) => skies.Contains(sky)).AddOrUpdateRange(lent))
+                     from released in toSeq(replaced.AsIterable()).Filter(row => every || !skies.Contains(row.Key)).Strict().IterM(static row => row.Value.Release)
                      select unit;
     }
 
-    private IO<Sky> Lit(SceneEnvironment sky, float gamma)
+    private IO<Func<SceneSurroundings>> Lit(SceneEnvironment sky, float gamma)
         => from content in _start.Scene.Content(sky.Id)
            from environment in IO.lift(content.Environment.ToFin(Fault.Of(RhinoReason.Missing, sky.Id)))
            from light in MaterialPainter.Around(environment, gamma)
-           select new Sky(sky, light);
+           select light;
 
     // --- [CHANGES]
 
@@ -505,18 +505,22 @@ internal sealed class ModelScene {
     // --- [LIGHT]
 
     private IO<Model> Relit(Model held, SceneChanges changes) {
-        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> environments = held.Environments.AddOrUpdateRange(changes.Environments.AsIterable());
+        HashMap<RenderSettings.EnvironmentUsage, SceneEnvironment> environments = Edited(held.Environments, changes.Environments, static sky => Some(sky));
         bool skylit = changes.Skylight.Map(static sky => sky.Enabled).IfNone(held.Skylit);
-        Option<SceneEnvironment> sky = environments.Find(RenderSettings.EnvironmentUsage.Skylighting).Bind(identity).Filter(_ => skylit);
+        bool backdrop = changes.Settings.Map(static settings => settings.BackgroundStyle is BackgroundStyle.Environment).IfNone(held.Backdrop);
         HashMap<Guid, Func<float, SceneLamp>> lamps = Edited(Edited(held.Lamps, changes.Lights, row => Lamp(row.Light)), changes.DynamicLights.Map(static light => Some(light)), Lamp);
         Option<Func<float, SceneLamp>> sun = changes.Sun.Match(Some: Lamp, None: () => held.Sun);
-        (Option<SceneEnvironment> Shown, SceneSurroundings Light) before = changes.Workflow.IsSome ? (None, Dark) : held.Around;
-        return from around in sky.IsNone || sky == before.Shown ? IO.pure(before) : Shone(before)
+        HashSet<SceneEnvironment> skies = toHashSet(environments.Values);
+        return from pending in _skies.Exchange(static _ => [])
+               from fresh in toSeq(pending.AsIterable()).MapM(row => Else(IO.lift(row.Value.Value), static () => Dark, nameof(RenderEnvironment))
+                   .Ensuring(row.Value.Release).Map(light => (row.Key, light)))
+               let around = held.Around.Filter((sky, _) => skies.Contains(sky)).AddOrUpdateRange(fresh)
+               let seen = environments.Map(sky => around.Find(sky).IfNone(Dark))
                select held with {
                    Around = around,
                    Environments = environments,
                    Skylit = skylit,
-                   Sky = sky,
+                   Backdrop = backdrop,
                    Lamps = lamps,
                    Sun = sun,
                    Behind = changes.Settings.Map(static settings => settings.BackgroundStyle switch {
@@ -525,18 +529,14 @@ internal sealed class ModelScene {
                        _ => (Color4f.Black, Color4f.Black),
                    }).IfNone(held.Behind),
                    Scene = held.Scene with {
-                       Light = new SceneLighting(sky.IsSome ? around.Light : Dark, (sun.ToSeq() + toSeq(lamps.Values)).Map(lamp => lamp(held.Gamma)).Strict()) {
+                       Light = new SceneLighting(skylit ? seen.Find(RenderSettings.EnvironmentUsage.Skylighting).IfNone(Dark) : Dark, (sun.ToSeq() + toSeq(lamps.Values)).Map(lamp => lamp(held.Gamma)).Strict()) {
+                           Reflection = seen.Find(RenderSettings.EnvironmentUsage.Reflection),
+                           Background = backdrop ? seen.Find(RenderSettings.EnvironmentUsage.Background) : Some(Dark),
                            Unit = Some(UnitsNet.Length.FromMeters(1)), White = UnitsNet.Luminance.FromCandelasPerSquareMeter(White),
                        },
                    },
                };
     }
-
-    [Description("Turns the sky that was read last into light, once, and lets go of what it was read with")]
-    private IO<(Option<SceneEnvironment> Shown, SceneSurroundings Light)> Shone((Option<SceneEnvironment> Shown, SceneSurroundings Light) before)
-        => _sky.Exchange(static _ => None).Bind(read => read.Match(
-            Some: owned => Else(IO.lift(() => (Some(owned.Value.Shown), owned.Value.Light())), () => (Some(owned.Value.Shown), Dark), nameof(RenderEnvironment)).Ensuring(owned.Release),
-            None: () => IO.pure(before)));
 
     [Description("A light as Raytraced weighs one of its kind: what falls on a surface that faces it a meter away, or for a tube what it gives off. Its light falls off with the square of the distance, whatever the light states")]
     private Option<Func<float, SceneLamp>> Lamp(Light light) {
@@ -581,7 +581,7 @@ internal sealed class ModelScene {
 public static class MetalRenderEngine {
     [Description("""
         A renderer for a display mode, which names it by its id. It shows each design as it forms, a wall with its own maps and relief where it rises, and other materials as even surfaces, under the sun, the sky and the lamps of the model, and gathers light while nothing changes.
-        Rhino's environment for skylight lights the model, is mirrored and stands behind it, whatever the model states for the other two. Clipping planes leave solids closed, also those in parts that wear different materials
+        Rhino chooses the environment for skylight, reflections and the background independently. Clipping planes leave solids closed, also those in parts that wear different materials
         """)]
     public static RenderEngine Of(LocalizeStringPair caption, TimeProvider clock, Guid id, SceneSampling? sampling = null)
         => new(caption, clock, start => ModelScene.Open(start, sampling ?? SceneSampling.Moving)) { Viewport = new ViewportMode(id) };
