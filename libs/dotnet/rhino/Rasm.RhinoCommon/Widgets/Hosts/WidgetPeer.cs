@@ -147,7 +147,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             Presentation = IO.lift(() => Presentation(_requested)),
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
-            Edits = Some(_edits ??= new EditSamples(Sampled)),
+            Edits = _edits ??= new EditSamples(source.Together, Sampled),
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => HostNative.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
                 | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO),
         };

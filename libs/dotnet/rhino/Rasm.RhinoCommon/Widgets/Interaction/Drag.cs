@@ -5,8 +5,10 @@ using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -17,7 +19,7 @@ namespace Rasm.RhinoCommon.Widgets.Interaction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DragReading(Bound Binding, Seq<double> Initial, Seq<double> Requested, Seq<double> Resolved);
+internal sealed record DragReading(Bound Binding, Seq<double> Initial, Seq<double> Requested, Seq<double> Resolved);
 
 public sealed record Drag(params Seq<PartMotion> Motions) {
     private static readonly Guide s_guide = new();
@@ -103,29 +105,22 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     private sealed record PointerReading(PointMove Pointer, Seq<DragReading> Values, Option<Transform> Preview);
 
-    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(
-        Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme,
-        Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Seq<PartMotion> carriers = default)
+    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(PartHold held, Rhino.RhinoDoc doc, PickMoment moment)
         => (from supported in IO.lift(() => Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure))
-            from pressed in IO.lift(() => AtPress(scope, carriers))
-            from placement in IO.lift(() => PartMotion.Placement(pressed.Scope, Carriers(carriers)))
+            from pressed in IO.lift(() => AtPress(held.Scope, held.Part.Motions))
+            from placement in IO.lift(() => PartMotion.Placement(pressed.Scope, Carriers(held.Part.Motions)))
             from inverse in IO.lift(Returned(placement))
-            from start in IO.lift(() => (contact.Bind(static held => held.Surface).Filter(static at => at.IsValid) | Conversions.Present(anchor))
-                .ToFin(Fault.Of(RhinoReason.Invalid, anchor)))
+            from start in IO.lift(() => (held.Contact.Bind(static at => at.Surface).Filter(static at => at.IsValid) | Conversions.Present(held.Anchor))
+                .ToFin(Fault.Of(RhinoReason.Invalid, held.Anchor)))
             from motions in Motions.MapM(motion => motion.Captured(pressed.Scope))
             let drag = pressed.Drag with { Motions = motions }
             from path in Guide.Constraint.Match(Some: static guide => IO.pure(Some(guide)),
                 None: () => drag.Path(pressed.Scope, inverse * start).Bind(guide =>
                     guide.Traverse(value => WorldGuide(value, placement)).As()))
-            let direction = path.Bind(constraint => Direction(constraint, start))
-            from scrub in contact.Filter(_ => Scrub.IsSome).Traverse(held => Viewports.With(doc, held.Viewport,
-                active => IO.lift(() => Viewports.Screen(active.Viewport).Map(screen => (held.Client, Axis: drag.Axis(pressed.Scope, start, placement, inverse, screen), held.Dpi))
-                    .ToFin(Fault.Of(RhinoReason.Unavailable, held.Viewport))))).As()
-            from current in atomIO(Option<PointerReading>.None)
-            select drag.Request(doc, pressed.Scope, start, moment, together, theme, path, feedback, current,
-                placement, inverse, direction, contact.Filter(_ => !AcrossViewports || Scrub.IsSome)
-                    .Map(static held => held.Viewport), scrub)).OnMainThread;
+            from scrub in held.Contact.Filter(_ => Scrub.IsSome).Traverse(at => Viewports.With(doc, at.Viewport,
+                active => IO.lift(() => Viewports.Screen(active.Viewport).Map(screen => (at.Client, Axis: drag.Axis(pressed.Scope, start, placement, inverse, screen), at.Dpi))
+                    .ToFin(Fault.Of(RhinoReason.Unavailable, at.Viewport))))).As()
+            select drag.Request(held with { Scope = pressed.Scope }, doc, moment, start, placement, inverse, path, scrub)).OnMainThread;
 
     internal Seq<PartMotion> Carriers(Seq<PartMotion> motions)
         => motions.Filter(held => !Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
@@ -165,11 +160,12 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         });
     }
 
-    private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(
-        Rhino.RhinoDoc doc, ScalarScope scope, Point3d start, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme,
-        Option<GuideConstraint> path, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback, Atom<Option<PointerReading>> current,
-        Transform placement, Transform inverse, Option<Vector3d> direction, Option<Guid> captured,
-        Option<(Point2d Client, Vector2d Axis, double Dpi)> scrub) {
+    private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(PartHold held, Rhino.RhinoDoc doc, PickMoment moment, Point3d start,
+        Transform placement, Transform inverse, Option<GuideConstraint> path, Option<(Point2d Client, Vector2d Axis, double Dpi)> scrub) {
+        ScalarScope scope = held.Scope;
+        Atom<Option<PointerReading>> current = Atom(Option<PointerReading>.None);
+        Option<Guid> captured = held.Contact.Filter(_ => !AcrossViewports || Scrub.IsSome).Map(static at => at.Viewport);
+        Option<Vector3d> direction = path.Bind(constraint => Direction(constraint, start));
         Option<Point3d> basis = Base.Map(place => place.Value(scope));
         Seq<Guid> previews = toSeq(Previews.Distinct()).Strict();
         Point3d origin = inverse * start;
@@ -186,7 +182,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
         Fin<Seq<DragReading>> Resolve(Pointer pointer, Option<RhinoViewport> view, Seq<DragReading> previous) {
             KeyModifiers modifiers = pointer.Keys.Modifiers;
-            ScalarScope held = scope with { Held = () => modifiers };
+            ScalarScope live = scope with { Held = () => modifiers };
             Option<(RhinoViewport Viewport, ViewportScreen Screen, Point2d Client, double Dpi)> client =
                 from port in view
                 from screen in Viewports.Screen(port)
@@ -195,14 +191,14 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
             Option<Point3d> snapped = pointer.Exact
                 ? Some(pointer.At)
                 : client.Filter(_ => !SnapCurves.IsEmpty && Guide.Permits.HasFlag(GuidePermits.ObjectSnap))
-                    .Bind(at => ClosestSnap(held, basis.IfNone(start), pointer.At, at.Viewport, at.Screen, at.Client, at.Dpi));
+                    .Bind(at => ClosestSnap(live, basis.IfNone(start), pointer.At, at.Viewport, at.Screen, at.Client, at.Dpi));
             return snapped.Map(at => At(at, exact: true)).IfNone(() =>
                 Scrub.IsSome && pointer.Parent.IsSome
                 ? (from at in client.ToFin(Fault.Of(RhinoReason.Declined, pointer.View))
-                   from input in (scrub || at.Screen.Project(start).Map(atStart => (Client: atStart, Axis: Axis(held, start, placement, inverse, at.Screen), at.Dpi)))
+                   from input in (scrub || at.Screen.Project(start).Map(atStart => (Client: atStart, Axis: Axis(live, start, placement, inverse, at.Screen), at.Dpi)))
                        .ToFin(Fault.Of(RhinoReason.Declined, start))
                    select (input.Axis, Delta: (at.Client - input.Client) / input.Dpi))
-                    .Bind(move => ScrubAt(held, move.Axis, move.Delta, theme))
+                    .Bind(move => ScrubAt(live, move.Axis, move.Delta, held.Theme))
                 :
                     (from port in view
                      from constraint in path
@@ -211,13 +207,19 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                      select project(pointer.At)).Match(Some: at => At(at, exact: true), None: () => At(pointer.At, exact: false)));
 
             Fin<Seq<DragReading>> At(Point3d at, bool exact)
-                => Solved(held, origin, inverse * at, exact, view.Map(port => (port, pointer.Keys, placement)), previous, basis.Map(point => inverse * point));
+                => Solved(live, origin, inverse * at, exact, view.Map(port => (port, pointer.Keys, placement)), previous, basis.Map(point => inverse * point));
         }
+
+        IO<Seq<DragReading>> Followed(PointMove move, Option<PointerReading> previous)
+            => (from number in move.Typed from primary in Motions.Last where primary.By.Rows.Exists(static rows => rows.Count is 1) select (primary.By, number)).Match(
+                Some: typed => Viewports.With(doc, move.View.Viewport, live => IO.lift(() => typed.By.Read(new TypedNumber(typed.By, typed.number,
+                    Viewports.Units(doc, Some(live.Viewport)))).Bind(value => Typed(scope, typed.By, value)))),
+                None: () => Read(new Pointer(move.At, move.WindowPoint, move.Snap, move.View, move.Keys, Typed: false), previous));
 
         IO<Unit> Preview(PointMove move)
             => (from previous in current.ValueIO
-                from readings in Read(new Pointer(move.At, move.WindowPoint, move.Snap, move.View, move.Keys, move.Typed.IsSome), previous)
-                from written in together(Applied(readings, EditPhase.Preview, feedback))
+                from readings in Followed(move, previous)
+                from written in held.Samples.Together(Applied(held, readings, EditPhase.Preview))
                 let shown = previews.IsEmpty ? None : Displacement(scope, readings).ToOption().Map(transform => placement * transform * inverse)
                 from kept in current.SwapIO(_ => Some(new PointerReading(move, readings, shown)))
                 select unit) | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO);
@@ -225,11 +227,10 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         IO<Unit> Commit(PointPick pick)
             => from keys in HeldKeys.Read
                from observed in current.ValueIO
-               let matching = observed.Filter(sample => Matches(pick, keys, sample.Pointer))
-               from readings in matching.Match(
+               from readings in observed.Filter(sample => Matches(pick, keys, sample.Pointer)).Match(
                    Some: static sample => IO.pure(sample.Values),
                    None: () => Read(new Pointer(pick.Point, pick.WindowPoint, pick.Snap, pick.View, keys, pick.GotDefault || pick.WindowPoint.IsNone), observed))
-               from applied in together(Applied(readings, EditPhase.Commit, feedback))
+               from applied in held.Samples.Together(Applied(held, readings, EditPhase.Commit))
                select unit;
 
         static bool Matches(PointPick pick, HeldKey keys, PointMove sample)
@@ -237,8 +238,8 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 && !pick.GotDefault && pick.Snap == sample.Snap && keys.Modifiers == sample.Keys.Modifiers
                 && sample.At == pick.Point && sample.Resolved == pick.Resolved;
 
-        PointHandler painted = PointHandler.DynamicDraw(args => current.ValueIO.Bind(held =>
-            held.Bind(static sample => sample.Preview).Filter(static moved => !moved.IsIdentity)
+        PointHandler painted = PointHandler.DynamicDraw(args => current.ValueIO.Bind(shown =>
+            shown.Bind(static sample => sample.Preview).Filter(static moved => !moved.IsIdentity)
                 .Map(moved => IO.lift(() => previews.Iter(id => Optional(doc.Objects.FindId(id)).Iter(obj => args.Display.DrawObject(obj, moved)))))
                 .IfNone(unitIO)));
 
@@ -328,30 +329,31 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     // --- [SOLVING]
 
-    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false,
-        Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Seq<PartMotion> carriers = default)
+    internal IO<Unit> Moved(PartHold held, Point3d to, EditPhase phase)
         => phase == EditPhase.Begin || phase == EditPhase.Cancel
-            ? (this with { Joins = ActiveJoins(scope) }).Bindings().Filter(static binding => binding.Settable)
+            ? (this with { Joins = ActiveJoins(held.Scope) }).Bindings().Filter(static binding => binding.Settable)
                 .IterM(binding => binding.Read(new PhaseEdit(binding, phase)))
-            : IO.lift(() => Solve(scope, start, end, snapped, carriers: carriers, ruling: ruling)).Bind(rows => Applied(rows, phase, feedback));
+            : IO.lift(() => Solve(held, to)).Bind(readings => Applied(held, readings, phase));
 
-    internal Fin<Seq<StagedEdit>> Prepared(ScalarScope scope, Point3d start, Point3d end, Seq<PartMotion> carriers)
-        => Solve(scope, start, end, carriers: carriers)
-            .Bind(static readings => Encoded(readings, static (codec, values) => codec.Prepared(values)));
+    internal Fin<Seq<StagedEdit>> Prepared(PartHold held, Point3d to)
+        => Solve(held, to).Bind(static readings => Encoded(readings, static (codec, values) => codec.Prepared(values)));
 
-    public Fin<Seq<DragReading>> Solve(ScalarScope scope, Point3d start, Point3d end, bool snapped = false, Seq<DragReading> previous = default,
-        Seq<PartMotion> carriers = default, Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default)
+    private Fin<Seq<DragReading>> Solve(PartHold held, Point3d to)
         => (from supported in Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure)
-            from captured in AtPress(scope, carriers)
-            from outer in PartMotion.Placement(captured.Scope, Carriers(carriers))
+            from pressed in AtPress(held.Scope, held.Part.Motions)
+            from outer in PartMotion.Placement(pressed.Scope, Carriers(held.Part.Motions))
             from inverse in Returned(outer)
-            select (captured.Drag, captured.Scope, outer, inverse))
-            .Bind(state => state.Drag.Solved(state.Scope, state.inverse * start, state.inverse * end, snapped,
-                ruling.Map(held => (held.Viewport, held.Keys, state.outer)), previous, Base.Map(place => state.inverse * place.Value(state.Scope))));
+            select (pressed.Drag, pressed.Scope, inverse))
+            .Bind(state => state.Drag.Solved(state.Scope, state.inverse * held.Anchor, state.inverse * to, snapped: false, None, [],
+                Base.Map(place => state.inverse * place.Value(state.Scope))));
 
-    public Fin<Seq<DragReading>> Solve(ScalarScope scope, Bound binding, double requested)
-        => AtPress(scope).Bind(captured => captured.Drag.Typed(captured.Scope, binding, requested));
+    private sealed record TypedNumber(Bound Value, double Number, Rhino.LengthUnit Unit) : IShapeReader<Fin<double>> {
+        public Fin<double> Read<T>() where T : notnull
+            => Value is Bound<T> typed && typed.InBaseCoordinates() is { Domain: Domain<T>.Measured { Scale.Notation: var notation } } basis
+                ? Domain.Numbered(basis.Value, notation.Based(Number, Unit)).IfNone(() => Fault.Of(RhinoReason.Unsupported, Value.Key))
+                    .Bind(value => typed.FromBaseCoordinates(value)).Bind(value => Domain.Number(value).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))
+                : Fault.Of(RhinoReason.Unsupported, Value.Key);
+    }
 
     private Fin<Seq<DragReading>> Typed(ScalarScope scope, Bound binding, double requested)
         => (from writable in Fault.Unless(binding.Settable, RhinoReason.Declined, binding.Key)
@@ -364,10 +366,10 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
             select new DragReading(binding, initial, value.Cons(initial.Tail), represented))
             .Bind(reading => Motions.IsEmpty || Motions.Exists(motion => motion.By.Key == binding.Key) ? Joined(scope, [reading]) : Seq(reading));
 
-    internal IO<Unit> Entered(ScalarScope scope, Bound binding, double value, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback)
-        => IO.lift(() => Solve(scope, binding, value)).Bind(readings => Applied(readings, EditPhase.Commit, feedback));
+    internal IO<Unit> Entered(PartHold held, Bound binding, double value)
+        => IO.lift(() => AtPress(held.Scope).Bind(pressed => pressed.Drag.Typed(pressed.Scope, binding, value))).Bind(readings => Applied(held, readings, EditPhase.Commit));
 
-    public Fin<Transform> Displacement(ScalarScope scope, Seq<DragReading> readings)
+    private Fin<Transform> Displacement(ScalarScope scope, Seq<DragReading> readings)
         => from initial in PartMotion.Placement(readings.Fold(scope, static (held, reading) => Holding(held, reading.Binding, reading.Initial)), Motions)
            from inverse in Returned(initial)
            let resolved = readings.Fold(scope, static (held, reading) => Holding(held, reading.Binding, reading.Resolved))
@@ -387,10 +389,9 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
     private static Seq<double> Initial(ScalarScope scope, BoundComponents codec)
         => codec.Rows.Map((_, index) => scope.InitialComponent(codec.Bound, index)).Strict();
 
-    private static IO<Unit> Applied(Seq<DragReading> readings, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback)
-        => from writes in IO.lift(Encoded(readings, (codec, values) => codec.Written(values, phase)))
-           from written in feedback.Map(send => send(readings.Map(static row => (row.Binding.Key, row.Requested)))).IfNone(unitIO) >> writes.IterM(identity)
-           select unit;
+    private static IO<Unit> Applied(PartHold held, Seq<DragReading> readings, EditPhase phase)
+        => IO.lift(Encoded(readings, (codec, values) => codec.Written(values, phase)))
+            .Bind(writes => held.Samples.Requested(held.Owner, readings.Map(static row => (row.Binding.Key, row.Requested))) >> writes.IterM(identity));
 
     private static Fin<Seq<T>> Encoded<T>(Seq<DragReading> readings, Func<BoundComponents, ReadOnlySpan<double>, Fin<T>> encode)
         => readings.Filter(static row => row.Binding.Settable).TraverseM(row => BoundComponents.For(row.Binding)

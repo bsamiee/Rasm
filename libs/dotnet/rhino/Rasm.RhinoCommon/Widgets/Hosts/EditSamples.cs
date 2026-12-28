@@ -1,17 +1,25 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.Skia.Styling;
+using Rhino;
+using Rhino.Input;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<double> Values)>, IO<Unit>>? sent = null) {
+internal sealed class EditSamples(Func<IO<Unit>, IO<Unit>> together, Func<EditSamples.Stage, Seq<(Key Key, Seq<double> Values)>, IO<Unit>>? sent = null) {
     internal enum Stage { Initial, Requested, Released }
 
     private readonly Ref<(object? Owner, HashMap<Key, Seq<double>> Initial, HashMap<Key, Seq<double>> Requested)> _values =
         Ref<(object? Owner, HashMap<Key, Seq<double>> Initial, HashMap<Key, Seq<double>> Requested)>(default);
+
+    internal IO<Unit> Together(IO<Unit> edits) => together(edits);
 
     internal ScalarScope Scoped(ScalarScope resting, object? owner = null)
         => resting with {
@@ -30,15 +38,15 @@ internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<doub
                    ? candidates.Filter(row => !prior.Initial.ContainsKey(row.Key)) : candidates)
            select unit;
 
-    internal Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>> Feedback(object owner)
-        => batch => batch.IsEmpty ? unitIO :
+    internal IO<Unit> Requested(object owner, Seq<(Key Key, Seq<double> Values)> batch)
+        => batch.IsEmpty ? unitIO :
             from updates in IO.lift(() => toSeq(batch.Rev().DistinctBy(static row => row.Key)).Rev().Strict())
             from prior in _values.Exchange(held => ReferenceEquals(held.Owner, owner)
                 ? (owner, held.Initial, updates.Filter(row => held.Initial.ContainsKey(row.Key))
                     .Fold(held.Requested, static (requested, row) => requested.AddOrUpdate(row.Key, row.Values)))
                 : held)
-            from published in ReferenceEquals(prior.Owner, owner)
-                ? Send(Stage.Requested, updates.Filter(row => prior.Initial.ContainsKey(row.Key))) : unitIO
+            from holding in IO.lift(Fault.Unless(ReferenceEquals(prior.Owner, owner), RhinoReason.Declined, updates.Map(static row => row.Key)))
+            from published in Send(Stage.Requested, updates.Filter(row => prior.Initial.ContainsKey(row.Key)))
             select unit;
 
     internal IO<bool> Release(object owner)
@@ -64,4 +72,45 @@ internal sealed class EditSamples(Func<EditSamples.Stage, Seq<(Key Key, Seq<doub
 
     private static double At(HashMap<Key, Seq<double>> values, ScalarScope resting, Bound bound, int index)
         => values.Find(bound.Key).Bind(parts => parts.At(index)).IfNone(() => resting.Component(bound, index));
+}
+
+internal sealed record PartHold(WidgetPart Part, ScalarScope Scope, Point3d Anchor, EditSamples Samples, object Owner) {
+    private static readonly Drag s_still = new();
+
+    internal Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> Contact { get; init; }
+    internal Option<SolvedTheme> Theme { get; init; }
+    internal Option<Bound> Value { get; init; } = Part.Input.Held;
+
+    private Drag Drag => Part.Input is PartInput.Hold hold ? hold.Drag : s_still;
+
+    internal IO<Unit> Started => Samples.Started([Part], Owner);
+
+    internal IO<Unit> Moved(Point3d to, EditPhase phase) => Drag.Moved(this, to, phase);
+
+    internal IO<Unit> Released => Samples.Release(Owner).Map(unit);
+
+    internal IO<Unit> Cancelled => Samples.Together(Moved(Anchor, EditPhase.Cancel)).Ensuring(Released);
+
+    internal Fin<Seq<StagedEdit>> Prepared(Point3d to)
+        => Part.Input is PartInput.Hold ? Drag.Prepared(this, to) : Fault.Of(RhinoReason.Mismatched, Part.StableTarget);
+
+    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(RhinoDoc doc, PickMoment moment)
+        => Part.Input is PartInput.Hold ? Drag.Requested(this, doc, moment) : IO.fail<(PointRequest, Func<PointPick, IO<Unit>>)>(Fault.Of(RhinoReason.Missing, Value.Map(static value => value.Key)));
+
+    internal Prompt<T> Typed<T>(Prompt<T> prompt, Func<IO<Unit>, IO<T>> accept)
+        => prompt.Accepts.Values.Exists(static taken => taken.Result is GetResult.Number) ? prompt : prompt with {
+            Accepts = prompt.Accepts with {
+                Values = prompt.Accepts.Values + Value.ToSeq().Bind(value => value.Read(new TypedNumber<T>(value,
+                    number => accept(Samples.Together(Drag.Entered(this, value, number)))))),
+            },
+        };
+
+    private sealed record TypedNumber<T>(Bound Value, Func<double, IO<T>> Accept) : IShapeReader<Seq<AcceptedValue<T>>> {
+        public Seq<AcceptedValue<T>> Read<TValue>() where TValue : notnull
+            => Value is Bound<TValue> { Settable: true } typed && typed.InBaseCoordinates() is { Domain: Domain<TValue>.Measured domain } basis
+                && BoundComponents.For(typed).ToOption().Exists(static codec => codec.Count is 1)
+                ? [AcceptedValue.Of(domain, value => IO.lift(() => typed.FromBaseCoordinates(value).Bind(number =>
+                    Domain.Number(number).ToFin(Fault.Of(RhinoReason.Unsupported, Value.Key)))).Bind(Accept), basis.Value)]
+                : [];
+    }
 }
