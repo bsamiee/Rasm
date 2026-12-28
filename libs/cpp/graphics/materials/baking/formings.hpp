@@ -70,8 +70,6 @@ struct Forming_plan {
 
     auto live_at(std::size_t step) const -> std::vector<std::size_t>;
 
-    auto copies(const Forming_step& step) const -> std::size_t;
-
     auto nodes() const -> std::vector<std::size_t>;
 };
 

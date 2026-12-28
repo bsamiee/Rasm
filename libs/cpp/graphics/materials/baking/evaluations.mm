@@ -11,7 +11,6 @@
 #include <compare>
 #include <optional>
 #include <ranges>
-#include <string>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -40,11 +39,9 @@ auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return data::outc
 // --- [LOWERING]
 
 auto Evaluations::measurements() const -> std::vector<field_measurement> {
-    return std::views::zip(plan_.shares, shares_) | std::views::filter([](const auto& entry) static {
-        return std::get<1>(entry).found != nullptr;
-    }) | std::views::transform([](const auto& entry) static {
+    return std::views::zip(plan_.shares, shares_) | std::views::filter([](const auto& entry) static { return std::get<1>(entry) != nullptr; }) | std::views::transform([](const auto& entry) static {
         const auto& [share, held] = entry;
-        return field_measurement{.field = share.field, .measure = share.measure, .distribution = held.found.get()};
+        return field_measurement{.field = share.field, .measure = share.measure, .distribution = held.get()};
     }) | std::ranges::to<std::vector>();
 }
 
@@ -95,9 +92,9 @@ auto Evaluations::lower(std::size_t evaluation) -> void {
 
 auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, Failure> {
     constexpr auto longest = 2048.0F;
-    const auto& bounds = recorder_.domain.bounds;
+    const auto& bounds = domain_.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
-    const simd_float2 whole = recorder_.domain.size();
+    const simd_float2 whole = domain_.size();
     const simd_float4 stated{turn.x, turn.y, turn.z, turn.w};
     const bool turned = stated.w * stated.w < simd_length_squared(stated);
     const auto way = [&](float across, float down) {
@@ -232,55 +229,52 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
 
 // --- [PREPARATION]
 
-auto Evaluations::count(std::size_t share) -> void {
-    auto& held = shares_[share];
-    const auto field = plan_.shares[share].field;
+auto Evaluations::counted(std::size_t share) -> id<MTLBuffer> {
+    auto& storing = recorder_.storing;
+    const id<MTLBuffer> found = storing.copy(std::array{field_distribution{}});
     const auto plane = plane_over(std::nullopt);
-    recorder_.storing.outcome = recorder_.storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
-    held.counted = recorder_.storing.copy(std::array{field_distribution{}});
+    storing.outcome = storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
     std::ranges::for_each(data::outcomes::borrowed(plane ? &*plane : nullptr, 1UZ), [&](const Plane& drawn) {
-        draw(drawn, field, field_lane_x);
+        draw(drawn, plan_.shares[share].field, field_lane_x);
         std::ranges::for_each(std::array{"shading_area_reached", "shading_area_counted"}, [&](const char* kernel) {
             recorder_.enqueue(
                 {.kernel = {.name = kernel},
                     .grid = MTLSizeMake(drawn.texture.width, drawn.texture.height, 1U),
                     .textures = {drawn.texture},
-                    .arguments = {{.slot = 0U, .value = Range{.buffer = held.counted}}}});
+                    .arguments = {{.slot = 0U, .value = Range{.buffer = found}}}});
         });
     });
+    return found;
 }
 
-auto Evaluations::prepare() -> bool {
-    std::ranges::for_each(shares_ | std::views::filter([](const Share& held) static { return held.counted != nil && held.found == nullptr; }),
-        [](Share& held) static { held.found = std::make_unique<field_distribution>(got<field_distribution>(contents_of(held.counted))); });
-    const auto waits = [&](std::size_t share) {
-        const auto ready = [&] {
-            const auto chain = chain_of(std::span{&plan_.shares[share].field, 1UZ}, {});
-            return chain || chain.error().refusal != field_refusal_distribution;
+auto Evaluations::prepare() -> void {
+    const auto uncounted = [this] {
+        const auto ready = [this](std::size_t share) {
+            const auto stands = [&] {
+                const auto chain = chain_of(std::span{&plan_.shares[share].field, 1UZ}, {});
+                return chain || chain.error().refusal != field_refusal_distribution;
+            };
+            return recorder_.storing.outcome && shares_[share] == nullptr && stands();
         };
-        return shares_[share].found == nullptr && ready();
+        return std::views::indices(shares_.size()) | std::views::filter(ready) | std::ranges::to<std::vector>();
     };
-    const auto next = recorder_.storing.outcome ? std::views::indices(shares_.size()) | std::views::filter(waits) | std::ranges::to<std::vector>() : std::vector<std::size_t>{};
-    const bool finishes = next.empty() && !std::exchange(prepared_, prepared_ || next.empty());
-    std::ranges::for_each(next, std::bind_front(&Evaluations::count, this));
-    std::ranges::for_each(std::views::indices(finishes ? evaluations_.size() : 0UZ), std::bind_front(&Evaluations::lower, this));
-    std::ranges::for_each(guides_ | std::views::take(finishes ? guides_.size() : 0UZ), [&](const Guide& guide) { draw(guide.plane, guide.field, guide.lane); });
+    const auto left = data::outcomes::iterate(uncounted(), [&](const std::vector<std::size_t>& next) {
+        const auto counts = next | std::views::transform(std::bind_front(&Evaluations::counted, this)) | std::ranges::to<std::vector>();
+        std::ranges::for_each(std::views::zip(next, counts), [this](const auto& entry) {
+            const auto found = recorder_.landed<field_distribution>(std::get<1>(entry));
+            shares_[std::get<0>(entry)] = found.empty() ? nullptr : std::make_unique<field_distribution>(found.front());
+        });
+        return next.empty() ? std::nullopt : std::optional{uncounted()};
+    });
+    prepared_ = left.empty();
+    std::ranges::for_each(std::views::indices(evaluations_.size()), std::bind_front(&Evaluations::lower, this));
+    std::ranges::for_each(guides_, [this](const Guide& guide) { draw(guide.plane, guide.field, guide.lane); });
     follow();
-    return !next.empty();
-}
-
-auto Evaluations::preparing(Forming_queue& queue, bool waits) -> Forming_task {
-    return {
-        .run = [this, &queue] { queue.add(std::vector<Forming_task>(prepare() ? 1U : 0U, preparing(queue, true))); },
-        .undone = [this] { forget(); },
-        .lasts = true,
-        .waits = waits,
-    };
 }
 
 auto Evaluations::forget() -> void {
     prepared_ = false;
-    std::ranges::for_each(shares_, [](Share& held) static { held = {}; });
+    std::ranges::for_each(shares_, [](std::unique_ptr<field_distribution>& held) static { held.reset(); });
 }
 
 auto Evaluations::follow() -> void {

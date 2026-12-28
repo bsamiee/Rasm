@@ -321,11 +321,6 @@ auto Forming_plan::live_at(std::size_t step) const -> std::vector<std::size_t> {
     }) | std::ranges::to<std::vector>();
 }
 
-auto Forming_plan::copies(const Forming_step& step) const -> std::size_t {
-    const auto apart = [&](std::size_t value) { return value != 0U && slots[value] != slots[step.after]; };
-    return step.work == Forming_work::stage ? std::size_t{apart(step.before)} : step.work == Forming_work::merge ? std::size_t{apart(step.replaced)} : 0U;
-}
-
 auto Forming_plan::nodes() const -> std::vector<std::size_t> {
     return steps | std::views::filter(forms) | std::views::transform(&Forming_step::node) | std::ranges::to<std::set>() | std::ranges::to<std::vector>();
 }

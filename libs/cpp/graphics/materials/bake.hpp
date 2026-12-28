@@ -11,18 +11,15 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <variant>
 #include <vector>
 
 #include "bake.h"
 #include "baking/delivery.hpp"
 #include "baking/domain.hpp"
-#include "baking/memory.hpp"
 #include "baking/seams.hpp"
 #include "baking/stages.hpp"
 #include "baking/steps.hpp"
 #include "baking/surveys.hpp"
-#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "library.hpp"
@@ -33,17 +30,51 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Range_request {
-    std::uint64_t rows;
-
-    auto operator==(const Range_request&) const -> bool = default;
+struct Unchanged {
+    std::vector<Relief_survey> earlier{};
+    bool closes MEANING("The cuts of the tile stand"){};
+    std::vector<std::optional<std::size_t>> surveys MEANING("For each survey of the new program, the earlier one that still answers it"){};
 };
 
-class Bake {
-public:
-    Bake(std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, scheduling_pace paced, bool crosses = true);
+struct Formation {
+    Formation(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around);
 
-    Bake(Bake&&) = delete;
+    Formation(const Formation&) = delete;
+
+    std::shared_ptr<Recorder> recorder;
+    Domain domain;
+    Environment environment;
+    Surveys surveys MEANING("What is measured of the relief, and over what"){*recorder, domain, environment};
+    Stages stages MEANING("Which stage runs in which order, and which surfaces and heights are kept"){*recorder, domain, environment, surveys};
+    Seams seams{stages};
+    Delivery delivery{stages};
+
+    auto count() const -> std::size_t { return stages.program->surfaces.nodes.size(); }
+
+    auto work_over(double texels, std::size_t surface) const -> double { return texels * static_cast<double>(stages.plans[surface].steps.size()); }
+
+    auto inputs() const -> std::vector<id<MTLTexture>>;
+
+    MEANING("Fields, guides and what lies on the domain before the first stage, where they are not there yet") auto laying_tasks() -> std::vector<Task>;
+
+    MEANING("Runs the tasks added so far, in batches the size of a few tiles") auto run(Progress progress) -> std::expected<void, scheduling::Failure>;
+
+    auto change(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> Unchanged;
+
+private:
+    auto open(std::shared_ptr<const Program> stated) -> void;
+};
+
+struct Memory_plan {
+    Texels part{};
+    double peak{};
+    double least{};
+    double kept{};
+};
+
+class Bake : public Formation {
+public:
+    Bake(std::shared_ptr<Recorder> into, std::shared_ptr<const Program> stated, const Domain& over, Environment around, double bytes, bool crosses = true);
 
     static auto create(const material_program& program,
         std::optional<const material_instance&> instance,
@@ -55,69 +86,49 @@ public:
     auto edit(const material_program& program, std::optional<const material_instance&> instance, std::optional<const material_environment&> around = std::nullopt)
         -> std::expected<void, scheduling::Failure>;
 
-    auto look(Progress progress = {}) -> std::expected<bool, scheduling::Failure>;
-
-    auto survey(const Window& window, Progress progress = {}) -> std::expected<void, scheduling::Failure>;
-
     auto measure(std::uint64_t rows, Progress progress = {}) -> std::expected<std::optional<material_measure>, scheduling::Failure>;
 
     auto write(const material_window& window, Progress progress = {}) -> std::expected<void, scheduling::Failure>;
 
+    auto record(const material_window& window, void* commands) -> std::expected<void, scheduling::Failure>;
+
     auto compare(const material_program& program, std::optional<const material_instance&> instance, const material_threshold& least, id<MTLTexture> _Nullable difference, Progress progress = {})
         -> std::expected<material_difference, scheduling::Failure>;
 
-    auto record(const material_window& window, id<MTLCommandBuffer> commands) -> std::expected<void, scheduling::Failure>;
-
     auto cost() const -> material_cost;
 
-    auto finished() const -> bool { return steps_.empty(); }
+    // --- [TASKS]
 
-    auto inputs() const -> const std::vector<id<MTLTexture>>&;
+    MEANING("Plans the parts of the domain within the memory it may hold") auto fitted(std::uint32_t reduction = 1U, double beside = 0.0) -> std::expected<void, scheduling::Failure>;
 
-    Domain domain;
-    Environment environment;
-    Recorder recorder;
-    Surveys surveys{recorder, environment};
-    Stages stages{recorder, environment, surveys};
-    Seams seams{stages};
-    Delivery delivery{seams};
+    MEANING("All that a window needs of the whole domain: its fields, a coarse look at it, the cuts of a tile and what crosses it") auto preparing_tasks() -> std::vector<Task>;
+
+    MEANING("One measure of the relief around a window, after the surface it reads is formed there") auto survey_tasks(std::size_t index, const Window& need) -> std::vector<Task>;
+
+    auto rest() -> void;
 
 private:
-    auto count() const -> std::size_t { return stages.program->surfaces.nodes.size(); }
-
     auto room() const -> double { return budget_ - static_cast<double>(cost_.bytes); }
 
-    auto work_over(const Window& window, std::size_t surface) const -> double;
-    auto surveys_over(const Window& window, std::size_t surface) const -> double;
-    auto part_steps(const Window& window, std::size_t surface, bool lasts, const std::function<void(const Window&)>& work) -> std::vector<Forming_task>;
-    auto survey_steps(std::size_t index, const Window& need) -> std::vector<Forming_task>;
-    auto measuring_steps(const Window& window, std::size_t surface) -> std::vector<Forming_task>;
-    auto preparing_steps(bool returns = true) -> std::vector<Forming_task>;
-    auto comparing_steps(Bake& other, const std::function<void(const Window&)>& compared) -> std::vector<Forming_task>;
+    auto continues(const Output& wanted) const -> bool { return request_ == wanted && !recorder->tasks.empty(); }
+
+    auto measuring_work(const Window& window, std::size_t surface) const -> double;
+    auto measuring_tasks(const Window& window, std::size_t surface) -> std::vector<Task>;
+    auto window_tasks(const Window& window, std::size_t surface, const std::function<Output()>& into, bool keeps) -> std::vector<Task>;
 
     auto plan_overview(const std::optional<Environment>& around) -> void;
-    auto follow(const std::array<Tile_seam, 2U>& cuts) -> void;
-    auto looked() const -> bool;
-    auto rest() -> void;
-    auto overview_step(bool returns) -> Forming_task;
+    auto close(const std::array<Tile_seam, 2U>& cuts) -> void;
     auto adopt(std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around) -> void;
-    auto unsurveyed() const -> std::vector<std::size_t>;
-    auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
-    auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, scheduling::Failure>;
-    auto begin_writing(const material_window& window, bool returns = true) -> std::expected<void, scheduling::Failure>;
+    auto fit(std::uint32_t reduction, double beside) -> void;
+    auto begin(const Output& wanted) -> std::expected<void, scheduling::Failure>;
     auto advance(Progress progress) -> std::expected<void, scheduling::Failure>;
-    auto stop() -> void;
     auto forget() -> void;
 
-    scheduling_pace pace_;
     double budget_;
     Memory_plan plan_{};
-    std::vector<id<MTLTexture>> supplied_;
-    std::variant<std::monostate, Output, Range_request, Window> request_{};
-    Forming_queue steps_;
+    std::optional<Output> request_{};
     std::unique_ptr<Bake> overview_{};
     bool crosses_;
-    id<MTLBuffer> _Nullable range_{};
     mutable std::mutex guard_{};
     material_cost cost_{};
 };
@@ -129,8 +140,6 @@ auto owner_of(std::optional<const material_instance&> instance) -> Host_object;
 auto instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, scheduling::Failure>;
 
 auto holds_guide(const Definition& definition) -> bool;
-
-auto unchanged_stages(const Program& earlier, const Program& later) -> std::size_t;
 
 auto validate_program(const Program& program, const material_domain& domain) -> std::expected<void, scheduling::Failure>;
 
