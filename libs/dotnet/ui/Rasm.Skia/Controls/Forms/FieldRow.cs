@@ -49,7 +49,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
                 Label = Control.Spoken.Label || Some(Label),
                 Help = Control.Spoken.Help || Help,
                 LabelledBy = Wide || inline ? Control.Spoken.LabelledBy : caption.Key,
-                Validation = Accessible.Merge(Control.Spoken.Validation, Reading.Refused(Refused).Validation),
+                Validation = Accessible.Merge(Control.Spoken.Validation, Readout.Refused(Refused).Validation),
                 Relations = Accessible.Merge(refusal.Map(static note => new AccessRelations { ErrorMessage = note.Key }), Control.Spoken.Relations),
             },
             StaysWhileHeld = true,

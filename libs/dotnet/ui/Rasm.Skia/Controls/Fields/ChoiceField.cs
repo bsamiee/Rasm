@@ -65,7 +65,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         };
         HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
         View drawn = Value is Chosen<T>.Many { Values: var tokens } && Form == Some(ControlForm.Tokens)
-            ? new Tokens<T>(tokens.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
+            ? new TokenField<T>(tokens.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
                 Offered = offered.Map(static entry => entry.Item),
                 Face = Describe,
             }
@@ -82,7 +82,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                         Spoken = Accessible.Derived with { Label = state.Name },
                     })),
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsible));
-        return Reading.Marked(drawn, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        return Readout.Marked(drawn, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
         Option<Key> KeyOf(T value) => identify.Map(id => id(value).Under(held.Key)).Filter(valued.ContainsKey) || keyed.Find(value);
         Item<T> Describe(T item) => Face(item).In(context.Format.Culture);

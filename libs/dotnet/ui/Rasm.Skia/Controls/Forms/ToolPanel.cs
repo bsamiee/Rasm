@@ -64,7 +64,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                     var find => new Result(form with { Filter = find, Results = gallery }, context.Format.Culture).First().IfNone(unitIO),
                 }),
         });
-        Seq<View> footerItems = FooterActions.IsEmpty ? Footer : Footer.Add(new Strip<TState>(FooterActions, State) { Axis = PhysicalAxis.Horizontal, Labels = LabelPresentation.Synchronized });
+        Seq<View> footerItems = FooterActions.IsEmpty ? Footer : Footer.Add(new Toolbar<TState>(FooterActions, State) { Axis = PhysicalAxis.Horizontal, Labels = LabelPresentation.Synchronized });
         Option<View> custom = from arrange in Declared.Panel
                               from session in Session
                               select arrange(session, tool, tabs, field, form);
@@ -82,7 +82,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 : tabs;
             View title = new Heading(tool.Name) {
                 Help = tool.Help,
-                Actions = tool.Actions.IsEmpty ? [] : [Strip<TState>.Horizontal(tool.Actions, State)],
+                Actions = tool.Actions.IsEmpty ? [] : [Toolbar<TState>.Horizontal(tool.Actions, State)],
                 Style = StyleRole.Header,
             };
             View body = new PanelPage(Some(title), [form]) {

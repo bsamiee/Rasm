@@ -96,7 +96,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 new Text(found.Marked(field.Key, culture)) { Role = TypeRole.Note },
                 new Text(found.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = StyleRole.Chip })
             + (run.Count > 1 ? Seq(CommandAppearance.Badge(run.Count.ToString(culture)) with {
-                Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
+                Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
             Style = ElementStyle.None with { States = signal },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -108,11 +108,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         Seq<View> entries = Levels.Map(levels => counts.Map(group => {
             EventLevel level = group.Level;
             string name = level.ToString();
-            string label = Reading.Words.Write(culture, name);
+            string label = Readout.Words.Write(culture, name);
             Bound<bool> shown = (levels with { Value = levels.Value.IfNone(() => toHashSet(counts.Map(static entry => entry.Level))) }).Focused<bool>(
                 enabled => enabled.Contains(level), (enabled, on) => on ? enabled.TryAdd(level) : enabled.Remove(level)) with {
                 Key = new Key.Named(name).Under(levels.Key),
-                Name = Reading.Words.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
+                Name = Readout.Words.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
             };
             return (View)new Toggle(shown) {
                 Key = shown.Key,

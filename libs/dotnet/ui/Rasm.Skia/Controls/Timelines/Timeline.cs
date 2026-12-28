@@ -362,7 +362,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
         Toggle Flag(string message, StyleRole glyph, bool inactive, Func<Lane<T>, bool> read, Func<Lane<T>, bool, Fin<Lane<T>>> write) {
             Key key = new Key.Named(message).Under(new Key.Path(row.Path));
-            return new(Focused(row, key, Reading.Words.Write(culture, message, ("lane", name)), read, write)) {
+            return new(Focused(row, key, Readout.Words.Write(culture, message, ("lane", name)), read, write)) {
                 Key = key,
                 Form = ControlForm.Button,
                 Content = [new Layers { Style = new(glyph) { States = inactive ? [StyleState.Disabled] : [] } }],

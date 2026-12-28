@@ -35,7 +35,7 @@ internal static class EffectRows {
                     Control = new FieldForm<T>.Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
                         ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
                         : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
-                            new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
+                            new Readout<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
                 }
                 : Fault.Of(EditingReason.Unfit, Property.Key).Throw<Field<Effect>>();
     }

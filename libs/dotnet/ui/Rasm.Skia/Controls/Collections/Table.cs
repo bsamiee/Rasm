@@ -316,7 +316,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                     ? Some<Part>(new Part.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
                         EditPhase.Commit, current => Cycled(current, column.Key)) { Value = Sorts })))
                     : None, Accessible.Derived with {
-                        Label = Reading.Words.Write(culture, "Table.Sort", ("column", column.Name), ("direction", Rank(column.Key).Map(static rank => rank.Direction switch {
+                        Label = Readout.Words.Write(culture, "Table.Sort", ("column", column.Name), ("direction", Rank(column.Key).Map(static rank => rank.Direction switch {
                             ListSortDirection.Ascending => "ascending",
                             ListSortDirection.Descending => "descending",
                         }).IfNone("none"))),
@@ -324,7 +324,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                     Key = new Key.Named(nameof(Sort)).Under(column.Key),
                 }).ToSeq()
                 + Layout.Map(layout => (View)new Toggle(Flag(layout, column, static placed => placed.Pinned, static (placed, pinned) => placed with { Pinned = pinned }) with {
-                    Name = Reading.Words.Write(culture, "Table.Pin", ("column", column.Name)),
+                    Name = Readout.Words.Write(culture, "Table.Pin", ("column", column.Name)),
                 }) {
                     Key = new Key.Named(nameof(StyleRole.Pin)).Under(column.Key),
                     Form = ControlForm.Button,

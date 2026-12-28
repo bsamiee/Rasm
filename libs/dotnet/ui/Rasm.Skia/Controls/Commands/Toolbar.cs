@@ -35,7 +35,7 @@ public sealed partial class GroupPresentation {
     public static readonly GroupPresentation Split = new();
 }
 
-public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
+public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
     private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<Option<bool>, View> Draw);
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
@@ -60,7 +60,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     private CommandButton<TState> Buttons => new(State) { Badges = Badges, LivePreview = LivePreview };
 
-    internal static Strip<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
+    internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
     public override View Drawn(Context context) {

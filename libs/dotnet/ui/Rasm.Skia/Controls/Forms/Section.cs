@@ -53,7 +53,7 @@ public sealed record Section(Heading Header, Func<View> Body) : View.Component {
         Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Slots.Handle);
         Key bodyKey = new Key.Named(nameof(Body)).Under(key);
         Option<Func<Seq<View>, View>> trigger = Open.Map<Func<Seq<View>, View>>(bound => face => {
-            Accessible spoken = Reading.Described(bound, Accessible.Derived with {
+            Accessible spoken = Readout.Described(bound, Accessible.Derived with {
                 Role = AccessRole.Disclosure,
                 Label = Header.Title,
                 Help = Header.Help,

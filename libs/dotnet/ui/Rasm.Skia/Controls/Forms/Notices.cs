@@ -39,7 +39,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
             + toast.Action.Map<View>(action => Form.Button(action.Name, Some(action.Run)) with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),
             }).ToSeq()
-            + Seq(Form.Dismiss(new Key.Named(nameof(Form.Dismiss)).Under(key), Reading.Words.Write(culture, "Dismiss"), dismiss))) {
+            + Seq(Form.Dismiss(new Key.Named(nameof(Form.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {
             Key = key,
             Align = UnitPoint.Center,
             Style = new(StyleRole.Popover) {

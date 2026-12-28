@@ -88,14 +88,14 @@ public sealed record Specimen(
                 float position = float.Lerp(span.Start, span.End, (float)Fraction.Half);
                 return (name, (position, new Item<string>(name) {
                     Note = name,
-                    Picture = new ItemPicture.Drawn(ColorBar.Patch(Colourmaps.Viridis.Map(position))),
+                    Picture = new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(position))),
                 }));
             }));
         Item<string> Face(string name) => samples[name].Face;
         static Item<Key> Tab(Key key) => new(key.Identifier);
 
         CollectionView<string> collection = new(tokens with { Value = tokens.Value.Map(_ => items) }, Face, Named) { Chosen = chosen, Numbered = true };
-        Strip<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
+        Toolbar<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
         Group<Specimen> sentence = new(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount)) {
             Arrangement = new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " },
         };
@@ -112,21 +112,21 @@ public sealed record Specimen(
                 Show(new Form<Specimen>(state, sentence) { Layout = new SessionLayout(Scoped(nameof(Arrangement.Sentence))) }, nameof(Arrangement.Sentence)),
             ]),
             .. Section(nameof(Fields), [
-                new Tokens<string>(tokens),
+                new TokenField<string>(tokens),
                 new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { EmptyText = nameof(PickerField<>) },
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
                 .. Editors(static held => held.Switch, static (bound, form) => new Toggle(bound) { Form = form, Content = [Caption(Item.Of(form).Name)] },
                     ControlForm.Check, ControlForm.Momentary, ControlForm.Button),
                 .. Editors(static held => held.Amount, static (bound, form) =>
-                    form == ControlForm.Dial ? new Dial<double>(bound) : new Bar<double>(bound) { Form = form },
+                    form == ControlForm.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Form = form },
                     ControlForm.Dial, ControlForm.Scrub, ControlForm.Stepper, ControlForm.Meter),
-                .. Editors(static held => held.Color, (bound, form) => new ColorBar(bound) { Form = form, Swatches = swatches }, ControlForm.Wheel, ControlForm.Swatches),
+                .. Editors(static held => held.Color, (bound, form) => new ColorPicker(bound) { Form = form, Swatches = swatches }, ControlForm.Wheel, ControlForm.Swatches),
                 .. Editors(static held => held.Gear, static (bound, form) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Form = form },
                     ControlForm.Menu, ControlForm.Radio, ControlForm.Ring),
                 .. Editors(static held => held.Text, static (bound, form) => new TextField(bound) { Form = form, Clears = form == ControlForm.Search },
                     ControlForm.Paragraph, ControlForm.Search, ControlForm.Secret, ControlForm.Code),
-                .. Editors(static held => held.Reading, (bound, form) => new Reading<double>(bound) {
+                .. Editors(static held => held.Reading, (bound, form) => new Readout<double>(bound) {
                     Form = form,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),
                     Polarity = Polarity.Positive,

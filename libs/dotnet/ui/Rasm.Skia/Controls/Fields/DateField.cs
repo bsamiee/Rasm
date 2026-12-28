@@ -53,9 +53,9 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<LocalDateTime> moment => Timed(moment),
             Bound<YearMonth> month => Monthly(month),
             Bound<DateInterval> interval => Interval(interval),
-            _ => new Reading<T>(Value).Drawn(context),
+            _ => new Readout<T>(Value).Drawn(context),
         };
-        return Reading.Marked(drawn, Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
+        return Readout.Marked(drawn, Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
 
         View Daily(Bound<LocalDate> date, Option<LocalDate> lower, Option<LocalDate> upper) {
             LocalDate seed = (date.Value || date.Reference || date.Default).IfNone(Clock.Epoch);
@@ -192,7 +192,7 @@ file sealed record Clock<TDate>(
             }) {
                 Fine = fine,
                 Face = (_, _) => new View.Layers {
-                    Spoken = Reading.Described(bound, Accessible.Derived with {
+                    Spoken = Readout.Described(bound, Accessible.Derived with {
                         Role = AccessRole.Slider,
                         Value = bound.Value.Map<AccessValue>(held => new AccessValue.Text(Display(held))),
                     }),
@@ -340,7 +340,7 @@ file static class Clock {
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
         return Forms.Form.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
-            Accessible.Derived with { Label = Reading.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
+            Accessible.Derived with { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),
         };
     }

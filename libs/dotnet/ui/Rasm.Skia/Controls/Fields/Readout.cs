@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnull {
+public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<ControlForm> Form { get; init; }
     public Option<ColorRamp> Thresholds { get; init; }
     public Option<T> Prior { get; init; }
@@ -38,17 +38,17 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
             .IfNone(Bound.Blank);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
             Some: form => form.SwitchPartially(
-                (Reading: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Format: format, Label: label),
+                (Readout: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Format: format, Label: label),
                 @default: static (held, _) => held.Text,
-                meter: static held => new Flex(PhysicalAxis.Horizontal, Reading.Track(Fractioned(held.Scale, held.Number), held.Tint, [], PhysicalAxis.Horizontal), held.Text) {
+                meter: static held => new Flex(PhysicalAxis.Horizontal, Readout.Track(Fractioned(held.Scale, held.Number), held.Tint, [], PhysicalAxis.Horizontal), held.Text) {
                     Align = UnitPoint.Center,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 },
-                gauge: static held => held.Reading.Gauge(held.Scale, held.Number, held.Tint, held.Text),
-                stat: static held => held.Reading.Stat(held.Scale, held.Number, held.Tint, held.Format, held.Label),
-                spark: static held => (held.Series || held.Reading.Trend).Bind(values => Reading.Spark(values, held.Tint)).IfNone(held.Text)),
+                gauge: static held => held.Readout.Gauge(held.Scale, held.Number, held.Tint, held.Text),
+                stat: static held => held.Readout.Stat(held.Scale, held.Number, held.Tint, held.Format, held.Label),
+                spark: static held => (held.Series || held.Readout.Trend).Bind(values => Readout.Spark(values, held.Tint)).IfNone(held.Text)),
             None: () => text);
-        return Reading.Marked(shown with {
+        return Readout.Marked(shown with {
             Spoken = shown.Spoken with {
                 Role = shown.Spoken.Role || Some(AccessRole.Status),
                 Value = number.Filter(_ => values.Exists(static held => held.Count is 1))
@@ -59,12 +59,12 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     }
 
     private Plotted Gauge(Scale scale, Option<double> number, Option<ColorValue> tint, View text) {
-        float start = Reading.Top + (float)Sweep / 2f;
+        float start = Readout.Top + (float)Sweep / 2f;
         return new Plotted(PlotPlane.Polar.Unit,
-            (Reading.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
+            (Readout.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
              + Thresholds.ToSeq().Bind(ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
-                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some<ColorValue>(new ColorValue.Fixed(band.First.Color)), [StyleState.Muted])))
-             + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
+                 .Choose(band => Readout.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some<ColorValue>(new ColorValue.Fixed(band.First.Color)), [StyleState.Muted])))
+             + Readout.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
                 .Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))
             + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = PlotPlane.Polar.Unit.Aspect },
@@ -103,7 +103,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 Baseline = Baseline.First,
             },
         ];
-        return Trend.Bind(trend => Reading.Spark(trend, tint)).Match<View>(
+        return Trend.Bind(trend => Readout.Spark(trend, tint)).Match<View>(
             Some: spark => new Fitted(Card(head.Add(spark), tint), Card(head, tint)) { Along = PhysicalAxis.Vertical },
             None: () => Card(head, tint));
     }
@@ -141,7 +141,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
         View bar = new Plotted(PlotPlane.Track.Unit(Along), segments.Map((part, index) => {
             TrackSegment segment = part.Segment;
             string written = segment.Value.IfNone(() => ((float)part.Share).ToString("P0", context.Format.Culture));
-            View mark = AxisRange.Validated(part.Start, part.End).ToOption().Map<View>(span => new Mark(Reading.Band(Along, span)) {
+            View mark = AxisRange.Validated(part.Start, part.End).ToOption().Map<View>(span => new Mark(Readout.Band(Along, span)) {
                 Style = new(segment.Role.IfNone(StyleRole.Span)) { States = segment.States, Series = new DataSeries((uint)index) { Color = segment.Color } },
             }).IfNone(Empty);
             return new Pinned(Vector2.Zero, mark with {
@@ -171,7 +171,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
 public sealed record ProgressIndicator(Progress Progress) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Meter;
 
-    public override View Drawn(Context context) => Reading.Of(Progress, Form);
+    public override View Drawn(Context context) => Readout.Of(Progress, Form);
 }
 
 [SmartEnum]
@@ -196,7 +196,7 @@ public sealed partial class ColorMode {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Reading {
+public static class Readout {
     internal const float Top = 0.25f;
     private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 

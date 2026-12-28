@@ -217,7 +217,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                     return SnapshotOf(targets);
                 }
 
-                return face.Actions.IsEmpty ? [] : Strip<T>.Listed(face.Actions, Targets());
+                return face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(face.Actions, Targets());
             }),
             Find = Find,
             Children = Children,
@@ -247,11 +247,11 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private Option<View> Addition(CultureInfo culture)
         => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
-            Accessible.Derived with { Label = Reading.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
+            Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     private Option<View> Removal(OutlineRow<CollectionItem> row, CultureInfo culture)
         => Removable && Items.Settable && !row.Item.Pinned && (row.Depth is 0 || WithChildren.IsSome)
-            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Reading.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
+            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
                 Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))))
             : None;
 
@@ -309,7 +309,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             return SnapshotOf(selected.Map(static held => (held.Item.Item, held.Path)));
         }
 
-        return actions.IsEmpty ? [] : Strip<T>.Listed(actions, Targets());
+        return actions.IsEmpty ? [] : Toolbar<T>.Listed(actions, Targets());
     }
 
     // --- [ITEMS]

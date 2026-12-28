@@ -109,7 +109,7 @@ public static class Row {
     // --- [DISPLAYS]
 
     public static Display<TState> At<TState, T>(string name, Func<TState, Spot, Option<T>> reading, Option<Scale> scale = default) where TState : notnull where T : notnull
-        => new((state, spot) => spot.Map(View (at) => new Reading<T>(scale.Fold(
+        => new((state, spot) => spot.Map(View (at) => new Readout<T>(scale.Fold(
             Bound.Reading(new Key.Named(name), name, reading(state, at)),
             static (bound, held) => bound with { Domain = new Domain<T>.Measured(held) })))) { Name = name };
 

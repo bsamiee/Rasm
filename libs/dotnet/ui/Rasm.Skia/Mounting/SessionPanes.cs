@@ -115,7 +115,7 @@ internal sealed class SessionPanes<TState>(
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name, Keys = pane.Keys || open.Keys }));
-        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot)) {
+        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) {
             WhileHeld = declared.WhileHeld,
         }];
         UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)

@@ -71,10 +71,10 @@ internal static class MaterialBar {
 
     private static Option<View> Drawn(StudioState state, Snapshot<StudioState> snapshot, SessionView session, SolvedTheme theme) {
         bool open = session.Panel != PanelState.Closed && session.Panel != PanelState.Collapsed;
-        Strip<StudioState> Listed(params Seq<Row<StudioState>> rows) => new(rows, snapshot) {
+        Toolbar<StudioState> Listed(params Seq<Row<StudioState>> rows) => new(rows, snapshot) {
             Axis = PhysicalAxis.Horizontal, Gap = Gap.Inner, Labels = LabelPresentation.Labeled, Align = UnitPoint.Center, Grouping = GroupPresentation.Dropdown,
         };
-        Strip<StudioState> tools = Listed([
+        Toolbar<StudioState> tools = Listed([
             .. StudioTools.All.Filter(tool => tool.Shown(state)).Map<Row<StudioState>>(tool =>
                 Row.Run<StudioState>(tool.Name, held => StudioPanel.Toggle(held.Document, tool.Key)) with {
                     Key = tool.Key, Help = tool.Help, Emphasis = open && session.Tool == tool.Key ? Emphasis.Primary : Emphasis.Standard,

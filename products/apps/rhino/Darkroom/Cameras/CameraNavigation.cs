@@ -68,12 +68,12 @@ internal static class CameraNavigation {
             : Bound.OnCommit(key, name, at, frame => Seek(workspace.Document, entry, frame - 1)))
             .Within(1d, int.Max(2, frames));
         View head = series.Sequence.Kind is AnimationKind.Keyframes keys
-            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Bar<int>(bound) {
+            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Slider<int>(bound) {
                 Presentation = Some<Func<(View Track, View Entry), View>>(static field => field.Entry),
             }), KeyTimeline(workspace, entry, keys, frames, bound, playing)) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)
-            : PanelLayout.Line(caption, new Bar<int>(bound) { Filled = false, Ends = true }.Stretched(PhysicalAxis.Horizontal));
+            : PanelLayout.Line(caption, new Slider<int>(bound) { Filled = false, Ends = true }.Stretched(PhysicalAxis.Horizontal));
         return new View.Flex(PhysicalAxis.Vertical,
             head,
             new View.Flex(PhysicalAxis.Horizontal,

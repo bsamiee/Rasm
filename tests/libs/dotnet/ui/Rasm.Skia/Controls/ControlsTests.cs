@@ -87,7 +87,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
 
-    private static Part.Drag<T> Dragged<T>(Bar<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
+    private static Part.Drag<T> Dragged<T>(Slider<T> bar, Context context) where T : notnull => Flattened(bar, context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<T>>().First();
 
     private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
@@ -99,7 +99,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
         Scale scale = new Scale(new Notation.Number(2)).Within(-4d, 10d);
         Bound<double> bound = Measured(3d, scale) with { Edited = edit => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit) };
-        View.Opening opening = Flattened(new Bar<double>(bound), ui.Context).OfType<View.Opening>().First();
+        View.Opening opening = Flattened(new Slider<double>(bound), ui.Context).OfType<View.Opening>().First();
         TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
         entry.Value.Edited(new Edit<string>(EditPhase.Commit, static _ => "14")).Run();
         string limit = $"Up to {ui.Context.Format.Write(scale.Notation, 10d)}. Enter takes it";
@@ -114,7 +114,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void ScaleMarksTickAcrossTheBandOfTheBarAndNotItsWholeTrack() {
         Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Landmarks = [new Landmark(2d, "2"), new Landmark(6d, "6")] };
         AxisRange band = AxisRange.Validated(0.3f, 0.7f).ThrowIfFail();
-        Bar<double> bar = new(Measured(4d, scale)) { Band = band };
+        Slider<double> bar = new(Measured(4d, scale)) { Band = band };
 
         Seq<Seq<Vector2>> ticks = toSeq(Flattened(bar, ui.Context).OfType<View.Mark>())
             .Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))
@@ -177,7 +177,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Theory]
     [MemberData(nameof(RefusedCommands), DisableDiscoveryEnumeration = true)]
     public void AToolbarButtonRefusedByAnyTargetSpeaksTheRefusalInPlaceOfItsHelpAndOffersNoAction(Command<int> command, int[] targets) {
-        Strip<int> strip = new([command], new Snapshot<int>([.. targets], static (_, _) => unitIO));
+        Toolbar<int> strip = new([command], new Snapshot<int>([.. targets], static (_, _) => unitIO));
 
         View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Drawn(ui.Context)).Views);
         Assert.Equal(Some(s_refusal.Message), button.Spoken.Help);
@@ -532,7 +532,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
         Context context = ui.Context;
         Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
-        Part.Drag<double> bar = Dragged(new Bar<double>(Measured(9d, scale)), context);
+        Part.Drag<double> bar = Dragged(new Slider<double>(Measured(9d, scale)), context);
 
         Gen.Int[0, 64].Sample(sample => Assert.Equal(sample / 8d - 4d, Moved(bar, 9d, 0u, sample / 64f), 1e-5d), threads: 1);
     }
@@ -542,7 +542,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Context context = ui.Context;
         Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
             double value = double.ScaleB(side is 0 ? -1d : 1d, power);
-            Part.Drag<double> bar = Dragged(new Bar<double>(Measured(value, Scale.Free)), context);
+            Part.Drag<double> bar = Dragged(new Slider<double>(Measured(value, Scale.Free)), context);
 
             double lower = Moved(bar, value, 0u, 0.25f);
             double upper = Moved(bar, value, 0u, 0.75f);
@@ -559,7 +559,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
             Settable = true,
         };
-        Mount shown = ui.Open(new Bar<double>(gain), new SKSize(400f, 300f));
+        Mount shown = ui.Open(new Slider<double>(gain), new SKSize(400f, 300f));
         InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
         Mount refused = Dispatch(shown,
             (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
@@ -584,7 +584,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Domain = new Domain<double>.Measured(scale),
             Settable = true,
         };
-        View.Opening opening = Assert.Single(Flattened(new Bar<double>(bound), context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
+        View.Opening opening = Assert.Single(Flattened(new Slider<double>(bound), context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
         TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
         _ = entry.Value.Write(EditPhase.Commit, text).Run();
 
@@ -598,7 +598,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [InlineData(new[] { 80d, 60d, 60d, 20d }, 2u, 0.75f, new[] { 80d, 60d, 60d, 20d })]
     public void AnOrderedThumbStopsAtTheNeighbourItIsDraggedTowardsInSequenceOrder(double[] values, uint thumb, float share, double[] expected) {
         Seq<double> held = toSeq(values);
-        Part.Drag<Seq<double>> bar = Dragged(new Bar<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
+        Part.Drag<Seq<double>> bar = Dragged(new Slider<Seq<double>>(Measured(held, Scale.Free.Within(0d, 100d))), ui.Context);
 
         Assert.Equal(toSeq(expected), Moved(bar, held, thumb, share));
     }
@@ -610,7 +610,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [InlineData(double.PositiveInfinity)]
     public void AnInvalidStepLeavesTheSliderContinuous(double badStep) {
         Context context = ui.Context;
-        Bar<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
+        Slider<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
         Assert.Equal(55.25d, Moved(Dragged(bar, context), 42.5d, 0u, 0.5525f), 1e-4);
     }
 
@@ -625,7 +625,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         };
 
         Seq<View> drawn = Flattened(form.Drawn(context), context);
-        Assert.Single(drawn.OfType<Bar<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
+        Assert.Single(drawn.OfType<Slider<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
         Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(SkiaReason.Missing, scale.Key))
             .Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
     }
@@ -722,7 +722,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field)) {
             Layout = new SessionLayout(RasterFixture.Pane),
         };
-        Bar<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Bar<double>>());
+        Slider<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Slider<double>>());
         float[] patches = [.. slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
             .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X)];
 
@@ -776,7 +776,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void DismissingTheSecondEqualTokenKeepsTheFirstAndAnyLaterAdditions() {
         Atom<Seq<Edit<Seq<string>>>> edits = Atom(Seq<Edit<Seq<string>>>());
         Seq<string> names = ["oak", "ash", "oak"];
-        Tokens<string> tokens = new(new Bound<Seq<string>>(RasterFixture.Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
+        TokenField<string> tokens = new(new Bound<Seq<string>>(RasterFixture.Pane, "Trees", Some(names), Observe(edits)) { Settable = true });
         View dismiss = Flattened(tokens, ui.Context).Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))[2];
 
         _ = Assert.IsType<Part.Press>(Assert.Single(dismiss.Behavior.Part.ToSeq())).Run(SKRect.Empty).Run();
@@ -1149,8 +1149,8 @@ public sealed class ControlsTests(RasterFixture ui) {
         Form<Weighted> form = new(new Snapshot<Weighted>([sample], (_, edit) => Observe(edits)(edit)), new Group<Weighted>(new Field<Weighted, Strength>(amount))) {
             Layout = new SessionLayout(RasterFixture.Pane),
         };
-        Bar<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context)
-            .OfType<Bar<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
+        Slider<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context)
+            .OfType<Slider<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
 
         control.Value.Write(EditPhase.Commit, (low, high)).Run();
         Weighted changed = Assert.Single(edits.Value).Change(sample).ThrowIfFail();
@@ -1164,8 +1164,8 @@ public sealed class ControlsTests(RasterFixture ui) {
         Form<Weighted> form = new(new Snapshot<Weighted>([model], static (_, _) => unitIO),
             new Group<Weighted>(new Field<Weighted, Strength>(amount))) { Layout = new SessionLayout(RasterFixture.Pane) };
 
-        Bar<(double Low, double High)> bar = Assert.Single(Flattened(form, ui.Context)
-            .OfType<Bar<(double Low, double High)>>().DistinctBy(static control => control.Value.Key));
+        Slider<(double Low, double High)> bar = Assert.Single(Flattened(form, ui.Context)
+            .OfType<Slider<(double Low, double High)>>().DistinctBy(static control => control.Value.Key));
 
         Assert.Equal(Some((-8d, -2d)), bar.Value.Value);
     }

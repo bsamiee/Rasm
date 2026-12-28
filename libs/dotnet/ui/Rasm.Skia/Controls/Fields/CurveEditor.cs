@@ -14,7 +14,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
+public sealed record CurveEditor(Bound<ToneCurve> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Bar;
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<ToneCurve, Func<double, double>> Fit { get; init; } = static curve => input => curve.At(Fraction.Clamped((float)input));
@@ -42,14 +42,14 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
             : new Opening(graph.Map<View>(mark => new Plotted(Plane, new Pinned(Plane.Center, mark)) {
                 Style = new(StyleRole.Field) { States = Value.Marks },
             }).IfNone(Bound.Blank), new Lazy<View>(Editor));
-        return Reading.Marked(drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }, Value);
+        return Readout.Marked(drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }, Value);
 
         View Editor() => graph.Map(mark => new Part.Drag<ToneCurve>(Value, grips) {
             Chosen = Chosen,
             Fine = Fine,
             Snaps = Snaps,
             Face = (_, at) => new Layers {
-                Spoken = Reading.Described(Value, Accessible.Derived with {
+                Spoken = Readout.Described(Value, Accessible.Derived with {
                     Role = AccessRole.Handle,
                     Value = new AccessValue.Text(Plane.Spoken(at, format)),
                 }),

@@ -70,7 +70,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         Flex Tab(Key key, int index, Item<Key> face, Func<Item<Key>, View> draw) {
             bool selected = active == Some(key);
             return new(PhysicalAxis.Horizontal, draw(face).Cons(Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
-                .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Reading.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
+                .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys }))).ToSeq())) {
                 Style = StyleRole.Tab,
                 Spoken = Accessible.Derived with {
@@ -107,7 +107,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Style = StyleRole.Button,
             Spoken = Accessible.Derived with {
                 Role = AccessRole.PopUpButton,
-                Label = Reading.Words.Write(culture, "More"),
+                Label = Readout.Words.Write(culture, "More"),
             },
         }, new Lazy<View>(menu)) { Key = Slots.Overflow };
 

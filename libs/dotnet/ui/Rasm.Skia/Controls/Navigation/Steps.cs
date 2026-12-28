@@ -60,7 +60,7 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
         }
 
         Layers Button(string word, IO<Unit> run, HashSet<StyleState> states = default, Option<Error> refusal = default)
-            => Form.Pressable([new Text(Reading.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
-                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Reading.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
+            => Form.Pressable([new Text(Readout.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
+                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Readout.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
     }
 }

@@ -107,7 +107,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 MaxLines = None,
                 Highlight = Filter,
                 Actions = group.On.Map(on => Form.Control(on, State)).ToSeq()
-                    + (group.Actions.IsEmpty ? [] : Seq<View>(Strip<TState>.Horizontal(group.Actions, State))),
+                    + (group.Actions.IsEmpty ? [] : Seq<View>(Toolbar<TState>.Horizontal(group.Actions, State))),
             }, () => Body(matches.IfNone(Projected))) {
             Key = key,
             Divided = Divided,
@@ -197,8 +197,8 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Seq<Seq<View>> Rendered() {
             View pinnable = control with {
                 Behavior = control.Behavior with {
-                    Menu = control.Behavior.Menu + Strip<TState>.Listed(field.Actions, State)
-                        + Seq<Command<Unit>>(Row.Run<Unit>(Reading.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
+                    Menu = control.Behavior.Menu + Toolbar<TState>.Listed(field.Actions, State)
+                        + Seq<Command<Unit>>(Row.Run<Unit>(Readout.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
                             _ => Relaid(layout => layout with { Pinned = layout.Pinned.SymmetricExcept([key]) })) with {
                             Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(key),
                         }),
@@ -301,7 +301,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         }
 
         private Option<View> Button(Command<TState> command)
-            => Owner.Narrowed(command, Culture).Terms.IsEmpty || command.Arrangement.IsSome ? Some<View>(Strip<TState>.Horizontal([command], Owner.State)) : None;
+            => Owner.Narrowed(command, Culture).Terms.IsEmpty || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Owner.State)) : None;
 
         private CollectionView<(Key Key, T Value)> Offered<T>(Offer<TState, T> offer, Arrangement layout,
             Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {

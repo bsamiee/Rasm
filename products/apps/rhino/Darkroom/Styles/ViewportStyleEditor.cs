@@ -117,7 +117,7 @@ internal static class ViewportStyleEditor {
             Func<StyleEdits, Unicolour, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
             Func<Workspace, bool>? visible = null)
             => new(Prop(key, labelKey, read, write, static () => new Domain<Unicolour>.Any())) {
-                Control = new FieldForm<Unicolour>.Drawn(static bound => new ColorBar(bound) { Alpha = false }),
+                Control = new FieldForm<Unicolour>.Drawn(static bound => new ColorPicker(bound) { Alpha = false }),
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
             };
@@ -709,7 +709,7 @@ internal static class ViewportStyleEditor {
         string capabilities = string.Join(" · ", facts);
         return new View.Flex(PhysicalAxis.Vertical, [
             .. swatches.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, swatches.Map(static color =>
-                ColorBar.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
+                ColorPicker.Patch(color) with { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(12f)) })) {
                 Gap = Gap.Inner,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             }),

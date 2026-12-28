@@ -30,7 +30,7 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, DisclosureState
 
     internal Option<View> Count(CultureInfo culture)
         => ChildCount > 0 ? Some(CommandAppearance.Badge(ChildCount.ToString(culture)) with {
-            Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
+            Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
         }) : None;
 
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)

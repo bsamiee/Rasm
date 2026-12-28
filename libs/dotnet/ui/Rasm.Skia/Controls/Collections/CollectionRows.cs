@@ -159,8 +159,8 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private static Option<View> Edge(Progress progress)
         => progress switch {
-            Progress.Running running => running.Share.Map(static share => Reading.Track(share, None, [], PhysicalAxis.Horizontal)),
-            Progress.Failed => Some(Reading.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
+            Progress.Running running => running.Share.Map(static share => Readout.Track(share, None, [], PhysicalAxis.Horizontal)),
+            Progress.Failed => Some(Readout.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
             Progress.Waiting or Progress.Done => None,
         };
 
@@ -182,5 +182,5 @@ public sealed partial record CollectionView<T> where T : notnull {
     private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
         => actions.IsEmpty
             ? []
-            : [new View.Layers(Strip<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
+            : [new View.Layers(Toolbar<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
 }

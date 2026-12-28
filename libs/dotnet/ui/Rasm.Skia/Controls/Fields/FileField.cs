@@ -43,10 +43,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         View shown = paths.Match(
             Some: Entry,
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
-        return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
+        return Readout.Marked(new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
             + picker.Filter(_ => Value.Settable).Map<View>(part => Forms.Form.Pressable([new Layers { Style = StyleRole.Overflow }], Some(part),
-                Accessible.Derived with { Label = Reading.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
+                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
                 Key = new Key.Named("Browse").Under(Value.Key),
             }).ToSeq()) {
             Align = UnitPoint.Center,

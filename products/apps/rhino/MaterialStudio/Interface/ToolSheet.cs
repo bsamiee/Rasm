@@ -26,7 +26,7 @@ internal static class ToolSheet {
             .. tabs.Filter(_ => docked).Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) }).ToSeq(),
             .. search.Map(field => Searched(field, tool)).ToSeq(),
             new View.Scroll(PhysicalAxis.Vertical, form) { Key = tool.Key }.Grown(),
-            .. actions.IsEmpty ? [] : Seq(View.Divider(PhysicalAxis.Vertical), new Strip<StudioState>(actions, form.State) {
+            .. actions.IsEmpty ? [] : Seq(View.Divider(PhysicalAxis.Vertical), new Toolbar<StudioState>(actions, form.State) {
                 Axis = PhysicalAxis.Horizontal, Gap = Gap.Cell, Labels = LabelPresentation.Labeled, Align = UnitPoint.Center,
             }.Stretched(PhysicalAxis.Horizontal)),
         ]) {

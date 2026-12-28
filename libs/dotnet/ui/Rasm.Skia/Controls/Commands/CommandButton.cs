@@ -24,7 +24,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
             Field<TState> field => Form.Control(field, State),
             Command<TState> command => Action(command, CommandState.Resolve(command, State)),
             Display<TState> display => State.Targets.Head.Bind(target => display.View(target, None)).IfNone(View.Empty),
-            Group<TState> group => Grouped(group, Strip<TState>.Shown(group.Children, State).Strict()),
+            Group<TState> group => Grouped(group, Toolbar<TState>.Shown(group.Children, State).Strict()),
         };
         return control with {
             Key = row.Key || control.Key || row.Name.Map(static Key (name) => new Key.Named(name)),
@@ -34,7 +34,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
 
         Toggle Flagged(Field<TState, bool> flag) {
             Bound<bool> bound = flag.Member.In(State);
-            Accessible refused = Reading.Refused(bound.Refused);
+            Accessible refused = Readout.Refused(bound.Refused);
             return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
                 Form = flag.Form == Some(ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
                 Content = [Faced(flag, None)],
@@ -113,7 +113,7 @@ internal static class CommandAppearance {
     internal static HashSet<StyleState> Emphasized<TState>(Row<TState> row) where TState : notnull => row is Command<TState> command ? Emphasized(command.Emphasis) : [];
 
     internal static Accessible Spoken<TState>(Row<TState> row, AccessRole role, Option<string> badge, Option<Error> refusal) where TState : notnull
-        => Reading.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
+        => Readout.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
 

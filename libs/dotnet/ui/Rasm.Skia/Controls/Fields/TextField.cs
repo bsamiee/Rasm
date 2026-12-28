@@ -72,7 +72,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with { Part = part },
-            Spoken = Reading.Described(Value, Accessible.Derived with {
+            Spoken = Readout.Described(Value, Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Help = Value.Help || rules.Placeholder,
                 Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
@@ -108,7 +108,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             + Seq(textNode)
             + suggestionPicker.ToSeq()
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
-                ? Seq(Reading.Dismissed(Value, format, Commit("")))
+                ? Seq(Readout.Dismissed(Value, format, Commit("")))
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {

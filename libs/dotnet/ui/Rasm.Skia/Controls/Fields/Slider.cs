@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
+public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnull {
     private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
@@ -41,7 +41,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public override View Drawn(Context context)
         => Numbers<T>.Derived.Match(
             Some: numbers => Shown(new(numbers, Value, Value.Formatted(context.Format), Fine, Neutral, Ends), context),
-            None: () => new Reading<T>(Value).Drawn(context));
+            None: () => new Readout<T>(Value).Drawn(context));
 
     private View Shown(NumericField<T> field, Context context) {
         View entry = field.Entry;
@@ -60,12 +60,12 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         View face = Presentation.Match(
             Some: draw => draw((Barred(field, None), entry)),
             None: () => Form.SwitchPartially(
-                (Bar: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
+                (Slider: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
                 @default: static (held, _) => held.Standard(held.Entry),
-                scrub: static held => held.Bar.Scrubbed(held.Field, held.Entry),
+                scrub: static held => held.Slider.Scrubbed(held.Field, held.Entry),
                 stepper: static held => held.Stepper(),
                 meter: static held => held.Standard(None)));
-        return Reading.Marked(face with {
+        return Readout.Marked(face with {
             Key = Value.Key,
             Style = Presentation.IsSome ? face.Style : new(Filled ? StyleRole.Field : StyleRole.Track),
             Behavior = face.Behavior with { Help = Form == ControlForm.Meter ? Some(field.Text) : face.Behavior.Help },
@@ -148,7 +148,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Reading.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
+                Label = Readout.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
             },
         };
 
@@ -177,7 +177,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
         => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new Mark(Reading.Band(Along, span, Band)) {
+            .Map(span => (View)new Mark(Readout.Band(Along, span, Band)) {
                 Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
             });
 }

@@ -337,7 +337,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             + toSeq(declared.OrderByDescending(static row => row.Kept)).Map(static row => (row.Target, row.Keys));
 
         Seq<Row<TState>> Visible(Seq<Row<TState>> rows)
-            => Strip<TState>.Shown(rows, snapshot).Bind(row => row.Cons(Visible(row.Children)));
+            => Toolbar<TState>.Shown(rows, snapshot).Bind(row => row.Cons(Visible(row.Children)));
 
         Option<(Binding Target, Shortcut Keys, bool Kept)> Bound(Option<Key> key, Option<Shortcut> authored, Func<Shortcut, Option<Binding>> bind)
             => from row in key.Bind(held.State.Layout.Keys.Find).Map(static keys => (Keys: keys, Kept: true)) || authored.Map(static keys => (Keys: keys, Kept: false))

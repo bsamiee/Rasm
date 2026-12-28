@@ -121,7 +121,9 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
         View Submenu(Row<TState> row, Seq<Row<TState>> children, Option<string> badge)
             => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(context.RightToLeft ? Some(180f) : None)), context),
-                () => new Menu<TState>(children, State) { Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages }) {
+                () => new Menu<TState>(children, State) {
+                    Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages,
+                }) {
                 Trigger = new Trigger.Press { Delay = SubmenuDelay },
                 Side = UnitPoint.TopTrailing,
                 Style = new(StyleRole.ListRow) { States = CommandAppearance.Emphasized(row) },
@@ -140,7 +142,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         Seq<CommandEntry<TState>> Entry(CommandEntry<TState> entry)
             => entry.Row switch {
                 Group<TState> group when !group.Folded || !search.Terms.IsEmpty => entry.Members(group, State).Bind(Entry),
-                Group<TState> group => Strip<TState>.Shown(group.Children, State).IsEmpty ? [] : Seq(entry),
+                Group<TState> group => Toolbar<TState>.Shown(group.Children, State).IsEmpty ? [] : Seq(entry),
                 Command<TState> or Field<TState> or Display<TState> when search.Terms.IsEmpty
                     || (entry.Row.Name.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms + entry.Section.ToSeq()).Exists(term => search.Matches(term, culture))
                     => Seq(entry),

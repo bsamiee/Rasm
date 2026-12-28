@@ -161,7 +161,7 @@ internal static class CameraRows {
             when(edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
             Settable = true, Domain = new Domain<T>.Measured(scale),
         };
-        return PanelLayout.Line(caption, new Bar<T>(field) { Form = ControlForm.Scrub });
+        return PanelLayout.Line(caption, new Slider<T>(field) { Form = ControlForm.Scrub });
     }
 
     private static IO<Unit> Lens(RhinoDoc doc, QueuedRender entry, CameraView camera, CameraFraming framing)

@@ -46,7 +46,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
                 Part = Flipped(Value, Form),
                 Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message)),
             },
-            Spoken = Reading.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
+            Spoken = Readout.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
         };
     }
 

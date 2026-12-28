@@ -21,14 +21,14 @@ internal static class GradeTrack {
     private static readonly StyleSheet s_proofTrack = TrackStyle(proof: true);
     private static readonly StyleSheet s_numericTrack = TrackStyle(proof: false);
 
-    internal static Bar<T> Of<T>(Bound<T> bound, bool proof = false, Option<View> label = default) where T : notnull {
+    internal static Slider<T> Of<T>(Bound<T> bound, bool proof = false, Option<View> label = default) where T : notnull {
         float height = proof ? 26f : 15f;
         float inset = proof ? 0f : 4f / height;
         AxisRange band = AxisRange.Validated(inset, 1f - inset).ThrowIfFail();
         View caption = bound.Refused.Match(
             Some: static error => new View.Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] }, MaxLines = 1 },
             None: () => label.IfNone(() => new View.Text(bound.Name) { Role = TypeRole.Label, MaxLines = 1 }));
-        return new Bar<T>(bound) {
+        return new Slider<T>(bound) {
             Key = bound.Key,
             Spoken = Accessible.Derived with { LabelledBy = caption.Key || Some(bound.Key.Caption()) },
             Neutral = bound.Default.Bind(static value => Domain.Number(value)),

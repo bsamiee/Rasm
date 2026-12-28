@@ -42,7 +42,7 @@ public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Conte
                 Part = Open.Settable ? Some<Part>(new Part.Press(_ => Open.Edited(new Edit<bool>(EditPhase.Commit, static current => !current) { Value = open }))) : None,
                 Help = CommandAppearance.HelpTip(Open.Refused.Map(static error => error.Message)),
             },
-            Spoken = Reading.Described(Open, Accessible.Derived with {
+            Spoken = Readout.Described(Open, Accessible.Derived with {
                 Role = AccessRole.Disclosure,
                 Label = Title,
                 Help = Note,
