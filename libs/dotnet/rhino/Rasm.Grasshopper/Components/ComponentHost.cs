@@ -47,9 +47,7 @@ internal sealed class ComponentHost {
         (Owner, _definition, Ports) = (owner, definition, ports);
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
-        _widgets = new(() => toHashMap(ports.Inputs
-            .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
-            .Map(row => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, _pose)))
+        _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, seat.Widget.Shown(owner, seat, _pose)))
             + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Wire.Item) is IModelParts { Shades: true })
                 ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = created && owner.Parameters is not null ? Initialized() : unit;

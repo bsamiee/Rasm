@@ -3,6 +3,7 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
+using Grasshopper2.Parameters;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
@@ -20,14 +21,16 @@ namespace Rasm.Grasshopper.Widgets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record ViewportWidget {
-    internal abstract Seq<Port> Ports(Port owner);
+    internal abstract Type State { get; }
 
-    internal abstract WidgetInstances Shown(Component owner, Port port, Atom<Option<PoseFrame>> frame);
+    internal abstract Seq<Port> Added(WidgetSeat seat);
 
-    internal abstract Option<Func<IDocumentObject, BodyFace>> Face(Port port);
+    internal abstract WidgetInstances Shown(Component owner, WidgetSeat seat, Atom<Option<PoseFrame>> frame);
 
-    internal static Option<Body> Body(Seq<Port> inputs)
-        => inputs.Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? widget.Face(port) : None).Strict() switch {
+    internal abstract Option<Func<IDocumentObject, BodyFace>> Face(WidgetSeat seat);
+
+    internal static Option<Body> Body(PortSet ports)
+        => ports.Widgets.Choose(static seat => seat.Widget.Face(seat)).Strict() switch {
             { IsEmpty: true } => None,
             var faces => Some(new Body(faces)),
         };
@@ -35,9 +38,12 @@ public abstract record ViewportWidget {
 
 public sealed record WidgetItem<TState>(TState State, Option<MetaData> Metadata, Option<Site> Source, Site Address) where TState : notnull {
     public Option<Key> Identity { get; init; }
-    public Coverage Input { get; init; }
+    public Seq<Coverage> Inputs { get; init; }
     public Seq<Coverage> Outputs { get; init; }
     public int Iteration { get; init; }
+
+    internal Coverage Ordinal
+        => Outputs.Head.Filter(static at => at.Access is Access.Item).IfNone(() => Coverage.CreateItemCoverage(0, Iteration));
 
     internal Key Target => Identity.Match(
         Some: static key => key.Under(new Key.Named(nameof(Identity))),
@@ -66,25 +72,38 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
 
     public Option<Func<WidgetItem<TState>, WidgetState<TState>, Option<ViewportRef>, Widget>> Draw { get; init; }
 
-    public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
+    public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink<TState>.Derived;
     public Func<Group<TState>, Seq<Group<TState>>> Canvas { get; init; } = static derived => derived.Rows.IsEmpty ? [] : [derived];
     public Easing Easing { get; init; } = Easing.Linear;
 
     public Func<WidgetItem<TState>, Site> Address { get; init; } = static item => item.Address;
     public Func<WidgetItem<TState>, Option<Key>> Identify { get; init; } = static _ => None;
 
-    internal override Seq<Port> Ports(Port owner) => Links.Map(link => link.Port(owner)).Strict();
+    internal override Type State => typeof(TState);
 
-    internal override WidgetInstances Shown(Component owner, Port port, Atom<Option<PoseFrame>> frame)
-        => new WidgetInstances<TState>(owner, port, frame, this);
+    internal Seq<(WidgetLink<TState> Link, Port Port, bool Owned)> Linked(WidgetSeat seat)
+        => (seat switch {
+            WidgetSeat.Input { Port: var port } => Links.Map(link => link.Key == WidgetSeat.Whole
+                ? (Link: link, Port: port, Owned: true) : (Link: link, Port: link.Port(seat), Owned: false)),
+            WidgetSeat.Argument { Inputs: var inputs } => inputs.Choose(input =>
+                    (Links.Find(link => link.Key == input.At && link.Fits(input.Port)) || WidgetLink<TState>.At(input.At).Filter(link => link.Fits(input.Port)))
+                        .Map(link => (Link: link, input.Port, Owned: true)))
+                + Links.Filter(link => !inputs.Exists(input => link.Key.Within(input.At) || input.At.Within(link.Key)))
+                    .Map(link => (Link: link, Port: link.Port(seat), Owned: false)),
+        }).Strict();
 
-    internal override Option<Func<IDocumentObject, BodyFace>> Face(Port port)
-        => Canvas(new Group<TState>(Links.Map(static link => link.Row).Strict()) { Name = Some(port.Nomen.Name) }).Strict() switch {
+    internal override Seq<Port> Added(WidgetSeat seat) => Linked(seat).Filter(static link => !link.Owned).Map(static link => link.Port).Strict();
+
+    internal override WidgetInstances Shown(Component owner, WidgetSeat seat, Atom<Option<PoseFrame>> frame)
+        => new WidgetInstances<TState>(owner, seat, frame, this);
+
+    internal override Option<Func<IDocumentObject, BodyFace>> Face(WidgetSeat seat)
+        => Canvas(new Group<TState>(Linked(seat).Filter(static link => !link.Owned).Map(static link => link.Link.Row).Strict()) { Name = Some(seat.Caption) }).Strict() switch {
             { IsEmpty: true } => None,
             var groups => Some<Func<IDocumentObject, BodyFace>>(owner => InterfaceBody.Faced(Clock, owner,
                 from declared in Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId)
-                from instances in declared.Host.Widgets.Find(port.Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, port.Key))
-                from shown in Conversions.Cast<WidgetInstances<TState>>(instances, port.Key)
+                from instances in declared.Host.Widgets.Find(seat.Id).ToFin(Fault.Of(RhinoReason.Missing, seat.Id))
+                from shown in Conversions.Cast<WidgetInstances<TState>>(instances, seat.Id)
                 select shown.State,
                 groups)),
         };

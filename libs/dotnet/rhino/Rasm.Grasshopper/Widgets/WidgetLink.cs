@@ -25,19 +25,52 @@ namespace Rasm.Grasshopper.Widgets;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record WidgetLink<TState> where TState : notnull {
+    private sealed record Opened(Property<TState> Member) : IShapeReader<Option<WidgetLink<TState>>> {
+        public Option<WidgetLink<TState>> Read<T>() where T : notnull
+            => Member switch {
+                Property<TState, T> { Write.IsSome: true } typed => Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)),
+                Property<TState, Option<T>> { Write.IsSome: true } optional => Some<WidgetLink<TState>>(new WidgetLink<TState, T>(optional.Inside())),
+                _ => None,
+            };
+    }
+
+    private sealed record Walked(Seq<Key> Path) : IShapeReader<Property<TState>> {
+        public Property<TState> Read<T>() where T : notnull => Property.Of<TState, T>(Path);
+    }
+
+    internal static Seq<WidgetLink<TState>> Derived { get; } = Property.Derived<TState>().Choose(Of).Strict() switch {
+        { IsEmpty: true } => At(WidgetSeat.Whole).ToSeq(),
+        var links => links,
+    };
+
     public abstract Key Key { get; }
-
-    internal abstract string Caption { get; }
-
-    internal abstract Port Port(Port owner);
 
     internal abstract Row<TState> Row { get; }
 
-    internal abstract Fin<(TState State, WidgetBinding Binding)> Read(IDataAccess access, int index, AbstractParameter parameter, WidgetItem<TState> item, TState state);
+    // --- [PORTS]
+
+    private static Option<WidgetLink<TState>> Of(Property<TState> member)
+        => (member.Shape is StateShape.Maybe { Inner: var inner } ? inner.Read(new Opened(member)) : None) || member.Open(new Opened(member));
+
+    internal static Option<WidgetLink<TState>> At(Key key) {
+        Seq<Key> path = key is Key.Path { Segments: var segments } ? segments : Seq(key);
+        return path.Fold(Some(StateShape.Of<TState>()), static (shape, step) => shape.Bind(held => held.FindMember(step)).Map(static member => member.Shape))
+            .Map(shape => shape.Read(new Walked(path))).Bind(Of);
+    }
+
+    internal abstract bool Fits(Port port);
+
+    internal abstract Port Port(WidgetSeat seat);
+
+    // --- [DATA]
+
+    internal abstract Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state);
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<DocumentEdit> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+
+    // --- [POSES]
 
     internal abstract Seq<(double Value, Option<Scale> Scale)> Split(TState state);
 
@@ -54,6 +87,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     private static readonly StateShape s_shape = StateShape.Of<T>();
     private static readonly Scale s_unit = Scale.Percent with { Step = 0d };
     private static readonly Seq<T> s_booleans = toSeq(new[] { false, true }.OfType<T>()).Strict();
+    private static readonly bool s_compact = s_shape is StateShape.Sequence { Element: not StateShape.Maybe } && Slot.Element(typeof(T)).IsNone;
 
     public override Key Key => Property.Key;
 
@@ -61,56 +95,61 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     public Option<PoseComponents<T>> Components { get; init; }
     public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
-    internal override string Caption => Property.Name;
+    internal override Row<TState> Row => new Field<TState, T>(Property);
 
-    internal override Port Port(Port owner)
-        => new Port<T> {
-            Key = new Name($"{owner.Key}.{Property.Key.Identifier}"),
-            Formerly = [new Name(Property.Key.Identifier)],
-            Nomen = new Nomen(Caption, Property.Help.IfNone(Caption)),
-            Code = Caption,
+    // --- [PORTS]
+
+    internal override bool Fits(Port port) => Inlet.Plain(typeof(T), new Slot()).Ports is [var only] && only.ValueType == port.ValueType;
+
+    internal override Port Port(WidgetSeat seat) {
+        string label = string.Join('.', (Property.Key is Key.Path { Segments: var segments } ? segments : Seq(Property.Key)).Map(static segment => segment.Identifier));
+        return new Port<T> {
+            Key = new Name($"{seat.Name}.{label}"),
+            Formerly = [new Name(label)],
+            Nomen = new Nomen(Property.Name, Property.Help.IfNone(Property.Name)),
+            Code = Property.Name,
             Access = Access.Tree,
             Requirement = Requirement.MayBeMissing,
             Wire = new Wire<T>(),
-            Placement = new Placement.Optional(owner.Nomen.Name),
+            Placement = new Placement.Optional(seat.Caption),
         };
+    }
 
-    internal override Row<TState> Row => new Field<TState, T>(Property);
+    // --- [DATA]
 
-    // --- [SOLUTION]
-
-    internal override Fin<(TState State, WidgetBinding Binding)> Read(IDataAccess access, int index, AbstractParameter parameter, WidgetItem<TState> item, TState state)
-        => from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
-           let tree = access.GetTree(index, out Tree<T> solved) ? solved : prior
+    internal override Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state)
+        => from index in solving.Layout.Located(port, Side.Input)
+           from parameter in Conversions.Cast<AbstractParameter>(solving.Layout.Inputs[index], Key)
+           from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
+           let tree = solving.Access.GetTree(index, out Tree<T> solved) ? solved : prior
            let target = Locate(item, tree)
-           let pear = target.Bind(at => At(tree, at))
+           let pear = target.Bind(at => PearAt(tree, at))
            from value in pear.Map(held => Property.Written(state, held.Item)).IfNone(() => state)
-           select (value, new WidgetBinding(parameter, target, prior,
-               parameter.IsDriven() || target.Bind(at => At(prior, at)).Exists(static held => held.Meta?.HasReferenceId() is true),
+           select (value, new WidgetBinding(parameter, Access.Item, target, prior,
+               parameter.IsDriven() || target.Bind(at => PearAt(prior, at)).Exists(static held => held.Meta.HasReferenceId()),
                pear.Map(static held => held.Meta ?? MetaData.Empty)));
+
+    private static Option<Pear<T>> PearAt(Tree<T> tree, Site site)
+        => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<DocumentEdit> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture) {
-        return Conversions.Cast<IParameter<T>>(binding.Parameter, Key).Map(parameter => DocumentEdit.SetData(parameter, tree =>
-            from admitted in states.Traverse(row => Property.Read(row.State)
-                .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
-            from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {
-                [var value] => Fin.Succ((Site: sites.Key, Value: value)),
-                _ => Fault.Of(RhinoReason.Mismatched, (Key, sites.Key)),
-            }).As()
-            from written in tree.UpsertSites(edits.Choose(edit => Change(tree, edit)))
-            select written, gesture));
+    internal override Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
+        => from admitted in states.Traverse(row => Property.Read(row.State)
+               .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
+           from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {
+               [var value] => value.Match(Some: held => Carried(port, held), None: static () => Fin.Succ<object?>(value: null)).Map(held => (Site: sites.Key, Held: held)),
+               _ => Fault.Of(RhinoReason.Mismatched, (Key, sites.Key)),
+           }).As()
+           from stored in binding.Parameter.Match(
+               Some: parameter => edits.FoldM(binding.Persistent, (tree, edit) => port.Wire.Packed(binding.Access, edit.Held)
+                       .Map(data => tree.WithData(edit.Site, binding.Access, data, preserve: edit.Held is not (IPear or ITwig or ITree), s_compact))).As()
+                   .Map(tree => DocumentEdit.SetData(parameter, tree, Some(binding.Persistent), gesture)),
+               None: () => edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held)))
+           select stored;
 
-        static Option<(Site Site, Pear<T>? Pear)> Change(Tree<T> tree, (Site Site, Option<T> Value) edit) {
-            Option<Pear<T>> before = At(tree, edit.Site);
-            return Conversions.Present(edit.Value != before.Map(static pear => pear.Item), (edit.Site, edit.Value.Match<Pear<T>?>(
-                Some: item => before.Map(pear => pear.WithItem(item)).IfNone(() => Garden.Pear(item)), None: static () => null)));
-        }
-    }
-
-    private static Option<Pear<T>> At(Tree<T> tree, Site site)
-        => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
+    private static Fin<object?> Carried(Port port, T value)
+        => port.ValueType == typeof(T) || Outlet.Projection(s_shape) is not { } project ? Fin.Succ<object?>(value) : project(value);
 
     // --- [POSES]
 
@@ -242,15 +281,4 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
         => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class WidgetLink {
-    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
-        => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
-
-    private sealed record Opened<TState>(Property<TState> Member) : IShapeReader<Option<WidgetLink<TState>>> where TState : notnull {
-        public Option<WidgetLink<TState>> Read<T>() where T : notnull => Member is Property<TState, T> { Write.IsSome: true } typed ? Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)) : None;
-    }
 }

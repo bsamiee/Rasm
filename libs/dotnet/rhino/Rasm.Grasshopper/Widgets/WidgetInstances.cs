@@ -5,12 +5,10 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
 using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -27,29 +25,18 @@ namespace Rasm.Grasshopper.Widgets;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct WidgetBinding(AbstractParameter Parameter, Option<Site> Site, ITree Persistent, bool Driven, Option<MetaData> Meta) {
-    internal Option<ITree> SourceTree { get; } = Optional(Parameter.State.Data?.Tree());
-    internal bool Local => Site.IsSome && !Driven;
-
-    internal bool Same(WidgetBinding other) => ReferenceEquals(Parameter, other.Parameter) && ReferenceEquals(Persistent, other.Persistent)
-        && Site == other.Site && Driven == other.Driven && Meta == other.Meta;
-}
-
 internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, Document Graph, SolutionId Revision) where TState : notnull {
     internal Key Identity { get; } = Item.Target;
     internal Key Selection { get; } = Item.Target.Under(new Key.Named(Guid.NewGuid().ToString("D")));
-    internal Coverage Ordinal { get; } = Item.Outputs.Head.Filter(static at => at.Access is Access.Item)
-        .IfNone(() => Coverage.CreateItemCoverage(0, Item.Iteration));
-    internal required IParameter Origin { get; init; }
-    internal required ITree OriginData { get; init; }
-    internal Option<ITree> SourceTree { get; init; }
+    internal Option<WidgetBinding> Origin { get; init; }
     internal HashMap<Key, WidgetBinding> Bindings { get; init; }
+    internal Seq<WidgetBinding> Inputs => Origin.ToSeq() + toSeq(Bindings.Values);
     internal Option<TState> Pose { get; init; }
     internal Option<NodaTime.Duration> Playback { get; init; }
     internal TState State => Pose.IfNone(Linked);
 
     internal bool Same(Instance<TState> other)
-        => ReferenceEquals(Graph, other.Graph) && ReferenceEquals(Origin, other.Origin) && ReferenceEquals(OriginData, other.OriginData)
+        => ReferenceEquals(Graph, other.Graph) && Origin.Match(Some: held => other.Origin.Exists(held.Same), None: () => other.Origin.IsNone)
             && Item.Source == other.Item.Source && Item.Address == other.Item.Address && Equals(Item.State, other.Item.State)
             && Item.Metadata == other.Item.Metadata && Equals(Linked, other.Linked) && Pose == other.Pose && Playback == other.Playback
             && Bindings.Count == other.Bindings.Count && Bindings.AsIterable().All(entry => other.Bindings.Find(entry.Key).Exists(entry.Value.Same));
@@ -63,6 +50,8 @@ internal abstract class WidgetInstances(Component owner) {
     public abstract IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport);
 
     internal abstract Unit Drawn(SolutionData result, DisplayBag bag, CancellationToken token);
+
+    internal virtual Fin<object?> ReadArgument(Solving solving, object? value) => Fin.Succ(value);
 
     public virtual bool Animates => false;
 
@@ -98,7 +87,7 @@ internal abstract class WidgetInstances(Component owner) {
 }
 
 internal sealed class WidgetInstances<TState>(
-    Component owner, Port port, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
+    Component owner, WidgetSeat seat, Atom<Option<PoseFrame>> frame, ViewportWidget<TState> widget)
     : WidgetInstances(owner) where TState : notnull {
     private sealed record Row(Instance<TState> Solve, WidgetPreview Preview, WidgetPresence Presence, WidgetMarks Default, HashMap<Key, WidgetMarks> Marks) {
         internal bool Interactive => Preview.Wires && Presence is { Visible: true, Enabled: true };
@@ -126,8 +115,8 @@ internal sealed class WidgetInstances<TState>(
             get {
                 Seq<Instance<TState>> current = Rows;
                 bool available = !current.IsEmpty && current.ForAll(Ready);
-                return Widget._links.Choose(link => Conversions.Present(!available
-                    || current.Exists(row => !row.Bindings.Find(link.Link.Key).Exists(Widget.Writable)), link.Link.Key)).Strict();
+                return (Widget.Unlinked + Widget._links.Choose(link => Conversions.Present(!available
+                    || current.Exists(row => !row.Bindings.Find(link.Link.Key).Exists(Widget.Writable)), link.Link.Key))).Strict();
             }
         }
     }
@@ -135,13 +124,17 @@ internal sealed class WidgetInstances<TState>(
     private readonly ConditionalWeakTable<SolutionData, Lazy<Seq<Instance<TState>>>> _solved = [];
     private readonly Ref<Option<Presentation>> _presented = Ref(Option<Presentation>.None);
     private readonly Ref<HashMap<Key, Owned<Mount>>> _shown = Ref(HashMap<Key, Owned<Mount>>());
-    private readonly string _portKey = port.Key.ToString();
-    private readonly Seq<(WidgetLink<TState> Link, Port Port)> _links = widget.Links.Map(link => (Link: link, Port: link.Port(port))).Strict();
+    private readonly string _id = seat.Id;
+    private readonly Seq<(WidgetLink<TState> Link, Port Port, bool Owned)> _links = widget.Linked(seat);
+
+    private Seq<Key> Unlinked
+        => seat is WidgetSeat.Argument { Inputs: var inputs }
+            ? inputs.Map(static input => input.At).Filter(at => !_links.Exists(link => link.Link.Key == at)) : [];
 
     public StateSource<TState> State => Across(Owner, [this]);
 
     internal static StateSource<TState> Across(Component owner, Seq<WidgetInstances<TState>> widgets)
-        => Edits(owner, toSeq(widgets.OrderBy(static held => held._portKey, StringComparer.Ordinal)).Map(static held => new EditScope(held)).Strict(),
+        => Edits(owner, toSeq(widgets.OrderBy(static held => held._id, StringComparer.Ordinal)).Map(static held => new EditScope(held)).Strict(),
             Source.merge(widgets.Map(static held => HostEvent.Of(held._presented)
                 .Choose(static view => Conversions.Present(view.ForAll(static current => current.Accepted.IsSome), unit)).Feed)));
 
@@ -154,37 +147,32 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [SOLUTION]
 
-    public Fin<TState> Read(Solving solving, Pear<TState> state)
-        => from index in solving.Layout.Located(port, Side.Input)
+    public Fin<TState> Read(Solving solving, Pear<TState> state) => Placed(solving, state.Item, Optional(state.Meta));
+
+    internal override Fin<object?> ReadArgument(Solving solving, object? value)
+        => value is Seq<Iteration<TState>> rows
+            ? rows.Traverse(row => Placed(row.At, row.Input, None).Map(state => row with { Input = state })).As().Map(static object? (placed) => placed)
+            : Conversions.Cast<TState>(value, seat.Id).Bind(state => Placed(solving, state, None)).Map(static object? (placed) => placed);
+
+    private Fin<TState> Placed(Solving solving, TState state, Option<MetaData> metadata)
+        => from origin in seat.Origin.Traverse(port => WidgetBinding.Of(solving, port)).As().Map(static held => held.Flatten())
            let access = solving.Access
-           let origin = solving.Layout.Inputs[index]
-           let originState = origin.State
-           from available in originState.RelevantId > access.Solution.Id ? Fin.Fail<Unit>(Errors.Cancelled) : unit
-           let persistent = origin.PersistentDataWeak
-           let tree = Optional(originState.Data?.Tree())
-           let coverage = access.CoverageIn(index)
-           let actual = coverage.Access is Access.Item && access.GetIPear(index, out IPear pear) ? pear : null
-           let covered = tree.Filter(held => coverage is { Access: Access.Item, TwigIndex: >= 0, ItemIndex: >= 0 } && held.IsCoincidentWith(coverage))
-           from coincident in Fault.Unless(covered.ForAll(held => (actual, held.GetCoverage(coverage)) switch {
-               (null, null) => true,
-               (IPear captured, IPear observed) => Equals(captured.Item, observed.Item) && Equals(captured.Meta, observed.Meta),
-               _ => false,
-           }), RhinoReason.Mismatched, port.Key)
-           let source = covered.Map(held => new Site(held.Paths[coverage.TwigIndex], coverage.ItemIndex))
-           let originItem = new WidgetItem<TState>(state.Item, Optional(state.Meta), source, source.IfNone(static () => new Site(Paths.Zero[0], 0))) {
-               Input = coverage, Iteration = access.Index,
+           let source = origin.Bind(static held => held.Site)
+           let solved = new WidgetItem<TState>(state, metadata, source, source.IfNone(WidgetBinding.FirstSite)) {
+               Inputs = toSeq(Enumerable.Range(0, access.CountIn).Select(access.CoverageIn)).Strict(),
                Outputs = toSeq(Enumerable.Range(0, access.CountOut).Select(access.CoverageOut)).Strict(),
+               Iteration = access.Index,
            }
-           from address in Conversions.Required(widget.Address(originItem), subject: port.Key)
-           let addressed = originItem with { Address = address }
+           let placed = origin.IsSome ? solved : solved with { Address = new Site(new Grasshopper2.Data.Path(solved.Ordinal.TwigIndex), solved.Ordinal.ItemIndex) }
+           from address in Conversions.Required(widget.Address(placed), subject: seat.Id)
+           let addressed = placed with { Address = address }
            let item = addressed with { Identity = widget.Identify(addressed) }
-           from linked in _links.FoldM((State: state.Item, Bindings: HashMap<Key, WidgetBinding>()), (current, link) =>
-               from input in solving.Layout.Located(link.Port, Side.Input)
-               from parameter in Conversions.Cast<AbstractParameter>(solving.Layout.Inputs[input], link.Link.Key)
-               from read in link.Link.Read(access, input, parameter, item, current.State)
-               select (read.State, Bindings: current.Bindings.Add(link.Link.Key, read.Binding))).As()
+           from linked in _links.FoldM((State: state, Bindings: HashMap<Key, WidgetBinding>()), (current, link) => (link.Owned
+                   ? WidgetBinding.Of(solving, link.Port).Map(held => (current.State, Binding: held))
+                   : link.Link.Read(solving, link.Port, item, current.State).Map(static read => (read.State, Binding: Some(read.Binding))))
+               .Map(read => (read.State, Bindings: read.Binding.Map(held => current.Bindings.AddOrUpdate(link.Link.Key, held)).IfNone(current.Bindings)))).As()
            let row = new Instance<TState>(item, linked.State, access.Solution.Document, access.Solution.Id) {
-               Origin = origin, OriginData = persistent, SourceTree = tree, Playback = solving.Playback, Bindings = linked.Bindings,
+               Origin = origin, Playback = solving.Playback, Bindings = linked.Bindings,
            }
            from pose in solving.Frame.Traverse(sample => Moved(row, sample, widget.Eased(sample.Progress))).As()
            let posed = row with { Pose = pose.Filter(value => !Equals(value, row.Linked)) }
@@ -197,16 +185,12 @@ internal sealed class WidgetInstances<TState>(
         => result.CustomData.Get(nameof(WidgetInstances), out HashMap<WidgetInstances, Seq<object>> index)
             ? toSeq(index.Find(this).IfNone([])
                 .Choose(held => held is Instance<TState> row && row.Revision == result.Id
-                    && Captured(row.SourceTree, result.Tree(row.Origin.InstanceId))
-                    && row.Bindings.Values.All(binding => Captured(binding.SourceTree, result.Tree(binding.Parameter.InstanceId))) ? Some(row) : None)
+                    && row.Inputs.ForAll(binding => binding.Captured(parameter => result.Tree(parameter.InstanceId))) ? Some(row) : None)
                 .GroupBy(static row => row.Identity))
-                .Choose(static rows => Optional(rows.MinBy(static row => (row.Ordinal.TwigIndex, row.Ordinal.ItemIndex, row.Item.Iteration)))
+                .Choose(static rows => Optional(rows.MinBy(static row => (row.Item.Ordinal.TwigIndex, row.Item.Ordinal.ItemIndex, row.Item.Iteration)))
                     .Filter(first => rows.All(first.Same)))
                 .Strict()
             : [];
-
-    private static bool Captured(Option<ITree> source, ITree? tree)
-        => source.Match(Some: held => ReferenceEquals(held, tree), None: () => tree is null or { PathCount: 0 });
 
     private static Seq<Instance<TState>> Ordered(Seq<Instance<TState>> rows)
         => toSeq(rows.OrderBy(static row => row.Item.Address).ThenBy(static row => row.Identity.Identifier, StringComparer.Ordinal)).Strict();
@@ -218,7 +202,7 @@ internal sealed class WidgetInstances<TState>(
             Seq<(Pear<Mesh> Mesh, bool DrawEdges)> surfaces = (from row in SolvedRows(result).TakeWhile(_ => !token.IsCancellationRequested)
                                                                where ReferenceEquals(row.Graph, Owner.Document)
                                                                let metadata = row.Item.Metadata.IfNone(MetaData.Empty)
-                                                               let colour = overrides.Find(row.Origin.InstanceId).Map(value => WidgetPreview.StandardOf(guises, Some(value)).CurvedNatural.Colour)
+                                                               let colour = row.Origin.Bind(held => held.Colour(overrides)).Map(value => WidgetPreview.StandardOf(guises, Some(value)).CurvedNatural.Colour)
                                                                from surface in meshes(row.Item, row.State)
                                                                let merged = metadata.Merge(surface.Mesh.Meta ?? MetaData.Empty, MergeBehaviour.Overwrite)
                                                                select (surface.Mesh.WithMeta(Shaded(merged, colour)), surface.DrawEdges)).Strict();
@@ -340,7 +324,7 @@ internal sealed class WidgetInstances<TState>(
 
     private Row Presented(Instance<TState> row, WidgetPreview preview) {
         MetaData metadata = row.Item.Metadata.IfNone(MetaData.Empty);
-        WidgetMarks marks = preview.Marks(metadata, preview.Overrides.Find(row.Origin.InstanceId));
+        WidgetMarks marks = preview.Marks(metadata, row.Origin.Bind(held => held.Colour(preview.Overrides)));
         WidgetPresence baseline = WidgetPresence.Shown with { Visible = preview.Visible && !marks.Hidden, Enabled = !marks.Hidden };
         WidgetPresentation<TState> shown = widget.Present(new(row.Item, row.State, baseline) {
             Selected = preview.Selected, DrawWires = preview.Wires, DrawMeshes = preview.Meshes, DisplayStyle = preview.Style,
@@ -349,7 +333,7 @@ internal sealed class WidgetInstances<TState>(
         return new(row, layers, shown.Presence with {
             Visible = shown.Presence.Visible && baseline.Visible && (layers.Wires || layers.Meshes),
             Enabled = shown.Presence.Enabled && baseline.Enabled,
-        }, marks, row.Bindings.Map(binding => preview.Marks(binding.Meta.IfNone(metadata), preview.Overrides.Find(binding.Parameter.InstanceId))));
+        }, marks, row.Bindings.Map(binding => preview.Marks(binding.Meta.IfNone(metadata), binding.Colour(preview.Overrides))));
     }
 
     private Option<Row> At(Instance<TState> solve)
@@ -392,7 +376,7 @@ internal sealed class WidgetInstances<TState>(
            let values = link.Link.Split(state)
            let basis = Equals(state, row.Linked) ? values : link.Link.Split(row.Linked)
            from channel in toSeq(values.Index())
-           select new Knob(Keyed(row, link.Link, channel.Index), link.Link.Caption,
+           select new Knob(Keyed(row, link.Link, channel.Index), link.Port.Nomen.Name,
                channel.Item.Value, channel.Item.Scale) {
                Basis = basis.At(channel.Index).Map(static part => part.Value).IfNone(channel.Item.Value),
                Format = (format, value) => link.Link.Formatted(state, channel.Index, value, format),
@@ -404,8 +388,8 @@ internal sealed class WidgetInstances<TState>(
 
     private KnobAt Keyed(Instance<TState> row, WidgetLink<TState> link, int component)
         => row.Item.Identity.Match(
-            Some: _ => new KnobAt(_portKey, link.Key.Identifier, row.Identity.Identifier, 0, component),
-            None: () => new KnobAt(_portKey, link.Key.Identifier, row.Item.Address.Path.ToString(), row.Item.Address.Item, component));
+            Some: _ => new KnobAt(_id, link.Key.Identifier, row.Identity.Identifier, 0, component),
+            None: () => new KnobAt(_id, link.Key.Identifier, row.Item.Address.Path.ToString(), row.Item.Address.Item, component));
 
     // --- [EDITS]
 
@@ -436,9 +420,9 @@ internal sealed class WidgetInstances<TState>(
         => from admitted in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            from states in rows.Traverse(row => commit.Change(row.Selection, row.State).Map(after => (Before: row, After: after))).As()
            let changes = states.Filter(static row => !Equals(row.Before.State, row.After)).Strict()
-           let moved = _links.Map(link => (link.Link, Rows: changes.Filter(row => !link.Link.Same(row.Before.State, row.After)).Strict()))
+           let moved = _links.Map(link => (link.Link, link.Port, Rows: changes.Filter(row => !link.Link.Same(row.Before.State, row.After)).Strict()))
                .Filter(static link => !link.Rows.IsEmpty).Strict()
-           from linked in Fault.Unless(changes.IsEmpty || !moved.IsEmpty, RhinoReason.Unwritable, port.Key)
+           from linked in Fault.Unless(changes.IsEmpty || !moved.IsEmpty, RhinoReason.Unwritable, seat.Id)
            from edits in moved.Traverse(link =>
                from bindings in link.Rows.Traverse(row =>
                    from binding in row.Before.Bindings.Find(link.Link.Key).Filter(Writable)
@@ -446,9 +430,9 @@ internal sealed class WidgetInstances<TState>(
                    from site in binding.Site.ToFin(Fault.Of(RhinoReason.Missing, (link.Link.Key, row.Before.Identity)))
                    select (Binding: binding, Site: site, row.After)).As()
                let first = bindings[0].Binding
-               from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
+               from shared in Fault.Unless(bindings.ForAll(row => first.Parameter == row.Binding.Parameter
                    && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
-               from stored in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
+               from stored in link.Link.Stored(Owner, link.Port, first, bindings.Map(static row => (row.Site, row.After)).Strict(), gesture)
                select stored).As()
            from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
            select edits.Strict();
@@ -457,9 +441,7 @@ internal sealed class WidgetInstances<TState>(
 
     private bool Current(Instance<TState> row, ObjectSolutionState state)
         => Live(row.Graph, state) && Owner.Activity is ObjectActivity.Enabled && state.Phase is Grasshopper2.Doc.Phase.Completed && state.CurrentId == row.Revision
-            && Owner.Parameters.IndexOfInput(row.Origin) >= 0 && ReferenceEquals(row.Origin.PersistentDataWeak, row.OriginData)
-            && Captured(row.SourceTree, row.Origin.State.Data?.Tree())
-            && row.Bindings.Values.All(Attached);
+            && row.Inputs.ForAll(binding => binding.Attached(Owner));
 
     private bool Ready(Instance<TState> row)
         => !Playing && row.Pose.IsNone && row.Playback.IsNone && _presented.Value.Exists(view => Current(row, view.State)
@@ -475,12 +457,7 @@ internal sealed class WidgetInstances<TState>(
         => _shown.Value.Find(key).Exists(mount => ReferenceEquals(mount.Value.Ticket, ticket))
             && Receipts.Exists(current => current.ContainsKey(key));
 
-    private bool Attached(WidgetBinding binding)
-        => Owner.Parameters.IndexOfInput(binding.Parameter) >= 0
-            && ReferenceEquals(binding.Parameter.PersistentDataWeak, binding.Persistent)
-            && Captured(binding.SourceTree, binding.Parameter.State.Data?.Tree());
-
-    private bool Writable(WidgetBinding binding) => binding.Local && !binding.Parameter.IsDriven() && Attached(binding);
+    private bool Writable(WidgetBinding binding) => binding.Writable(Owner);
 
     // --- [LIFECYCLE]
 
