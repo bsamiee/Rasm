@@ -607,10 +607,10 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/graphics/imaging-stubs/*.py"                                                                                                                       = "py313"
-"{libs/python/{data,graphics/{bindings,imaging-stubs,solvers,visual_effects},observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
-"products/cli/mahak/**/*.py"                                                                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
-"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                                                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
+"tests/libs/python/graphics/imaging-stubs/*.py"                                                                       = "py313"
+"{libs/python/{data,graphics,observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
+"products/cli/mahak/**/*.py"                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
+"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
 
