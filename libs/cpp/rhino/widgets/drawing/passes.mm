@@ -104,7 +104,10 @@ auto Shaders::surface(id<MTLFunction> fragment) const -> viewport::Stage { retur
 auto Shaders::inset() const -> viewport::Stage { return surface(at(Entry::rhino_widget_inset_fragment)); }
 
 auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
-    return {.vertex = at(flat ? Entry::present_placed_vertex : Entry::present_projected_vertex), .fragment = at(sectioned ? Entry::present_sectioned_fragment : Entry::present_fragment)};
+    return {
+        .vertex = at(flat ? Entry::imaging_present_placed_vertex : Entry::imaging_present_projected_vertex),
+        .fragment = at(sectioned ? Entry::imaging_present_sectioned_fragment : Entry::imaging_present_fragment)
+    };
 }
 
 // --- [PASSES]
