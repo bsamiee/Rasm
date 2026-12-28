@@ -11,12 +11,12 @@ enum { film_layer_limit = 4, film_dye_count = 3, film_population_count = 3, film
 
 typedef enum __attribute__((enum_extensibility(closed))) film_image_code : uint32_t { film_image_code_published, film_image_code_exposed, film_image_code_unexposed } film_image_code;
 
-typedef enum __attribute__((enum_extensibility(closed))) film_evidence_code : uint32_t {
-    film_evidence_code_chosen,
-    film_evidence_code_estimated,
-    film_evidence_code_fitted,
-    film_evidence_code_measured
-} film_evidence_code;
+typedef enum __attribute__((enum_extensibility(closed))) film_provenance_code : uint32_t {
+    film_provenance_code_chosen,
+    film_provenance_code_estimated,
+    film_provenance_code_fitted,
+    film_provenance_code_measured
+} film_provenance_code;
 
 typedef struct SUBJECT(tone) Film_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Wavelength of the first value");
@@ -83,14 +83,14 @@ typedef struct SUBJECT(tone) Film_developer {
 } Film_developer;
 
 typedef struct Film_evidence {
-    film_evidence_code sensitivity;
-    film_evidence_code dyes MEANING("Dyes and base");
-    film_evidence_code curve;
-    film_evidence_code grain;
-    film_evidence_code inhibition;
-    film_evidence_code optics MEANING("Depths, scatter, halation, backing and base");
-    film_evidence_code developer;
-    film_evidence_code reciprocity;
+    film_provenance_code sensitivity;
+    film_provenance_code dyes MEANING("Dyes and base");
+    film_provenance_code curve;
+    film_provenance_code grain;
+    film_provenance_code inhibition;
+    film_provenance_code optics MEANING("Depths, scatter, halation, backing and base");
+    film_provenance_code developer;
+    film_provenance_code reciprocity;
 } Film_evidence;
 
 typedef struct SUBJECT(tone) Film_stock {

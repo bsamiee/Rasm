@@ -30,7 +30,6 @@ Tags:
     - { Name: film_stage_code, EnumKind: CFClosedEnum }
     - { Name: film_image_code, EnumKind: CFClosedEnum }
     - { Name: film_light_code, EnumKind: CFClosedEnum }
-    - { Name: film_evidence_code, EnumKind: CFClosedEnum }
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
