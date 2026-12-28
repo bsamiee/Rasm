@@ -12,7 +12,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Display;
 using Rhino.Input;
 using Rhino.Input.Custom;
 
@@ -30,15 +29,6 @@ public sealed partial class TextEntry {
     [UseDelegateFromConstructor]
     internal partial GetResult Get(GetString getter);
 }
-
-[SmartEnum<int>]
-public sealed partial class MeshingInterface {
-    public static readonly MeshingInterface Simple = new(0);
-    public static readonly MeshingInterface Detailed = new(1);
-    public static readonly MeshingInterface Scripted = new(2);
-}
-
-public sealed record MeshingAnswer(MeshingParameters Parameters, MeshingInterface Interface);
 
 public sealed record FileRequest(FileRules Rules) : Request<FilePath> {
     public Option<string> Default { get; init; }
@@ -163,36 +153,6 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                 .Bind(_ => request.Default.Traverse(held => IO.lift(() => getter.SetDefaultColor(held))).As())
                 .Map(_ => getter.Get()),
             getter => [(GetResult.Color, IO.lift(() => new Entered<System.Drawing.Color>(getter.Color(), getter.GotDefault())).Bind(answered))]);
-}
-
-public sealed record ViewRequest : Request<Seq<RhinoViewport>> {
-    public bool Several { get; init; }
-
-    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<RhinoViewport>, IO<T>> answered)
-        => Several
-            ? prompt.Run(doc, text => IO.lift(() => (RhinoGet.GetViewports(text, out RhinoViewport[] viewports), Conversions.Rows(viewports))), answered)
-            : prompt.Run(doc, text => IO.lift(() => (RhinoGet.GetView(text, out RhinoView view), Optional(view).Map(static held => held.ActiveViewport).ToSeq())), answered);
-}
-
-public sealed record PrintWindowRequest(ViewCaptureSettings Settings) : Request<ViewCaptureSettings> {
-    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<ViewCaptureSettings, IO<T>> answered)
-        => prompt.Run(doc, _ => IO.lift(() => {
-            ViewCaptureSettings settings = Settings;
-            return (RhinoGet.GetPrintWindow(ref settings), settings);
-        }), answered);
-}
-
-public sealed record MeshingRequest(MeshingAnswer Initial) : Request<MeshingAnswer> {
-    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<MeshingAnswer, IO<T>> answered)
-        => prompt.Run(doc,
-            _ => IO.lift(() => {
-                (MeshingParameters parameters, int style) = (Initial.Parameters, Initial.Interface.Key);
-                Rhino.Commands.Result result = RhinoGet.GetMeshParameters(doc, ref parameters, ref style);
-                return (result, (parameters, style));
-            }),
-            selected => IO.lift(MeshingInterface.TryGet(selected.style, out MeshingInterface? chosen)
-                ? Fin.Succ(new MeshingAnswer(selected.parameters, chosen))
-                : Fault.Of(RhinoReason.Unsupported, (typeof(MeshingInterface), selected.style))).Bind(answered));
 }
 
 public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request<T> where T : notnull {
