@@ -10,11 +10,7 @@ Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. A category with one 
 
 ## [02]-[PACKAGES]
 
-Each package has a `CMakeLists.txt` calling `project()`. Nx builds the project. Consumers of an installed package find its exported targets through one `find_package` call. A folder holding a `CMakeLists.txt` never holds another:
-- Parts with the same readers are one package, with a second target where they build under different conditions
-- Parts with different readers or dependencies are packages side by side in the category
-- Processes load one copy of a library holding a host's state, so a host's native code is one package at `libs/cpp/<host>` with a folder per subject
-- Includes between packages run one way, so the package that draws a solved field links the solver or the reverse, never both
+Each package has a `CMakeLists.txt` calling `project()`. Nx builds the project. Consumers of an installed package find its exported targets through one `find_package` call. Use [file organization](../FileOrganization.md#02-packages) to divide a concept into packages, targets and folders. Processes load one copy of a library holding a host's state, so a host's native code is one package at `libs/cpp/<host>` with a folder per subject.
 
 Library kind follows what a package compiles on the building platform, so a package compiling units on one platform alone changes kind there:
 
@@ -45,10 +41,9 @@ Packages declare one primary target named for the package, and a second target o
 |  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)           | Composer reads `HEADER_SET` of the targets it links              |
 |  [04]   | Package split by file kind (headers in one, units in another)       | One package per concern, file sets separating roles              |
 |  [05]   | Second target per file role no reader links apart (`-headers`)      | One target, file sets separating roles                           |
-|  [06]   | Package in a folder of another package                              | One package with a second target, or packages side by side       |
-|  [07]   | Projects of one shared library reading each other's private headers | One package with a folder per subject                            |
-|  [08]   | `PUBLIC` link only the implementation needs                         | `PRIVATE`                                                        |
-|  [09]   | Hand-written `<Package>Config.cmake` or `Find` module               | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes       |
+|  [06]   | Projects of one shared library reading each other's private headers | One package with a folder per subject                            |
+|  [07]   | `PUBLIC` link only the implementation needs                         | `PRIVATE`                                                        |
+|  [08]   | Hand-written `<Package>Config.cmake` or `Find` module               | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes       |
 
 ## [03]-[ENTRY_FILES]
 
@@ -154,7 +149,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
-- Kernels sit in the package that links every other package they include, so links between packages run one way
+- Kernels sit in the package that links every other package they include
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
 - One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
 - Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
