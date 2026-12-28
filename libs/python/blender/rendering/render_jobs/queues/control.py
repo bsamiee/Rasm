@@ -116,7 +116,7 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
             try:
                 matched, request = REQUEST_DECODER.decode(self.rfile.readline(128))
                 self.wfile.write(b"%d" % (matched == attempt and control.request(request)))
-            except OSError, msgspec.DecodeError:
+            except (OSError, msgspec.DecodeError):
                 return
 
     with socketserver.ThreadingTCPServer((ADDRESS, 0), Handler) as server:
