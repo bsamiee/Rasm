@@ -822,11 +822,10 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
                                              : name == "material_dressing"                                                           ? "material_concrete_form/steel"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
-                                             : name == "material_ground"                                                             ? "material_flow/folded_marble"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs"    ? "material_ground/carrara"
+                                            : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
                                             : mill                                                   ? "material_metal/satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));
