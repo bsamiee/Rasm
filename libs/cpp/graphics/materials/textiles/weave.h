@@ -329,7 +329,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(held.period.length, reach)(at);
-            return free * wave * (reach * metal::sqrt(2.0F * yarns->slack) / (M_PI_F * noise_deviation));
+            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / (M_PI_F * noise_deviation));
         };
         return yarns->slack * yarns->pucker > 0.0F ? gathered() : Dual<2>();
     };
@@ -351,7 +351,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto point = strained(straight);
         const auto beside = [&](const uint side) {
             const float number = wound(side, point[int(side)].value, by_place).number;
-            return collected([&](const uint index) { return feed(side, number + float(index) - float(middle)); }, metal::make_integer_sequence<uint, window>{});
+            return collected<window>([&](const uint index) { return feed(side, number + float(index) - float(middle)); });
         };
         const metal::array<metal::array<Loom_yarn, window>, 2> loom{{beside(0U), beside(1U)}};
         const uint raised_ends = fold(Steps<window * window>(), 0U, [&](const uint index, const uint bits) {
@@ -511,7 +511,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const bool outside = edged && side == 1U && (point[0].value < -0.5F * pitch.x || point[0].value > selvage.width + 0.5F * pitch.x);
             return strand.diameter <= 0.0F ? Yarn_section{} : outside ? returned() : partner != 0.0F ? twined() : straight_on();
         };
-        const auto sections = collected(laid, metal::make_integer_sequence<uint, 2U * neighbors>{});
+        const auto sections = collected<2U * neighbors>(laid);
         return composite_yarn_sections(
             sections,
             [&](const uint index) {

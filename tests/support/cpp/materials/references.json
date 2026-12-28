@@ -52,7 +52,7 @@
         "material_veined/nero_marquina+material_abrasion/polished": ["marble/nero-marquina", "marble/ambientcg-marble-012"],
         "material_veined/nero_saint_laurent+material_abrasion/polished": ["marble/nero-saint-laurent", "marble/ambientcg-marble-012"],
         "material_veined/verde_guatemala+material_abrasion/polished": ["marble/verde-guatemala", "marble/ambientcg-marble-012"],
-        "material_weave/denim": ["fabric/polyhaven-denim-fabric-06", "fabric/polyhaven-hessian-380"],
+        "material_weave/denim_2_1": ["fabric/polyhaven-denim-fabric-06", "fabric/polyhaven-hessian-380"],
         "material_weave/herringbone": ["fabric/polyhaven-poly-wool-herringbone", "fabric/polyhaven-hessian-380"],
         "material_weave/hessian": ["fabric/polyhaven-hessian-380", "fabric/polyhaven-hessian-380"],
         "material_weave/linen": ["fabric/polyhaven-rough-linen", "fabric/polyhaven-hessian-380"],
