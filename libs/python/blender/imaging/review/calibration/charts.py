@@ -16,7 +16,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.items import Content, Layout, separator
+from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
@@ -27,6 +27,8 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import LutFile
+from rasm.compositing.effects.color.primary import channel_mixer, ChannelMixer
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -97,10 +99,10 @@ class Calibrated(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Scene calibration over the sampled charts `charts` edits, its fit warned past `ceiling` condition, `actions` drawn beside its file commands, its scene values seeded by `seed`."""
+    """Scene calibration over the sampled charts `charts` edits, its fit warned past `ceiling` condition, its scene values seeded by `seed`. With `effects`, a command corrects the picture by a Channel Mixer of theirs."""
 
     charts: ChartEditing
-    actions: tuple[Content, ...] = ()
+    effects: EffectCommands | None = None
     ceiling: float = 1e4
     seed: Callable[[Addon], Outcome[Snapshot]] | None = None
     shader: ClassVar[Condition] = Equals(
@@ -225,6 +227,25 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
     @cached_property
+    def applying(self) -> tuple[Operator, ...]:
+        """Command correcting the picture with an effect, none without effects to place."""
+        effects = self.effects
+        if effects is None:
+            return ()
+
+        def apply_calibration(call: Call) -> Outcome[OperatorResult]:
+            """Correct the picture by the chart, with a Channel Mixer."""
+
+            def corrected(found: Calibrated, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+                red, green, blue = found.calibration.color_matrix
+                mixed = effects.on(call.addon, scene).change(channel_mixer, lambda _: Ok(ChannelMixer(red=red, green=green, blue=blue)))
+                return mixed.map(lambda held: Finished(reports=(*self.conditioned(found.fit), ("INFO", f"Calibrated {held.owner.name}"))))
+
+            return combined(self.fitting(call), context_member(call.context, bpy.types.Scene)).bind(corrected)
+
+        return (Operator.of()(apply_calibration),)
+
+    @cached_property
     def inserting(self) -> Operator:
         """Command splicing the calibration matrix after the active shader node."""
         return Operator.of(condition=self.shader)(self.insert_calibration)
@@ -238,8 +259,10 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def panel(self) -> Panel:
-        """Image editor calibration panel: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
-        return Panel(key=KEY, items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*self.actions, Button(self.exporting), align=True)), Form(self.calibrations)), default_closed=True)
+        """Image editor calibration panel: the shown image's chart, the correction and the file command, then the scene's calibration fields."""
+        return Panel(
+            key=KEY, items=(*self.charts.rows, Layout(separator("LINE"), Layout.grid(*map(Button, (*self.applying, self.exporting)), align=True)), Form(self.calibrations)), default_closed=True
+        )
 
     @property
     def node_panel(self) -> Panel:
@@ -261,7 +284,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the scene calibration, the matrix group, and the calibration commands."""
-        return (self.calibrations, *color_matrix.group.imported_ownership(), self.inserting, self.exporting)
+        return (self.calibrations, *color_matrix.group.imported_ownership(), *self.applying, self.inserting, self.exporting)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

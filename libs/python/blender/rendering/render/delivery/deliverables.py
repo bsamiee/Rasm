@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, ClassVar, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -90,6 +90,12 @@ class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True):
 
     opened: Callable[[], Outcome[CompletedRender]]
     fields: Fields
+
+    @classmethod
+    def of(cls, opened: Callable[[], Outcome[CompletedRender]], /, *, scene: str, camera: str | None, version: int | None = None, frame: int | None = None) -> Self:
+        """Names a render by what made it. A name left out is the scene's own when the file is written."""
+        texts, numbers = {TextKey.SCENE: scene, TextKey.CAMERA: camera}, {NumberKey.VERSION: version, NumberKey.FRAME: frame}
+        return cls(opened=opened, fields=Fields(texts={key: text for key, text in texts.items() if text is not None}, numbers={key: number for key, number in numbers.items() if number is not None}))
 
 
 @dataclass(slots=True)
@@ -188,14 +194,11 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
         """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
-        fields = Fields(
-            texts={TextKey.SCENE: scene.name, **option.of_optional(scene.camera).map(lambda camera: {TextKey.CAMERA: camera.name}).default_value({})}, numbers={NumberKey.FRAME: scene.frame_current}
-        )
+        picture = partial(FinishedPicture.of, scene=scene.name, camera=None if scene.camera is None else scene.camera.name, frame=scene.frame_current)
         sequence = scene.frame_start != scene.frame_end
 
         def consumed(source: CompletedRender) -> Outcome[Option[str]]:
-            picture = FinishedPicture(opened=lambda: Ok(source), fields=fields)
-            return self.files(addon, (picture,), sequence=sequence).bind(lambda files: accumulated(write() for write in files)).map(lambda _: NOTHING)
+            return self.files(addon, (picture(lambda: Ok(source)),), sequence=sequence).bind(lambda files: accumulated(write() for write in files)).map(lambda _: NOTHING)
 
         return combined(self.settings(addon), source_file(addon.manifest.id).read(scene)).map(
             lambda settings, copied: consumed if settings.deliver_queued and copied.is_some() else lambda _source: Ok(NOTHING)

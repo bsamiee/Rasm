@@ -50,9 +50,8 @@ from .looks.commands import apply_film_stock, open_look, save_look
 from .quick_grade import quick_grade
 from .render import queue
 from .render.export import delivery, single, slots
-from .review.image_editor import comparison, history, proof, scopes
-from .review.metering import meter
-from .views import copy_grade, HAS_VIEWS, latest, views
+from .review import comparison, history, meter, proof, scopes
+from .views import copy_grade, HAS_VIEWS, views
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -79,7 +78,7 @@ def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable["str | 
             return (("Rendering", "TIME"),)
         case bpy.types.Scene(camera=None):
             return (("Add a camera to render", "CAMERA_DATA"),)
-        case bpy.types.Scene(render_image=None) as scene if latest(addon, scene).is_none():
+        case bpy.types.Scene(render_image=None) as scene if HISTORY[addon].latest(scene).is_none():
             return (("Render the scene to begin", "IMAGE_DATA"),)
         case _:
             return ()
@@ -118,7 +117,7 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
             shown = EditorState.of(bpy.types.SpaceImageEditor, {"image": result, "show_region_ui": True})
             return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, state=state)), TAB)
         case _, bpy.types.Scene() as scene:
-            stored = latest(call.addon, scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
+            stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
             return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
         case _:
             return Error(Fault.of(Reason.ABSENT, call.context, member="scene"))
@@ -218,7 +217,7 @@ declarations: Final[tuple[Declaration, ...]] = (
                 default_closed=True,
             ),
             msgspec.structs.replace(effect_chain.stack_editor.panel(), default_closed=True),
-            meter,
+            meter.panel,
         ),
     ).placed(*EDITORS),
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),

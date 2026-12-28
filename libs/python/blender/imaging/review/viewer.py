@@ -122,6 +122,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     icon: Icon
     frames: Frames
     view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(display_view(scene))
+    follow_scene: bool = False
     limit: int = 1 << 30
     tint: int = 2048
     gates: tuple[Threshold, ...] = (
@@ -459,6 +460,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.compare,
             Subscription(self.compare.settings, ("mode",), refreshed),
             Subscription(self.browsing, None, refreshed),
+            *((Subscription(bpy.types.Window, ("scene",), HISTORY[addon].follow),) if self.follow_scene else ()),
             Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
         )
 

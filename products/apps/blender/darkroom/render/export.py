@@ -42,7 +42,7 @@ from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
 
 from ..catalog import effect_chain
-from ..views import of_views, on_screen
+from ..views import rendered
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -85,8 +85,8 @@ layers: Final = LayerControls()
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
 delivery: Final = Delivery(
-    shown=on_screen,
-    latest=of_views,
+    shown=lambda addon, context: HISTORY[addon].delivered(context),
+    latest=rendered,
     offered=MappingProxyType({
         "Print": {"format": "tiff", "depth": Depth.UINT16.name},
         "Web": {"format": "jpeg", "depth": Depth.UINT8.name, "display": "sRGB", "longest_side": 2560, "use_compression": True, "compression": Quality.__name__},

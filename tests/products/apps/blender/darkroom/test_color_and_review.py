@@ -85,7 +85,7 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
 
 def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
-    comparison = extension.module("review.image_editor").comparison
+    comparison = extension.module("review").comparison
 
     assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("looks.commands").apply_film_stock.key), {"stock": "Film Silver"})) == {"FINISHED"}
     film_mod = extension.module("rasm.compositing.effects.film.stocks")
@@ -220,13 +220,13 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_patches_thro
 
 def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Metering writes absolute stops. Agreed viewport readings beyond the dead band step gain at the configured speed."""
-    metering = extension.module("review.metering")
+    review = extension.module("review")
 
     exposure_mod = extension.module("rasm.compositing.effects.color.exposure")
     tone_mod = extension.module("rasm.compositing.effects.color.tone")
-    auto_exposure = metering.auto_exposure
+    auto_exposure = review.meter
 
-    assert exposure_mod.exposure.title in str(refused(call_operator(addon.name(bpy.types.Operator, metering.meter_exposure.key), {}), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
+    assert exposure_mod.exposure.title in str(refused(call_operator(addon.name(bpy.types.Operator, auto_exposure.metering.key), {}), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
@@ -266,7 +266,7 @@ def test_frames_follow_render_slots_and_the_view_they_are_shown_through(
     extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, render_output_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each slot gives its own pixels and the codes of the file its render wrote, with the history off as well, and a changed exposure brightens the picture without a second read."""
-    review = extension.module("review.image_editor")
+    review = extension.module("review")
     frames, history = review.frames, review.history
     render = extension.module("catalog").effect_chain.render
     renders = extension.module("rasm.render.capture.results").RENDERS[addon]

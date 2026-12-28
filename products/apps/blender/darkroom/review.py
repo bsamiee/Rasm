@@ -1,29 +1,43 @@
-"""Darkroom's Image Editor: its readings, proof, comparisons and history, and the keys that reach them."""
+"""Darkroom's Image Editor: its readings, proof, comparisons, history, meter and color charts, and the keys that reach them."""
 
+from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
-from bl_ui.space_image import IMAGE_HT_header
+from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_image_properties
+from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import Option
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import TurnedIcons
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.panels import EditorRegion
 from rasm.compositing.color.displays import scene_view
-from rasm.compositing.effects.color.exposure import gain
+from rasm.compositing.effects.color.exposure import Exposure, exposure, gain
 from rasm.datablocks.rna.structs import context_member
+from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import combined, Outcome
+from rasm.review.calibration.charts import ChartCalibration
+from rasm.review.calibration.editing import ChartEditing
 from rasm.review.comparison import ComparisonLayout, EffectComparison
+from rasm.review.exposure import AutoExposure
 from rasm.review.frames import Frames
 from rasm.review.proof import SoftProof
 from rasm.review.readings import Scopes
 from rasm.review.viewer import HistoryBrowser, hold_original
 
-from ..catalog import effect_chain
-from ..render.export import delivery
+from .catalog import effect_chain
+from .render.export import delivery
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FLIP: Final = Path("flip.svg")
+VERTICAL: Final = Path("flip-vertical.svg")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -48,7 +62,9 @@ def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str,
 frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.record.attachment,))
-history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed)
+history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed, follow_scene=True)
+meter: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
+calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), effects=effect_chain.commands)
 comparison: Final = EffectComparison(
     catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,
@@ -62,6 +78,11 @@ declarations: Final = (
     comparison,
     history,
     hold_original,
+    meter,
+    TurnedIcons(turns=MappingProxyType({VERTICAL: FLIP})),
+    calibration,
+    calibration.panel.placed(EditorRegion.of(IMAGE_PT_image_properties)),
+    calibration.node_panel.placed(EditorRegion.of(NODE_PT_active_node_generic)),
     Append(target=IMAGE_HT_header, items=history.compare.header),
     Keymap(
         "Image",
