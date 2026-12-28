@@ -68,13 +68,15 @@ internal enum FinishingSuite {
         ditherModes.forEach { name, mode in registerEffect("MediaEffect.encode", tags: ["variant": "dither", "mode": name]) { _ in MediaEffect.Dither(mode: mode) } }
 
         [2, 8].forEach { count in
-            registerEffect("FinishingRelight.encode", tags: ["lights": "\(count)"]) { surfaces throws(RenderingError) in
-                let lights = (0..<count).map { index in
+            registerEffect("Relight.encode", tags: ["lights": "\(count)"]) { surfaces throws(RenderingError) in
+                let lamps = (0..<count).map { index in
                     let angle = Float(index) * 2 * .pi / Float(count)
-                    return FinishingEffect.Light(emitter: .directional(toward: SIMD3(cos(angle), sin(angle), 0.7)), radiance: SIMD3(0.9, 0.85, 0.8), angularRadius: 0.08, shadowDistance: 0.5, rim: 0.2)
+                    return Relighting_lamp(
+                        place: .init(x: cos(angle), y: sin(angle), z: 0.7), range: 0, radiance: .init(x: 0.9, y: 0.85, z: 0.8), angular_radius: 0.08, shadow_distance: 0.5, rim: 0.2)
                 }
-                return try FinishingEffect.Relight(
-                    depth: depth(surfaces), camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height), lights: lights, roughness: 0.4, priorIllumination: 0.35, shadowBias: 0.005)
+                return try Relight(
+                    depth: depth(surfaces).texture, camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02,
+                    roughness: 0.4)
             }
         }
 

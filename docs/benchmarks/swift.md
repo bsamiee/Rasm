@@ -119,7 +119,7 @@ Each case group names the production change that turns it red and the metric tha
 - `CoreEffects` `LiquidParticles.encode`: `LiquidParticles.encode` adds density rounds per substep (`gpu_ns`)
 - `Finishing` `FinishingEffect.encode`: `FinishingEffect.EdgeAntialias` stops scaling its search length by the sample budget (`gpu_ns`)
 - `Finishing` `MediaEffect.encode`: `MediaEffect` reloads its glyph atlas per frame (`alloc_count`)
-- `Finishing` `FinishingRelight.encode`: `depth_relight` derives normals per light (`gpu_ns`)
+- `Finishing` `Relight.encode`: `imaging_relight` derives normals per lamp (`gpu_ns`)
 - `Finishing` `FinishingMotionBlur.encode`: `FinishingEffect.MotionBlur` drops its tile maximum pass (`gpu_ns`)
 - `Finishing` `FinishingGuidedFilter.encode`: `FinishingEffect.GuidedFilter` runs at full resolution (`gpu_ns`)
 - `Finishing` `FinishingDetail.encode`: `FinishingEffect.Detail` builds more pyramid levels than its gains read (`gpu_ns`)

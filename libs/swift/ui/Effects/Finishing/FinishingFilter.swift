@@ -38,56 +38,6 @@ extension FinishingEffect {
         }
     }
 
-    @MemberwiseInit(.public) public struct Light: Equatable, Sendable {
-        public enum Emitter: Equatable, Sendable {
-            case directional(toward: SIMD3<Float>)
-            case point(position: SIMD3<Float>, range: Float)
-        }
-
-        public var emitter: Emitter
-        public var radiance: SIMD3<Float>
-        public var angularRadius: Float = 0
-        public var shadowDistance: Float = 0
-        public var rim: Float = 0
-
-        fileprivate func record() throws(RenderingError) -> Relight_lamp {
-            let (place, range, isPlaced) =
-                switch emitter {
-                case .directional(let toward): (toward, Float(0), toward.isFinite && simd_length_squared(toward) > 0)
-                case .point(let position, let range): (position, range, position.isFinite && range.isFinite && range > 0)
-                }
-            try RenderingError.require(isPlaced && radiance.isFinite && radiance.min() >= 0 && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), .parameters)
-            return Relight_lamp(
-                place: .init(place), range: range, radiance: .init(radiance), angular_radius: simd_clamp(angularRadius, 0, 1), shadow_distance: max(0, shadowDistance), rim: simd_clamp(rim, 0, 1))
-        }
-    }
-
-    @MemberwiseInit(.public) public struct Relight: ComputeEffect {
-        public var depth: Depth
-        public var camera: Camera
-        public var lights: [Light]
-        public var roughness: Float
-        public var priorIllumination: Float
-        public var shadowBias: Float
-        public var normals: (any MTLTexture)? = nil
-        public var albedo: (any MTLTexture)? = nil
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try textures.destination.requireExtent(of: [source, depth.texture, normals, albedo].compactMap(\.self))
-            try RenderingError.require([roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0, .parameters)
-            try RenderingError.require(lights.count <= Int(relight_most_lights), .capacity(lights.count, limit: Int(relight_most_lights)))
-            let lamps = try lights.map { light throws(RenderingError) in try light.record() }
-            let record = try Depth_relight(
-                view: depth.view(from: camera), discontinuity: depth.gap, shadow_bias: shadowBias, roughness: simd_clamp(roughness, 0, 1), prior_illumination: priorIllumination,
-                lights: UInt32(lamps.count), has_normals: normals == nil ? 0 : 1, has_albedo: albedo == nil ? 0 : 1)
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in
-                [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [Relight_lamp()] : lamps)])]
-            }
-        }
-    }
-
     @MemberwiseInit(.public) public struct MotionBlur: ComputeEffect {
         private static let mostTile = 64
 
