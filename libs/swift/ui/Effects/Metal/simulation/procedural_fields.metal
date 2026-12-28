@@ -34,7 +34,7 @@ struct Starfield {
         const Site site = at;
         const Starfield_layer sky = record.sky;
         const auto color = [&](const float2 position) { return at.clamped(position); };
-        const auto read = [&](const thread shader_scatter_coverage& coverage)
+        const auto read = [&](const shader_scatter_coverage coverage)
                               __attribute__((always_inline)) { return scatter_reader({coverage.density, coverage.size, coverage.gain, coverage.attractor, {}}, site, color); };
         const auto palette = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
         const float3 light = starfield_radiance<starfield_most_visits>(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read(record.stars), read(record.clusters), palette);
@@ -246,7 +246,7 @@ INSTANTIATE_NAMED_VIEW("alpha_outline", Alpha_outline);
             const float2 at = nearest + 0.5F + 0.5F * delta / length;
             const float4 bounds(0.0F, 0.0F, float2(texture_extent(source)) * frame.pixel);
             const Site edge{bounds, at * frame.pixel, frame.pixel, input, width_image};
-            return outline.stroke(edge, inside ? -distance : distance, [&] { return bilinear(source, at, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); });
+            return outline.stroke(edge, inside ? -distance : distance, [&] { return bilinear(source, at); });
         };
         return nearest.x >= 0.0F && distance < outline.record.reach + frame.pixel ? marked() : 0.0F;
     };
