@@ -52,7 +52,6 @@ using data::outcomes::decode_optional;
 using data::outcomes::filled;
 using data::outcomes::find;
 using data::outcomes::fold;
-using data::outcomes::iterate;
 using data::outcomes::Overloaded;
 using data::outcomes::require;
 using data::outcomes::traverse;
@@ -102,9 +101,10 @@ auto strided(const double& first, std::size_t stride, std::size_t index) -> ON_3
 auto fragments_of(const ON_SubDMesh& mesh) -> std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> {
     std::vector<std::reference_wrapper<const ON_SubDMeshFragment>> fragments;
     fragments.reserve(mesh.FragmentCount());
-    const auto _ = iterate(borrowed(mesh.FirstFragment()), [&fragments](const std::optional<const ON_SubDMeshFragment&>& fragment) {
-        fragments.append_range(fragment);
-        return fragment.transform([](const ON_SubDMeshFragment& held) static { return borrowed(static_cast<const ON_SubDMeshFragment*>(held.m_next_fragment)); });
+    const auto* fragment = mesh.FirstFragment();
+    std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&fragment](int) { return fragment != nullptr; }), [&](int) {
+        fragments.emplace_back(*fragment);
+        fragment = fragment->m_next_fragment;
     });
     return fragments;
 }

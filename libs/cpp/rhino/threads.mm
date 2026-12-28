@@ -10,17 +10,16 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "arguments.hxx"
 #include "boundary.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "data/outcomes/traversal.hxx"
 #include "errors.hxx"
 
 using data::outcomes::borrowed;
-using data::outcomes::iterate;
 using data::outcomes::require;
 
 namespace rhino::values {
@@ -59,13 +58,11 @@ struct Protected_region::Queue {
 
     auto drain() noexcept -> void {
         const Protected_region region;
-        const auto _ = iterate(gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); }), [this](const std::optional<Retire_node&>& until) {
-            return until.and_then([this](Retire_node& last) {
-                auto retired = pop();
-                const auto remaining = retired && retired.get() != &last ? std::make_optional(borrowed(&last)) : std::nullopt;
-                contain([&] { retired.reset(); });
-                return remaining;
-            });
+        const auto* last = gate.run([this] noexcept { return tail.load(std::memory_order::relaxed); });
+        std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&last](int) { return last != nullptr; }), [&](int) {
+            auto retired = pop();
+            last = retired != nullptr && retired.get() != last ? last : nullptr;
+            contain([&] { retired.reset(); });
         });
     }
 };

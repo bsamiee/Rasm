@@ -528,7 +528,9 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
             [&](magic_enum::enum_constant<rhino_view_layer_mask>) { return draw_masked(); },
             [&](magic_enum::enum_constant<rhino_view_layer_lines>) {
                 CDisplayPipelineAttributes used{style};
-                static_cast<void>(viewport_in(document, request.viewport).transform([&](const CRhinoViewport& source) { scale_items(used, source, scale_of(request)); }));
+                const auto found = viewport_in(document, request.viewport);
+                const auto shown = borrowed(found ? &found->get() : nullptr);
+                std::ranges::for_each(shown, [&](const CRhinoViewport& source) { scale_items(used, source, scale_of(request)); });
                 return draw_lines(document, view, used, request, [&](const rhino_pixels& pixels) { return publish({.pixels = pixels, .gamma = 1.0}); });
             },
             [&](magic_enum::enum_constant<rhino_view_layer_depth>) { return measure(); }
