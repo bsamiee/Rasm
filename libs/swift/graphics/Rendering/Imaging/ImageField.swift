@@ -198,14 +198,20 @@ extension metal_tiled_parameters: ImageKernel {
     public func passes(from tile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.tile, tile)])] }
 }
 
-extension Cloud_picture {
+extension density_picture {
     public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let sources = [noise.scale_x, noise.scale_y] + (bend_reach == 0 ? [] : [bend.scale_x, bend.scale_y])
-        let parameters = [extinction.x, extinction.y, extinction.z, bend_reach, contrast, shadow, bank, threshold_offset, self.cover.value, self.cover.least]
+        let sources = [matter.noise.scale_x, matter.noise.scale_y] + (matter.bend_reach == 0 ? [] : [matter.bend.scale_x, matter.bend.scale_y])
+        let parameters = [
+            paint.extinction.x, paint.extinction.y, paint.extinction.z, paint.shadow, paint.level, matter.bend_reach, matter.contrast, matter.bank, matter.threshold_offset, self.cover.value,
+            self.cover.least
+        ]
         try RenderingError.require(
-            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && contrast >= 0
-                && (0...1).contains(absorbed) && bank >= 0, .parameters)
-        return [try ImageGPU.pass(self, function: "cloud_picture", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])]
+            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
+                && [paint.absorbed, paint.lit, paint.risen].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
+        return [
+            try ImageGPU.pass(
+                self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])
+        ]
     }
 }
 

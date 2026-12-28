@@ -55,9 +55,10 @@ public closed record ProceduralField {
 
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
 
-    public sealed record CloudLayer(
+    public sealed record DensityLayer(
         NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
-        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow, float Bank) : ProceduralField;
+        Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
+        float Lit, float Risen, float Level, float Bank) : ProceduralField;
 
     public sealed record Flame(FlameShape Shape, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, HashSeed Seed, float Lean, float Climb, float Churn) : ProceduralField;
 

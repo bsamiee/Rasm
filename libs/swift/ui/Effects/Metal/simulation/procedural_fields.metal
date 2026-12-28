@@ -6,8 +6,8 @@
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/clouds.h"
 #include "graphics/imaging/procedural/flames.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
@@ -199,7 +199,7 @@ struct Alpha_outline {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("starfield", Starfield);
-INSTANTIATE_NAMED_VIEW("cloud", Layer_view<cloud_picture_from<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("density", Layer_view<density_layer<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("lightning", Lightning);

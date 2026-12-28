@@ -347,7 +347,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "ViewportLayout", "Algorithms", "CasePaths",
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "VectorLayout", "ViewportLayout", "Algorithms", "CasePaths",
                 "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
@@ -388,7 +388,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        exclude: ["contours.metal", "distance.metal", "fill.metal", "media.json", "media.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
 ]
