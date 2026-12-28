@@ -350,7 +350,7 @@
             ]
         },
         "worn_limewash": {
-            "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick: a veil the brick warms, 0.449 0.342 0.278, thick in the joints and thin on the arrises",
+            "source": "studies/evidence/masonry/coats.md 1 and 3: two coats, 25 um or less left over an arris, where they hide 62% of the brick. How much the brush missed and the years of wear are estimates",
             "coats": [{ "name": "wash", "base": "limewash", "film": { "coats": 2, "cling": 0.15 }, "pigments": "aged_lime", "strokes": { "missed": 0.15, "dry": 0.6 }, "loss": "rubbed_off" }]
         },
         "ochre_limewash": { "base": "limewash", "coats": { "top": { "pigments": "ochre_lime" } } },

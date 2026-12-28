@@ -91,8 +91,8 @@
             ]
         },
         "limewashed_brick": { "synonyms": ["whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "limewash" }] },
-        "worn_limewashed_brick": { "synonyms": ["old whitewashed brick"], "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "worn_limewash" }] },
-        "flaking_limewashed_brick": { "synonyms": ["peeling whitewashed brick"], "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "flaking_limewash" }] },
+        "worn_limewashed_brick": { "synonyms": ["old whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1 to 3", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "worn_limewash" }] },
+        "flaking_limewashed_brick": { "synonyms": ["peeling whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1 to 3", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "flaking_limewash" }] },
         "flaking_limewashed_plaster": {
             "synonyms": ["peeling lime plaster"],
             "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall",
