@@ -360,7 +360,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         config = PyOpenColorIO.GetCurrentConfig()
 
         def layered(chart: ShownChart, placement: ChartPlacement) -> Outcome[Option[tuple[Geometry, ...]]]:
-            fills = self.frames.made(self.means, addon, context).bind(option.of_optional)
+            fills = option.of_optional(self.frames.made(self.means, addon, context).default_value(None))
             edges = self.frames.view(context).bind(lambda view: _published(placement.chart, view, config.getCacheID(config.getCurrentContext())))
             return combined(placement.aligned, edges).map(
                 lambda found, colors: found.map(lambda homography: _patch_layers(homography.to_image(placement.footprints)[..., :2], colors, fills, chart.opacity))
@@ -457,14 +457,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.framing_commands,
             Subscription(self.charts, ("shown",), refreshed),
             Overlay(area=image_editors(PICTURE), read=self.patches, draw=_draw_patches, triggers=drawn),
-            QuadHandles(
-                key="chart_corners",
-                read=partial(self.quad_edit, addon),
-                transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
-                corners=True,
-                condition=PICTURE,
-                triggers=(bpy.types.Scene, bpy.types.Image),
-            ),
+            QuadHandles(key="chart_corners", read=self.quad_edit, transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}), corners=True, condition=PICTURE, triggers=(bpy.types.Scene, bpy.types.Image)),
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda _addon, context: Ok(Some(context)), gizmos=flips, condition=PICTURE),
         )
 

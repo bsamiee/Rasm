@@ -42,6 +42,7 @@ def test_grouped_anchors_the_enum_menu_and_builds_a_factor_output(addon: Addon) 
     assert (port.in_out, port.default_value, port.description) == ("INPUT", "Linear", "Interpolation method")
     assert (factor.in_out, result.identifier, result.default_value) == ("OUTPUT", factor.identifier, 0.375)
     assert tuple(item.name for item in switch.enum_items) == ("Nearest", "Linear")
+    assert switch.inputs is not None
     (link,) = (wire for wire in tree.links if wire.to_socket == switch.inputs["Menu"])
     source, outlet, _, _ = endpoints(link)
     assert isinstance(source, bpy.types.NodeGroupInput)

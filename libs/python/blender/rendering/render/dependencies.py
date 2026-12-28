@@ -18,7 +18,7 @@ from rasm.blend_files.paths import external_files, ExternalFile
 from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import bpy_type, BpyStruct, property_at, struct_at
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, property_at, rna_definition, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import read_pixels
@@ -139,13 +139,14 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
     Returns:
         A hash for each, Nothing where nobody can tell a part of it, such as the render of a scene or a file that is not there.
     """
-    owners = owner if isinstance(owner, tuple) else (owner,)
-    read = _reader(frozenset(owners), before_modifier)
+    if isinstance(owner, bpy.types.bpy_struct):
+        return content_fingerprint((owner,), before_modifier=before_modifier).map(lambda held: held[0])
+    read = _reader(frozenset(owner), before_modifier)
 
     def whole(subject: Subject) -> Outcome[Option[ContentHash]]:
         return _reached((subject,), read).map(lambda found: NOTHING if None in found.values() else Some(content_hash(type(subject), *found.values())))
 
-    return accumulated(map(whole, owner)) if isinstance(owner, tuple) else whole(owner)
+    return accumulated(map(whole, owner))
 
 
 # --- [REACH]
@@ -166,7 +167,14 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
-        return f"{owner.bl_rna.name} {owner.name_full if isinstance(owner, bpy.types.ID) else f'{owner.name} of {owner.id_data.name_full}'}"
+        match owner:
+            case bpy.types.ID(name_full=held):
+                pass
+            case bpy.types.ViewLayer(name=layer, id_data=bpy.types.ID(name_full=scene)):
+                held = f"{layer} of {scene}"
+            case _:
+                held = owner.name
+        return f"{rna_definition(owner).name} {held}"
 
     joined = grouped((name(trees.get(owners[subject], owners[subject])), digest) for subject, digest in digests.items())
     return {key: None if None in parts else content_hash(_Content, *parts).hex() for key, parts in joined.items()}
@@ -337,7 +345,7 @@ def _block(block: bpy.types.ID, *records: object, structs: Iterable[Selected] = 
     values = (getattr(block, found.prop.identifier) for found in _seen(block) if linked(found.prop))
     blocks = tuple(item for value in values for item in ((value,) if isinstance(value, bpy.types.ID) else value or ()) if item is not None)
     bones = tuple(
-        (bone.name, None if bone.parent is None else bone.parent.name, *map(tuple, bone.matrix_local), bone.length) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ())
+        (bone.name, None if bone.parent is None else bone.parent.name, *((*row,) for row in bone.matrix_local), bone.length) for bone in (block.bones if isinstance(block, bpy.types.Armature) else ())
     )
     return _sealed(block, ((block, _seen(block, collections=arrays is None)), *structs), tuple(held.name for held in blocks), bones, *records, arrays=arrays or (), refers=blocks)
 
@@ -379,7 +387,7 @@ def _attributes(attributes: Iterable[bpy.types.Attribute], /) -> tuple[tuple[obj
     held = tuple(attribute for attribute in attributes if not attribute.name.startswith((".hide", ".select", ".uv_select")))
     texts = ((item.value for item in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else () for attribute in held)
     named = tuple((attribute.name, attribute.domain, attribute.data_type, tuple(text)) for attribute, text in zip(held, texts, strict=True))
-    return named, tuple(chain.from_iterable(_numbers(attribute.data) for attribute in held))
+    return named, tuple(chain.from_iterable(_numbers(getattr(attribute, "data", ())) for attribute in held))
 
 
 def _geometry(block: Geometry, /) -> Outcome[_Content]:

@@ -91,7 +91,8 @@ class AssetLibrary(msgspec.Struct, frozen=True, kw_only=True):
                         return Ok(path)
                     case answer:
                         unread.extend(answer.swap().default_value(()))
-            return Error((*unread, *Fault.of(Reason.ABSENT, self.folder, member=name)))
+            fault, *others = (*unread, *Fault.of(Reason.ABSENT, self.folder, member=name))
+            return Error((fault, *others))
 
         return self.files().bind(first).bind(lambda path: import_block(path, kind, name, self))
 

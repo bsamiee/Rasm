@@ -183,7 +183,6 @@ class _Turns:
         """Counts the runs that go before this one."""
         return sum(name < self.ticket.name for name in self.others())
 
-    @property
     def last(self) -> bool:
         """Whether this machine takes part in no other run."""
         return not self.others() and with_lock(self.rendering, lambda: Ok(None), timeout=timedelta()).is_ok()
@@ -233,7 +232,6 @@ class _Supervisor:
         """Tasks the last record gives this machine."""
         return self.progress.machines.get(self.host.machine, ())
 
-    @property
     def present(self) -> bool:
         """Whether this machine is in the run, as far as it could read."""
         return self.away is not None or self.host.machine in self.progress.machines
@@ -465,7 +463,7 @@ class _Supervisor:
             """Renders for as long as the run has a task for this machine, one job at a time while runs started earlier may want the machine back."""
             outcome = self.look(takes=True)
             while outcome.is_ok() and self.away is None and self.tasks and self.queue is not None:
-                outcome = self.render(self.queue, self.tasks[0].job).bind(lambda _: self.look(takes=not turns.earlier) if self.present else Ok(None))
+                outcome = self.render(self.queue, self.tasks[0].job).bind(lambda _: self.look(takes=not turns.earlier) if self.present() else Ok(None))
             return outcome
 
         with ExitStack() as scope:
@@ -476,9 +474,9 @@ class _Supervisor:
                 .bind(lambda held: records.update(started, initial=Progress.begun()) if held.filter(lambda progress: machine not in progress.leaving).is_none() else Ok(None))
                 .bind(lambda _: self.look(takes=False))
             )
-            while outcome.is_ok() and self.present:
+            while outcome.is_ok() and self.present():
                 outcome = turns.take(work) if self.wanted else Ok(None)
-                if outcome.is_ok() and self.present:
+                if outcome.is_ok() and self.present():
                     self.wait(self.settings.interval)
                     outcome = self.look(takes=False)
         return combined(outcome, parted).map(lambda *_: self.progress)
@@ -528,13 +526,13 @@ def supervise(
             return QueueFiles(folder=run.file.path.parent).release(run.file.key, run.file.located(supervisor.queue).raw_paths).bind(lambda _: powered_off(progress))
 
         def powered_off(progress: Progress) -> Outcome[Progress]:
-            if power_off is None or not turns.last:
+            if power_off is None or not turns.last():
                 return Ok(progress)
             deadline = time.monotonic() + power_off.delay.total_seconds()
             while (left := deadline - time.monotonic()) > 0:
                 supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
                 progress = run.file.progress.read().default_value(progress)
-                if progress.stays_on or progress.ending is not Status.SUCCEEDED or not turns.last:
+                if progress.stays_on or progress.ending is not Status.SUCCEEDED or not turns.last():
                     return Ok(progress)
             if any(held.exception() is not None for held in told):
                 return Ok(progress)

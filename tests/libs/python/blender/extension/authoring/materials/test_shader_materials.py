@@ -224,7 +224,7 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     halved = numpy.tile(numpy.array((0.5, 1.0, 1.0, 1.0))[:, None, None], (1, 4, 1))
     placed = SurfaceFields.from_maps(stored(**{name: halved * numpy.ravel(value) if varying else value for name, value in values.items()}), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("specular_roughness", "specular_roughness_anisotropy", "transmission_color", "transmission_scatter", "transmission_depth")
-    bakes = {name: Bake(image=(4, 4), source=held[:3] if isinstance(held := placed[name], tuple) else held) for name in names}
+    bakes = {name: Bake(image=(4, 4), source=held if isinstance(held := placed[name], Expr | float | str) or held is None else held[:3]) for name in names}
     images = settled(run_steps(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
     width, stretch, body, scattered, reach = (settled(read_pixels(images[name]))[2, 2, :3] for name in names)
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)

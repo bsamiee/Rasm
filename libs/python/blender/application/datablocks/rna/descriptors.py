@@ -284,7 +284,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
                 case bpy.types.EnumProperty(is_enum_flag=True), tuple():
                     return Ok(set(value))
                 case bpy.types.PointerProperty(fixed_type=bpy.types.bpy_struct() as pointed), IdName():
-                    return bpy_type(bpy.types.ID, pointed.identifier).bind(value.resolve)
+                    return bpy_type(bpy.types.ID, pointed.identifier).bind(lambda kind: value.resolve(kind, data=bpy.data))
                 case _:
                     return Ok(value)
 

@@ -94,7 +94,7 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
     @staticmethod
     def read(live: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]]:
         """Reads a producing node's labels and native items in socket order, each with the pass it holds."""
-        inputs = () if live.mute else tuple(zip(live.file_output_items, live.inputs))
+        inputs = () if live.mute or live.inputs is None else tuple(zip(live.file_output_items, live.inputs))
         connected = tuple((item, socket) for item, socket in inputs if socket.enabled and any(link.is_valid and not link.is_muted for link in links_of(socket)))
         if not connected:
             return Ok((None, ()))
@@ -102,7 +102,7 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
         notes = recalled(live, namespace, _Notes, slot=FileItems.slot) or _Notes()
 
         def named(native: NodeItems) -> tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]:
-            passes = {binding.identifier: notes.passes[binding.address] for binding in native.stored or () if binding.address in notes.passes}
+            passes = {binding.identifier: label for binding in native.stored or () if binding.address is not None and (label := notes.passes.get(binding.address)) is not None}
             return notes.labels, tuple((item, passes.get(socket.identifier, item.name)) for item, socket in outputs)
 
         return NodeItems.of(live, ItemCollection.FILE.value, namespace, partial(ItemCollection.FILE.owned, live)).map(named)

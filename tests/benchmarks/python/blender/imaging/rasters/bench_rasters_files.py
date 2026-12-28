@@ -64,6 +64,7 @@ def test_layers_delivered(benchmark: BenchmarkFixture, ocio_config: PyOpenColorI
     numpy.testing.assert_array_equal(composite, document.composite)
     assert tuple(layer.name for layer in layers) == ("Base", "</Layer group>", *(grade.name for grade in grades), "Grades")
     for layer, grade in zip(layers[2:-1], grades, strict=True):
-        numpy.testing.assert_array_equal(numpy.stack([channel.data for channel in layer.channels], axis=-1), numpy.dstack((grade.color, alpha, *grade.mask.to_list())))
+        stored = [channel.data for channel in layer.channels if channel.data is not None]
+        numpy.testing.assert_array_equal(numpy.stack(stored, axis=-1), numpy.dstack((grade.color, alpha, *(() if grade.mask is None else (grade.mask,)))))
         assert layer.opacity == round(255 * grade.opacity)
     benchmark.extra_info |= {"digest": digest_array(composite), **traced(run), **written(run, calls=1)}

@@ -90,12 +90,12 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def pixels(self) -> NDArray[numpy.float32] | None:
         """The picture, `None` for a render."""
-        return None if isinstance(self.input, tuple) else self.input
+        return self.input if isinstance(self.input, numpy.ndarray) else None
 
     @property
     def size(self) -> tuple[int, int]:
         """Width and height."""
-        return self.input if isinstance(self.input, tuple) else (self.input.shape[1], self.input.shape[0])
+        return (self.input.shape[1], self.input.shape[0]) if isinstance(self.input, numpy.ndarray) else self.input
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

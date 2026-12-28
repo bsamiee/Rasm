@@ -27,7 +27,7 @@ def test_every_listed_setting_forms_a_record_within_its_limits() -> None:
     for part in listing.parts.values():
         controls = {control.path: control for control in part.controls}
         for setting in part.settings:
-            assert [path for path, lanes in setting.values.items() if any(map(controls[path].outside, lanes))] == [], (part.name, setting.name)
+            assert [path for path, lanes in setting.values.items() if any(controls[path].outside(lane) for lane in lanes if lane is not None)] == [], (part.name, setting.name)
 
     stage, path = listing.stages["material_pointing"], "mortar.aggregate.packing.seed"
     step = Step(place="formed[0]", stage=stage, document=restated(stage.document("lime"), path.split("."), 7))

@@ -224,6 +224,8 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     reordered = (third_item, first_item, second_item)
     tree = settled(build_group(original_order, ramp_v1, curves_v1).install(addon.manifest.id))
     menu_node = _one(tree, bpy.types.GeometryNodeMenuSwitch)
+    assert menu_node.inputs is not None
+    assert menu_node.outputs is not None
     ids_before = {socket.name: socket.identifier for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)}
     assert tuple(ids_before) == tuple(item.name for item in original_order)
 

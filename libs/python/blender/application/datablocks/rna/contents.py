@@ -87,9 +87,8 @@ def contents(
                 child, kind = getattr(holder, prop.identifier), target_type(prop)
                 if child is not None and (kind is None or not issubclass(kind, bpy.types.ID)) and (inactive or effective(child)):
                     yield from struct(child, at)
-            case _ if descriptor.valued():
-                for value in descriptor.restorable(holder).to_list():
-                    yield at, value
+            case _ if descriptor.valued() and isinstance(found := descriptor.restorable(holder), Some):
+                yield at, found.value
             case _:
                 pass
 

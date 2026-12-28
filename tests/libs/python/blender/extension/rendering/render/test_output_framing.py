@@ -8,7 +8,7 @@ from typing import Literal
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from expression import NOTHING, Option, Some
+from expression import NOTHING, Ok, Option, Some
 import gpu
 from mathutils import Vector
 import numpy
@@ -255,6 +255,8 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
 
     addon = registered((ScenePaths.attachment,))
     properties: bpy.types.PropertyGroup = settled(ScenePaths.attachment.read(addon, scene))
-    measured = settled(measure_view_layer.run(Call(addon=addon, context=bpy.context, properties=properties)))
+    answer = measure_view_layer.run(Call(addon=addon, context=bpy.context, properties=properties))
+    assert isinstance(answer, Ok)
+    measured = answer.ok
     assert isinstance(measured, Finished)
     assert measured.reports[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))
