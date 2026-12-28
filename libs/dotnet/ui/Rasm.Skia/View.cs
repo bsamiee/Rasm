@@ -375,7 +375,7 @@ public sealed record ElementStyle(Option<StyleRole> Role) {
             States = States + rhs.States,
             Tint = rhs.Tint | Tint,
             Series = rhs.Series | Series,
-            Opacity = Fraction.Create((float)Opacity * (float)rhs.Opacity),
+            Opacity = Fraction.Clamped((float)Opacity * (float)rhs.Opacity),
             Transform = Transform.Bind(first => rhs.Transform.Map(first.PostConcat)) || rhs.Transform || Transform,
             Motion = rhs.Motion | Motion,
             Rules = Rules.Combine(rhs.Rules),
