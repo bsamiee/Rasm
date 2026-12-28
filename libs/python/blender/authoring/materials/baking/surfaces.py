@@ -18,7 +18,7 @@ from rasm.datablocks.ids.marks import identifier
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.positions import surface_domain, SurfaceDomain, SurfaceSpace
-from rasm.materials.shading.slots import assign_material
+from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.nodes.trees.editing import emptied

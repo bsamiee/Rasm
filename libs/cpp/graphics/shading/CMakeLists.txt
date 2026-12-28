@@ -11,7 +11,6 @@ target_sources(
         FILE_SET HEADERS
             BASE_DIRS ../..
             FILES
-                accumulation.h
                 aperture.h
                 blend.h
                 color.h

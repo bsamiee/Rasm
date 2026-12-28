@@ -5,7 +5,7 @@
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/random/sequences.h"
 #include "simulation/particle_flow.h"
-#include "visualization/visualization.h"
+#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

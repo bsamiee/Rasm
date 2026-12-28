@@ -1,9 +1,9 @@
 public import EffectsLayout
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
+public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
-internal import ViewportLayout
 
 // --- [OCCLUSION] -----------------------------------------------------------------------
 
