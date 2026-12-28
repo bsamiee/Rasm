@@ -3,15 +3,18 @@ using Eto;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
@@ -154,10 +157,9 @@ public sealed class RasterPaneHostTests {
 
     private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
         => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
-            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) }),
             Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
-            Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
-        })), s_details) { Collapses = false };
+            Face = (_, frame) => new Item<Frame>(nameof(Frame)).Styled(picture: Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size)))),
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapses = false };
 
     // --- [CAPTURE_AND_WINDOWS]
 

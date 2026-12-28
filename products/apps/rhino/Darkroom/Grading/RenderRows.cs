@@ -4,14 +4,15 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 
@@ -21,7 +22,7 @@ namespace Darkroom.Grading;
 
 internal static class RenderRows {
     internal static Group<Workspace> Render { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.ToSeq().Bind(workspace => Rendering(workspace, snapshot.Format.Culture)),
+        Content = static (snapshot, _) => snapshot.Targets.Head.ToSeq().Bind(workspace => Rendering(workspace, snapshot.Format.Culture)),
     };
 
     internal static Seq<Row<Workspace>> Rendering(Workspace workspace, CultureInfo culture)
@@ -52,19 +53,18 @@ internal static class RenderRows {
             };
         }));
 
-    internal static Rasm.Skia.Interfaces.Operation<Workspace> RenderAction(Workspace workspace, CultureInfo culture)
+    internal static Rasm.Editing.Fields.Operation<Workspace> RenderAction(Workspace workspace, CultureInfo culture)
         => Row.Run<Workspace>(Wording.Write(culture, workspace.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-            static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))) with {
-            Icon = Overlays.IconFor("Render"),
+            static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))).Styled(icon: Overlays.IconFor("Render")) with {
             Shown = static state => state.CanRender,
         };
 
-    internal static Rasm.Skia.Interfaces.Operation<Workspace> Primary(Workspace workspace, CultureInfo culture)
+    internal static Rasm.Editing.Fields.Operation<Workspace> Primary(Workspace workspace, CultureInfo culture)
         => (workspace.Run.InProgress, workspace.RenderingPreview) switch {
             (true, _) => Row.Run<Workspace>(Wording.Write(culture, "Run.OpenQueue"), static held => FinishingPanel.Page(held, PanelInterface.Views))
-                with { Icon = Overlays.IconFor("Views") },
+                .Styled(icon: Overlays.IconFor("Views")),
             (_, true) => Row.Run<Workspace>(Wording.Write(culture, "Rail.RenderStatus"), static held => FinishingPanel.Page(held, PanelInterface.Render))
-                with { Icon = Overlays.IconFor("Render") },
+                .Styled(icon: Overlays.IconFor("Render")),
             _ => RenderAction(workspace, culture),
         };
 

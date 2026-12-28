@@ -1,7 +1,6 @@
 using System.Collections.Generic;
-using Rasm.Editing;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Editing.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +46,7 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
 
     public override Func<TState, Fin<Unit>> Ready
         => state => Offered(state).FoldWhile(
-            Fin.Fail<Unit>(Fault.Of(SkiaReason.Missing, typeof(T))),
+            Fin.Fail<Unit>(Fault.Of(EditingReason.Missing, typeof(T))),
             (held, item) => held | Apply(state, item).Map(static _ => unit),
             static step => step.State.IsFail);
 
@@ -64,10 +63,9 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
 
     public Update<TState> Choice(T value, Item<T> face, Key owner, uint position)
         => new(state => Offered(state).Exists(candidate => EqualityComparer<T>.Default.Equals(candidate, value))
-            ? Apply(state, value) : Fault.Of(SkiaReason.Missing, value)) {
+            ? Apply(state, value) : Fault.Of(EditingReason.Missing, value)) {
             Key = Identity.Map(identify => identify(value)).IfNone(() => new Key.Ordinal(position)).Under(owner),
-            Name = face.Name, Icon = face.Icon || Row.EmbeddedIcon(typeof(TState).Assembly, face.Name), Help = face.Note, Terms = face.Terms,
-            Emphasis = Emphasis, Shown = Shown,
+            Name = face.Name, Resource = (typeof(TState).Assembly, face.Name), Help = face.Note, Terms = face.Terms, Appearance = face.Appearance, Emphasis = Emphasis, Shown = Shown,
         };
 }
 

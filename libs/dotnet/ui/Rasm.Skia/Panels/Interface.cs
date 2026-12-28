@@ -1,9 +1,11 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -12,7 +14,7 @@ using SkiaSharp;
 using SuperLinq;
 using UnitsNet;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,6 +26,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public Place ToolsAt { get; init; } = new Place.Panel();
+    public UnitPoint FloatsAt { get; init; } = UnitPoint.Center;
     public Place.Floating UndockedAt { get; init; } = new(UnitPoint.Center) { Movable = true };
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();
@@ -48,10 +51,8 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     internal Seq<Row<TState>> Rows(SessionView view)
         => Tools.Map(static Row<TState> (tool) => tool.Entry([.. tool.Groups, .. tool.Actions], tool.Shown))
-            + Panes.Map(Row<TState> (pane) => pane.Entry([.. pane.Open.ToSeq(), .. pane.Groups], state => pane.Shown(state, view)) with {
-                Keys = pane.Keys || pane.Open.Bind(static open => open.Keys),
-                Arrangement = pane.Arrangement,
-            }) + Commands;
+            + Panes.Map(Row<TState> (pane) => pane.Entry([.. pane.Open.ToSeq(), .. pane.Groups], state => pane.Shown(state, view))
+                .Styled(keys: pane.Keys || pane.Open.Bind(static open => open.Keys), arrangement: pane.Arrangement)) + Commands;
 
     internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
 
@@ -83,12 +84,14 @@ public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups)
     public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
 
     public Key Key { get => field ?? new Key.Named(Name); init; }
-    public Option<Icon> Icon { get => _icon.IfNone(() => Row.EmbeddedIcon(typeof(TState).Assembly, Name)); init => _icon = Some(value); }
+    public Option<Icon> Icon { get => _icon.IfNone(() => Appearances.Embedded(typeof(TState).Assembly, Name)); init => _icon = Some(value); }
     public Option<string> Help { get; init; }
     public Option<Shortcut> Keys { get; init; }
     public Option<Key> Focus { get; init; }
+    public Option<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>> Composed { get; init; }
 
-    internal Group<TState> Entry(Seq<Row<TState>> rows, Func<TState, bool> shown) => new(rows) { Key = Key, Name = Name, Icon = Icon, Help = Help, Keys = Keys, Shown = shown };
+    internal Group<TState> Entry(Seq<Row<TState>> rows, Func<TState, bool> shown)
+        => new(rows) { Key = Key, Name = Name, Help = Help, Shown = shown, Appearance = new RowAppearance { Icon = Some(Icon), Keys = Keys } };
 
     private protected TPage Lifted<TOuter, TPage>(TPage page, StateScope<TOuter, TState> scope) where TOuter : notnull where TPage : Page<TOuter>
         => page with {
@@ -99,6 +102,8 @@ public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups)
             Help = Help.Map(scope.Worded),
             Keys = Keys,
             Focus = Focus.Map(scope.Qualify),
+            Composed = Composed.Map<Func<Snapshot<TOuter>, SessionView, SolvedTheme, Seq<Group<TOuter>>>>(compose => (snapshot, session, theme) =>
+                compose(scope.In(snapshot), session, theme).Map(group => group.Under(scope))),
         };
 }
 
@@ -211,5 +216,10 @@ public sealed partial class Region {
 
 public static class Pane {
     public static Pane<TState> Overlay<TState>(string name, Place place, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) where TState : notnull
-        => new(name, place, Group.Showing(name, draw));
+        => new(name, place) {
+            Groups = [],
+            Composed = Some<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>>((snapshot, session, theme) => [
+                new Group<TState>(new Display<TState, View>((state, _) => draw(state, snapshot, session, theme)) { Key = new Key.Named(name) }),
+            ]),
+        };
 }

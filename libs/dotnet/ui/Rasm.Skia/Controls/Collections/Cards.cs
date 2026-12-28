@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -7,7 +8,7 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -221,7 +222,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + caption.ToSeq()
                     + Caption(face.Reading, TypeRole.Value)
-                    + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
+                    + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlKind.Gauge }).ToSeq()
                     + face.On.Map(on => Form.Control(on, held)).ToSeq()) { Align = UnitPoint.Leading })
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control(value, held)).ToSeq()

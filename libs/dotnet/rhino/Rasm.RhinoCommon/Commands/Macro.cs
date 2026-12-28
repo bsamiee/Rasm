@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Text;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Input;

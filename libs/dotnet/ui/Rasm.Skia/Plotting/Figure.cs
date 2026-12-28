@@ -5,14 +5,14 @@ using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;

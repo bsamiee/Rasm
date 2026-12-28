@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
@@ -12,7 +13,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
@@ -198,7 +198,7 @@ public static class PromptOptions {
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Update<TState> change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
 
-        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Skia.Interfaces.Operation<TState> effect)
+        public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Rasm.Editing.Fields.Operation<TState> effect)
             => Some(Labeled(effect, (getter, name) => Plain(getter, name, None, hidden: !effect.Shown(State),
                 () => IO.lift(effect.Effect(State)).Bind(static run => run).Bind(_ => AfterOperation.Match(
                     Some: static resumed => resumed(), None: () => Changed(new Commit<TState>(name.English, static state => state)))))));

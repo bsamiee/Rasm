@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -11,19 +12,20 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -558,9 +560,8 @@ public sealed class ControlsTests(RasterFixture ui) {
         Atom<Seq<Edit<Exposed>>> log = Atom(Seq<Edit<Exposed>>());
         Exposed original = new(-1d, "cover", "full");
         Offer<Exposed, double> stops = Row.Choose<Exposed, double>("Exposure", static _ => [-2d, 0d, 2d],
-            static (value, stop) => value with { Exposure = stop }) with {
+            static (value, stop) => value with { Exposure = stop }).Styled(arrangement: Some<Arrangement>(new Arrangement.Frames())) with {
             Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
-            Arrangement = Some<Arrangement>(new Arrangement.Frames()),
         };
         Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops)) { Layout = new SessionLayout(RasterFixture.Pane) };
         Mount start = ui.Open(form, new SKSize(560f, 280f));
@@ -578,12 +579,10 @@ public sealed class ControlsTests(RasterFixture ui) {
         Scale scale = Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) };
         Exposed initial = new(29d, "Sample", "clear");
         Atom<Seq<Edit<Exposed>>> writes = Atom(Seq<Edit<Exposed>>());
-        Field<Exposed, double> field = new(Property.Of(static (Exposed item) => item.Exposure) with {
+        Field<Exposed, double> field = new Field<Exposed, double>(Property.Of(static (Exposed item) => item.Exposure) with {
             Domain = _ => new Domain<double>.Measured(scale),
-        }) {
-            Steps = Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
-                Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))),
-        };
+        }).Sampled(Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
+            Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))));
         Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field)) {
             Layout = new SessionLayout(RasterFixture.Pane),
         };
@@ -712,7 +711,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void OpenSheetBodiesFollowTheirOwnersEvenWhenTheyWereChosenInReverse() {
         Seq<Tagged> rows = [new("First", "north"), new("Middle", "east"), new("Last", "south")];
         Selection.Many selection = new([new Key.Named(rows[2].Code), new Key.Named(rows[0].Code)]);
-        Group<Tagged> detail = new(new Display<Tagged>(static (item, _) => Some<View>(new View.Text(item.Code))));
+        Group<Tagged> detail = new(new Display<Tagged, View>(static (item, _) => Some<View>(new View.Text(item.Code))));
         CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
@@ -735,13 +734,12 @@ public sealed class ControlsTests(RasterFixture ui) {
     [InlineData(0d, "clear, sky.")]
     [InlineData(1d, "clear, bright, sky.")]
     public void AReorderedSentenceKeepsSeparatorsOnlyBetweenVisibleClauses(double exposure, string expected) {
-        Group<Exposed> phrase = new(
-            new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Note))) { Name = nameof(Exposed.Note) },
-            new Display<Exposed>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure is not 0d },
-            new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
+        Group<Exposed> phrase = new Group<Exposed>(
+            new Display<Exposed, View>(static (item, _) => Some<View>(new View.Text(item.Note))) { Name = nameof(Exposed.Note) },
+            new Display<Exposed, View>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure is not 0d },
+            new Display<Exposed, View>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
             Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
-            Arrangement = Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }),
-        };
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }));
         Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase) { Layout = new SessionLayout(RasterFixture.Pane) };
 
         Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
@@ -798,10 +796,9 @@ public sealed class ControlsTests(RasterFixture ui) {
         Context context = ui.Context;
         Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
         Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
-        Items<Catalogued, Tagged> frames = new(Property.Of(static (Catalogued state) => state.Rows)) {
+        Items<Catalogued, Tagged> frames = new Items<Catalogued, Tagged>(Property.Of(static (Catalogued state) => state.Rows)) {
             Selected = Some<Field<Catalogued>>(new Field<Catalogued, Seq<Key>>(Property.Of(static (Catalogued state) => state.Chosen))),
-            Arrangement = new Arrangement.Frames(),
-        };
+        }.Styled(arrangement: new Arrangement.Frames());
         Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(RasterFixture.Pane) };
         CollectionView<Tagged> strip = Assert.Single(Flattened(form, context).OfType<CollectionView<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
@@ -817,10 +814,9 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void AWeightedStripSharesSpaceByPositiveWeightAndExcludesANegativeWeight() {
         Catalogued state = new([new Tagged("First", "a"), new Tagged("Omitted", "b"), new Tagged("Last", "c")]);
-        Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued row) => row.Rows)) {
-            Arrangement = Some<Arrangement>(new Arrangement.Frames { Height = new Sizing.Fixed(new StyleLength(60f)) }),
+        Items<Catalogued, Tagged> items = new Items<Catalogued, Tagged>(Property.Of(static (Catalogued row) => row.Rows)) {
             Weight = Some<Func<Catalogued, Tagged, float>>(static (row, item) => item == row.Rows[0] ? 1f : item == row.Rows[1] ? -2f : 3f),
-        };
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Height = new Sizing.Fixed(new StyleLength(60f)) }));
         Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items)) {
             Layout = new SessionLayout(RasterFixture.Pane),
         };
@@ -908,10 +904,9 @@ public sealed class ControlsTests(RasterFixture ui) {
         Key omitted = new Key.Named("omitted");
         Key linked = new Key.Named("linked");
         CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Prints", Some(Seq(failed, omitted, linked)), static _ => unitIO), key => new Item<Key>(key.Identifier) {
-            Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())),
             Progress = key == failed ? Some<Progress>(new Progress.Failed(Fault.Of(SkiaReason.Missing, key))) : None,
             Omitted = key == omitted,
-        }, static key => key) {
+        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers()))), static key => key) {
             Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(60f)), new Sizing.Fixed(new StyleLength(40f)))) },
             Hover = Some(linked),
         };
@@ -936,12 +931,11 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     [Fact]
     public void AThumbnailRowDrawsItsShareAlongThePictureAndOffersOnlyItsPrimaryActionInline() {
-        Item<Key> face = new("Garden side") {
-            Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())),
+        Item<Key> face = new Item<Key>("Garden side") {
             Reading = Some("Due 03:11"),
             Progress = Some<Progress>(new Progress.Running(Some((Done: 3L, Total: 4L)))),
             Actions = [Row.Run<Key>("Retry last", static _ => unitIO) with { Emphasis = Emphasis.Primary }, Row.Run<Key>("Rename", static _ => unitIO)],
-        };
+        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())));
         CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Night", Some(Seq(s_current)), static _ => unitIO), _ => face, static key => key) {
             Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new StyleLength(70f)), new Sizing.Fixed(new StyleLength(48f)))) },
         };

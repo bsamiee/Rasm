@@ -1,6 +1,7 @@
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI;
@@ -8,7 +9,6 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Interfaces;
 using Rhino.DocObjects;
 using Rhino.UI;
 

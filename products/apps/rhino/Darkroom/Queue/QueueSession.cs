@@ -7,6 +7,7 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -16,7 +17,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -178,10 +179,8 @@ internal static class QueueSession {
 
         string retry = morning ? Wording.Write(LocalText.Culture, "Morning.Retry") : Wording.Write(LocalText.Culture, "Run.RetryLast");
         return new Item<QueuedRender>(entry.Label) {
-            Picture = RunPicture(workspace, entry, take, grade),
             Omitted = morning && (!available || workspace.View.LeftOut.Contains(entry.Id)),
-            On = Conversions.Present(morning && available, Row.Of(static (QueuedRender held) => held.Active) with {
-                Control = ControlForm.Check,
+            On = Conversions.Present(morning && available, Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with {
                 Name = entry.Label,
             }),
             Reading = available ? bytes.Filter(static amount => amount.Count > 0).Map(FileRows.SizeText)
@@ -207,7 +206,7 @@ internal static class QueueSession {
                 .. Conversions.Present(!retrying && run.CanRetry(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(retry,
                     held => QueueRun.Act(workspace.Document, new RunAct.Retry(held.Id))) with { Emphasis = Emphasis.Primary }).ToSeq(),
             ],
-        };
+        }.Styled(picture: RunPicture(workspace, entry, take, grade));
     }
 
     internal static IO<Unit> Review(RhinoDoc doc)
@@ -218,7 +217,8 @@ internal static class QueueSession {
 
     // --- [WALL]
 
-    public static Items<Workspace, QueuedRender> WallEntries { get; } = ViewRows.Entries with {
+    public static Items<Workspace, QueuedRender> WallEntries { get; } = ViewRows.Entries
+        .Styled(arrangement: new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) }) with {
         Member = new Property<Workspace, Seq<QueuedRender>>(new Key.Named("Prints"), Wording.Write(LocalText.Culture, "Morning.Title"), static workspace => Some(
             workspace.MorningWall ? workspace.Proofs.Map(entry => IsPrint(workspace, entry) ? entry with { Active = !workspace.View.LeftOut.Contains(entry.Id) } : entry) : workspace.Queue.Entries)) {
             Write = Some<Func<Workspace, Seq<QueuedRender>, Fin<Workspace>>>(static (workspace, prints) => workspace.MorningWall
@@ -232,7 +232,6 @@ internal static class QueueSession {
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
                 : workspace.View.Wall is WallState.Every every ? workspace with { View = workspace.View with { Wall = every with { Target = every.Target == id ? None : id } } } : workspace)),
         }),
-        Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) },
         Face = WallRow,
         Added = None,
         Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.MorningWall
@@ -241,24 +240,21 @@ internal static class QueueSession {
         Ordered = false,
     };
 
-    public static Group<Workspace> Wall { get; } = new() {
-        Content = static (snapshot, session, theme, _) => snapshot.Targets.Head.Map(workspace => {
+    public static Group<Workspace> Wall(Snapshot<Workspace> snapshot, SessionView session, SolvedTheme theme)
+        => new(snapshot.Targets.Head.Map(workspace => {
             int count = WallEntries.Member.Read(workspace).Map(static entries => entries.Count).IfNone(0);
             float height = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
             float available = float.Max(theme.Control, height - (workspace.MorningWall ? 88f : 148f));
             return Seq<Row<Workspace>>(
-                new Display<Workspace>((held, _) => Some(WallHeader(held))),
-                WallEntries with {
-                    Arrangement = new Arrangement.Gallery {
-                        FillOdd = false,
-                        Tile = new Sizing.Fixed(new StyleLength { Controls = 5f }),
-                        Spacing = Some(new StyleLength(count > 20 ? 8f : 20f)),
-                        Fit = Conversions.Present(count <= 24, (Height: new StyleLength(available),
-                            Aspect: Factor.Clamped(1080f / 735f), Caption: new StyleLength(30f))),
-                    },
-                });
-        }).IfNone([]),
-    };
+                new Display<Workspace, View>((held, _) => Some(WallHeader(held))),
+                WallEntries.Styled(arrangement: new Arrangement.Gallery {
+                    FillOdd = false,
+                    Tile = new Sizing.Fixed(new StyleLength { Controls = 5f }),
+                    Spacing = Some(new StyleLength(count > 20 ? 8f : 20f)),
+                    Fit = Conversions.Present(count <= 24, (Height: new StyleLength(available),
+                        Aspect: Factor.Clamped(1080f / 735f), Caption: new StyleLength(30f))),
+                }));
+        }).IfNone([]));
 
     private static View WallHeader(Workspace workspace) {
         string title = Wording.Write(LocalText.Culture, workspace.MorningWall ? "Morning.Title" : "Views.Compare");

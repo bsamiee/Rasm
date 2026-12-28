@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino.ApplicationSettings;

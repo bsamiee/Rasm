@@ -1,15 +1,17 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Forms;
@@ -54,7 +56,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         };
         Option<TextField> field = Query.Map(query => new TextField(query) {
             Key = new Key.Named(nameof(Search)).Under(tool.Key),
-            Form = ControlForm.Search,
+            Form = ControlKind.Search,
             Clears = true,
             PreserveOnBlur = true,
             Spoken = Accessible.Derived with { Shortcut = Declared.Search },
@@ -149,10 +151,10 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     }
 
     private View Switcher(Seq<Tool<TState>> tools, Key active, PhysicalAxis axis) {
-        HashMap<Key, Item<Key>> faces = toHashMap(tools.Map(static tool => (tool.Key, new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help })));
+        HashMap<Key, Item<Key>> faces = toHashMap(tools.Map(static tool => (tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))));
         return Declared.Switcher is Arrangement.List
             ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Open.Key)) {
-                Key = tool.Key, Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
+                Key = tool.Key, Name = tool.Name, Help = tool.Help, Appearance = new RowAppearance { Icon = Some(tool.Icon) },
             }), State)
             : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = StyleRole.Switcher };
     }

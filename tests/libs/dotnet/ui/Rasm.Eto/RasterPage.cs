@@ -3,8 +3,8 @@ using Eto.Forms;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.Editing;
 using Rasm.Eto.Panes;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Xunit;
 

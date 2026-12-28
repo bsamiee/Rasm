@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
@@ -16,8 +17,8 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
@@ -350,7 +351,7 @@ internal static class CameraMotion {
     internal static IO<Unit> Timed(Workspace workspace, QueuedRender entry, AnimationSeries series)
         => CameraNavigation.Start(workspace.Document, "Camera.Timing",
             Answer(workspace.Document, new Question<Timing>(Wording.Write(LocalText.Culture, "Camera.Timing"), new Timing(series.Count, series.Rate),
-                Rasm.Skia.Interfaces.Group.Derived<Timing>()) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) })
+                Rasm.Editing.Fields.Group.Derived<Timing>()) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) })
                 .Bind(timing => Changed(workspace, entry, series with {
                     Rate = timing.Rate,
                     Sequence = series.Sequence with { Frames = timing.Frames },

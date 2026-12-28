@@ -5,14 +5,14 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using Rasm.Traversals;
 using SkiaSharp;
 using Xunit;
@@ -95,7 +95,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     public void AButtonCannotTakeItsAccessibleNameFromAMaskedField() {
         View button = new View.Layers(new View.Text("Show"), new TextField(
             new Bound<string>(new Key.Named("password"), "Password", Some("swordfish"), static _ => unitIO)) {
-            Form = ControlForm.Secret,
+            Form = ControlKind.Secret,
         }) { Spoken = Accessible.Derived with { Role = AccessRole.Button } };
 
         AccessibilityTree tree = raster.Open(button, new SKSize(300f, 80f)).Spoken[RasterFixture.Pane];

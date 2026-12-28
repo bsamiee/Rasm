@@ -2,11 +2,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Shading;
-using Rasm.Skia.Interfaces;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
@@ -16,7 +16,7 @@ namespace Rasm.Materials.Metal;
 
 public static class MaterialForm {
     public static Group<MaterialDesign> Steps { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Bind(design => design.Library.ToOption().Map(library =>
+        Content = static (snapshot, _) => snapshot.Targets.Head.Bind(design => design.Library.ToOption().Map(library =>
             Seq("formed", "weathered").Map<Row<MaterialDesign>>(place => Chain(design, library, place, Titled(place)))
                 .Add(Authored("fields", "Named fields")))).IfNone([]),
     };

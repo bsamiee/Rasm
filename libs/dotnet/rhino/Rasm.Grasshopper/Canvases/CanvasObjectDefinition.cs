@@ -8,10 +8,11 @@ using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Panels;
 
 namespace Rasm.Grasshopper.Canvases;
 

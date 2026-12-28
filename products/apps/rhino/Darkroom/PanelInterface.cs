@@ -9,6 +9,7 @@ using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Styles;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Commands;
@@ -25,10 +26,11 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
@@ -88,12 +90,12 @@ internal static class PanelInterface {
         RowHeight = Some<Func<int, StyleLength>>(static span => new StyleLength(span is 1 ? 55f : 92f)),
     };
 
-    internal static Rasm.Skia.Interfaces.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
+    internal static Rasm.Editing.Fields.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
         static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Arrange(static layout => {
             SessionLayout look = layout with { Tool = Picture };
             return look with { Queries = look.Queries.TryAdd(look.Query, "") };
-        }) >> shown.Session.Show(static session => session with { Hidden = false, Focused = (session.Layout with { Tool = Picture }).Query }))) with {
-        Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
+        }) >> shown.Session.Show(static session => session with { Hidden = false, Focused = (session.Layout with { Tool = Picture }).Query })))
+        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option })) with {
         Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
     };
 
@@ -121,8 +123,8 @@ internal static class PanelInterface {
         Messages = Wording.Catalog,
         Commands = [
             Find,
-            Row.Of(static (Workspace workspace) => workspace.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
-            Row.Of(static (Workspace workspace) => workspace.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
+            Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
+            Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
         ],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
         Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
@@ -233,14 +235,14 @@ internal static class PanelInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
             new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            .. look ? Seq(Form.Button(Find with { Name = Wording.Write(culture, "Picture.Browse"), Icon = Overlays.IconFor("Looks") }, state))
+            .. look ? Seq(Form.Button(Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }, state))
                 : [],
         ]) { Gap = Gap.Inset };
     }
 
     private static View RenderPanel(Workspace workspace, Snapshot<Workspace> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Rasm.Skia.Interfaces.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
+        Option<Rasm.Editing.Fields.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {

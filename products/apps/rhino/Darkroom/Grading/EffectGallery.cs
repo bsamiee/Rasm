@@ -3,6 +3,7 @@ using Darkroom.Filmstrips;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -10,8 +11,8 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
-using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Storage.Digests;
 using SkiaSharp;
 
@@ -22,7 +23,7 @@ namespace Darkroom.Grading;
 internal static class EffectGallery {
     public static Seq<Group<Workspace>> Groups { get; } = [
         new() {
-            Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(workspace =>
+            Content = static (snapshot, query) => snapshot.Targets.Head.ToSeq().Bind(workspace =>
                 workspace.RenderingPreview ? RenderRows.Rendering(workspace, snapshot.Format.Culture) : query.Value.Match(
                     Some: text => Gallery(workspace, query, text, snapshot.Format.Culture),
                     None: static () => [])),
@@ -103,25 +104,22 @@ internal static class EffectGallery {
                     (state, look) => ApplyLook(state, look, culture),
                     (state, look) => new Item<Looks.Look.Stack>(look.DisplayName(culture)) {
                         Note = EffectRows.MissingNote(EffectRows.MissingGuides(state, look.Needs.Guides), culture) || look.Description(culture),
-                        Picture = state.Picture.Frame.Map<ItemPicture>(frame => {
-                            Fin<EffectChain> grade = LookLibrary.ForFrame(look, state.Stack, frame);
-                            return new ItemPicture.Live((frame, state.Picture.Revision, grade), size =>
-                                from bounds in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                                let extent = frame.Extent.Fitted(bounds)
-                                from image in RenderPicture.Frame(PictureCache.Of(state.Document), state, grade, None,
-                                    new SKSizeI(extent.Width, extent.Height))
-                                select image);
-                        }),
-                    }),
+                    }.Styled(picture: state.Picture.Frame.Map<ItemPicture>(frame => {
+                        Fin<EffectChain> grade = LookLibrary.ForFrame(look, state.Stack, frame);
+                        return new ItemPicture.Live((frame, state.Picture.Revision, grade), size =>
+                            from bounds in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                            let extent = frame.Extent.Fitted(bounds)
+                            from image in RenderPicture.Frame(PictureCache.Of(state.Document), state, grade, None,
+                                new SKSizeI(extent.Width, extent.Height))
+                            select image);
+                    }))),
                 .. families.Bind(group => Cards<EffectKind>(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
                     static kind => new Key.Named(kind.Key), static (state, kind) => TrialPreview(state, kind.First),
                     (state, kind) => Add(state, kind.First),
                     (state, kind) => Face(state, kind, kind.Name, kind.First, present.Find(kind)
                         .Map(count => Wording.Write(culture, "Picture.ExistingEffects", ("count", count)))),
                     [Row.Run<Workspace>(Wording.Write(culture, "Picture.FamilyLay", ("family", group.Family.Caption)), state =>
-                        TestStrip.Open(state, new StripSource.Family(group.Family)) >> CloseSearch(state, query)) with {
-                        Icon = Overlays.IconFor("Strip"),
-                    }])),
+                        TestStrip.Open(state, new StripSource.Family(group.Family)) >> CloseSearch(state, query)).Styled(icon: Overlays.IconFor("Strip"))])),
                 .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), presets, static look => PanelInterface.KeyOf(look.Id),
                     static (state, look) => TrialPreview(state, look.Effect),
                     ApplyPreset,
@@ -131,24 +129,22 @@ internal static class EffectGallery {
         Seq<Row<Workspace>> Cards<T>(Key key, string name, Seq<T> rows, Func<T, Key> identity, Func<Workspace, T, Option<PicturePreview>> preview,
             Func<Workspace, T, IO<Unit>> apply, Func<Workspace, T, Item<T>> face, Seq<Command<Workspace>> actions = default) where T : notnull
             => rows.IsEmpty ? [] : [new Group<Workspace>(new Items<Workspace, T>(new(key, name, _ => Some(rows))) {
-                Arrangement = PanelInterface.Gallery,
                 Ordered = false, Removable = false,
                 Identity = Some(identity),
                 Hovered = Some<Func<Workspace, Option<T>, IO<Unit>>>((state, item) =>
                     Workspace.Write(state.Document, view => view with { Preview = item.Bind(held => preview(state, held)) })),
                 Activated = Some<Func<Workspace, T, IO<Unit>>>((state, item) => apply(state, item) >> CloseSearch(state, query)),
                 Face = face,
-            }) { Name = name, Arrangement = PanelInterface.Gallery, Actions = actions }];
+            }.Styled(arrangement: PanelInterface.Gallery)) { Name = name, Actions = actions }.Styled(arrangement: PanelInterface.Gallery)];
 
         Item<T> Face<T>(Workspace state, T item, string name, Effect effect, Option<string> summary) where T : notnull {
             Option<string> missing = EffectRows.MissingNote(EffectRows.MissingGuides(state, effect), culture);
             return new Item<T>(name) {
                 Terms = effect.Kind.SearchTerms,
                 Note = missing || summary,
-                Picture = state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
-                    new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
-                        RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, Trial(state.Stack, effect), size))),
-            };
+            }.Styled(picture: state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
+                new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
+                    RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, Trial(state.Stack, effect), size))));
         }
 
         static Option<PicturePreview> TrialPreview(Workspace state, Effect effect)

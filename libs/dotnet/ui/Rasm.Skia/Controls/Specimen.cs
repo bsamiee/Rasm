@@ -4,6 +4,7 @@ using System.Linq.Expressions;
 using System.Numerics;
 using NodaTime;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -16,10 +17,11 @@ using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -85,19 +87,15 @@ public sealed record Specimen(
         HashMap<string, (float Position, Item<string> Face)> samples = toHashMap(items.Zip(TrackPartition.Equal(items.Count).Spans,
             static (name, span) => {
                 float position = float.Lerp(span.Start, span.End, (float)Fraction.Half);
-                return (name, (position, new Item<string>(name) {
-                    Note = name,
-                    Picture = new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(position))),
-                }));
+                return (name, (position, new Item<string>(name) { Note = name }.Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(position))))));
             }));
         Item<string> Face(string name) => samples[name].Face;
         static Item<Key> Tab(Key key) => new(key.Identifier);
 
         CollectionView<string> collection = new(tokens with { Value = tokens.Value.Map(_ => items) }, Face, Named) { Chosen = chosen, Numbered = true };
         Toolbar<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
-        Group<Specimen> sentence = new(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount)) {
-            Arrangement = new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " },
-        };
+        Group<Specimen> sentence = new Group<Specimen>(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount))
+            .Styled(arrangement: new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " });
         CodeView code = new(lines);
         Waits waits = new();
 
@@ -116,27 +114,27 @@ public sealed record Specimen(
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
                 .. Editors(static held => held.Switch, static (bound, form) => new Toggle(bound) { Form = form, Content = [Caption(Item.Of(form).Name)] },
-                    ControlForm.Check, ControlForm.Momentary, ControlForm.Button),
+                    ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
                 .. Editors(static held => held.Amount, static (bound, form) =>
-                    form == ControlForm.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Form = form },
-                    ControlForm.Dial, ControlForm.Scrub, ControlForm.Stepper, ControlForm.Meter),
-                .. Editors(static held => held.Color, (bound, form) => new ColorPicker(bound) { Form = form, Swatches = swatches }, ControlForm.Wheel, ControlForm.Swatches),
+                    form == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Form = form },
+                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter),
+                .. Editors(static held => held.Color, (bound, form) => new ColorPicker(bound) { Form = form, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
                 .. Editors(static held => held.Gear, static (bound, form) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Form = form },
-                    ControlForm.Menu, ControlForm.Radio, ControlForm.Ring),
-                .. Editors(static held => held.Text, static (bound, form) => new TextField(bound) { Form = form, Clears = form == ControlForm.Search },
-                    ControlForm.Paragraph, ControlForm.Search, ControlForm.Secret, ControlForm.Code),
+                    ControlKind.Menu, ControlKind.Radio, ControlKind.Ring),
+                .. Editors(static held => held.Text, static (bound, form) => new TextField(bound) { Form = form, Clears = form == ControlKind.Search },
+                    ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
                 .. Editors(static held => held.Reading, (bound, form) => new Readout<double>(bound) {
                     Form = form,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),
                     Polarity = Polarity.Positive,
                     Trend = state.Targets.Head.Map(static held => Seq(held.Span.Low, held.Span.High, held.Amount, held.Reading)),
-                }, ControlForm.Meter, ControlForm.Gauge, ControlForm.Stat, ControlForm.Spark),
+                }, ControlKind.Meter, ControlKind.Gauge, ControlKind.Stat, ControlKind.Spark),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Content<string>>(new Content<string>.Pending(), new Content<string>.Ready(nameof(Specimen)),
                     new Content<string>.Empty(nameof(Specimen)), new Content<string>.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
                     .Map(static content => content.Drawn(Caption))) { Wraps = true }, title: nameof(Content<>)),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None),
                     new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(), new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
-                    .Bind(static progress => Seq(ControlForm.Meter, ControlForm.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))) {
+                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))) {
                     Wraps = true,
                 }, title: nameof(ProgressIndicator)),
             ]),
@@ -184,7 +182,7 @@ public sealed record Specimen(
             => (controls.Map(static control => Show(control)) + variants)
                 .Map(exhibit => exhibit with { Key = exhibit.Key.Under(Scoped(section)), Item = exhibit.Item with { Section = StateShape.Worded(section) } });
 
-        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlForm, View> draw, params Seq<ControlForm> forms) where T : notnull {
+        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> forms) where T : notnull {
             Bound<T> value = Bind(field);
             return forms.Map(form => Show(draw(value, form), Item.Of(form).Name));
         }

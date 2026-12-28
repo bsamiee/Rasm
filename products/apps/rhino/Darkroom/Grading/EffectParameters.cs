@@ -4,6 +4,7 @@ using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
@@ -17,7 +18,8 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Styling;
 
 namespace Darkroom.Grading;
@@ -28,13 +30,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     private sealed record Parameter(Workspace Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
         public Field<Effect> Read<T>() where T : notnull
             => (Property, Field) is (Property<Effect, T> member, Field<Effect, T> row) && member.Domain(Effect) is Domain<T>.Measured
-                ? row with {
+                ? row.Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)) with {
                     Member = member with { Default = Some<Func<Effect, Option<T>>>(_ => member.Read(LookLibrary.Basis(Room.BaseLook, Effect))) },
-                    Arrangement = new Arrangement.List(),
-                    Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound with { Name = row.Name.IfNone(bound.Name) }, proof: Proof)),
                     Actions = row.Actions + Some(member).Filter(property => Proof && property.Read(Effect).Bind(static value => Domain.Number(value)).IsSome)
                         .Map<Command<Effect>>(property => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.TestValues"),
-                            held => EffectRows.Test(Room, held, property.Key)) with { Icon = Overlays.IconFor("Steps") }).ToSeq(),
+                            held => EffectRows.Test(Room, held, property.Key)).Styled(icon: Overlays.IconFor("Steps"))).ToSeq(),
                 } : Field;
     }
 
@@ -92,7 +92,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                         held => Workspace.Write(workspace.Document, _ => MaskTool.Open(workspace, held)))),
                     Row.Show<Effect>(nameof(Effect.Blend), static _ => new View.Text(Wording.Write(LocalText.Culture, "Picture.Blend")) { Role = TypeRole.Label }),
                     Row.Of(static (Effect held) => held.Blend), .. Room.Map(EffectRows.Remove).ToSeq(),
-                ]) { Arrangement = new Arrangement.Sentence() },
+                ]).Styled(arrangement: new Arrangement.Sentence()),
                 Row.Of(static (Effect held) => held.Exposure) with { Shown = static held => held.Kind.Exposure.IsSome },
             ]),
             .. advanced,
@@ -156,17 +156,11 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                     Field<Effect, Option<float>> when effect is Effect<Bloom> && setting == s_threshold.Key => new Field<Effect, float>(s_cutoff) {
                         Help = s_threshold.Help,
                         Shown = static held => s_cutoff.Read(held).IsSome,
-                        Arrangement = new Arrangement.List(),
-                        Control = new FieldForm<float>.Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
-                    },
-                    Field<Effect, ShortSideLength> when effect is Effect<Bloom> && setting == s_spread.Key => new Field<Effect, float>(s_radius) {
-                        Arrangement = new Arrangement.List(),
-                        Control = new FieldForm<float>.Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
-                    },
+                    }.Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
+                    Field<Effect, ShortSideLength> when effect is Effect<Bloom> && setting == s_spread.Key => new Field<Effect, float>(s_radius).Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: samples.IsSome)),
                     _ => field.Property.Open(new Parameter(workspace, field.Property, effect, field, samples.IsSome)),
                 };
-                return control with {
-                    Steps = samples,
+                return control.Sampled(samples) with {
                     Action = hue && workspace.Picture.Frame.IsSome
                         ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(workspace, Wording.Write(LocalText.Culture,
                             "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
@@ -190,18 +184,15 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     }
 
     private static Field<Effect, bool> AllLight()
-        => new(s_threshold.Mapped(static held => held.IsNone, static all => all ? Option<float>.None : Some(0f)) with {
+        => new Field<Effect, bool>(s_threshold.Mapped(static held => held.IsNone, static all => all ? Option<float>.None : Some(0f)) with {
             Key = new Key.Named(nameof(AllLight)),
             Name = Wording.Write(LocalText.Culture, "Picture.AllLight"),
-        }) { Control = ControlForm.Check };
+        }).Styled(control: ControlKind.Check);
 
     private static Field<Effect, float> Mix(Property<Effect, float> mix)
-        => new(mix) {
-            Arrangement = new Arrangement.List(),
-            Control = new FieldForm<float>.Drawn(static bound => GradeTrack.Of(bound)),
-        };
+        => new Field<Effect, float>(mix).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound));
 
-    private static Rasm.Skia.Interfaces.Operation<Effect> Tool(Workspace workspace, string name, PictureTool tool)
+    private static Rasm.Editing.Fields.Operation<Effect> Tool(Workspace workspace, string name, PictureTool tool)
         => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
 
     private Items<Effect, CoverageLayer> CoverageLayers(Property<Effect, Coverage> coverage) {
@@ -229,10 +220,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
         };
 
     private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
-        => new(pair) {
-            Arrangement = new Arrangement.List(),
-            Control = new FieldForm<(double First, double Second)>.Drawn(static bound => GradeTrack.Of(bound) with { Ends = true }),
-        };
+        => new Field<Effect, (double First, double Second)>(pair).Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound) with { Ends = true });
 
     public static Fin<Effect> AppliedHue(Effect effect, Vector3 linearLight)
         => Fault.Unless(HueRange.HasHue(linearLight), ImagingReason.Range, linearLight).Bind(_ => effect switch {

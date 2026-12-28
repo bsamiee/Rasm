@@ -7,6 +7,7 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -26,7 +27,8 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
@@ -48,8 +50,8 @@ internal static class ViewRows {
 
     public static Command<Workspace> AddView { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "AddView.Open"), static workspace => Added(workspace));
 
-    internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries) with {
-        Arrangement = new Arrangement.List { ExpandSelection = true },
+    internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries)
+        .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
         Selected = s_chosen,
         Identity = Some<Func<QueuedRender, Key>>(static entry => PanelInterface.KeyOf(entry.Id)),
         Added = AddView,
@@ -60,10 +62,9 @@ internal static class ViewRows {
     };
 
     internal static Item<QueuedRender> Proof(Workspace workspace, QueuedRender entry)
-        => new(entry.Label) {
-            Picture = Picture(workspace, entry),
+        => new Item<QueuedRender>(entry.Label) {
             Progress = (workspace.Run.Missing(entry.Id) || workspace.Run.Skipped(entry.Id)).Map<Progress>(static reason => new Progress.Failed(Error.New(reason))),
-        };
+        }.Styled(picture: Picture(workspace, entry));
 
     internal static Item<QueuedRender> Entry(Workspace workspace, QueuedRender entry)
         => Proof(workspace, entry) with {
@@ -137,8 +138,7 @@ internal static class ViewRows {
         }) {
             Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)
                 .IfNone(() => SizeOf(value, camera(entry)))),
-            Control = ControlForm.Menu,
-        };
+        }.Styled(control: ControlKind.Menu);
     }
 
     private static Field<Size, int> Dimension(string name, Func<Size, int> read, Func<Size, int, Size> write)

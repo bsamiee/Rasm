@@ -4,6 +4,7 @@ using System.Numerics;
 using Darkroom.Grading;
 using Darkroom.Grading.Masks;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -13,8 +14,8 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -118,8 +119,8 @@ internal static class ToneScope {
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, SKSize size)
         => [
             Row.Choose<Workspace, (ScopeKind Kind, WaveformSignal Signal)>(Wording.Write(LocalText.Culture, "Strip.Scope"), static _ => s_modes,
-                static (state, mode) => state with { View = state.View with { Scope = mode.Kind, Waveform = mode.Signal, ScopeColumn = None } }) with {
-                Icon = Overlays.IconFor("Levels"),
+                static (state, mode) => state with { View = state.View with { Scope = mode.Kind, Waveform = mode.Signal, ScopeColumn = None } })
+                .Styled(icon: Overlays.IconFor("Levels")) with {
                 Name = None,
                 Help = Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),
                 Face = static (_, mode) => new Item<(ScopeKind, WaveformSignal)>(Title(LocalText.Culture, mode)),
@@ -127,9 +128,7 @@ internal static class ToneScope {
             workspace.Picture.Levels.Match<Row<Workspace>>(
                 Some: levels => new Field<Workspace, float>(LightPoint.Light) {
                     Name = None,
-                    Arrangement = new Arrangement.Frames(),
-                    Control = new FieldForm<float>.Drawn(exposure => Expanded(workspace, levels, exposure, size)),
-                },
+                }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
                 None: () => Row.Show<Workspace>(Title(LocalText.Culture, (workspace.View.Scope, workspace.View.Waveform)),
                     _ => Status(workspace.Picture, LocalText.Culture) with { BoxSizing = new BoxSizing(PanelInterface.Fixed(size.Width), PanelInterface.Fixed(size.Height)) })),
             Row.Change(Wording.Write(LocalText.Culture, "Pill.Done"), static (Workspace state) => state.Tooled(None)),

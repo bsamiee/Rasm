@@ -1,5 +1,6 @@
 using Eto.Forms;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -12,7 +13,8 @@ using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using Rhino;
@@ -381,7 +383,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             Option<Key> focus = source.Focus.Value.Filter(held => held.Viewport == stroke.Viewport).Map(static held => held.Target);
             Option<IO<Unit>> action = toSeq(fired.Filter(command => command.Shown(state))
                     .OrderByDescending(command => command.Key.Exists(key => focus.Exists(held => held.Within(key)))))
-                .Choose(command => Action(CommandState.Resolve(command, command is Skia.Interfaces.Operation<TState> ? snapshot with { Targets = [state] } : snapshot), snapshot))
+                .Choose(command => Action(CommandState.Resolve(command, command is Rasm.Editing.Fields.Operation<TState> ? snapshot with { Targets = [state] } : snapshot), snapshot))
                 .Head;
             Seq<(Command<TState> Command, Shortcut.Pressed Pending)> next = armed.Filter(row => row.Command.Shown(state) && row.Command.Ready(state).IsSucc).Strict();
             return Conversions.Present(action.IsSome || !next.IsEmpty, new WidgetShortcuts.Match(

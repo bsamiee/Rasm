@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -89,5 +89,5 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value, TimeProvider Clock)
 
 public static class TablePicker {
     public static Field<TState, Picked<ComponentRef<T>>> Of<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
-        => Row.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(static bound => new TablePicker<T>(bound)) };
+        => Row.Of(member).Drawn(static bound => new TablePicker<T>(bound));
 }

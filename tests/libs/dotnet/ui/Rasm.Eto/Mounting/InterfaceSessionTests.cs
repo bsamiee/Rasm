@@ -2,13 +2,14 @@ using Eto;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Xunit;
 

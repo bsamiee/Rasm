@@ -1,9 +1,6 @@
-using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Styling;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Editing.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -75,7 +72,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         public abstract Seq<Row<TState>> Read<T>() where T : notnull;
     }
 
-    private static readonly Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> s_empty = static (_, _, _, _) => [];
+    private static readonly Func<Snapshot<TState>, Bound<string>, Seq<Row<TState>>> s_empty = static (_, _) => [];
 
     internal static readonly Lazy<Seq<Group<TState>>> s_shaped = new(static () => {
         StateShape shape = StateShape.Of<TState>();
@@ -89,12 +86,12 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     public Option<Field<TState, bool>> On { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Option<string> Template { get; init; }
-    public Messages Messages { get; init => field = value | Messages.Of(typeof(View).Assembly); } = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(View).Assembly);
+    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
     public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
     public bool Folded { get; init; }
-    public Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> Content { get; init; } = s_empty;
+    public Func<Snapshot<TState>, Bound<string>, Seq<Row<TState>>> Content { get; init; } = s_empty;
 
-    internal override Seq<Row<TState>> Children => [.. Rows, .. On.ToSeq(), .. Actions];
+    public override Seq<Row<TState>> Children => [.. Rows, .. On.ToSeq(), .. Actions];
 
     // --- [SCOPES]
 
@@ -110,7 +107,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             Folded = Folded,
             Content = ReferenceEquals(Content, s_empty)
                 ? Group<TOuter>.s_empty
-                : (snapshot, session, theme, query) => Content(scope.In(snapshot), session, theme, query).Map(row => row.Under(scope)),
+                : (snapshot, query) => Content(scope.In(snapshot), query).Map(row => row.Under(scope)),
             Template = Template,
             Messages = scope.Language.Map(held => held.Messages | Messages).IfNone(Messages),
             Args = outer => scope.Read(outer).Map(Args).IfNone([]),
@@ -148,7 +145,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         => shape switch {
             StateShape.Record { Lead: { IsSome: true } lead, Members: var members }
                 => lead.ToSeq().Bind(held => held.Shape.Read(new Opening.Led(field.Member.Key, held.Key, members.Filter(member => member.Key != held.Key), path))),
-            StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Icon = field.Icon }],
+            StateShape.Record => [Nested(field, shape, path) with { Key = field.Key, Name = field.Name, Help = field.Help, Appearance = field.Appearance }],
             StateShape.Sequence { Element: var element } => element.Read(new Opening.Listed(field.Member)) switch {
                 { IsEmpty: true } => [field, .. Nested(field, shape, path).Rows],
                 var items => items,
@@ -166,8 +163,5 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 public static class Group {
     public static Seq<Group<TState>> Derived<TState>() where TState : notnull => Group<TState>.s_shaped.Value;
 
-    public static Group<TState> Showing<TState>(string name, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) where TState : notnull
-        => new() {
-            Content = (snapshot, session, theme, _) => [new Display<TState>((state, _) => draw(state, snapshot, session, theme)) { Key = new Key.Named(name) }],
-        };
+    public static Seq<Group<TState>> Opened<TState>() where TState : notnull => Group<TState>.s_opened.Value;
 }

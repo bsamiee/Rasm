@@ -1,6 +1,8 @@
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Skia;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 
 namespace MaterialStudio.Surfaces;
@@ -12,9 +14,9 @@ internal static class Comparison {
         => state.Bench.Rival.ToFin(Fault.Of(RhinoReason.Missing, nameof(Workbench.Rival)))
             .Map(rival => state with { Bench = state.Bench.With(rival) with { Rival = Some(state.Bench.Subject), ShowsRival = state.Bench.ShowsRival } });
 
-    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.ShowsRival) with {
+    internal static Field<StudioState, bool> Flick { get; } = Row.Of(static (StudioState state) => state.Bench.ShowsRival)
+        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.None })) with {
         Name = "Show the other",
-        Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.None }),
         Shown = static state => state.Rival.IsSome,
         Help = "Switch the wall between the two candidates in place.",
     };

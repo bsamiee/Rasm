@@ -4,6 +4,7 @@ using Arches.Placement;
 using Arches.Viewport.Drawing;
 using Arches.Viewport.Inspection;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Masonry.Arches;
@@ -11,7 +12,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rhino.Display;
 using Rhino.DocObjects;
 

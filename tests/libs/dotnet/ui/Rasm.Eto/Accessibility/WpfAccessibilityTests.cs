@@ -2,9 +2,10 @@ using System.Windows.Automation;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Xunit;
 
 namespace Rasm.Eto.Tests.Accessibility;

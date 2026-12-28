@@ -1,11 +1,12 @@
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -16,7 +17,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnull {
-    public Option<ControlForm> Form { get; init; }
+    public Option<ControlKind> Form { get; init; }
     public Option<ColorRamp> Thresholds { get; init; }
     public Option<T> Prior { get; init; }
     public Option<Polarity> Polarity { get; init; }
@@ -36,7 +37,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
             .Filter(static text => text.Length > 0).IfNone(() => Value.Domain.Written(format, value)));
         View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
-        View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
+        View shown = (Form || series.Map(static _ => ControlKind.Spark)).Match(
             Some: form => form.SwitchPartially(
                 (Readout: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Format: format, Label: label),
                 @default: static (held, _) => held.Text,
@@ -169,7 +170,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
 }
 
 public sealed record ProgressIndicator(Progress Progress) : View.Component {
-    public ControlForm Form { get; init; } = ControlForm.Meter;
+    public ControlKind Form { get; init; } = ControlKind.Meter;
 
     public override View Drawn(Context context) => Readout.Of(Progress, Form);
 }
@@ -201,7 +202,7 @@ public static class Readout {
 
     // --- [PROGRESS]
 
-    public static View Of(Progress progress, ControlForm form)
+    public static View Of(Progress progress, ControlKind form)
         => progress switch {
             Progress.Running running => running.Share.Match(
                 Some: share => Filled(share, form, running.Work),
@@ -218,8 +219,8 @@ public static class Readout {
             },
         };
 
-    private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
-        View drawn = form == ControlForm.Gauge
+    private static View Filled(Fraction share, ControlKind form, Option<(long Done, long Total)> work) {
+        View drawn = form == ControlKind.Gauge
             ? new View.Plotted(PlotPlane.Polar.Unit, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
                 Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
                 .Somes().Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))) {
@@ -236,9 +237,9 @@ public static class Readout {
         };
     }
 
-    private static View.Layers Busy(ControlForm form)
+    private static View.Layers Busy(ControlKind form)
         => new() {
-            Style = new(form == ControlForm.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
+            Style = new(form == ControlKind.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
         };
 

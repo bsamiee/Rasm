@@ -1,3 +1,4 @@
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -5,7 +6,8 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -68,8 +70,6 @@ internal static class GradeTrack {
     };
 
     internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull
-        => new(property) {
-            Steps = Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
-                EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))),
-        };
+        => new Field<Workspace, T>(property).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
+            EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))));
 }

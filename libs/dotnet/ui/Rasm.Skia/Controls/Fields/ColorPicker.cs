@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -19,7 +21,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public ControlKind Form { get; init; } = ControlKind.Bar;
     public bool Alpha { get; init; } = true;
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
@@ -71,9 +73,9 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
         => new(new Chosen<Unicolour>.One(Value)) {
-            Form = ControlForm.Swatches,
+            Form = ControlKind.Swatches,
             Offered = offered,
-            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)) { Picture = new ItemPicture.Drawn(Patch(color)) },
+            Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),
         };
 
     internal Flex Picker(Unicolour color, Seq<Unicolour> offered, CultureInfo culture) {

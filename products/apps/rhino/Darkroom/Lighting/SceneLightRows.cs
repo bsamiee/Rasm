@@ -1,9 +1,10 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Styling;
 
 namespace Darkroom.Lighting;
@@ -30,8 +31,8 @@ internal static class SceneLightRows {
     ];
 
     internal static Group<Workspace> Lights { get; } = new(
-        Row.Each(Property.Of(static (Workspace workspace) => workspace.SceneLights, SceneLighting.Edited)) with {
-            Arrangement = new Arrangement.List { ExpandSelection = true },
+        Row.Each(Property.Of(static (Workspace workspace) => workspace.SceneLights, SceneLighting.Edited))
+            .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
             Ordered = false,
             Identity = Some<Func<LightState, Key>>(static light => PanelInterface.KeyOf(light.Id)),
             Selected = s_focused,

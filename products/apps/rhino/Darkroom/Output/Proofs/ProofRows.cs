@@ -5,6 +5,7 @@ using Darkroom.Output.Formats;
 using Darkroom.Queue;
 using NodaTime;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -17,8 +18,8 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
@@ -47,7 +48,7 @@ internal static class ProofRows {
            select (plan, file, pin);
 
     internal static Group<Workspace> Exploded { get; } = new() {
-        Content = static (snapshot, _, _, _) => snapshot.Targets.Head.Map(workspace => {
+        Content = static (snapshot, _) => snapshot.Targets.Head.Map(workspace => {
             CultureInfo culture = snapshot.Format.Culture;
             Seq<Row<Workspace>> Planned() => Preview(workspace, snapshot.Hovered).Map(selected => selected.File switch {
                 PlannedFile.Print print => PlannedPrint(workspace, selected.Plan, print, selected.Pin, culture),
@@ -237,8 +238,6 @@ internal static class ProofRows {
         return new Item<LayerKey>(title) {
             Omitted = omitted,
             Note = note.Map(key => Wording.Write(culture, key)),
-            Picture = Some<ItemPicture>(new ItemPicture.Drawn(ProofImages.Displayed(
-                ProofImages.Print(workspace.Document, print, stack, layer, difference), title, difference.IsSome ? None : ProofImages.Mapping(target, layer)))),
             Actions = Conversions.Present<Command<LayerKey>>(target.SupportsLayers && workspace.Delivery.Active.IsNone && workspace.View.OutputProof.IsSome,
                 Row.Run<LayerKey>(Wording.Write(culture, omitted ? "Undo.Files.IncludeLayer" : "Undo.Files.OmitLayer", ("layer", title)),
                     next => FileRows.UpdateTarget(workspace, "Files.Layers", target, live => {
@@ -246,7 +245,8 @@ internal static class ProofRows {
                         return Fault.Unless(live.Layers(stack, channels).Exists(key => !changed.Omissions.Contains(key)), FinishingReason.Missing, nameof(OutputTarget.Layers))
                             .Map(_ => Some(changed));
                     }))).ToSeq(),
-        };
+        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(ProofImages.Displayed(
+            ProofImages.Print(workspace.Document, print, stack, layer, difference), title, difference.IsSome ? None : ProofImages.Mapping(target, layer)))));
     }
 
     private static Row<Workspace> Focused(Workspace workspace, PlannedFile.Print print, OutputTarget target, EffectChain stack,
@@ -297,9 +297,8 @@ internal static class ProofRows {
                 }).IfNone(() => Slides(culture, file.Sheets, file.Extent, static sheet => SheetKey(sheet.Source),
                     static sheet => sheet.Label, sheet => new Item<OutputProof.Sheet>(sheet.Label) {
                         Note = Some(ProofImages.SheetNote(sheet, culture)),
-                        Picture = Conversions.Present<ItemPicture>(!sheet.Deep, new ItemPicture.Drawn(ProofImages.Displayed(
-                            new ItemPicture.Live((proof.Request, sheet.Source), size => ProofImages.Mapped(sheet.Image, size, sheet.Mapping)), sheet.Label, sheet.Mapping))),
-                    }, static sheet => !sheet.Deep, Choose));
+                    }.Styled(picture: Conversions.Present<ItemPicture>(!sheet.Deep, new ItemPicture.Drawn(ProofImages.Displayed(
+                        new ItemPicture.Live((proof.Request, sheet.Source), size => ProofImages.Mapped(sheet.Image, size, sheet.Mapping)), sheet.Label, sheet.Mapping)))), static sheet => !sheet.Deep, Choose));
     }
 
     private static Key SheetKey(OutputProof.SheetSource source) => source switch {
@@ -325,11 +324,6 @@ internal static class ProofRows {
             Row.Show<Workspace>(nameof(OutputProof.Detail), _ => PanelLayout.Setting(label, Option<T>.None, choices,
                 layer => layer.Map(name).IfNone(() => Wording.Write(culture, "Files.Proof.AllLayers")), choose)),
             new Items<Workspace, T>(new Property<Workspace, Seq<T>>(new Key.Named(nameof(OutputProof.Inspection.Sheets)), label, _ => Some(layers))) {
-                Arrangement = layers.Count switch {
-                    1 => sheets with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
-                    > 8 => PanelLayout.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
-                    _ => sheets,
-                },
                 Identity = Some(identity),
                 Face = (_, layer) => {
                     Item<T> item = face(layer);
@@ -337,7 +331,11 @@ internal static class ProofRows {
                 },
                 Activated = Some<Func<Workspace, T, IO<Unit>>>((_, layer) => readable(layer) ? choose(Some(layer)) : unitIO),
                 Removable = false, Ordered = false,
-            },
+            }.Styled(arrangement: layers.Count switch {
+                1 => sheets with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
+                > 8 => PanelLayout.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
+                _ => sheets,
+            }),
         ];
     }
 

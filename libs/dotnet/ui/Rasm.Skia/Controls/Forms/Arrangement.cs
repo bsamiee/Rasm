@@ -4,7 +4,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Skia.Controls.Forms;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

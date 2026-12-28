@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
@@ -14,7 +15,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

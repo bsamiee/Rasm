@@ -1,13 +1,15 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -107,7 +109,7 @@ internal static class PanelLayout {
         Key key = new Key.Named(name);
         Bound<T> selected = Bound.OnCommit(key, name, current, update) with { Domain = new Domain<T>.Offered(options) };
         return Line(name, options.Count is 1 ? new View.Text(label(current)) : new ChoiceField<T>(new Chosen<T>.One(selected)) {
-            Form = ControlForm.Menu,
+            Form = ControlKind.Menu,
             Face = value => new Item<T>(label(value)),
         });
     }
@@ -126,8 +128,8 @@ internal static class PanelLayout {
     internal static Field<TState, T> ChoiceField<TState, T>(string key, Func<TState, T> read,
         Func<TState, T, TState> write, Seq<T> options, Func<T, Item<T>> face)
         where TState : notnull where T : notnull
-        => new(new Property<TState, T>(new Key.Named(key), Wording.Write(LocalText.Culture, key), value => Some(read(value))) {
+        => new Field<TState, T>(new Property<TState, T>(new Key.Named(key), Wording.Write(LocalText.Culture, key), value => Some(read(value))) {
             Write = Some<Func<TState, T, Fin<TState>>>((value, choice) => write(value, choice)),
             Domain = _ => new Domain<T>.Offered(options),
-        }) { Face = (_, choice) => face(choice), Control = ControlForm.Menu };
+        }) { Face = (_, choice) => face(choice) }.Styled(control: ControlKind.Menu);
 }

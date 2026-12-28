@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -7,9 +8,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -128,7 +130,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List or Arrangement.Outline
                     or Arrangement.Table or Arrangement.Sheets or Arrangement.Gallery or Arrangement.Tabs
                     => rows.Exists(static row => row.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)) ? WithDetails(Framed(rows), rows, columns)
-                        : rows.Exists(static row => row.Row is Field<TState> { Steps.IsSome: true }) ? new Grid(columns, cells).Stretched(PhysicalAxis.Horizontal)
+                        : rows.Exists(static row => row.Row.Samples.IsSome) ? new Grid(columns, cells).Stretched(PhysicalAxis.Horizontal)
                         : FieldRow.Laid(cells, columns),
             };
         }
@@ -204,7 +206,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                         }),
                 },
             };
-            View held = field.Form == Some(ControlForm.Scrub) && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = columns.Shared } } : pinnable;
+            View held = field.Kind == Some(ControlKind.Scrub) && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = columns.Shared } } : pinnable;
             Seq<View> tools = folded.Map(more => {
                 Bound<bool> unfolded = Form.Unfolded(key, Layout, Relaid);
                 View chevron = DisclosureState.Of(open).Drawn(Some(unfolded.Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name);
@@ -219,7 +221,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 Help = field.Help || field.Property.Help,
                 Refused = State.Refused.Find(key),
                 Validation = Validation,
-                Wide = FieldRow.UsesFullWidth(field.Form, Results || field.Arrangement),
+                Wide = FieldRow.UsesFullWidth(field.Kind, Results || field.Arrangement),
                 Tools = tools,
                 Highlight = Filter,
                 Quiet = State.Held.Exists(active => active != key),
@@ -251,7 +253,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             select (slots[row.Index].Token, control.WithState(StyleState.Borderless) with { BoxSizing = BoxSizing.Content })));
         Seq<string> clauses = group.Template.Match(
             Some: template => {
-                string phrase = group.Messages.Write(culture, template,
+                string phrase = (group.Messages | Readout.Words).Write(culture, template,
                     State.Targets.Head.Map(group.Args).IfNone([]) + slots.Map(static slot => (slot.Name, Value: (MessageValue)slot.Token)));
                 string body = end.Filter(suffix => phrase.EndsWith(suffix, StringComparison.Ordinal)).Map(suffix => phrase[..^suffix.Length]).IfNone(phrase);
                 Seq<string> hidden = slots.Map(static slot => slot.Token).Filter(token => !visible.ContainsKey(token)).Strict();
@@ -333,11 +335,11 @@ public static class Form {
 
     public static View Control<TState>(Field<TState> field, Snapshot<TState> state) where TState : notnull => field.Read(new FieldControls<TState>(state));
 
-    public static View Control<T>(Bound<T> value, Option<ControlForm> form = default, Option<Arrangement> arrangement = default,
+    public static View Control<T>(Bound<T> value, Option<ControlKind> form = default, Option<Arrangement> arrangement = default,
         Option<Func<T, Item<T>>> face = default, Seq<(string Name, T Value)> presets = default) where T : notnull
         => new FieldControls().Build(value, form, arrangement, face, presets);
 
-    public static FieldRow Row<T>(Bound<T> value, Option<ControlForm> form = default, Option<Arrangement> arrangement = default,
+    public static FieldRow Row<T>(Bound<T> value, Option<ControlKind> form = default, Option<Arrangement> arrangement = default,
         Option<Func<T, Item<T>>> face = default, Option<ValidationPlacement> validation = default, Option<Key> sharedColumns = default) where T : notnull
         => new(value.Name, new FieldControls { Labels = sharedColumns }.Build(value, form, arrangement, face)) {
             Key = value.Key,

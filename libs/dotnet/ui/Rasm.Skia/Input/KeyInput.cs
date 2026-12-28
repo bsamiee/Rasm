@@ -3,9 +3,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Editing.Fields;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Input;
 

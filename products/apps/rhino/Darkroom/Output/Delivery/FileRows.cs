@@ -2,6 +2,7 @@ using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Quantization;
@@ -12,8 +13,8 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 

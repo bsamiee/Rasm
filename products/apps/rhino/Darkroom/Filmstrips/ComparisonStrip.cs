@@ -2,6 +2,7 @@ using System.Globalization;
 using Darkroom.Pictures;
 using Darkroom.Styles;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -14,7 +15,8 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
@@ -94,10 +96,10 @@ internal static class ComparisonStrip {
         Option<string> detail = state.Hovered.Bind(key => bands.Find(band => band.Id == key)).Map(static band => band.Label)
             || bands.Find(static band => band.Current).Map(static band => band.Label) || hint;
         return Overlays.MenuFor(new Key.Named(nameof(ComparisonStrip)), title, bands.Map<Row<Workspace>>((band, index) =>
-            Row.Run<Workspace>(band.Label, _ => band.Pick) with {
+            Row.Run<Workspace>(band.Label, _ => band.Pick)
+                .Styled(keys: index < 9 && band.Pick.IsSucc ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None }) : None) with {
                 Key = band.Id,
                 Emphasis = band.Current ? Emphasis.Primary : Emphasis.Standard,
-                Keys = index < 9 && band.Pick.IsSucc ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None }) : None,
             }), state, detail);
     }
 

@@ -1,8 +1,7 @@
 using System.Globalization;
-using Rasm.Editing;
 using Rasm.Editing.Properties;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Editing.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,14 +46,14 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
             => (property, change) => edit(property with { Key = Qualify(property.Key) }, change with { Fields = change.Fields.Map(Qualify) });
     }
 
-    internal Key Qualify(Key key) => Key.Map(owner => key is Key.Path { Segments.IsEmpty: true } ? owner : key.Under(owner)).IfNone(key);
+    public Key Qualify(Key key) => Key.Map(owner => key is Key.Path { Segments.IsEmpty: true } ? owner : key.Under(owner)).IfNone(key);
 
-    internal string Worded(string text) => Language.Map(held => held.Messages.Localized(held.Culture, text)).IfNone(text);
+    public string Worded(string text) => Language.Map(held => held.Messages.Localized(held.Culture, text)).IfNone(text);
 
     private static Option<Key> Relative(Key key, Key owner)
         => key.Within(owner) ? Some(Property.Keyed(new Key.Path([key]).Segments.Skip(new Key.Path([owner]).Segments.Count))) : None;
 
-    internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(SkiaReason.Missing, Subject));
+    internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(EditingReason.Missing, Subject));
 
     private Fin<Func<TOuter, TState, Fin<TOuter>>> Writer
         => Write.Match<Fin<Func<TOuter, TState, Fin<TOuter>>>>(static write => write, () => Fault.Of(EditingReason.ReadOnly, Subject));

@@ -1,10 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Editing;
-using Rasm.Skia.Input;
 using SuperLinq;
 
-namespace Rasm.Skia.Interfaces;
+namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

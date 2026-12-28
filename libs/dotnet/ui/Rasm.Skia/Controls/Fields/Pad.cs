@@ -4,7 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlForm Form { get; init; } = ControlForm.Pad;
+    public ControlKind Form { get; init; } = ControlKind.Pad;
     public Seq<View> Behind { get; init; }
     public Option<Factor> Fine { get; init; }
     public bool Snaps { get; init; }
@@ -46,7 +46,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         View Numeric(Numbers<T> numbers) {
             NumericField<T> field = new(numbers, Value, format, Fine, Neutral);
             View entry = field.Entry;
-            View face = Form == ControlForm.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(numbers), new Vector2(24f, 10f))) {
+            View face = Form == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(numbers), new Vector2(24f, 10f))) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
