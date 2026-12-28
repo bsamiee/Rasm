@@ -16,8 +16,8 @@ public readonly record struct ClimateRain(
 
 [Description("What a year brings to a place, summed over its months, and to a face there by the way it looks in the world")]
 public sealed record ClimateYear(Climate Climate, Angle North = default) {
-    private readonly shading_climate _climate = Climate.Parameters();
-    private readonly shading_climate_year _year = Summed(Climate.Parameters());
+    private readonly (shading_climate Climate, shading_climate_year Year) _weather = Summed(Climate.Parameters());
+    private readonly (float Sin, float Cos) _north = float.SinCos((float)North.Radians);
 
     public Climate Climate { get; } = Climate;
 
@@ -25,36 +25,37 @@ public sealed record ClimateYear(Climate Climate, Angle North = default) {
     public Angle North { get; } = North;
 
     [Description("Days that freeze and thaw")]
-    public float Frosts => _year.frosts;
+    public float Frosts => _weather.Year.frosts;
 
     [Description("Those of them that find a face wet by the air or by rain")]
-    public float WetFrosts => _year.frosts_wet;
+    public float WetFrosts => _weather.Year.frosts_wet;
 
     [Description("Share of the year the air alone keeps a face wet and free of frost")]
-    public float Wet => _year.wet;
+    public float Wet => _weather.Year.wet;
 
     [Description("Midsummer over the mean of the water the air takes from an upright face, as a share of it")]
-    public float DryingSeason => _year.drying_season;
+    public float DryingSeason => _weather.Year.drying_season;
 
-    [Description("Light of the sun, sky and ground on a face in J/m² over a year at the rate of midsummer (1), midwinter (-1) or their mean (0)")]
-    public float Light(Vector3 normal, float season = 0f) => ShadingTypes.shading_climate_light_on(ShadingTypes.shading_climate_light_in(_year, season), Facing(normal));
+    [Description("Light of the sun, sky and ground on a face in J/m² over a year at the rate of midsummer (1), midwinter (-1) or the whole year (0)")]
+    public float Light(Vector3 normal, float season = 0f) => ShadingTypes.shading_climate_light_on(ShadingTypes.shading_climate_light_in(_weather.Year, season), Facing(normal));
 
     [Description("Water the air takes from a face that stays wet")]
-    public UnitsNet.Length Drying(Vector3 normal) => UnitsNet.Length.FromMeters(ShadingTypes.shading_climate_drying_on(_year, Facing(normal)));
+    public UnitsNet.Length Drying(Vector3 normal) => UnitsNet.Length.FromMeters(ShadingTypes.shading_climate_drying_on(_weather.Year, Facing(normal)));
 
     [Description("Rain the wind drives against a face at a height above the ground")]
     public ClimateRain Rain(Vector3 normal, UnitsNet.Length height) {
-        shading_climate_rain fallen = ShadingTypes.shading_climate_rain_on(_climate, Facing(normal), (float)height.Meters);
-        (float sine, float cosine) = float.SinCos((float)North.Radians);
+        shading_climate_rain fallen = ShadingTypes.shading_climate_rain_on(_weather.Climate, Facing(normal), (float)height.Meters);
+        (float sine, float cosine) = _north;
         return new(UnitsNet.Length.FromMeters(fallen.depth), new Vector3(fallen.way.X * sine + fallen.way.Z * cosine, fallen.way.X * cosine - fallen.way.Z * sine, fallen.way.Y));
     }
 
     private Vector3 Facing(Vector3 normal) {
-        (float sine, float cosine) = float.SinCos((float)North.Radians);
-        return new Vector3(normal.X * sine + normal.Y * cosine, normal.Z, normal.X * cosine - normal.Y * sine);
+        (float sine, float cosine) = _north;
+        Vector3 unit = normal == Vector3.Zero ? normal : Vector3.Normalize(normal);
+        return new Vector3(unit.X * sine + unit.Y * cosine, unit.Z, unit.X * cosine - unit.Y * sine);
     }
 
-    private static unsafe shading_climate_year Summed(shading_climate climate) => NativeMethods.shading_climate_year_of(&climate);
+    private static unsafe (shading_climate, shading_climate_year) Summed(shading_climate climate) => (climate, NativeMethods.shading_climate_year_of(&climate));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
