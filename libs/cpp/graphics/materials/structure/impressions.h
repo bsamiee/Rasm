@@ -57,6 +57,8 @@ typedef struct SUBJECT(form) material_silhouette {
     auto operator()(const Dual_vector<2, 2>& place, const float size) const -> struct Outline_sample;
 
     auto measured(const float size) const -> struct Outline_measure;
+
+    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> struct Outline_run;
 #endif
 } material_silhouette;
 
@@ -64,6 +66,8 @@ typedef struct SUBJECT(form) material_indenter {
     material_silhouette outline MEANING("Outline of a right foot, a hoof, a paw or a stamp, seen from above. The page of the face where none is stated");
     material_guide face MEANING("Height of its face above its lowest point in meters, as a seal, a coin, a leaf or the palm of a hand in a picture, on a page of its own with the front up");
     material_tread tread MEANING("Bars and grooves of a sole or a tire");
+    material_tread rim MEANING("Lugs that go round the outline of its bars, their pitch taken along its edge so that they close");
+    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance in from that edge those lugs reach, 0 where the bars of the middle run out to it") USUAL(0.0F, 0.02F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of it, its outline and its face drawn to that length, 0 for a wheel, a roller or a tooth that runs on") USUAL(0.0F, 0.32F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of what runs on") USUAL(0.015F, 0.7F);
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e10F, "Pressure under the part that presses deepest") USUAL(20000.0F, 700000.0F);
@@ -158,6 +162,11 @@ struct Outline_sample {
         const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
         return metal::abs(edge.value - next.edge.value) < settled * rounding ? run_together() : nearer();
     }
+};
+
+struct Outline_run {
+    Dual<2> along MEANING("Meters around the outline, from where it faces right");
+    float pitch MEANING("Distance between members of a row that closes around it");
 };
 
 struct Outline_measure {
@@ -290,6 +299,28 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
     return with<&Outline_measure::breadth>(whole, metal::sqrt(whole.area));
 }
 
+inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Outline_run {
+    constexpr uint steps = 24U;
+    const auto farthest = [&](const float2 heading) {
+        return fold(Steps<field_rows_limit>(parts.count), 0.0F, [&](const uint index, const float held) {
+            const material_silhouette_part part = parts.first[index];
+            const float2 ends = float2(metal::dot(float2(part.near), heading), metal::dot(float2(part.far), heading)) + 0.5F * part.breadth * float2(1.0F, part.taper);
+            return part.breadth > 0.0F ? metal::max(held, size * metal::max(ends.x, ends.y)) : held;
+        });
+    };
+    const auto turned = [&](const float turns) {
+        const float step = turns / float(steps);
+        return math_tau * step * fold(Steps<steps>(), 0.0F, [&](const uint index, const float held) { return held + farthest(bearing(math_tau * step * (float(index) + 0.5F))); });
+    };
+    const float2 right = place[0].slope;
+    const float2 ahead = place[1].slope;
+    const float2 outward =
+        safe_normalize(float2(edge.slope.x * ahead.y - edge.slope.y * ahead.x, edge.slope.y * right.x - edge.slope.x * right.y) * metal::sign(right.x * ahead.y - right.y * ahead.x));
+    const float facing = metal::precise::atan2(outward.y, outward.x) / math_tau;
+    const float girth = turned(1.0F);
+    return {place[1] * outward.x - place[0] * outward.y + turned(facing - metal::floor(facing)), girth / metal::max(metal::rint(girth / pitch), 1.0F)};
+}
+
 // --- [INDENTER]
 
 inline auto material_indenter::measured() const -> Outline_measure {
@@ -318,7 +349,12 @@ inline auto material_indenter::pressed(const Impression& before, const Dual_vect
     };
     const auto landed = [&] {
         const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
-        const Dual<2> relief = tread(place[1], place[0]) + (face.field != 0U ? engraved() : Dual<2>());
+        const auto lugged = [&] {
+            const Outline_run run = outline.around(place, found.edge, length, rim.pitch);
+            return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
+        };
+        const bool bordered = rim_width * rim.pitch > 0.0F && outline.parts.count > 0U && found.edge.value > -rim_width;
+        const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
         const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
         const Impression left = section.over(before, edge, kept, rest);
         const bool walled = rolling() || outline.stated();
