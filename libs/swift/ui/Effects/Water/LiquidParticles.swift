@@ -1,5 +1,6 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import ParametersLayout
+public import SimulationLayout
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -11,7 +12,7 @@ public import ShadingLayout
 @DefaultedCodable @MemberwiseInit(.public) public struct LiquidParticles: ComputeEffect, Simulated {
     public var count: Int
     @Init(label: "in") public var region: CGRect
-    public var liquid: effect_poured = .water
+    public var liquid: simulation_liquid_matter = .water
     public var span: EffectLength = .share(1)
     public var container: Field? = nil
     public var cellSize: EffectLength = .share(8.0 / 1080)
@@ -35,16 +36,25 @@ public import ShadingLayout
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let (side, pixel) = (extent.min(), Float(frame.context.pixelLength))
         let size = SIMD2(destination.width, destination.height)
-        let (sides, length, cell) = (extent / side, Float(frame.points(span)), Float(frame.points(cellSize)))
-        let spawn = SIMD4(Float(region.minX) * sides.x, Float(region.minY) * sides.y, Float(region.width) * sides.x, Float(region.height) * sides.y)
-        let scene = effect_poured_scene(
-            liquid: liquid.held, spawn: spawn, span: length, cell: cell, pixel: pixel, interval: 0, before: 0, seed: seed, count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps))
+        let length = Float(frame.points(span))
+        let cell = max(pixel, Float(frame.points(cellSize)))
+        try RenderingError.require(length > 0, .parameters)
+        let space = SimulationSpace(metersAcross: side * pixel / length, cells: max(1, Int((side * pixel / cell).rounded())))
+        let grid = try space.grid(in: frame)
+        let counts = grid.domain.cells(near: cell / length)
+        let spawn = SIMD4(Float(region.minX), Float(region.minY), Float(region.width), Float(region.height)) * SIMD4(grid.size.x, grid.size.y, grid.size.x, grid.size.y)
+        var scene = unsafe simulation_liquid_step()
+        unsafe scene.frame = simulation_liquid_frame(
+            domain: grid.domain, cells: grid.with(cells: counts).counts, matter: liquid.held, start: .init(x: spawn.x, y: spawn.y, z: 0),
+            span: .init(x: spawn.z, y: spawn.w, z: grid.size.z), interval: 0, time: 0, before: 0, scale: length, seed: seed,
+            count: UInt32(exactly: count) ?? 0, substeps: UInt32(clamping: substeps), cycles: 2)
         func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, within walls: (any MTLTexture)? = nil) -> Pass.Plan {
-            var moving = scene
-            moving.interval = Float(step.seconds)
-            let reading: [effect_poured_role: Pass.Plan.Resource?] = [.container: walls.map { walls in .texture(walls) }]
+            var moving = unsafe scene
+            unsafe moving.frame.interval = Float(step.seconds)
+            unsafe moving.frame.time = Float(step.time)
+            let reading: [simulation_liquid_role: Pass.Plan.Resource?] = [.container: walls.map { walls in .texture(walls) }]
             return Pass.Plan(
-                unsafe effect_poured_plan, moving, size: size, reading: reading, making: [.particles], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
+                unsafe simulation_liquid_plan, moving, size: size, reading: reading, making: [.particles, .affine], stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         let session = try textures.session.solver(Self.self, as: id, of: (count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, clock), in: graph)
         let poured = try session.evolve(
@@ -52,17 +62,17 @@ public import ShadingLayout
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in
                 let walls = try (step.index == 0 ? nil : container).map { field throws(RenderingError) in
-                    let clearance = field.combined(.product, with: .value(1 / (side * pixel)))
-                    return try graph.picture(of: clearance, over: textures, format: .r16Float, in: frame.at(step.time))
+                    try graph.picture(of: field, over: textures, format: .r16Float, in: frame.at(step.time))
                 }
                 return [.plan(plan(step, on: stream, within: walls))]
             })
-        let particles = poured.state.states(of: effect_poured_role.particles, at: poured.last.index).current
+        let particles = poured.state.states(of: simulation_liquid_role.particles, at: poured.last.index).current
+        let slopes = poured.state.states(of: simulation_liquid_role.affine, at: poured.last.index).current
         let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
-        var drawn = scene
-        drawn.before = Float((1 - poured.share) * poured.last.seconds)
+        var drawn = unsafe scene
+        unsafe drawn.frame.before = Float((1 - poured.share) * poured.last.seconds)
         try graph.encode(
-            Pass.Plan(unsafe effect_poured_plan, drawn, reading: [effect_poured_role.particles: particles], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)))
+            Pass.Plan(unsafe simulation_liquid_plan, drawn, reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)))
         try body.with { body in body.outline = body.outline.drawn(by: .texture(contour)) }.encode(textures, in: frame.inClip, into: &graph)
     }
 }

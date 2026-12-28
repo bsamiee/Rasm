@@ -1,0 +1,5 @@
+{
+    "simulation_liquid_matter": {
+        "water": { "synonyms": ["liquid", "fluid"], "source": "Judged by eye on a layer 1,080 points high", "gravity": [0, 0.462963, 0], "rest": 3, "viscosity": 0.001, "restitution": 0.24, "fastest": 0.2962963, "onset": 0.5, "density": 998, "tension": 0.073, "contact": 1.5707963, "spin": 0.86, "mixing": 0.000001 }
+    }
+}

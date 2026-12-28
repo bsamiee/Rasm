@@ -36,7 +36,7 @@
 
     <ItemGroup Label="Typed Records">
         <RecordHeader Remove="@(RecordHeader)" />
-        <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)simulation/domain.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/fluids/flow.h;$(NativeSources)simulation/fluids/mixture.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/particles/state.h;$(NativeSources)simulation/water/ocean.h;$(NativeSources)simulation/water/shallow_water.h;$(NativeSources)simulation/waves.h" Namespace="$(RootNamespace)" />
+        <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)simulation/domain.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/fluids/flow.h;$(NativeSources)simulation/fluids/mixture.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/particles/state.h;$(NativeSources)simulation/water/ocean.h;$(NativeSources)simulation/water/shallow_water.h;$(NativeSources)simulation/water/liquid.h;$(NativeSources)simulation/waves.h" Namespace="$(RootNamespace)" />
         <RecordType Include="$(RootNamespace).FluidScene" Declaration="simulation_fluid_parameters" />
         <RecordType Include="$(RootNamespace).FluidScene" Declaration="simulation_fluid_scene" />
         <RecordType Include="$(RootNamespace).FluidSource" Declaration="simulation_fluid_source" />
@@ -57,6 +57,7 @@
         <RecordEnumeration Include="$(RootNamespace).PressureSolver" Declaration="simulation_solver" />
         <RecordEnumeration Include="$(RootNamespace).ReactionQuantity" Declaration="simulation_reaction_quantity" />
         <RecordEnumeration Include="$(RootNamespace).ShallowQuantity" Declaration="simulation_shallow_quantity" />
+        <RecordEnumeration Include="$(RootNamespace).LiquidQuantity" Declaration="simulation_liquid_quantity" />
         <RecordEnumeration Include="$(RootNamespace).WaveQuantity" Declaration="simulation_wave_quantity" />
     </ItemGroup>
 

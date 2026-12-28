@@ -151,6 +151,7 @@ public:
             Scene made{.stated = given, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
             made.stated.follows = follows;
             made.stated.bodies = lists->list(given.bodies);
+            keep_sources(made.stated, *lists);
             made.needs.named.append_range(Problem::given(given) | std::views::filter([](const Given& row) static { return row.texture != nil; }) | std::views::transform([](const Given& row) static {
                 return Named{.allocation = row.texture, .member = row.member};
             }));
@@ -160,8 +161,8 @@ public:
                 return accepted(operation_of<faces_plan>(standing, {}, surfaces));
             };
             const auto solved = [&](std::optional<std::int64_t>) {
-                auto resources = resources_of(made, false);
                 const auto record = Problem::record(made.stated, domain_, cells_, {.time = frame, .interval = frame}, {});
+                auto resources = resources_of(made, false, record);
                 return accepted(operation_of<Plan>(record, resources));
             };
             return bodies_at(made.stated, {}).transform_error(refusing).and_then(stood).and_then(solved).transform([&](std::optional<std::int64_t> memory) {
@@ -184,8 +185,24 @@ public:
     }
 
 private:
-    static auto resources_of(const Scene& scene, bool begins) -> std::vector<scheduling::Bound> {
-        std::vector<scheduling::Bound> resources(Problem::openness + 1U);
+    static auto keep_sources(Stated&, Held_lists&) -> void {}
+
+    static auto keep_sources(Stated& stated, Held_lists& lists) -> void
+        requires requires { stated.sources; }
+    {
+        stated.sources = lists.list(stated.sources);
+    }
+
+    static auto pictures(const auto&) -> std::vector<field_picture_slot> { return {}; }
+
+    static auto pictures(const auto& record) -> std::vector<field_picture_slot>
+        requires requires { Problem::pictures(record); }
+    {
+        return Problem::pictures(record);
+    }
+
+    static auto resources_of(const Scene& scene, bool begins, const auto& record) -> std::vector<scheduling::Bound> {
+        auto resources = bound_after(Problem::openness + 1U, pictures(record));
         std::ranges::for_each(Problem::given(scene.stated), [&](const Given& row) { resources[row.role].resource = begins || !row.starts ? row.texture : nil; });
         return resources;
     }
@@ -204,9 +221,9 @@ private:
 
     auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure> {
         return stood(step, scene, before.standing).and_then([&](Results standing) {
-            auto resources = resources_of(scene, step.begins);
-            std::ranges::for_each(std::views::indices(moves ? 2U : 1U), [&](std::uint32_t slot) { resources[Problem::openness - slot].resource = standing.at(slot); });
             const auto record = Problem::record(scene.stated, domain_, cells_, {.time = step.moment.end(), .interval = interval}, before.kept);
+            auto resources = resources_of(scene, step.begins, record);
+            std::ranges::for_each(std::views::indices(moves ? 2U : 1U), [&](std::uint32_t slot) { resources[Problem::openness - slot].resource = standing.at(slot); });
             return step.run(operation_of<Plan>(record, resources), before.grid.frames).transform([&](Results grid) {
                 return State{.grid = std::move(grid), .standing = std::move(standing), .kept = Problem::kept(scene.stated)};
             });

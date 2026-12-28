@@ -58,6 +58,14 @@ public sealed unsafe class SimulationWorld : IDisposable {
         }, static (waves, stated, error) => NativeMethods.simulation_waves_edit((simulation_waves*)waves, (simulation_wave_scene*)stated, error),
             static waves => NativeMethods.simulation_waves_destroy((simulation_waves*)waves));
 
+    [Description("Parcels of liquid in a container, a tank or a volume of the sea")]
+    public IO<Solver<LiquidScene>> Liquid(SimulationDomain box, UnitsNet.Length cell, LiquidScene scene)
+        => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
+            simulation_domain domain = box.Record;
+            return NativeMethods.simulation_liquid_create(world, &domain, (float)cell.Meters, (simulation_liquid_scene*)stated, (simulation_liquid**)made, error);
+        }, static (liquid, stated, error) => NativeMethods.simulation_liquid_edit((simulation_liquid*)liquid, (simulation_liquid_scene*)stated, error),
+            static liquid => NativeMethods.simulation_liquid_destroy((simulation_liquid*)liquid));
+
     [Description("Water over ground, one cell deep along the third axis. Height is relative to still water")]
     public IO<Solver<ShallowWater>> Shallows(SimulationDomain box, UnitsNet.Length cell, ShallowWater scene)
         => Made(scene, static (renderer, held) => held.Bound(renderer), (world, stated, made, error) => {
@@ -261,6 +269,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
 
     public IO<VolumeGrid> Volume(Solver<WaveScene> waves, WaveQuantity quantity)
         => Grid(waves, quantity, (solver, frame, grid, error) => NativeMethods.simulation_waves_field_read((simulation_waves*)solver, frame, quantity, grid, error));
+
+    public IO<VolumeGrid> Volume(Solver<LiquidScene> liquid, LiquidQuantity quantity)
+        => Grid(liquid, quantity, (solver, frame, grid, error) => NativeMethods.simulation_liquid_field_read((simulation_liquid*)solver, frame, quantity, grid, error));
 
     public IO<VolumeGrid> Volume(Solver<ShallowWater> water, ShallowQuantity quantity)
         => Grid(water, quantity, (solver, frame, grid, error) => NativeMethods.simulation_shallow_field_read((simulation_shallow*)solver, frame, quantity, grid, error));
