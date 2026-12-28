@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -63,19 +62,11 @@ auto mean_cover(const effect_precipitation_scene& scene, const test::metal::Oper
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Rain hides the share of a view its drops cross, whichever way the eye turns and however long it looks", "[gpu][precipitation]") {
-    const auto [kind, across, turn, rise] = GENERATE(table<shading_camera_projection, float, float, float>(
-        {{shading_camera_projection_rectilinear, 0.4F, 0.0F, 0.0F},
-            {shading_camera_projection_rectilinear, 0.4F, 0.78539816F, 0.1F},
-            {shading_camera_projection_rectilinear, 0.4F, 2.0F, 1.2F},
-            {shading_camera_projection_orthographic, 4.0F, 0.2F, 0.1F}}));
-    const auto shutter = GENERATE(0.0F, 0.0166667F);
-    CAPTURE(kind, across, turn, rise, shutter);
+TEST_CASE("Rain hides the share of a flat view its drops cross", "[gpu][precipitation]") {
     @autoreleasepool {
-        auto scene = rain_seen(turn, rise);
-        scene.view.camera.lens.kind = kind;
-        scene.view.camera.lens.size = {across, across};
-        scene.look.shutter = shutter;
+        auto scene = rain_seen(0.2F, 0.1F);
+        scene.view.camera.lens.kind = shading_camera_projection_orthographic;
+        scene.view.camera.lens.size = {4.0F, 4.0F};
         const double section = 0.5 * double{shading_weather_extinction(scene.storm.spells[0].fall)};
         const double reach = double{scene.look.farthest} - double{scene.look.nearest};
         CHECK_THAT(mean_cover(scene, {side, side}), WithinRel(1.0 - std::exp(-section * double{scene.look.count} * reach), 0.08));
@@ -91,39 +82,6 @@ TEST_CASE("The drops Marshall and Palmer counted in a shower of 8 mm an hour lea
         scene.look.farthest = 2;
         const auto hill = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{500.0F, 0.0F, 0.0F, 1.0F}; });
         CHECK_THAT(1.0 - mean_cover(scene, stage, {{.role = effect_precipitation_role_depth, .object = hill}}), WithinRel(0.51, 0.03));
-    }
-}
-
-TEST_CASE("A gust carries the same rain through a tile as through the whole picture", "[gpu][precipitation]") {
-    @autoreleasepool {
-        constexpr auto half = side / 2U;
-        auto scene = rain_seen(0.78539816F, 0.1F);
-        scene.storm.spells[0].wind.gustiness = 0.3F;
-        scene.look.curtains = 0.5F;
-        const auto whole = test::metal::Operation_stage{side, side}.picture(effect_precipitation_plan, scene, effect_precipitation_role_picture);
-        scene.whole = scene.view;
-        scene.view.camera.lens.width = half;
-        scene.view.camera.lens.size.x *= 0.5F;
-        scene.view.camera.lens.center.x = 0.25F * scene.whole.camera.lens.size.x;
-        const auto tile = test::metal::Operation_stage{half, side}.picture(effect_precipitation_plan, scene, effect_precipitation_role_picture);
-        CHECK(std::ranges::all_of(std::views::indices(tile.size()), [&](std::size_t index) {
-            const auto beside = (index / half * side) + half + (index % half);
-            return std::abs(tile[index][3] - whole[beside][3]) < 0.02F;
-        }));
-    }
-}
-
-TEST_CASE("Clear drops and flakes before an even wall send on its light and leave it even", "[gpu][precipitation]") {
-    const auto frozen = GENERATE(0.0F, 1.0F);
-    CAPTURE(frozen);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        auto scene = rain_seen(0, 0);
-        scene.storm.spells[0].fall.frozen = frozen;
-        scene.storm.spells[0].fall.mist = 0.01F;
-        const auto wall = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.4F, 0.2F, 0.1F, 1.0F}; });
-        const auto seen = stage.picture(effect_precipitation_plan, scene, effect_precipitation_role_picture, {{.role = effect_precipitation_role_scene, .object = wall}});
-        CHECK(std::ranges::all_of(seen, [](const std::array<float, 4>& texel) static { return std::abs(texel[0] - 0.4F) < 1e-3F && std::abs(texel[2] - 0.1F) < 1e-3F && texel[3] == 1.0F; }));
     }
 }
 

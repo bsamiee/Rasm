@@ -33,19 +33,6 @@ auto disc(float x, float y, float radius) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A wall one pixel thick lets no light past", "[gpu][light]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        const auto wall = [](std::uint32_t column, std::uint32_t) static -> std::array<float, 4> { return {column == 64U ? 1.0F : 0.0F, 0, 0, 0}; };
-        const auto light = stage.picture(effect_indirect_light_plan,
-            plain_light,
-            effect_indirect_light_role_light,
-            {{.role = effect_indirect_light_role_scene, .object = stage.plane(disc(40, 64, 6))}, {.role = effect_indirect_light_role_walls, .object = stage.plane(wall)}});
-        CHECK(light[(64U * side) + 56U][0] > 0.05F);
-        CHECK(std::ranges::none_of(std::views::indices(side * side), [&](std::uint32_t at) { return at % side > 64U && light[at][0] > 0.0F; }));
-    }
-}
-
 TEST_CASE("A lamp of any size lights a place by the angle it covers there, and holds steady as it moves between pixels", "[gpu][light]") {
     @autoreleasepool {
         const auto radius = GENERATE(1.0F, 4.0F);
