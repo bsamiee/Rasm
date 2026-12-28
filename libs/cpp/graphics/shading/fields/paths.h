@@ -194,6 +194,12 @@ struct Path_tree {
 
     auto nodes() const -> const device field_tree_node* { return reinterpret_cast<const device field_tree_node*>(held + 1); }
 
+    MEANING("Widest half width of any path, 0 for bare lines") auto widest() const -> float {
+        const auto root = [&] { return float4(nodes()[held->first_node[held->level_count - 1U]].width); };
+        const float4 most = held->level_count > 0U ? root() : float4(0.0F);
+        return metal::max(metal::max3(most.x, most.y, most.z), most.w);
+    }
+
     auto leaves() const -> const device field_tree_leaf* { return reinterpret_cast<const device field_tree_leaf*>(nodes() + held->node_count); }
 
     auto waypoints() const -> const device field_waypoint* { return reinterpret_cast<const device field_waypoint*>(leaves() + held->leaf_count); }
@@ -397,7 +403,7 @@ struct Stroke_place {
 
 typedef struct SUBJECT(form) field_stroke {
     field_waypoint_rows waypoints MEANING("Places along every stroke, in meters");
-    float width PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the width of every waypoint") USUAL(0.25F, 4.0F);
+    float width PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the width of every waypoint. 0 hides strokes that have a width, and bare lines keep the distance to them") USUAL(0.25F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance past the edge at which a stroke is no longer felt") USUAL(0.0F, 0.5F);
     float corner PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Least turn that counts as a corner") USUAL(0.1F, 1.0F);
     packed_float2 period PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the tile the strokes repeat on, 0 for none");
@@ -427,7 +433,9 @@ typedef struct SUBJECT(form) field_stroke {
     template <typename Read>
     [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
         const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
-        const Stroke_place seen = nearest(tree, at.point, at.location().normal(), reach);
+        const auto searched = [&]() __attribute__((always_inline)) { return nearest(tree, at.point, at.location().normal(), reach); };
+        const bool hidden = width <= 0.0F && tree.widest() > 0.0F;
+        const Stroke_place seen = hidden ? Stroke_place{at.point, Path_place::beyond(reach)} : searched();
         const field_nearest found = tree.answer(seen.point, seen.place);
         const auto lanes = [&](const float4 value, const float3 x, const float3 y, const float3 z, const float3 w) {
             const auto rate = [&](const float3 moved) { return float4(metal::dot(x, moved), metal::dot(y, moved), metal::dot(z, moved), metal::dot(w, moved)); };
