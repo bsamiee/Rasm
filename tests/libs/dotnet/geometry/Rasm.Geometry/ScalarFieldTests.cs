@@ -109,7 +109,7 @@ public sealed class ScalarFieldTests {
     [Fact]
     public void AScaledShellIncludesItsOuterSkinOnBothSidesOfTheTranslatedCenter()
         => Gen.Int[1, 10].Select(Gen.Int[1, 6], Gen.Int[2, 8]).Sample(static (radius, halfThickness, scale) => {
-            ScalarField.Shell shell = new(ScalarField.Sphere.Validated(default, radius).ThrowIfFail(), ScalarField.Constant.Validated(2 * halfThickness).ThrowIfFail());
+            ScalarField.Shell shell = new(ScalarField.Sphere.Validated(default, radius).ThrowIfFail(), new ScalarField.Constant(2 * halfThickness));
             AffineMap map = AffineMap.Validated(new(0, -scale, 0), new(-scale, 0, 0), new(0, 0, scale), new(13, 5, -7)).ThrowIfFail();
             ScalarField placed = ScalarField.Transformed.Validated(shell, map, 1e-9).ThrowIfFail();
             Bounds bounds = placed.BoundsAt().ToFin().ThrowIfFail();

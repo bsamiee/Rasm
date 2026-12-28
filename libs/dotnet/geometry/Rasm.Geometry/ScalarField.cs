@@ -57,19 +57,12 @@ public closed record ScalarField {
         }
     }
 
-    public sealed record Constant : ScalarField {
-        public double Value { get; }
-
-        private Constant(double value) => Value = value;
-
+    public sealed record Constant(double Value) : ScalarField {
         internal override double Lipschitz => 0d;
 
         public override double Distance(Vector3D<double> point) => Value;
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) => default;
-
-        [MethodShape]
-        public static Fin<Constant> Validated(double value) => Fault.Unless(double.IsFinite(value), GeometryReason.OutOfRange, value).Map(_ => new Constant(value));
     }
 
     public sealed record HalfSpace : ScalarField {
