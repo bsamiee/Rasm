@@ -39,7 +39,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
     def filed(
         at: int, namespace: str, tree: bpy.types.NodeTree, record: LayerStack, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...]
     ) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
-        shown = frozenset(layer.key for layer in record.composited() if layer.visible)
+        shown = frozenset(layer.key for layer in record.composited())
         nodes = KeyedTree.of(tree, namespace).nodes
         inside: dict[bpy.types.Node | None, PlacedStack[bpy.types.CompositorNodeGroup]] = {held.owner: held for held in nested}
         writer = next((node for node in nodes.values() if isinstance(node, bpy.types.CompositorNodeOutputFile)), None)

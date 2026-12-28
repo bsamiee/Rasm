@@ -269,7 +269,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
     def _chosen(self, moment: _Moment, picture: NDArray[numpy.float32], wanted: _Source, stored: _Stored | None, /) -> Outcome[Option[Prepared]]:
         """Decides between the stored frame and a drawing. An effect that goes on draws a frame it has stored too, so that the next one can go on from it."""
-        name, library = moment.stage.name, open_library()
+        name, library = moment.stage.name, _open_library()
         fitting = stored if stored is not None and stored.source.fits(wanted, near=library.is_error()) else None
         match library:
             case Ok(_) if stored is not None and fitting is None and stored.source.effect != wanted.effect:
@@ -513,7 +513,7 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
 
 
 @cache
-def open_library() -> Outcome[EffectLibrary]:
+def _open_library() -> Outcome[EffectLibrary]:
     """Opens the native library once for the session, as it compiles its pipelines on first use."""
     return Queue.open().bind(EffectLibrary.open)
 
