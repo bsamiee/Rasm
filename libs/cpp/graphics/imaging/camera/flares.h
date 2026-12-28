@@ -27,7 +27,7 @@ extern "C" {
 
 enum {
     imaging_reflection_limit = imaging_lens_face_limit * (imaging_lens_face_limit - 1) / 2,
-    imaging_reflection_columns = 13,
+    imaging_reflection_columns = 15,
     imaging_lamp_limit = 64,
     imaging_lamp_taps = 512,
     imaging_flare_element_limit = 64,

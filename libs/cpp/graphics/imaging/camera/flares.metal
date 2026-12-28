@@ -16,11 +16,34 @@ constant bool cylindrical = is_function_constant_defined(cylindrical_stated) && 
 namespace {
 
 struct Row {
-    enum Lane : uint { height, slope, stop, stop_slope, rim, rim_slope, light, spherical, coma, coma_growth, growth, astigmatism, distortion, count };
+    enum Lane : uint { height, slope, stop, stop_slope, rim, rim_slope, light, spherical, coma, coma_growth, growth, astigmatism, distortion, rims, blades, count };
 
     metal::array<float4, count> lanes;
 
     static_assert(count == uint(imaging_reflection_columns), "The table holds every lane");
+};
+
+struct Clip_pair {
+    static constexpr constant float leaning = 0.17F;
+    static constexpr constant float open = 0x1p30F;
+
+    float4 clips MEANING("Height and slope of the clip that bounds a leaning ghost from below, then of the one that bounds it from above") = 0.0F;
+    float2 ends = float2(-open, open);
+
+    auto met(const float2 clip) const -> Clip_pair {
+        const float from = -leaning * safe_div(clip.y, clip.x);
+        const float reach = safe_div(1.0F, metal::abs(clip.x), open);
+        const float2 own(from - reach, from + reach);
+        const bool2 closer(own.x > ends.x, own.y < ends.y);
+        return {float4(metal::select(clips.xy, clip, bool2(closer.x)), metal::select(clips.zw, clip, bool2(closer.y))), metal::select(ends, own, closer)};
+    }
+
+    MEANING("Part of the pupil that remains between them at an angle, by the size of an opening and the spread of a lamp") static auto remaining(
+        const float4 clips, const float angle, const float edge, const float spread) -> float2 {
+        const float2 from = -angle * safe_div(clips.yw, clips.xz);
+        const float2 reach = safe_div(edge + spread * metal::abs(clips.yw), metal::abs(clips.xz), float2(open));
+        return float2(metal::max(from.x - reach.x, from.y - reach.y), metal::min(from.x + reach.x, from.y + reach.y));
+    }
 };
 
 struct Reflection_step {
@@ -130,9 +153,10 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             metal::float4x4 ray;
             metal::float2x4 stop;
             metal::float2x4 rim;
-            metal::float2x4 returning;
             float4 light;
             float2 clipped;
+            Clip_pair rims;
+            Clip_pair blades;
         };
 
         // --- [NEAR_THE_AXIS]
@@ -150,10 +174,13 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
             return metal::max(pair.x, pair.y);
         };
+        const auto mean = [](const float4 values) { return metal::dot(values, float4(0.25F)); };
+        const float stated = fold(Steps<uint(imaging_lens_face_limit)>(count), 0.0F, [&](const uint step, const float held) { return lens.faces[step].blades != 0U ? lens.faces[step].extent : held; });
+        const float widest = stated > 0.0F ? stated : mean(opening) * extent;
         metal::array<Crossed, 2> crossed;
         each(axes, [&](const uint own) {
             const Reflection_path path{lens, at, near, far, int(own)};
-            const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F};
+            const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F, {}, {}};
             crossed[own] = fold(steps, start, [&](const uint number, const thread Crossed& held) __attribute__((always_inline)) {
                 return by_reference([&]() __attribute__((always_inline)) {
                     const Reflection_step step = path(number);
@@ -165,16 +192,17 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
                         return metal::float2x4(metal::select(clip[0], share[0], closer), metal::select(clip[1], share[1], closer));
                     };
                     const bool stop = face.blades != 0U;
-                    const bool back = stop && cylindrical && step.before.x < 0.0F;
+                    const float2 middle(mean(here[0]), mean(here[1]));
                     const float ambient = 0.25F * metal::dot(path.behind(step.index), float4(1.0F));
                     const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(path.behind(step.index + 1U)), ambient).reflected;
                     return Crossed{
                         path.bent(step, held.ray),
-                        stop && !back ? tighter(held.stop, opening) : held.stop,
+                        stop ? tighter(held.stop, opening) : held.stop,
                         stop ? held.rim : tighter(held.rim, float4(face.extent)),
-                        back ? tighter(held.returning, opening) : held.returning,
                         held.light * (step.mirrored ? reflectance : 1.0F - reflectance),
-                        metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent))
+                        metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent)),
+                        !stop && face.extent > 0.0F ? held.rims.met(middle / face.extent) : held.rims,
+                        stop ? held.blades.met(middle / widest) : held.blades
                     };
                 });
             });
@@ -186,14 +214,18 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             const float4 height = clip[0] / pupils[own][0];
             return metal::float2x4(height, clip[1] - height * pupils[own][1]);
         };
+        const auto bounded = [&](const uint own, const float4 clips) {
+            const float2 height = clips.xz / mean(pupils[own][0]);
+            return float4(height, clips.yw - height * mean(pupils[own][1])).xzyw;
+        };
 
         // --- [BENDS]
 
         constexpr float farthest = 0.2F;
         const auto walked = [&](const uint own, const float held) {
             const metal::float2x4 stop = centered(own, crossed[own].stop);
-            const metal::float2x4 returning = centered(own, crossed[own].returning);
-            return metal::max3(held, most(safe_div(stop[1], stop[0])), most(safe_div(returning[1], returning[0])));
+            const float4 blades = bounded(own, crossed[own].blades.clips);
+            return metal::max3(held, most(safe_div(stop[1], stop[0])), metal::length(safe_div(blades.yw, blades.xz)));
         };
         const float edge = cylindrical ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
         const float lean = metal::min(cylindrical ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
@@ -229,21 +261,23 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
         const float4 growth = (missed[aslant] - straight) / (edge * lean * lean);
         const metal::float2x4 landing = centered(uint(axis), metal::float2x4(height, slope));
         const metal::float2x4 stop = centered(uint(axis), ended.stop);
-        const metal::float2x4 second = cylindrical ? centered(uint(axis), ended.returning) : ended.rim;
+        const metal::float2x4 rim = cylindrical ? metal::float2x4(0.0F) : ended.rim;
         return {
             {{widened * landing[0],
                 widened * landing[1],
                 stop[0],
                 stop[1],
-                second[0],
-                second[1],
+                rim[0],
+                rim[1],
                 ended.light / metal::abs(pupils[0][0] * pupils[1][0]),
                 finite(straight / (edge * edge * edge)),
                 finite(coma),
                 finite((0.5F * (missed[toward] + missed[away]) - middle) / (lean * edge * edge) - coma),
                 finite(growth),
                 finite((0.5F * (missed[toward] - missed[away]) - straight) / (edge * lean * lean) - growth),
-                finite(middle / (lean * lean * lean))}}
+                finite(middle / (lean * lean * lean)),
+                bounded(uint(axis), ended.rims.clips),
+                widest / mean(opening) * bounded(uint(axis), ended.blades.clips)}}
         };
     });
 }
@@ -346,8 +380,14 @@ struct Lens_reflections {
             const auto size_of = [&](const uint lane, const int way) { return metal::abs(ghost.rows[way].lanes[lane]); };
             const metal::float2x4 radius = by_axis([&](const int way) {
                 const auto passed = [&](const uint lane, const float edge) { return safe_div(edge + leaning * size_of(lane + 1U, way), size_of(lane, way), float4(1.0F)); };
-                return metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, cylindrical ? opening : 1.0F)), 1.0F);
+                return metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, 1.0F)), 1.0F);
             });
+            const auto passes = [&](const int way) {
+                const float angled = cylindrical ? angle[way].x : metal::length(float2(angle[0].x, angle[1].x));
+                const float2 rims = Clip_pair::remaining(ghost.rows[way].lanes[Row::rims], angled, 1.0F, spread);
+                const float2 blades = Clip_pair::remaining(ghost.rows[way].lanes[Row::blades], angled, opening, spread);
+                return metal::max(rims.x, blades.x) < metal::min(rims.y, blades.y);
+            };
             const float4 widest = cylindrical ? metal::min(metal::sqrt(dotted(radius, radius)), 1.0F) : radius[0];
             const metal::float2x4 landing = ghost.middle();
             const metal::float2x4 beside = by_axis([&](const int way) { return metal::max(metal::abs(point[way] - landing[way]) - pixel * half_size[way], 0.0F); });
@@ -356,7 +396,7 @@ struct Lens_reflections {
                 return radius[way] * metal::abs(ghost.size[way]) + widest * (leaning * leaning * size_of(Row::astigmatism, way) + widest * bend) + metal::abs(ghost.shift[way]) * spread + 2.0F * pixel;
             });
             const bool4 met = cylindrical ? beside[0] < reach[0] && beside[1] < reach[1] : dotted(beside, beside) < reach[0] * reach[0];
-            return metal::insert_bits(held, uint(metal::any(ghost.light() > 0.0F && met)), bit, 1U);
+            return metal::insert_bits(held, uint(metal::any(ghost.light() > 0.0F && met) && passes(0) && (!cylindrical || passes(1))), bit, 1U);
         });
     }
 
@@ -376,7 +416,16 @@ struct Lens_reflections {
             const auto clip_at = [&](const uint lane, const float edge) { return Pupil_clip{(1.0F / edge) * ghost.lane(lane), (1.0F / edge) * ghost.lane(lane + 1U)}; };
             const Pupil_clip whole{metal::float2x4(float4(1.0F), float4(1.0F)), metal::float2x4(0.0F)};
             const Pupil_clip stop = clip_at(Row::stop, entrance);
-            const Pupil_clip second = clip_at(Row::rim, cylindrical ? entrance : 1.0F);
+            const Pupil_clip rim = clip_at(Row::rim, 1.0F);
+            const auto bound_at = [&](const uint lane, const uint place, const float edge) {
+                const auto part = [&](const uint at) { return (1.0F / edge) * metal::float2x4(float4(ghost.rows[0].lanes[lane][at]), float4(ghost.rows[1].lanes[lane][at])); };
+                return Pupil_clip{part(2U * place), part(2U * place + 1U)};
+            };
+            const auto returns = [&](const uint way) {
+                const float4 blades = ghost.rows[way].lanes[Row::blades];
+                return metal::any(blades.xy != blades.zw);
+            };
+            const uint crossings = returns(0U) || (cylindrical && returns(1U)) ? 3U : 1U;
 
             // --- [OPENING]
 
@@ -393,17 +442,18 @@ struct Lens_reflections {
                     const metal::float2x4 spot = clip(pupil, angle);
                     return inside(1.0F, metal::sqrt(dotted(spot, spot)), clip);
                 };
+                const auto glazed = [&](const uint crossing, const float4 held) { return metal::min(held, disc(crossing == 0U ? rim : bound_at(Row::rims, crossing - 1U, 1.0F))); };
                 const auto opened = [&](const uint crossing, const float4 held) {
-                    const Pupil_clip clip = crossing == 0U ? stop : second;
+                    const Pupil_clip clip = crossing == 0U ? stop : bound_at(Row::blades, crossing - 1U, entrance);
                     const metal::float2x4 spot = clip(pupil, angle);
-                    const float4 rim = lanes_of<4, float>([&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; });
-                    return held * (inside(1.0F, rim, clip) - metal::select(float4(0.0F), inside(obstruction, rim, clip), obstruction > 0.0F && clip.height[0] != 0.0F));
+                    const float4 distance = lanes_of<4, float>([&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; });
+                    return metal::min(held, inside(1.0F, distance, clip) - metal::select(float4(0.0F), inside(obstruction, distance, clip), obstruction > 0.0F && clip.height[0] != 0.0F));
                 };
                 const auto passed = [&](const float4 entered) {
                     const metal::float2x4 spot = stop(pupil, angle);
                     const float4 grown = softness(stop);
                     const float4 through = lanes_of<4, float>([&](const int lane) { return glass(float2(iris.squeeze * spot[0][lane], spot[1][lane]), grown[lane]).a; });
-                    return through * (cylindrical ? float4(1.0F) : disc(second)) * fold(Steps<2U>(cylindrical ? 2U : 1U), entered, opened);
+                    return entered * through * fold(Steps<3U>(), float4(1.0F), glazed) * fold(Steps<3U>(crossings), float4(1.0F), opened);
                 };
                 const float4 entered = disc(whole);
                 return metal::any(entered > 0.0F) ? passed(entered) : float4(0.0F);
@@ -413,12 +463,14 @@ struct Lens_reflections {
 
             const float corner = iris.circumradius / metal::min(iris.squeeze, 1.0F);
             const auto ends = [&](const int way) {
-                const auto narrowed = [&](const metal::float2x4 held, const thread Pupil_clip& clip) {
-                    const float4 reach = safe_div(float4(corner), metal::abs(clip.height[way]), float4(2.0F));
+                const auto narrowed = [&](const uint crossing, const metal::float2x4 held) {
+                    const bool bladed = crossing < 3U;
+                    const Pupil_clip clip = crossing == 0U ? stop : bladed ? bound_at(Row::blades, crossing - 1U, entrance) : bound_at(Row::rims, crossing - 3U, 1.0F);
+                    const float4 reach = safe_div(float4(bladed ? corner : 1.0F), metal::abs(clip.height[way]), float4(2.0F));
                     const float4 from = -safe_div(clip.slope[way] * angle[way], clip.height[way]);
                     return metal::float2x4(metal::max(held[0], from - reach), metal::min(held[1], from + reach));
                 };
-                return narrowed(narrowed(metal::float2x4(float4(-1.0F), float4(1.0F)), second), stop);
+                return fold(Steps<5U>(cylindrical ? 5U : 0U), metal::float2x4(float4(-1.0F), float4(1.0F)), narrowed);
             };
             const metal::float2x4 across = ends(0);
             const metal::float2x4 down = ends(1);
