@@ -135,20 +135,26 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             member, animation = chosen or scene.name, range(scene.frame_start, scene.frame_end + 1, max(1, scene.frame_step))
             part = RenderCall(frames=animation if launch.animation else None, write=None if launch.animation else launch.write_still, layers=None if chosen is None else (chosen,))
 
-            def overridden(held: ExitStack, override: RenderOverride, path: OutputPath) -> Outcome[OutputPath]:
+            def overridden(held: ExitStack, override: RenderOverride) -> Outcome[object]:
                 others = {"is_holdout": True} if Isolation[override.isolation] is Isolation.HOLDOUT else {"visible_camera": False}
                 chosen_values = {"is_shadow_catcher": True} if override.catcher else {}
                 isolated = ((item, chosen_values if item.select_get(view_layer=layer) else others) for item in (scene.objects if override.use_isolation else ()))
                 preset = self.presets.loaded(addon, override.preset).bind(lambda values: values.apply(scene, scope=held).outcome) if override.use_preset else Ok(None)
-                return preset.bind(lambda _: completed(write(owner, values, scope=held) for owner, values in isolated if values)).map(lambda _: path)
-
-            def slotted(rollback: ExitStack, path: OutputPath) -> Outcome[None]:
-                return added_slot(rollback, scene, f"{member} v{path.version}") if TargetSlot[launch.slot] is TargetSlot.SNAPSHOT else Ok(None)
+                return preset.bind(lambda _: completed(write(owner, values, scope=held) for owner, values in isolated if values))
 
             with call.context.temp_override(scene=scene, view_layer=layer), ExitStack() as held, ExitStack() as rollback:
-                read = combined(self.override.read(addon, scene), ScenePaths.path(addon, scene))
-                ready = read.bind(partial(overridden, held)).bind(lambda path: FileOutputs.set_up(addon, scene, path, scope=held).bind(lambda _: slotted(rollback, path)))
-                return commit(ready.bind(lambda _: preflight(scene)).bind(lambda _: render(scene, part)).map(lambda _: Finished()), rollback)
+
+                def ready(override: RenderOverride, path: OutputPath) -> Outcome[None]:
+                    snapshot = TargetSlot[launch.slot] is TargetSlot.SNAPSHOT
+                    return (
+                        overridden(held, override)
+                        .bind(lambda _: FileOutputs.set_up(addon, scene, path, scope=held))
+                        .bind(lambda _: added_slot(rollback, scene, f"{member} v{path.version}") if snapshot else Ok(None))
+                        .bind(lambda _: preflight(scene))
+                    )
+
+                done = combined(self.override.read(addon, scene), ScenePaths.path(addon, scene)).bind(ready).bind(lambda _: render(scene, part))
+                return commit(done.map(lambda _: Finished()), rollback)
 
         def within(scene: bpy.types.Scene) -> Outcome[Finished]:
             return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).bind(partial(started, scene))
