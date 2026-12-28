@@ -433,8 +433,8 @@
             "width": 1.0,
             "stages": [{ "chain": "larch_siding" }, { "stage": "material_tooling", "base": "planed" }, { "stage": "material_greying", "base": "seasoned" }, { "stage": "material_oiling", "base": "ebonized" }, { "stage": "material_pointing", "base": "cladding_dirt" }]
         },
-        "laminated_spruce": {
-            "synonyms": ["glulam", "cross-laminated timber"],
+        "strip_glued_spruce": {
+            "synonyms": ["strip-glued panel", "spruce lamella board"],
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "lamellae" },
@@ -442,6 +442,17 @@
                 { "stage": "material_log", "base": "spruce", "drying": 0.04 },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_pointing", "base": "floor_dirt" }
+            ]
+        },
+        "laminated_spruce": {
+            "synonyms": ["glulam", "glued laminated timber", "laminated beam"],
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_units", "base": "glulam" },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "spruce", "drying": 0.04 },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_pointing", "base": "glue_line" }
             ]
         },
         "pine_log_end": { "synonyms": ["tree end", "log cross section"], "width": 0.5, "stages": [{ "stage": "material_sawing", "base": "round" }, { "stage": "material_log", "base": "pine_in_bark", "stem": "pole" }, { "chain": "seasoned_sawn_end" }] },
