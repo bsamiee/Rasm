@@ -37,6 +37,7 @@
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)shading/surfaces.h;$(NativeSources)session.h"
             MethodClassName="ShadingNative" Using="Rasm.RhinoCommon.Bindings" />
+        <BindingRemap Remove="System.Drawing.Point;System.Drawing.Rectangle" />
         <BindingRemap Include="material_texel" Declaration="material_texel" Namespace="Rasm.Materials" />
     </ItemGroup>
 </Project>

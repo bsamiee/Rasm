@@ -34,6 +34,7 @@
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)input/getters.h;$(NativeSources)session.h"
             MethodClassName="PanelNative" Using="Rasm.RhinoCommon.Bindings" />
+        <BindingRemap Remove="System.Drawing.Point;System.Drawing.Rectangle" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

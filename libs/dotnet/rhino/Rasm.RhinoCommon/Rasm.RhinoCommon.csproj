@@ -32,6 +32,8 @@
         <BindingHeader Include="$(NativeSources)events/watchers.h;$(NativeSources)session.h"
             MethodClassName="SessionNative" Using="Rasm.RhinoCommon.Bindings" />
         <BindingHeader Include="$(NativeSources)*.h" Exclude="$(NativeSources)session.h;$(NativeSources)views.h" MethodClassName="NativeValues" Namespace="$(RootNamespace).Bindings" Access="Public" LibraryPath="" />
+        <BindingRemap Update="@(BindingRemap)" MethodClassName="NativeValues" />
+        <BindingRemap Update="ComponentIndex;Guid;ObjectType" MethodClassName="" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
