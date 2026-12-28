@@ -11,6 +11,10 @@
 
 namespace shading {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAYERS]
@@ -56,12 +60,19 @@ static inline auto sheet_light(const thread metal_surface_properties& surface) -
 [[gnu::always_inline]] static inline auto lit_through(const thread metal_surface_properties& surface, const Sheet light) -> metal_surface_properties {
     const float returned = metal::max3(light.reflected.x, light.reflected.y, light.reflected.z);
     const float passed = metal::max3(light.transmitted.x, light.transmitted.y, light.transmitted.z);
-    const float kept = metal::min(returned + passed, 1.0F);
-    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::thin_wall>(surface,
-        float4(safe_div(light.reflected, float3(returned)) * kept, 1.0F),
-        float4(safe_div(light.transmitted, float3(passed)) * kept, safe_div(passed, returned + passed)),
-        float4(surface.subsurface_radius.xyz, 1.0F),
-        1.0F);
+    const auto sheet = [&] {
+        const float kept = metal::min(returned + passed, 1.0F);
+        return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::thin_wall>(surface,
+            float4(safe_div(light.reflected, float3(returned)) * kept, 1.0F),
+            float4(light.transmitted / passed * kept, passed / (returned + passed)),
+            float4(surface.subsurface_radius.xyz, 1.0F),
+            1.0F);
+    };
+    const auto body = [&] {
+        return with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(
+            surface, float4(light.reflected, 1.0F), float4(light.reflected, surface.subsurface.a * (1.0F - surface.thin_wall)));
+    };
+    return passed > 0.0F ? sheet() : body();
 }
 
 template <typename Change>

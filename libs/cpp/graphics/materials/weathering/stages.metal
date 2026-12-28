@@ -9,6 +9,7 @@
 #include "leaks.h"
 #include "liquids.h"
 #include "soiling.h"
+#include "stains.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
