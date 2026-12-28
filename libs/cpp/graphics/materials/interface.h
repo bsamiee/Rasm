@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "design.h"
+#include "layouts/unit_list.h"
 #include "library.h"
 #include "materials.h"
 #include "scene.h"
@@ -22,6 +23,7 @@ extern "C" {
     MATERIAL_SEARCH_OPERATIONS(OPERATION) \
     MATERIAL_PROGRAM_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
+    MATERIAL_UNIT_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)
 
 #define MATERIAL_MEMBER(name, result, parameters, ...) result(*_Nonnull name) parameters;
