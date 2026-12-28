@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -45,7 +46,8 @@ struct EffectAgreementTests {
         arguments: [
             [Self.dim.limited(mix: 0.5)], [ColorGradeEffect.Blend(color: .gray, opacity: 1, mode: .blending_mode_code_multiply).limited(mix: 0.5)],
             [Self.dim.limited(to: .roundedRectangle(center: .center, halfExtent: CGSize(width: 0.25, height: 0.25), radius: 0.2, feather: 0))], [Self.twirl],
-            [Self.twirl, Self.dim.limited(to: .light(0.5...1, softness: 0.5))]
+            [Self.twirl, Self.dim.limited(to: .light(0.5...1, softness: 0.5))], [PixelSort(low: 0, high: 2, length: 8)],
+            [PixelSort(low: 0, high: 2, path: .motion(.grid([SIMD4(0.6, 0.8, 1, 1)], columns: 1), field: motion_field_displacement(1)), length: 8)]
         ] as [[any InlineSurfaceEffect & ComputeEffect]]) func aViewAndATextureShowTheSamePicture(_ effects: [any InlineSurfaceEffect & ComputeEffect]) async throws
     {
         let card = try await Self.viewed([])
