@@ -11,9 +11,9 @@ import bpy
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.icons import TurnedIcons
-from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.panels import EditorRegion
 from rasm.records.faults import combined, Outcome
 from rasm.review.calibration.charts import Calibrated, ChartCalibration
 from rasm.review.calibration.editing import ChartEditing
@@ -44,10 +44,10 @@ def apply_calibration(call: Call) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), actions=(OperatorButton(target=apply_calibration),))
+calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), actions=(Button(apply_calibration),))
 declarations: Final = (
     TurnedIcons(turns=MappingProxyType({VERTICAL: FLIP})),
     calibration,
-    Panel(section=calibration.section(), at=Beside(IMAGE_PT_image_properties)),
-    Panel(section=calibration.node_section(), at=Beside(NODE_PT_active_node_generic)),
+    calibration.panel.placed(EditorRegion.of(IMAGE_PT_image_properties)),
+    calibration.node_panel.placed(EditorRegion.of(NODE_PT_active_node_generic)),
 )

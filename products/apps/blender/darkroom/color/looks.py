@@ -29,15 +29,12 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
-from rasm.editors.elements.menus import Append
-from rasm.editors.elements.panels import Child, Panel
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import aligned
-from rasm.editors.layout.controls import Collapsible
-from rasm.editors.layout.galleries import Gallery
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.panels import Panel, Subpanel
+from rasm.editors.interface.properties import icon_view, Property
 from rasm.image_data.color.configuration import ConfigView, UserConfig
 from rasm.image_data.color.management import display_view, NO_LOOK, working_space
 from rasm.image_data.registration import ConfigCommands
@@ -195,7 +192,7 @@ def install_tone_view(call: Call[ToneView]) -> Outcome[OperatorResult]:
 film_install: Final = ConfigCommands(
     config=UserConfig(views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=stock.transform, space=Film.space) for name, stock in STOCKS.items()))
 )
-film_controls: Final = Layout(rows=tuple(OperatorButton(target=OperatorCall(apply_film_stock, {"stock": name}), keywords={"text": name}) for name in STOCKS), container=Some(aligned))
+film_controls: Final = Layout.row(*(Button(OperatorCall(apply_film_stock, {"stock": name}), text=name) for name in STOCKS), align=True)
 LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=_look_callbacks)
 lut_export: Final = LutExport()
 tone_response: Final = ToneResponse(select=_selected_tone_entries, closing=partial(closing, effect_chain.rows, formation_kind=view_transform.kind), encoding=encoding)
@@ -203,24 +200,21 @@ declarations: Final = (
     lut_export,
     tone_response,
     ToneResponse.header_row(),
-    Append(target=TOPBAR_MT_file_export, rows=(OperatorButton(target=bake_chain), OperatorButton(target=lut_export.strip_baking))),
+    Append(target=TOPBAR_MT_file_export, items=(Button(bake_chain), Button(lut_export.strip_baking))),
     Panel(
-        section=Section(
-            key="image_formation",
-            rows=(
-                film_controls,
-                Gallery(target=Member(root=LOOKS, path=(LOOK.prop.identifier,))),
-                effect_chain.stack_editor.look,
-                Collapsible(
-                    key=Some("ocio_config_export"),
-                    title=Some("System OCIO Config Export"),
-                    default_closed=True,
-                    rows=(
-                        Layout(rows=(OperatorButton(target=film_install.installing), OperatorButton(target=install_tone_view), OperatorButton(target=film_install.removing)), container=Some(aligned)),
-                    ),
-                ),
+        key="image_formation",
+        items=(
+            film_controls,
+            Property(DataPath(LOOKS, LOOK.prop.identifier), draw=icon_view),
+            effect_chain.stack_editor.look,
+            Panel(
+                key="ocio_config_export",
+                title="System OCIO Config Export",
+                items=(Layout.row(Button(film_install.installing), Button(install_tone_view), Button(film_install.removing), align=True),),
+                default_closed=True,
             ),
         ),
-        at=Child(parent=RENDER_PT_color_management),
+        default_closed=True,
+        at=(Subpanel(RENDER_PT_color_management),),
     ),
 )

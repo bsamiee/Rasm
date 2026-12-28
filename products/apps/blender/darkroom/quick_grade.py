@@ -1,22 +1,21 @@
 """Exposure, temperature and contrast of the scene at a glance."""
 
-from functools import partial
 from typing import Final
 
 import bpy
-from expression import Option, option, Some
+from expression import Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Draw
 from rasm.compositing.effects.inputs import entry_input
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.rows import RowDraw
+from rasm.editors.interface.buttons import Button
 from rasm.nodes.interfaces.records import item_key
-from rasm.records.faults import accumulated, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 
 from .catalog import effect_chain
@@ -45,25 +44,20 @@ class QuickControls(msgspec.Struct, frozen=True, kw_only=True):
     rows: SceneEffects
     controls: tuple[QuickControl, ...]
 
-    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
-        """Realizes the sliders and the buttons."""
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Reads the effects each redraw."""
+        return Ok(self._draw)
 
-        def draw(adding: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
-            column = layout.column(align=True)
-            column.use_property_split = True
-            for scene in context_member(context, bpy.types.Scene).to_option().to_list():
-                for control, add in zip(self.controls, adding, strict=True):
-                    match control.held(addon, scene):
-                        case Some(value):
-                            column.prop(value, "value", text=control.label, slider=True)
-                        case _:
-                            add(column, holder, context)
-
-        buttons = (
-            OperatorButton(target=OperatorCall(self.rows.commands.adding, {"kind": control.effect.kind}), keywords={"text": f"Add {control.label}"}, icon=Some("ADD")).drawn(addon)
-            for control in self.controls
-        )
-        return accumulated(buttons).map(lambda adding: partial(draw, adding))
+    def _draw(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        column = layout.column(align=True)
+        column.use_property_split = True
+        for scene in context_member(context, bpy.types.Scene).to_option().to_list():
+            for control in self.controls:
+                match control.held(addon, scene):
+                    case Some(value):
+                        column.prop(value, "value", text=control.label, slider=True)
+                    case _:
+                        Button(OperatorCall(self.rows.commands.adding, {"kind": control.effect.kind}), text=f"Add {control.label}", icon="ADD").draw(column, context, addon)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

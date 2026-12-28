@@ -8,9 +8,8 @@ from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetS
 from expression import Some
 
 from rasm.addons.operators.calls import PopupTarget
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import Opens, OperatorButton
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append
 from rasm.render.execution.preflight import Preflight
 from rasm.render.queues.commands import QueueRun
 from rasm.render.resolution.regions import Framing
@@ -80,10 +79,5 @@ sets: Final = RenderSet(
     ),
 )
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
-sections: Final[tuple[Section, *tuple[Section, ...]]] = (batch.section, sets.section, Preflight().section, temporal_denoise.section)
-declarations: Final = (
-    sets,
-    batch,
-    temporal_denoise,
-    Append(target=TOPBAR_MT_render, rows=(Opens(target=PopupTarget.menu(RenderSet.key)), OperatorButton(target=batch.dispatching), *(OperatorButton(target=command) for command in batch.controls))),
-)
+panels: Final = (sets.panel, Preflight().panel, temporal_denoise.panel)
+declarations: Final = (sets, batch, temporal_denoise, Append(target=TOPBAR_MT_render, items=(Button(PopupTarget.menu(RenderSet.key)), Button(batch.dispatching), *map(Button, batch.controls))))

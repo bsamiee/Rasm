@@ -2,7 +2,8 @@
 
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
-from rasm.editors.elements.preferences import PreferencesPage
+from rasm.editors.interface.preferences import PreferencesPage
+from rasm.render.execution.slots import RENDER_HISTORY
 
 from . import interchange, sidebar, views
 from .catalog import effect_chain
@@ -15,7 +16,7 @@ from .review import color_chart, image_editor, metering
 _registration = Registration(
     __name__,
     (
-        PreferencesPage(),
+        PreferencesPage(preferences=(queue.batch.preference, RENDER_HISTORY)),
         effect_chain,
         *export.declarations,
         *queue.declarations,

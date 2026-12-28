@@ -13,7 +13,7 @@ from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.compositing.panels.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.elements.preferences import PreferencesPage
+from rasm.editors.interface.preferences import PreferencesPage
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import emitted, Subimage

@@ -1,7 +1,6 @@
 """Darkroom's sidebar tab: panels in the order a render becomes a delivered picture."""
 
-from collections.abc import Callable, Iterable
-from functools import partial
+from collections.abc import Iterable
 from typing import Final, override
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
@@ -24,20 +23,19 @@ from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.elements.menus import Append
-from rasm.editors.elements.panels import Beside, Panel, PanelCopy, Sidebar
-from rasm.editors.interface.panels import EditorRegion
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.containers import aligned
-from rasm.editors.layout.controls import Collapsible, Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Keywords, Layout, RowContent
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.text import Label
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.items import Content, Layout
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.panels import EditorRegion, Panel
+from rasm.editors.interface.properties import Property
+from rasm.editors.interface.text import Label, Line
 from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, EditorState
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
 from rasm.render.paths.templates import ScenePaths
 
@@ -84,7 +82,7 @@ class HoldsModel(Condition, frozen=True, kw_only=True):
 # --- [READOUTS]
 
 
-def picture_status(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Keywords]:
+def picture_status(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Line]:
     """Shows the next step while there is no picture to work on."""
     match context.scene:
         case bpy.types.Scene() if bpy.app.is_job_running("RENDER"):
@@ -104,11 +102,6 @@ def output_status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
         template = ScenePaths.attachment.read(addon, scene).map(lambda held: held.template).default_value("")
         named = bpy.types.UILayout.enum_item_name(settings, "file_format", settings.file_format)
         yield " · ".join(filter(None, (named, f"{settings.color_depth}-bit", template)))
-
-
-def readout(read: Callable[[Addon, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
-    """Shows text read at each redraw."""
-    return Layout(builder=Some(lambda addon: Ok((Label(text=partial(read, addon)),))))
 
 
 # --- [COMMANDS]
@@ -161,15 +154,14 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
 # --- [PANELS]
 
 
-def row(*rows: RowContent) -> Layout:
+def row(*rows: Content) -> Layout:
     """Joins buttons in one row."""
-    return Layout(rows=rows, container=Some(aligned))
+    return Layout.row(*rows, align=True)
 
 
-def panel(section: Section, *editors: tuple[type[VIEW3D_HT_header | IMAGE_HT_header | NODE_HT_header], Condition | None], children: tuple[Section, ...] = ()) -> Panel:
-    """Places a section in the tab of each editor it serves."""
-    placed = tuple(PanelCopy(at=Sidebar(space=header.bl_space_type, category=CATEGORY), condition=Some(condition) if condition is not None else NOTHING) for header, condition in editors)
-    return Panel(section=section, at=placed[0].at, condition=placed[0].condition, copies=placed[1:], children=children)
+def panel(content: Panel, *editors: tuple[type[VIEW3D_HT_header | IMAGE_HT_header | NODE_HT_header], Condition | None], children: tuple[Panel, ...] = ()) -> Panel:
+    """Places a panel in the tab of each editor it serves."""
+    return content.placed(*(EditorRegion(space=header.bl_space_type, category=CATEGORY, condition=condition) for header, condition in editors), subpanels=children)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -181,89 +173,82 @@ ON_PICTURE: Final = EditorRegion(space=IMAGE_HT_header.bl_space_type, category=C
 NODES: Final = (NODE_HT_header, COMPOSITOR)
 panels: Final = (
     panel(
-        Section(
+        Panel(
             key="picture",
-            opened=True,
-            split=False,
-            rows=(
-                readout(picture_status),
+            items=(
+                Label(picture_status),
                 row(
-                    OperatorButton(target=slots.rendering, keywords={"text": "Render..."}, icon=Some("RENDER_STILL")),
-                    Layout(rows=(OperatorButton(target=toggle_render_view, keywords={"text": "View Render"}),), visible=Some(VIEW_SPACE)),
-                    Layout(rows=(OperatorButton(target=toggle_render_view, keywords={"text": "3D View"}, icon=Some("VIEW3D")),), visible=Some(IMAGE_SPACE & HoldsModel())),
+                    Button(slots.rendering, text="Render...", icon="RENDER_STILL"),
+                    Layout(Button(toggle_render_view, text="View Render"), visible=VIEW_SPACE),
+                    Layout(Button(toggle_render_view, text="3D View", icon="VIEW3D"), visible=IMAGE_SPACE & HoldsModel()),
                 ),
-                Layout(
-                    rows=(
-                        OperatorButton(target=hold_original, keywords={"text": "Original"}, icon=Some("HIDE_OFF")),
-                        OperatorButton(target=cycle_loupe, keywords={"text": "Loupe"}, icon=Some("VIEWZOOM")),
-                        OperatorButton(target=OperatorCall(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), keywords={"text": "Focus Mode"}, icon=Some("FULLSCREEN_ENTER")),
-                    ),
-                    container=Some(aligned),
-                    visible=Some(PICTURE),
+                Layout.row(
+                    Button(hold_original, text="Original", icon="HIDE_OFF"),
+                    Button(cycle_loupe, text="Loupe", icon="VIEWZOOM"),
+                    Button(OperatorCall(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), text="Focus Mode", icon="FULLSCREEN_ENTER"),
+                    align=True,
+                    visible=PICTURE,
                 ),
             ),
+            use_property_split=False,
         ),
         VIEW,
         IMAGE,
         NODES,
         children=(
-            msgspec.structs.replace(
-                slots.section, key="render_overrides", rows=(Layout(rows=(OperatorButton(target=slots.viewporting, keywords={"text": "Render Viewport..."}),), prerequisites=(slots,)),)
+            Panel(
+                key="render_overrides",
+                items=(Layout(Button(slots.viewporting, text="Render Viewport..."), prerequisites=(slots,)), Form(RenderSlots.override, retention=slots.retained)),
+                default_closed=True,
             ),
         ),
     ),
     panel(
-        Section(
+        Panel(
             key="compare",
-            opened=True,
-            rows=(
+            items=(
                 row(comparison.button(comparison.by_look, text="Compare Looks"), comparison.button(comparison.by_value, text="Test Strip")),
-                Property(target=Member(root=STRIP, path=("count",))),
-                Property(target=Member(root=STRIP, path=("spread",))),
+                Property(DataPath(STRIP, "count")),
+                Property(DataPath(STRIP, "spread")),
             ),
         ),
         SHOWN,
-        children=(history.section(),),
+        children=(history.panel,),
     ),
     scopes.panel.placed(ON_PICTURE),
     panel(
-        Section(
-            key="grade", opened=True, rows=(quick_grade, effect_chain.stack_editor.look, Collapsible(key=Some("film_stocks"), title=Some("Film Stocks"), default_closed=True, rows=(film_controls,)))
-        ),
+        Panel(key="grade", items=(quick_grade, effect_chain.stack_editor.look, Panel(key="film_stocks", title="Film Stocks", items=(film_controls,), default_closed=True))),
         VIEW,
         IMAGE,
         NODES,
         children=(meter,),
     ),
     panel(
-        Section(
+        Panel(
             key="effects",
-            split=False,
-            rows=(
-                row(
-                    Property(target=Member(root=bpy.types.Scene, path=("render", "use_compositing")), keywords={"toggle": True}),
-                    EFFECT_MENU.opener(text="Add Effect", icon=Some("ADD")),
-                    OperatorButton(target=toggle_difference, keywords={"text": "Difference"}),
-                ),
+            items=(
+                row(Property(DataPath(bpy.types.Scene, "render.use_compositing"), toggle=True), Button(EFFECT_MENU, icon="ADD", text="Add Effect"), Button(toggle_difference, text="Difference")),
                 effect_chain.editor.stack,
             ),
+            use_property_split=False,
+            default_closed=True,
         ),
         VIEW,
         IMAGE,
         NODES,
-        children=(effect_chain.stack_editor.section(),),
+        children=(effect_chain.stack_editor.panel(),),
     ),
     proof.panel.placed(ON_PICTURE),
-    panel(Section(key="export", opened=True, split=False, rows=(still, *layered, copied, tiff_layers)), SHOWN),
-    panel(msgspec.structs.replace(queue.sections[0], rows=(readout(output_status), *queue.sections[0].rows)), VIEW, IMAGE, NODES, children=queue.sections[1:]),
-    panel(Section(key="lighting", title=Some("Sun and Sky"), rows=(Layout(rows=(daylight.environment.section(), daylight.section()), prerequisites=(daylight,)),)), VIEW),
+    panel(Panel(key="export", items=(still, *layered, copied, tiff_layers), use_property_split=False), SHOWN),
+    panel(msgspec.structs.replace(queue.batch.panel, items=(Label(output_status), *queue.batch.panel.items)), VIEW, IMAGE, NODES, children=queue.panels),
+    panel(Panel(key="lighting", title="Sun and Sky", items=(Layout(daylight.environment.panel, daylight.panel, prerequisites=(daylight,)),), default_closed=True), VIEW),
 )
 declarations: Final[tuple[Declaration, ...]] = (
     *panels,
-    Panel(section=effect_chain.stack_editor.section(), at=Beside(SCENE_PT_compositor_effects)),
+    effect_chain.stack_editor.panel().placed(EditorRegion.of(SCENE_PT_compositor_effects)),
     node_previews,
-    Panel(section=node_previews.section(), at=Sidebar(space=NODE_HT_header.bl_space_type, category=CATEGORY, icon="IMAGE_DATA"), condition=Some(node_previews.condition)),
-    Append(target=IMAGE_HT_header, rows=(OperatorButton(target=show_darkroom, keywords={"text": CATEGORY}),), condition=Some(PICTURE)),
+    msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),
+    Append(target=IMAGE_HT_header, items=(Button(show_darkroom, text=CATEGORY),), condition=PICTURE),
     *(
         Keymap(
             keymap,

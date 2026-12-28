@@ -9,7 +9,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
-from rasm.editors.elements.menus import Append
+from rasm.editors.interface.menus import Append
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
 from rasm.review.comparison import ComparisonLayout
@@ -55,7 +55,7 @@ declarations: Final = (
     comparison,
     history,
     hold_original,
-    Append(target=IMAGE_HT_header, rows=history.compare.header),
+    Append(target=IMAGE_HT_header, items=history.compare.header),
     Keymap(
         "Image",
         (

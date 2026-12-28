@@ -21,11 +21,10 @@ from rasm.compositing.previews.effects import EffectTiles
 from rasm.compositing.previews.rendering import Tiled, TileEdit
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.datablocks.rna.values import Scalar
 from rasm.editors.drawing.overlays import RedrawTrigger
 from rasm.editors.image_editor.viewers import image_rect
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.rows import Layout
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Layout
 from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -151,9 +150,9 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
         """Returns both comparisons."""
         return (self.by_look, self.by_value)
 
-    def button(self, view: SliceView[tuple[str | None, ContentHash]] | SliceView[tuple[tuple[Parameter, int | float], ContentHash]], **keywords: Scalar) -> Layout:
+    def button(self, view: SliceView[tuple[str | None, ContentHash]] | SliceView[tuple[tuple[Parameter, int | float], ContentHash]], /, *, text: str) -> Layout:
         """Opens a comparison, dimmed with the reason while the editor shows no render to compare."""
-        return Layout(builder=Some(lambda addon: Ok((OperatorButton(target=view.opening, condition=Some(Comparable(tiles=self.tiles, addon=addon)), keywords=keywords),))), prerequisites=(view,))
+        return Layout(build=lambda addon: Ok((Layout(Button(view.opening, text=text), active=Comparable(tiles=self.tiles, addon=addon)),)), prerequisites=(view,))
 
     # --- [CANDIDATES]
 
