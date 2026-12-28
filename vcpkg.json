@@ -15,6 +15,7 @@
     "catch2",
     "eigen3",
     "embree",
+    "glaze",
     "magic-enum",
     "oidn",
     "sqlite-vec",
