@@ -1,11 +1,14 @@
 using System.ComponentModel;
 using System.Numerics;
+using MathNet.Numerics.Interpolation;
 using Rasm.Editing.Values;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -137,6 +140,90 @@ public closed record VectorDrawing {
 
     [Description("What the drawing holds at each pixel, its colors in sRGB")]
     public Picture Read(VectorView view, VectorReading reading) => new Picture.Generated(view.Extent, new DrawnVectors(this, view, reading, ColorEncoding.Srgb));
+
+    // --- [WAYPOINTS]
+
+    private const double Corner = double.Pi / 8d;
+
+    [Description("""
+        Places in meters for a tool or a painted line to follow, x right and y down, within the tolerance of every curve.
+        They run along each stroke as wide as it is drawn, through its dashes, or around what the fills cover, which lies on their left.
+        Colors, masks and patterns have no part in them. The outlines of one fill may hold each other and may not cross
+        """)]
+    public Fin<Seq<field_waypoint>> Waypoints(UnitsNet.Length tolerance, bool fills = false)
+        => Lines(Matrix3x2.CreateScale((float)UserUnit.Meters), UserUnit, (double)tolerance.Meters, fills).Map(static lines => lines
+            .Zip(lines.Scan(0, static (sum, line) => sum + line.Count))
+            .Bind(static row => row.First.Map((place, index) => place with { from = index is 0 ? ShadingTypes.field_none : (uint)(row.Second + index - 1) })).Strict());
+
+    private Fin<Seq<Seq<field_waypoint>>> Lines(Matrix3x2 around, UnitsNet.Length unit, double tolerance, bool fills) {
+        (Matrix3x2 placement, UnitsNet.Length one) = Placed(unit);
+        Matrix3x2 placed = placement * around;
+        double scale = double.Sqrt(double.Abs(placed.GetDeterminant()));
+        return this switch {
+            Shape shape => shape.Path.Transformed(placed).Subpaths.Filter(static subpath => !subpath.Segments.IsEmpty)
+                .Traverse(subpath => (subpath with { Closed = fills || subpath.Closed }).Curve().Bind(curve => curve.Sample(tolerance)).Map(static points => points.Map(static at => at.Position.Planar).Strict())).As()
+                .Map(lines => shape.Inks.Bind(ink => ink switch {
+                    VectorInk.Fill fill => fills ? Enclosing(lines, fill.Rule).Map(static line => Followed(line, static (_, _) => (0d, 0d, 1d))) : [],
+                    VectorInk.Stroke stroke => fills ? [] : lines.Map(line => Followed(line, Pen(stroke, stroke.Measure is VectorMeasure.Drawing
+                        ? length => (length / one).ToDouble() * scale : static length => (double)length.Meters))),
+                }).Strict()),
+            Group group => group.Drawings.Traverse(inner => inner.Lines(placed, one, tolerance, fills)).As().Map(static lines => lines.Flatten().Strict()),
+        };
+    }
+
+    [Description("Outlines with what the rule covers on their left, without those that have it on both sides")]
+    private static Seq<Seq<Complex>> Enclosing(Seq<Seq<Complex>> outlines, VectorFillRule rule) {
+        return outlines.Map((outline, index) => (Outline: outline, Area: outline.Zip(outline.Tail).Sum(static side => side.First.Cross(side.Second)),
+                Around: outlines.Map((other, place) => place == index ? 0 : Turns(other, outline[0])).Sum(static turns => turns)))
+            .Choose(row => (Within: Covered(row.Around + double.Sign(row.Area)), Beyond: Covered(row.Around)) switch {
+                (true, false) => Some(row.Area > 0d ? row.Outline : row.Outline.Rev()),
+                (false, true) => Some(row.Area < 0d ? row.Outline : row.Outline.Rev()),
+                _ => None,
+            }).Strict();
+
+        bool Covered(int turns) => rule is VectorFillRule.EvenOdd ? int.IsOddInteger(turns) : turns is not 0;
+
+        static int Turns(Seq<Complex> outline, Complex at)
+            => outline.Zip(outline.Tail).Sum(side => (side.First.Imaginary <= at.Imaginary, side.Second.Imaginary <= at.Imaginary, (side.Second - side.First).Cross(at - side.First)) switch {
+                (true, false, > 0d) => 1,
+                (false, true, < 0d) => -1,
+                _ => 0,
+            });
+    }
+
+    private static Seq<field_waypoint> Followed(Seq<Complex> line, Func<double, double, (double Aside, double Half, double Pressure)> pen) {
+        Seq<Complex> sides = line.Zip(line.Tail).Map(static side => side.Second - side.First).Strict();
+        Seq<double> along = sides.Scan(0d, static (sum, side) => sum + Complex.Abs(side)).Strict();
+        bool closed = line[0] == line[^1];
+        return line.Map((at, index) => {
+            Complex before = sides[index > 0 ? index - 1 : closed ? sides.Count - 1 : 0];
+            Complex after = sides[index < sides.Count ? index : closed ? 0 : sides.Count - 1];
+            double turn = (after / before).Phase;
+            (double aside, double half, double pressure) = pen(along[index], along[^1]);
+            Complex place = at + Complex.ImaginaryOne * Complex.FromPolarCoordinates(aside, before.Phase + turn / 2d);
+            return new field_waypoint {
+                position = new Vector3((float)place.Real, (float)place.Imaginary, 0f), width = (float)half, facing = Vector3.UnitZ, pressure = (float)pressure,
+                smoothness = double.Abs(turn) > Corner ? 0f : 1f,
+            };
+        }).Strict();
+    }
+
+    [Description("Distance of the stroke's middle from its path, half its width and its share of the full width, by the distance along a path of a length")]
+    private static Func<double, double, (double Aside, double Half, double Pressure)> Pen(VectorInk.Stroke stroke, Func<UnitsNet.Length, double> meters) {
+        (double half, double offset, double start, double end) = (meters(stroke.Width) / 2d, meters(stroke.Offset), meters(stroke.StartTaper), meters(stroke.EndTaper));
+        (Func<double, double> left, Func<double, double> right) = (Side(static row => row.Left), Side(static row => row.Right));
+        return (along, whole) => {
+            double tapered = Risen(along, start) * Risen(whole - along, end);
+            (double one, double other) = (tapered * left(along / whole), tapered * right(along / whole));
+            return (offset + half * (one - other) / 2d, half * (one + other) / 2d, (one + other) / 2d);
+        };
+
+        Func<double, double> Side(Func<(Fraction At, Fraction Left, Fraction Right), double> read)
+            => stroke.Profile.IsEmpty ? static _ => 1d : LinearSpline.InterpolateSorted(
+                [-1d, .. stroke.Profile.Map(static double (row) => row.At), 2d], [read(stroke.Profile[0]), .. stroke.Profile.Map(read), read(stroke.Profile[^1])]).Interpolate;
+
+        static double Risen(double distance, double taper) => taper > 0d ? double.Min(1d, distance / taper) : 1d;
+    }
 }
 
 public enum VectorReading {
