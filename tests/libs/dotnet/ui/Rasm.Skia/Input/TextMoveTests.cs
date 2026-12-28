@@ -35,7 +35,7 @@ public sealed class TextMoveTests(RasterFixture raster) {
             },
         };
         HostAppearance host = raster.Host with { Modifiers = ModifierConvention.Apple };
-        Mount shown = RasterFixture.Show(raster.Over(new Stage(SKRect.Create(320f, 48f), 1f), host.Solved().ThrowIfFail()), entry, NodaTime.Duration.Zero);
+        Mount shown = RasterFixture.Show(raster.Over(new Stage(SKRect.Create(320f, 48f), 1f), host.Solved().ThrowIfFail()), new View.Layers(entry), NodaTime.Duration.Zero);
         Mount edited = RasterFixture.Dispatch(shown.Focus(Some(field), NodaTime.Duration.Zero).Next,
             (new InputEvent.Act(field, new TextSelection(text, caret, caret)), 1, None),
             (pressed, 2, None));
