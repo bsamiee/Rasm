@@ -18,6 +18,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 
@@ -138,6 +139,8 @@ typedef struct SUBJECT(form) effect_population_layer {
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the elements, their clusters and the way they move about the middle of the picture. The opening of a lens stays upright")
         USUAL(-3.1415927F, 3.1415927F);
     uint32_t reserved;
+    packed_float4 stream_window MEANING("Origin and extent of the element stream in shares of the frame, right and down. Zero extent covers the frame");
+    packed_float4 cluster_window MEANING("Origin and extent of the cluster stream in shares of the frame, right and down. Zero extent covers the frame");
 } effect_population_layer;
 
 static_assert(sizeof(effect_cluster) == 32U && alignof(effect_cluster) == 4U);
@@ -148,7 +151,7 @@ static_assert(sizeof(effect_population_relaxation) == 16U && alignof(effect_popu
 static_assert(sizeof(effect_population_lens) == 64U && alignof(effect_population_lens) == 4U);
 static_assert(sizeof(effect_population_style) == sizeof(field_noise) + 20U && alignof(effect_population_style) == 4U);
 static_assert(sizeof(effect_population_sprite) == sizeof(effect_population_style) + 112U && alignof(effect_population_sprite) == 4U);
-static_assert(sizeof(effect_population_layer) == sizeof(effect_population_sprite) + 552U && alignof(effect_population_layer) == 8U);
+static_assert(sizeof(effect_population_layer) == sizeof(effect_population_sprite) + 584U && alignof(effect_population_layer) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -432,6 +435,24 @@ public:
     }
 };
 
+template <typename Read>
+struct Population_guide {
+    Read fields;
+    metal::float3x2 within;
+    float4 window;
+
+    auto operator()(const shading_scatter_settings& scatter, const float2 place) const -> Scatter_numbers { return fields(scatter, place); }
+
+    auto operator()(const shading_texture_table stream, const float2 place) const -> float2 {
+        const float2 frame = metal::saturate(within * float3(place, 1.0F));
+        const float2 uv = metal::all(window.zw > 0.0F) ? (frame - window.xy) / window.zw : frame;
+        return bilinear(stream, metal::saturate(uv) * float2(texture_extent(stream))).xy;
+    }
+};
+
+template <typename Read>
+Population_guide(Read, metal::float3x2, float4) -> Population_guide<Read>;
+
 struct Stamp {
     Scatter_element element;
     float4 attitude;
@@ -551,8 +572,10 @@ template <typename Layer, typename Element>
         const uint low = uint(along);
         return metal::mix(site.ink(low), site.ink(metal::min(low + 1U, last)), along - float(low));
     };
-    const auto followed = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
-    const auto read = followed(__builtin_offsetof(effect_population_layer, population.elements));
+    const auto followed = [&](const uint first, const float4 window)
+                              __attribute__((always_inline)) { return Population_guide{elements.scatter(first, site.middle(), side * turn), sprite.within, window}; };
+    const auto read = followed(__builtin_offsetof(effect_population_layer, population.elements), float4(layer.stream_window));
+    const auto clusters = followed(__builtin_offsetof(effect_population_layer, population.clusters), float4(layer.cluster_window));
     const Scatter scattered(layer.population.elements);
     const auto reach = [&](const float size, const float, const Scatter_lattice lattice) { return sprite.reach(size, lattice.scale); };
     const auto mean = [&](const Scatter_lattice level) {
@@ -573,8 +596,7 @@ template <typename Layer, typename Element>
             const auto met = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, scattered.attitude(element, read), offset, lattice.scale}); };
             return metal::length(offset) < limit && sprite.framed(element, limit) ? met() : held;
         };
-        return Population{layer.population}.fold<effect_population_most_painted>(
-            view, reach, read, followed(__builtin_offsetof(effect_population_layer, population.clusters)), float4(0.0F), near, mean, averaged);
+        return Population{layer.population}.fold<effect_population_most_painted>(view, reach, read, clusters, float4(0.0F), near, mean, averaged);
     };
     const auto rounded = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) {

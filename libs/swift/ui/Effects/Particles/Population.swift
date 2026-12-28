@@ -36,7 +36,7 @@ public import SwiftUI
         (drawn.program, drawn.radius) = outline.map { outline in (field_program(count: 1, depth: 1), hypot(outline.shape.first.x, outline.shape.first.y)) } ?? (sprite.program, 1)
         let layer = effect_population_layer(
             population: effect_population_scatter(elements: elements.record(at: time, travel: direction.direction * Float(time * speed), stream: Self.stream), clusters: .init(), cluster: .init()),
-            sprite: drawn, turn: Float(remainder(turn.radians, 2 * .pi)), reserved: 0)
+            sprite: drawn, turn: Float(remainder(turn.radians, 2 * .pi)), reserved: 0, stream_window: .init(), cluster_window: .init())
         let stride = MemoryLayout<parameter_step>.stride + RecordArena.aligned(MemoryLayout<field_instruction>.size)
         let program = outline.map { outline in RecordRows([parameter_step(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline.shape]) } ?? RecordRows()
         return EffectDraw(
