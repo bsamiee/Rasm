@@ -14,6 +14,7 @@
 constant uint tile_side [[function_constant(convolution_constant_side)]];
 constant uint correlation_joining [[function_constant(convolution_constant_joining)]];
 constant uint residual_denoised [[function_constant(residual_constant_denoised)]];
+constexpr metal::sampler linear_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant uint tile_texels = uint(convolution_tile_bytes) / sizeof(float4);
 
 namespace {
@@ -153,13 +154,12 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
     metal::texture2d<float, metal::access::sample> estimate [[texture(3)]],
     constant imaging_detail& record [[buffer(0)]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float4 pixel = source.read(position);
     const float2 first = float2(uint2(record.origin.x, record.origin.y)) + 0.5F;
     const float2 whole = float2(metal::max(uint2(record.whole.x, record.whole.y), texture_extent(source)));
     const auto matched = [&](const metal::texture2d<float, metal::access::sample> image, const int2 at, const float coverage) {
-        const float4 coarse = image.sample(linear, (float2(at) + first) / whole);
+        const float4 coarse = image.sample(linear_uv, (float2(at) + first) / whole);
         return residual_denoised != 0U && coarse.a > 0.0F ? coarse.rgb * (coverage / coarse.a) : coarse.rgb;
     };
     const float3 detail = pixel.rgb - matched(reference, int2(position), pixel.a);
@@ -366,6 +366,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     metal::texture2d<float, metal::access::read> restored [[texture(2)]],
     metal::texture2d<float, metal::access::read> least [[texture(3)]],
     metal::texture2d<float, metal::access::read> greatest [[texture(4)]],
+    metal::texture2d<float> strengths [[texture(5)]],
     constant imaging_deconvolution& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 light = picture.read(position);
@@ -373,7 +374,9 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const float3 high = greatest.read(position).rgb;
     const float3 room = record.overshoot * (high - low);
     const float3 most = metal::select(high + room, float3(INFINITY), clipped(light, record.clipping));
-    output.write(float4(metal::clamp(restored.read(position).rgb, metal::max(low - room, 0.0F), most), light.a), position);
+    const float3 bounded = metal::clamp(restored.read(position).rgb, metal::max(low - room, 0.0F), most);
+    const float strength = metal::is_null_texture(strengths) ? 1.0F : metal::saturate(strengths.sample(linear_uv, shading::sample_position(position) / float2(texture_extent(picture))).r);
+    output.write(float4(strength < 1.0F ? metal::mix(light.rgb, bounded, strength) : bounded, light.a), position);
 }
 
 [[kernel]] void imaging_deconvolution_unclipped(metal::texture2d<float, metal::access::write> output [[texture(0)]],

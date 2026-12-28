@@ -412,21 +412,24 @@ auto planned(const imaging_deconvolution& stated, const scheduling_request& requ
         const Window reach{.across = static_cast<float>(filter.width / 2U), .down = static_cast<float>(filter.height / 2U)};
         const auto least = extremum_within(plan, picture, light, {.across = -reach.across, .down = -reach.down});
         const auto greatest = extremum_within(plan, picture, light, reach);
-        const auto restored = [&](Resource given, const scheduling_resource& output) {
+        const auto strength = plan.supplied(imaging_deconvolution_role_strength, plane(scheduling_format_any, 0U, 0U));
+        const auto restored = [&](Resource given, const scheduling_resource& output, Resource share) {
             const auto free = plan.scratch(light);
             spread_in_tiles(plan, restoring, request, given, spectrum, free);
-            return plan.run({.function = "imaging_deconvolution_bounded"}, output, {.resources = {picture, free, least, greatest}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}, Reach{}}});
+            return plan.run({.function = "imaging_deconvolution_bounded"},
+                output,
+                {.resources = {picture, free, least, greatest, share}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}, Reach{}, around(1U)}});
         };
         const auto unclipped = [&] {
             const auto blur = kept_spectrum(plan, imaging_deconvolution_role_spectrum, spreading, [&](Plan& made) { return spread_of(made, settings); });
             return std::ranges::fold_left(std::views::iota(1U, settings.rounds), picture, [&](Resource given, std::uint32_t) {
                 const auto spread = plan.scratch(light);
-                spread_in_tiles(plan, spreading, request, restored(given, light), blur, spread);
+                spread_in_tiles(plan, spreading, request, restored(given, light, Resource::none), blur, spread);
                 return plan.run({.function = "imaging_deconvolution_unclipped"}, light, {.resources = {picture, spread}, .records = {record}, .reach = {Reach{}, Reach{}}});
             });
         };
-        plan.deliver(
-            imaging_deconvolution_role_restored, restored(settings.rounds > 1U && std::isfinite(settings.clipping) ? unclipped() : picture, as_role(imaging_deconvolution_role_restored, any)));
+        plan.deliver(imaging_deconvolution_role_restored,
+            restored(settings.rounds > 1U && std::isfinite(settings.clipping) ? unclipped() : picture, as_role(imaging_deconvolution_role_restored, any), strength));
         return plan;
     });
 }

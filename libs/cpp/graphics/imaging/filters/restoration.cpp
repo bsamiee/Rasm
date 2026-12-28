@@ -42,13 +42,14 @@ using scheduling::within_limits;
 
 auto over_cells(const char* function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
-auto quieted(Plan& plan, const Noise_reduction& reduction, const Noise_seen& seen) -> Resource {
+auto quieted(Plan& plan, const Noise_reduction& reduction, const Noise_seen& seen, Resource strength) -> Resource {
     constexpr Reach beside{.across = 1U, .down = 1U};
     constexpr Reach patches{.across = 3U, .down = 3U};
     const auto& levels = seen.contents;
     const auto smoothed = [&](std::uint32_t grain, Resource noisy, const scheduling_resource& level) {
-        return plan.run(
-            {.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {noisy, seen.profile}, .records = {Record{reduction}, Record{grain}}, .reach = {patches, Reach{}}});
+        return plan.run({.function = "imaging_noise_filtered", .weight = 49.0F},
+            level,
+            {.resources = {noisy, seen.profile, strength}, .records = {Record{reduction}, Record{grain}}, .reach = {patches, Reach{}, beside}});
     };
     const auto filtered = std::views::zip_transform(smoothed, std::views::iota(0U), seen.levels, levels) | std::ranges::to<std::vector>();
     return std::ranges::fold_left(std::views::iota(1UZ, levels.size()) | std::views::reverse, filtered.back(), [&](Resource quieter, std::size_t coarse) {
@@ -68,10 +69,11 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture(scheduling_format_any);
             const auto picture = plan.required(imaging_noise_role_picture, any);
+            const auto strength = plan.supplied(imaging_noise_role_strength, plane(scheduling_format_any, 0U, 0U));
             const auto seen = noise_seen(plan, settings, picture, imaging_noise_role_profile);
             plan.output({.function = "imaging_noise_restored"},
                 as_role(imaging_noise_role_quiet, any),
-                {.resources = {quieted(plan, reduction, seen), seen.profile, picture}, .records = {Record{reduction}}, .reach = {Reach{}, Reach{}, Reach{}}});
+                {.resources = {quieted(plan, reduction, seen, strength), seen.profile, picture, strength}, .records = {Record{reduction}}, .reach = {Reach{}, Reach{}, Reach{}, around(1U)}});
             return plan;
         });
 }
@@ -103,11 +105,16 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         };
         const auto before = framed ? beside(imaging_defects_role_before, imaging_defects_role_before_motion) : still;
         const auto after = framed ? beside(imaging_defects_role_after, imaging_defects_role_after_motion) : still;
-        const Reach around{.across = texels(search.reach), .down = texels(search.reach)};
+        const auto kept = plan.supplied(imaging_defects_role_kept, plane(scheduling_format_any, 0U, 0U));
+        const auto texture = around(texels(search.reach));
+        const bool grows = settings.growth > 0.0F;
+        const bool spares = grows && kept != Resource::none;
+        const auto finished = as_role(imaging_defects_role_marks, marks);
         const auto found = plan.run({.function = "imaging_defects_found", .weight = 96.0F},
-            settings.growth > 0.0F ? marks : as_role(imaging_defects_role_marks, marks),
-            {.resources = {picture, before, after}, .records = {Record{search}}, .reach = {around, around, around}});
-        plan.deliver(imaging_defects_role_marks, extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, as_role(imaging_defects_role_marks, marks)));
+            grows ? marks : finished,
+            {.resources = {picture, before, after, kept}, .records = {Record{search}}, .reach = {texture, texture, texture, around(1U)}});
+        const auto grown = extremum_within(plan, found, marks, {.across = settings.growth, .down = settings.growth}, spares ? marks : finished);
+        plan.deliver(imaging_defects_role_marks, spares ? plan.run({.function = "imaging_defects_kept"}, finished, {.resources = {grown, kept}, .reach = {Reach{}, around(1U)}}) : grown);
         return plan;
     });
 }

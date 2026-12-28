@@ -60,6 +60,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : ui
     imaging_noise_role_profile MEANING("The noise as it was measured, in one row that serves any other picture or part with the same noise. Its first texel holds shot in red and read in green where "
                                        "they were measured here, and one for each size after it, "
                                        "finest first, the power left there in light in red and in color in green"),
+    imaging_noise_role_strength MEANING("Times both strengths at each place, in red, at any size. 1 everywhere where nobody supplies it, and 0 leaves a place as it is"),
     imaging_noise_role_quiet
 } imaging_noise_role;
 
@@ -76,6 +77,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
     imaging_defects_role_before_motion MEANING("Pixels from each place to where the frame before shows it, with confidence in the third lane, as optical flow writes them. Where that is low the "
                                                "picture without its small spots stands in, and without them the frame lies as this one does"),
     imaging_defects_role_after_motion,
+    imaging_defects_role_kept MEANING("Share of each place kept out of the search, in red, at any size. No mark grows into it"),
     imaging_defects_role_marks MEANING("Dark defects in red, bright ones in green and either in alpha, as the holes of a repair")
 } imaging_defects_role;
 

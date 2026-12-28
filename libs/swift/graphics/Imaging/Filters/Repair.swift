@@ -55,10 +55,10 @@ extension imaging_defects {
 
     public func plan(
         of picture: any MTLTexture, between frames: (before: (picture: any MTLTexture, motion: (any MTLTexture)?), after: (picture: any MTLTexture, motion: (any MTLTexture)?))? = nil,
-        into marks: any MTLTexture
+        keeping kept: (any MTLTexture)? = nil, into marks: any MTLTexture
     ) -> Pass.Plan {
         let reading: [imaging_defects_role: (any MTLTexture)?] = [
-            .picture: picture, .before: frames?.before.picture, .after: frames?.after.picture, .before_motion: frames?.before.motion, .after_motion: frames?.after.motion
+            .picture: picture, .before: frames?.before.picture, .after: frames?.after.picture, .before_motion: frames?.before.motion, .after_motion: frames?.after.motion, .kept: kept
         ]
         return Pass.Plan(unsafe imaging_defects_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: [.marks: .texture(marks)], library: .imaging)
     }

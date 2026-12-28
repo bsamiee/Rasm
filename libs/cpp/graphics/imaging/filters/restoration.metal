@@ -21,6 +21,10 @@ constexpr constant int noise_spacing = 2;
 
 namespace {
 
+auto by_place(const metal::texture2d<float> shares, const float2 share, const float everywhere) -> float {
+    return metal::is_null_texture(shares) ? everywhere : metal::max(shares.sample(linear_uv, share).r, 0.0F);
+}
+
 auto profiled(const Noise_reduction settings, const metal::texture2d<float, metal::access::read> measured) -> Noise_profile {
     return noise_bounded(settings.measured != 0U ? measured.read(uint2(0U)).xy : float2(settings.noise.shot, settings.noise.read));
 }
@@ -135,6 +139,7 @@ auto curvature(const Light light) {
 [[kernel, max_total_threads_per_threadgroup(512)]] void imaging_noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
+    metal::texture2d<float> strengths [[texture(3)]],
     constant Noise_reduction& parameters [[buffer(0)]],
     constant uint& grain [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
@@ -149,7 +154,7 @@ auto curvature(const Light light) {
     threadgroup metal::packed_float3 tile[capacity];
     const uint2 position = grid_position();
     const Noise_reduction settings = parameters;
-    const float2 strength(settings.luminance, settings.chroma);
+    const float2 strength = by_place(strengths, shading::sample_position(position) / float2(texture_extent(source)), 1.0F) * float2(settings.luminance, settings.chroma);
     const float2 power = strength * strength * measured.read(uint2(1U + grain, 0U)).rg;
     const float3 closeness = 1.0F / (float(cells * cells) * metal::max(opponent_variance * power.xyy, FLT_MIN));
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
@@ -194,10 +199,13 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::read> quiet [[texture(1)]],
     metal::texture2d<float, metal::access::read> measured [[texture(2)]],
     metal::texture2d<float, metal::access::read> source [[texture(3)]],
+    metal::texture2d<float> strengths [[texture(4)]],
     constant Noise_reduction& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 level = quiet.read(position);
-    output.write(associated(float4(restored(opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), source.read(position).a)), position);
+    const float4 color = source.read(position);
+    const bool wanted = by_place(strengths, shading::sample_position(position) / float2(texture_extent(source)), 1.0F) > 0.0F;
+    output.write(wanted ? associated(float4(restored(opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), color.a)) : color, position);
 }
 
 // --- [DEFECTS]
@@ -219,6 +227,7 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> first [[texture(2)]],
     metal::texture2d<float, metal::access::read> second [[texture(3)]],
+    metal::texture2d<float> kept [[texture(4)]],
     constant Defect_search& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Defect_search settings = parameters;
@@ -242,8 +251,15 @@ auto curvature(const Light light) {
         const float busy = (texture.x - texture.y) / float(axes - 1U);
         return float2(settings.dark, settings.bright) * metal::smoothstep(0.0F, metal::max(settings.softness, FLT_EPSILON), excess - settings.isolation * busy);
     };
-    const float2 found = metal::any(excess > 0.0F && float2(settings.dark, settings.bright) > 0.0F) ? isolated() : float2(0.0F);
+    const float open = metal::saturate(1.0F - by_place(kept, shading::sample_position(position) / float2(texture_extent(source)), 0.0F));
+    const float2 found = open > 0.0F && metal::any(excess > 0.0F && float2(settings.dark, settings.bright) > 0.0F) ? open * isolated() : float2(0.0F);
     output.write(float4(found, 0.0F, metal::max(found.x, found.y)), position);
+}
+
+[[kernel]] void imaging_defects_kept(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> marks [[texture(1)]], metal::texture2d<float> kept [[texture(2)]]) {
+    const uint2 position = grid_position();
+    output.write(metal::saturate(1.0F - by_place(kept, shading::sample_position(position) / float2(texture_extent(marks)), 0.0F)) * marks.read(position), position);
 }
 
 [[kernel]] void imaging_fringes_removed(

@@ -59,6 +59,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_r
     MEANING("Where the light of one pixel landed, in red, green and blue: the blur of a lens at that focus, or the path of a shake. Each lane counts by its share of its own sum"),
     imaging_deconvolution_role_filter MEANING("Transform of the filter that restores, for every picture of one size with this spread"),
     imaging_deconvolution_role_spectrum MEANING("Transform of the spread, read where light was clipped"),
+    imaging_deconvolution_role_strength MEANING("Share of what was lost that comes back at each place, in red, at any size. All of it where nobody supplies it"),
     imaging_deconvolution_role_restored
 } imaging_deconvolution_role;
 
