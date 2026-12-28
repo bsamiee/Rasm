@@ -69,8 +69,9 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
         => Conversions.Present(Fields.TryGetValue(Maps, out string held) && held.Length > 0, held).Bind(static text => MaterialBake.Read(text).ToOption());
 
     internal Option<MaterialBake> Standing(TState state, FinishMaps maps, PixelExtent extent)
-        => (Shown.ToSeq() + _opened.Value.Filter(held => held.State.Equals(state)).Map(static held => held.Bake).ToSeq()).Choose(bake => bake.Answering(maps, extent)).Head
-            .Map(bake => ignore(_opened.Swap(held => held.IsSome ? held : Some((State: state, Bake: bake)))).Return(bake));
+        => Shown.Bind(bake => bake.Answering(maps, extent)).Match(
+            Some: bake => ignore(_opened.Swap(held => held.IsSome ? held : Some((State: state, Bake: bake)))).Return(Some(bake)),
+            None: () => _opened.Value.Filter(held => held.State.Equals(state)).Bind(held => held.Bake.Answering(maps, extent)));
 
     public virtual bool IsFromAnotherVersion
         => Shown.Exists(bake => Finish.Bind(static finish => finish.Design.Library).ToOption().Exists(library => library.Digest != bake.Build));
