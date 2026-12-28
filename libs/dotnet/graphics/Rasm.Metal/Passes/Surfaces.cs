@@ -137,8 +137,8 @@ internal static class Surfaces {
     private static Option<metal_light> Shining(ViewSurface view, RelightLamp lamp) {
         Vector3 light = view.Working.Linear(lamp.Color).AsVector3() * lamp.Intensity;
         return lamp.Place is LampPlace.Shaped { Lamp: var shaped }
-            ? Some(LampRecords.Placed(shaped, identity)).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
-            : lamp.Place.From(view.Camera).Map(place => LampRecords.Placed(EffectLamp.Facing(place, light, lamp.AngularRadius), identity));
+            ? Some(shaped.Parameters()).Map(stated => stated with { radiance = Vector3.Transform(stated.radiance, Gamut.StandardRgb.MatrixTo(view.Working)) * light })
+            : lamp.Place.From(view.Camera).Map(place => EffectLamp.Facing(place, light, lamp.AngularRadius).Parameters());
     }
 
     // --- [TONES]
@@ -197,7 +197,7 @@ internal static class Surfaces {
                     aspect = lit.Aspect,
                     lamps = (uint)lit.Lamps.Count,
                 },
-                lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => LampRecords.Placed(lamp, identity)).ToArray()),
+                lamps = pins.Of<metal_light>(lit.Lamps.Map(static lamp => lamp.Parameters()).ToArray()),
             },
             SurfaceReading.Openness or SurfaceReading.Bounce or SurfaceReading.Shade or SurfaceReading.Fitted => Alone(measure),
         };

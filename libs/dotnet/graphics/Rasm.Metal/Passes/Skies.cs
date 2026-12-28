@@ -9,6 +9,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
@@ -79,7 +80,7 @@ internal static class Atmospheres {
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
                 sky.Drawing.Parameters(
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time))), interval: (float)interval) with {
-                    lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(LampRecords.Parameters).ToArray()),
+                    lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default)).ToArray()),
                 },
             })).IfNone(0),
@@ -113,6 +114,9 @@ internal static class Atmospheres {
     private static metal_seed_parameters Seeded(ProceduralField.SkyView sky, int seed) => new HashSeed(seed, 0u, sky.Stream).Parameters();
 
     internal static Vector3 Upright(Vector3 direction) => Vector3.TransformNormal(direction, s_upright);
+
+    [Description("The lamp as a plan reads it in a world with y up")]
+    internal static metal_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
 
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
