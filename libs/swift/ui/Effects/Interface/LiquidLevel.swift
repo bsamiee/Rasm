@@ -70,7 +70,7 @@ internal import simd
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(frame.points(amplitude)), Float(frame.points(meniscus)))
         (record.noise, record.crest, record.seed, record.colors) = (Float(noise), Float(crest), seed, UInt32(palette.count))
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.image.map(FieldPicture.image))
+        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.picture)
     }
 }
 

@@ -66,7 +66,7 @@ public import SwiftUI
             power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count),
             breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
+            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
     }
 }
 
@@ -96,7 +96,7 @@ public import SwiftUI
             color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(frame.points(fiber)), length: stretch, spread: Float(frame.points(spread)),
             stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, source: edge.source,
             flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
     }
 }
 
@@ -138,7 +138,7 @@ public import SwiftUI
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }
 
-    public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
+    public func frame(distance: FieldPicture, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: distance, range: Float(range)) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()

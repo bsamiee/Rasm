@@ -28,6 +28,6 @@ internal import SwiftUI
         let record = effect_spotlight(
             dim: dim.sRGB(in: frame.context) * shown, rim: rim.sRGB(in: frame.context) * shown, feather: Float(frame.points(feather)), falloff: Float(falloff), width: Float(frame.points(rimWidth)),
             muting: Float(desaturation) * presence, softening: Float(frame.points(softening)) * presence, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .square(3 * record.held.softening), spread: .zero)
+        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .square(3 * record.held.softening), spread: .zero)
     }
 }

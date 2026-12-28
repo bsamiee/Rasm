@@ -4,6 +4,7 @@ internal import Foundation
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 public import Vector
@@ -63,7 +64,7 @@ public enum LayerFigure: Equatable, Sendable {
 public enum LayerOutline: Equatable, Sendable {
     case bounds
     case content
-    case figures([LayerFigure], flow: EffectLength = 0, picture: Image? = nil)
+    case figures([LayerFigure], flow: EffectLength = 0, picture: FieldPicture? = nil)
 
     public static let picture = Self.figures([.traced(TracedOutline())])
 
@@ -77,7 +78,7 @@ public enum LayerOutline: Equatable, Sendable {
         .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
     }
 
-    public static func shape(_ picture: Image, range: CGFloat) -> Self {
+    public static func shape(_ picture: FieldPicture, range: CGFloat) -> Self {
         .figures([.traced(TracedOutline(form: range > 0 ? .level : .distance, range: range > 0 ? .points(range) : 1))], picture: picture)
     }
 }
@@ -87,7 +88,7 @@ internal struct LayerEdge {
     var regions: [effect_layer_region] = []
     var sides: [effect_layer_side] = []
     var flow: Double = 0
-    var image: Image? = nil
+    var picture: FieldPicture? = nil
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,6 +98,20 @@ extension LayerOutline {
         switch self {
         case .bounds, .content: []
         case .figures(let figures, _, _): figures
+        }
+    }
+
+    internal var drawing: FieldPicture? {
+        switch self {
+        case .bounds, .content: nil
+        case .figures(_, _, let picture): picture
+        }
+    }
+
+    internal func drawn(by picture: FieldPicture) -> Self {
+        switch self {
+        case .bounds, .content: self
+        case .figures(let figures, let flow, _): .figures(figures, flow: flow, picture: picture)
         }
     }
 
@@ -117,7 +132,7 @@ extension LayerOutline {
         case .content: return LayerEdge(source: .alpha)
         case .figures(let figures, let flow, let picture):
             var edge = figures.flatMap { figure in figure.edges(in: frame) }.prefix(Int(effect_layer_most_regions)).joined(source: .regions)
-            (edge.flow, edge.image) = (frame.points(flow), picture)
+            (edge.flow, edge.picture) = (frame.points(flow), picture)
             return edge
         }
     }

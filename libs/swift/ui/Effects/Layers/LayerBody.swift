@@ -39,7 +39,7 @@ public import SwiftUI
     public var foil: LayerFoil? = nil
     public var flakes: LayerFlakes? = nil
     public var styles: [LayerStyle] = []
-    public var heights: Image? = nil
+    public var heights: FieldPicture? = nil
 
     public var drivers: EffectDriver {
         let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
@@ -51,6 +51,11 @@ public import SwiftUI
     public var withoutTransparency: Self {
         degradesOnReduceTransparency
             ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self
+    }
+
+    private var beside: (picture: FieldPicture?, refusal: RenderingError?) {
+        let shown = [outline.drawing, heights].shared
+        return (shown.picture, shown.refusal ?? surface?.material.refusal)
     }
 
     private var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
@@ -69,14 +74,13 @@ public import SwiftUI
         let pixel = Float(frame.context.pixelLength)
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
-        let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
-        let refusal: RenderingError? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : surface?.material.refusal
+        let (picture, refusal) = beside
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
         var draw =
             switch unsafe (finish(over: record, in: frame), surface) {
             case (let finish?, _):
                 unsafe EffectDraw(
-                    finish, members: driven, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal ?? frame.refusal(of: finish, by: effect_layer_finish_fits))
+                    finish, members: driven, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal ?? frame.refusal(of: finish, by: unsafe effect_layer_finish_fits))
             case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             case (nil, .some): unsafe EffectDraw(record, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             }
@@ -87,7 +91,12 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
         case .some: try draw(in: frame).encode(textures, in: frame, into: &graph)
-        case nil: try graph.encode(plan(from: textures.source, beside: textures.picture, into: textures.destination, in: frame))
+        case nil:
+            let (picture, refusal) = beside
+            switch refusal {
+            case let refusal?: throw refusal
+            case nil: try graph.encode(plan(from: textures.source, beside: graph.texture(of: picture, over: textures, in: frame), into: textures.destination, in: frame))
+            }
         }
     }
 

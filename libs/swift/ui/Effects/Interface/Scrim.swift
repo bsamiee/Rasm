@@ -4,15 +4,16 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
+public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Scrim: DrawnEffect {
     public enum Measure: Equatable, Sendable {
         case content
-        case picture(Image, earlier: CGFloat = 0)
+        case picture(FieldPicture, earlier: CGFloat = 0)
         case level(Double)
     }
 
@@ -38,7 +39,7 @@ public import SwiftUI
         let softening = context.reduceTransparency ? 1 : Float(softening)
         let ink = text.sRGB(in: context)
         let tint = color?.sRGB(in: context)
-        let measured: (kind: effect_scrim_measure, picture: Image?, level: Double, history: CGFloat) =
+        let measured: (kind: effect_scrim_measure, picture: FieldPicture?, level: Double, history: CGFloat) =
             switch measure {
             case .content: (.content, nil, 0, 0)
             case .picture(let luminance, let earlier): (.picture, luminance, 0, earlier)
@@ -53,7 +54,7 @@ public import SwiftUI
         (record.measure, record.level, record.history) = (measured.kind, Float(measured.level), Float(measured.history))
         (record.feather, record.source, record.flow, record.regions) = (Float(frame.points(feather)), edge.source, Float(edge.flow), UInt32(edge.regions.count))
         let ratio = contrast.promoted(for: Contrast.Preference(context.contrast)).wcag21 ?? 1
-        let shown = [edge.image, measured.picture].shared
+        let shown = [edge.picture, measured.picture].shared
         let held = record.held
         return EffectDraw(
             effect_scrim_legible(held, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(3 * held.spread), spread: .zero, refusal: shown.refusal,

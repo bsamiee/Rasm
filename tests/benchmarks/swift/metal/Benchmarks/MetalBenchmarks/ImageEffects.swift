@@ -53,7 +53,7 @@ extension Workload {
         }.shows(light: 0.2...1, detail: 0.9...5, changed: 0.3...1)
         Self(Debanding(), "banded-ramp").with { banded in banded.subject = .gradient }.shows(light: 0.98...1.02, detail: 2...200, changed: 0.0005...0.9)
         Self(EdgeAntialias(threshold: 0.05, searchLength: 24), "24-texels").shows(detail: 0.4...1, changed: 0.1...1)
-        Self(EdgeAntialias(threshold: 0.05, searchLength: 24, protection: blank), "protected") { stage in try await stage.waves() }.shows(detail: 0.4...1, changed: 0.05...1)
+        Self(EdgeAntialias(threshold: 0.05, searchLength: 24, protection: .image(blank)), "protected") { stage in try await stage.waves() }.shows(detail: 0.4...1, changed: 0.05...1)
     }
 
     @ListBuilder<Workload> static var camera: [Self] {

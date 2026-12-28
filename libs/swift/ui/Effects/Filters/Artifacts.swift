@@ -2,8 +2,7 @@ internal import CoreGraphics
 internal import Encoding
 internal import ImagingLayout
 internal import MemberwiseInit
-internal import Rendering
-public import SwiftUI
+public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,10 +21,10 @@ public import SwiftUI
 @MemberwiseInit(.public) public struct EdgeAntialias: DrawnEffect {
     public var threshold: Float = 0.06
     public var searchLength: UInt8 = 12
-    public var protection: Image? = nil
+    public var protection: FieldPicture? = nil
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = Antialias(light: .init(), threshold: threshold, search: max(1, UInt32(Double(searchLength) * frame.budget.sampleScale)), encoded: 0)
-        return EffectDraw(record, picture: protection.map(FieldPicture.image), reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
+        return EffectDraw(record, picture: protection, reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
     }
 }
