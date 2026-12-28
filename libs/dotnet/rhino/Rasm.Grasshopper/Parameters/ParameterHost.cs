@@ -119,10 +119,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         _ = Conversions.Present(!s_definition.Modifiers.IsEmpty, s_definition.Modifiers).Iter(modifiers => {
             using IDisposable category = panel.BeginCategory(nameof(Modifiers));
             _ = panel.AddBar(drawCategoryLabels: false, [.. modifiers.Map<BarItem>(modifier =>
-                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : ignore(Session.Run(
-                    new ObjectChange.Stored(modifier.Key.ToString(), values => values.Set(modifier.Key.ToString(), on)) {
-                        Response = Effects.ExpireSolution | Effects.ExpireLayout,
-                    }.Commit(this, ("Toggle", modifier.Nomen.Name))))) {
+                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : ignore(Session.Run(Toggled(modifier, on)))) {
                     Optional = true,
                     OnColour = modifier.Colour.ToNullable(),
                 })]);
@@ -143,6 +140,14 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
                     ? unit : fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
         });
         return base.ProcessResult(solution, intermediateResult);
+    }
+
+    private IO<Unit> Toggled(ParameterModifier<T> modifier, bool on) {
+        string key = modifier.Key.ToString();
+        void Write(KeyedValues values) => values.Set(key, on);
+        return IO.lift(() => Document is { } document
+            ? document.Edit(("Toggle", modifier.Nomen.Name), DocumentEdit.SetCustomValue(this, key, Write, Effects.ExpireSolution | Effects.ExpireLayout)).Map(unit)
+            : IO.lift(() => Write(CustomValues))).Flatten().OnMainThread;
     }
 
     private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.ToString(), @default: false);

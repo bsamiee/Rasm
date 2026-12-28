@@ -304,7 +304,7 @@ public static class Animations {
 
         public IO<T> Animate<T>(Animation animation, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model = null, Seq<AnimationKey> keys = default, bool live = false)
             => IO.lift(() => GrasshopperIO.IO.Duplicate(animation)).OnMainThread.Bind(authored => live
-                ? DocumentEdit.Exclusive(document, OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys))
+                ? document.Exclusively(OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys))
                 : DocumentSolutions.Snapshot(document).Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys)).Bracket());
     }
 

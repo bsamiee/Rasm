@@ -138,7 +138,7 @@ public closed record CanvasView {
 
         void Open(ITypeAssistant<T> assistant, Document document, IO<Unit> present) {
             T current = initial.Item;
-            Atom<(T Value, Option<Applied> Preview)> state = Atom((current, Option<Applied>.None));
+            Atom<(T Value, Option<EditResult> Preview)> state = Atom((current, Option<EditResult>.None));
             canvas.ShowInlineEditor(frame, assistant.Format(current), Accept,
                 () => ignore(Session.Run(state.Value.Preview.Traverse(held => held.Withdraw.Bind(undone =>
                     IO.lift(Fault.Unless(undone, RhinoReason.Mismatched, owner.InstanceId)))).As())));
@@ -146,7 +146,7 @@ public closed record CanvasView {
             IO<Unit> Change(Pear<T> value)
                 => (from editsAtValue in assistant.Same(current, value.Item) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(value))
                     from matched in present
-                    from preview in DocumentEdit.Preview(document, ("Edit", owner.Nomen.Name), state.Value.Preview, editsAtValue.Strict())
+                    from preview in document.ReplaceEdit(state.Value.Preview, ("Edit", owner.Nomen.Name), editsAtValue.Strict())
                     from kept in state.SwapIO(_ => (value.Item, preview))
                     select unit).Uninterrupted;
 

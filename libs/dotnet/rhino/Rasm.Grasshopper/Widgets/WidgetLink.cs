@@ -37,7 +37,7 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<Seq<DocumentEdit>> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+    internal abstract Fin<DocumentEdit> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
 
     internal abstract Seq<(double Value, Option<Scale> Scale)> Split(TState state);
 
@@ -91,8 +91,8 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<Seq<DocumentEdit>> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture) {
-        return Conversions.Cast<IParameter<T>>(binding.Parameter, Key).Bind(parameter => DocumentEdit.Assign.Updated(parameter, tree =>
+    internal override Fin<DocumentEdit> Stored(WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture) {
+        return Conversions.Cast<IParameter<T>>(binding.Parameter, Key).Map(parameter => DocumentEdit.SetData(parameter, tree =>
             from admitted in states.Traverse(row => Property.Read(row.State)
                 .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
             from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {

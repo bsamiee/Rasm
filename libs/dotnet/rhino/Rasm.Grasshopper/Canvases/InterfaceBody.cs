@@ -417,8 +417,7 @@ public static class InterfaceBody {
         internal Fin<Seq<DocumentEdit>> Assign(Option<object> value)
             => from writable in Fault.Unless(!Locked, RhinoReason.Declined, Port.Key)
                from held in Field.Write is { } write && value.IsSome ? write(value.ValueUnsafe()) : Fin.Succ(value.ValueUnsafe())
-               from edits in Port.Placement is Placement.Panel ? Port.Stored(held).Map(change =>
-                   Seq<DocumentEdit>(change.At(Owner))) : Assigned(held)
+               from edits in Port.Placement is Placement.Panel ? Port.Stored(Owner, held).Map(static edit => Seq(edit)) : Assigned(held)
                select edits;
 
         private Fin<Seq<DocumentEdit>> Assigned(object? held)
@@ -427,7 +426,7 @@ public static class InterfaceBody {
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
-               select targets.Map<DocumentEdit>((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
+               select targets.Map((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
     }
 
     private sealed record Target(IParameter Parameter, ITree Tree, Access Mode, Site Site) {
@@ -450,12 +449,12 @@ public static class InterfaceBody {
             _ => Site.Item is not 0 && !Tree.IsCoincidentWith(Site),
         };
 
-        internal DocumentEdit.Assign Assign(ITree data, int index, bool preserve, bool compact)
-            => new(Parameter, Mode switch {
+        internal DocumentEdit Assign(ITree data, int index, bool preserve, bool compact)
+            => DocumentEdit.SetData(Parameter, Mode switch {
                 Access.Item => Tree.WithPear(Site, index < data.LeafCount ? data.Pears[index] : null, preserve),
                 Access.Twig => Tree.WithBranch(Site.Path, data.PathCount is 0 ? Garden.ITwigEmpty() : data.Twigs[0], preserve, compact),
                 Access.Tree => compact ? Tree.WithValues(data) : data,
-            }) { Expected = Some(Tree) };
+            }, Some(Tree));
     }
 
     private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
@@ -516,8 +515,8 @@ public static class InterfaceBody {
             Changes(parameter),
             commit => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
                        from environment in IO.env
-                       from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), () =>
-                           DocumentEdit.Assign.Updated(parameter, before => before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
+                       from edited in document.Edit((commit.Name, parameter.Nomen.Name), DocumentEdit.SetData(parameter, before =>
+                           before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
                                ? Fault.Of(RhinoReason.Unwritable, parameter.InstanceId) : before.MapItems(commit.Change, environment.Token)))
                        select unit).OnMainThread) with { Atomic = true };
 
@@ -572,7 +571,7 @@ public static class InterfaceBody {
             read.Map(static current => current.Shown).OnMainThread,
             Changes(owner),
             commit => (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                       from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
+                       from edited in document.Edit((commit.Name, owner.Nomen.Name),
                        from current in read
                        from next in IO.lift(commit.Change(current.Shown))
                        from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))

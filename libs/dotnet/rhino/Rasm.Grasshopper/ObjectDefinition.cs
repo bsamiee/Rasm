@@ -9,6 +9,7 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
+using Grasshopper2.Undo;
 using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
@@ -58,7 +59,7 @@ public abstract record ObjectDefinition(Guid Id) {
         => InDocument(owner, () => Attached(owner) >> (setup?.Invoke() ?? unitIO));
 
     internal static Unit InDocument(IDocumentObject owner, Func<IO<Unit>> open) {
-        DocumentSync.Attachment<Document> subscription = new(_ => open());
+        Attachment<Document> subscription = new(_ => open());
         Unit Changed() => ignore(Session.Run(subscription.Set(owner.Document).Scoped()));
         owner.DocumentChanged += (_, _) => Changed();
         return owner.Document is null ? unit : Changed();
@@ -100,16 +101,34 @@ public static class ObjectValue {
 
     public static Preference<T> Of<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull
         => Preference.Of(IO.lift(() => Read(owner, key, fallback)),
-            value => Storing(key, value).Commit(owner, ("Set", nomen.Name)),
+            value => Modify(owner, key, fallback, ("Set", nomen.Name), _ => Fin.Succ(value)),
             Some(DocumentValues.Changed(owner.CustomValues, key.ToString())));
 
-    public static ObjectChange.Stored Storing<T>(GrasshopperIO.Name key, T value, Option<Guid> gesture = default) where T : notnull {
-        string address = key.ToString();
+    public static DocumentEdit Storing<T>(IDocumentObject owner, GrasshopperIO.Name key, T value, Guid gesture = default) where T : notnull
+        => DocumentEdit.SetCustomValue(owner, key.ToString(), values => values.Set(key.ToString(), Encoded(value)), gesture: gesture);
+
+    internal static IO<Unit> Modify<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, VerbNoun name, Func<T, Fin<T>> change, Guid gesture = default) where T : notnull {
+        Fin<Seq<T>> Changed() {
+            T prior = Read(owner, key, fallback);
+            return change(prior).Map(next => Conversions.Same(prior, next) ? [] : Seq(next));
+        }
+
+        return IO.lift(() => owner.Document is { } document
+            ? document.Edit(name, IO.lift(() => Changed().Map(next => next.Map(value => Storing(owner, key, value, gesture)).Strict()))).Map(unit)
+            : IO.lift(() => Changed().Map(next => next.Iter(value => Write(owner, key, value))))).Flatten().OnMainThread;
+    }
+
+    internal static Unit Write<T>(IDocumentObject owner, GrasshopperIO.Name key, T value) where T : notnull {
+        owner.CustomValues.Set(key.ToString(), Encoded(value));
+        return unit;
+    }
+
+    private static NTuple Encoded<T>(T value) where T : notnull {
         IPear pear = value switch {
             Enum choice when Convert.ToDecimal(choice, CultureInfo.InvariantCulture) is >= int.MinValue and <= int.MaxValue and var number => Garden.Pear((int)number),
             Enum choice => Garden.Pear(choice.ToString("D")),
             _ => Garden.Pear(value),
         };
-        return new(address, values => values.Set(address, new NTuple((Element, pear)))) { Gesture = gesture.IfNone(Guid.NewGuid) };
+        return new((Element, pear));
     }
 }

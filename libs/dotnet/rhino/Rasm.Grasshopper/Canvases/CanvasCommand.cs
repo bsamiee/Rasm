@@ -1,7 +1,10 @@
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
+using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Eto.Forms;
+using Grasshopper2.Extensions;
+using Grasshopper2.Parsing;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
@@ -76,8 +79,8 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             CanvasAction.Edit edit =>
                 from document in IO.lift(() => Conversions.Required(canvas.Document, subject: Nomen.Name))
                 from edits in edit.Body(canvas)
-                from applied in DocumentEdit.Apply(document, Undo.IfNone(() => (Nomen.Name, "Objects")), () =>
-                    Fault.Unless(ReferenceEquals(document, canvas.Document) && Available(canvas, pick), RhinoReason.Declined, document.Identity).Map(_ => edits))
+                from edited in document.Edit(Undo.IfNone(() => (Nomen.Name, "Objects")), IO.lift(() =>
+                    Fault.Unless(ReferenceEquals(document, canvas.Document) && Available(canvas, pick), RhinoReason.Declined, document.Identity).Map(_ => edits)))
                 select unit,
             CanvasAction.Toggle toggle => toggle.State.Read.Bind(active => toggle.State.Write(!active)),
             CanvasAction.Number number =>
@@ -110,6 +113,59 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                     : new Grasshopper2.UI.ErrorFeedback.Error("Command Failed") { Origin = Nomen.Name, Message = error.Message })
                 .ShowModal()).OnMainThread >> IO.fail<Unit>(error))).OnMainThread, Nomen.Name));
     }
+
+    // --- [SELECTION]
+
+    public static Seq<CanvasCommand> Selection
+        => toSeq(Enum.GetValues<SelectionMode>()).Map(static mode => {
+            (string verb, string info) = mode switch {
+                SelectionMode.Promote => ("Select", "Replaces the selection with"),
+                SelectionMode.Include => ("Add", "Adds to the selection"),
+                SelectionMode.Exclude => ("Remove", "Removes from the selection"),
+                SelectionMode.Inverse => ("Toggle", "Toggles in the selection"),
+            };
+            return new CanvasCommand(new Nomen($"{verb} Related Objects", $"{info} objects related to the selection"), new CanvasAction.Group(
+                (toSeq(Relationship.Items).Map(static relation => (Name: relation.Noun, Relation: relation, Depth: 1)) + Seq(
+                    (Name: "All Upstream Objects", Relation: Relationship.Inputs, Depth: int.MaxValue),
+                    (Name: "All Downstream Objects", Relation: Relationship.Outputs, Depth: int.MaxValue)))
+                .Map(item => new CanvasCommand(new Nomen($"{verb} {item.Name}", $"{info} the {item.Name} of the selected objects"), new CanvasAction.Run(canvas =>
+                    ObjectQuery.Selected().Related(item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit)))).Strict())) {
+                Places = [new CommandPlace.Menu()],
+                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is { Objects.SelectedCount: > 0 },
+            };
+        }).Strict() + Seq(
+            new CanvasCommand(new Nomen("Select Connected Objects", "Selects both objects connected by this wire"), new CanvasAction.Picked(static (canvas, hit) =>
+                new ObjectQuery(ObjectQuery.Picked(hit).Find(canvas.Document).Map(Connectivity.GetConnectiveId).Strict()).Select(canvas.Document, SelectionMode.Include).Map(unit))) {
+                Places = [new CommandPlace.Context(Pick.Wire)],
+                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect,
+            },
+            new CanvasCommand(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), new CanvasAction.Run(Searching)) {
+                Shortcut = Application.Instance.CommonModifier | Keys.F,
+                Places = [new CommandPlace.Menu()],
+                Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is not null,
+            });
+
+    private static IO<Unit> Searching(Canvas canvas)
+        => IO.lift(() => {
+            Document document = canvas.Document;
+            ObjectQuery prior = ObjectQuery.Selected(secondary: true).Find(document).Map(static member => member.InstanceId).Strict();
+            RectangleF frame = canvas.VisibleFrame;
+            float screenScale = 1f / canvas.Projection.Zoom;
+            SizeF size = new(StandardLayout.LargeObjectWidth * screenScale, StandardLayout.ParameterMinHeight * screenScale);
+            canvas.ShowInlineEditor(
+                new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size),
+                "",
+                text => Session.Run(Found(text.Trim()))
+                    .Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
+                () => ignore(Session.Run(when(ReferenceEquals(document, canvas.Document), prior.Select(document, SelectionMode.Promote).Map(unit)).As())));
+
+            IO<int> Found(string pattern) {
+                ObjectQuery sought = pattern.Length is 0 ? prior : ObjectQuery.Matching(pattern);
+                return IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity)
+                        .Bind(_ => Fault.Unless(pattern.Length is 0 || !sought.Find(document).IsEmpty, RhinoReason.Missing, pattern)))
+                    .Bind(_ => sought.Select(document, SelectionMode.Promote));
+            }
+        });
 
     // --- [MENUS]
 

@@ -57,7 +57,7 @@ public sealed class DocumentEvaluation {
     public Seq<string> Outputs => _outputs.Map(static output => output.Name).Strict();
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
-        => DocumentEdit.Exclusive(_host,
+        => _host.Exclusively(
             from assigned in IO.lift(() => values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name))
                 .Match(Some: static Fin<Unit> (name) => Fault.Of(RhinoReason.Missing, name), None: static () => unit)
                 .Map(_ => toSeq(_inputs)

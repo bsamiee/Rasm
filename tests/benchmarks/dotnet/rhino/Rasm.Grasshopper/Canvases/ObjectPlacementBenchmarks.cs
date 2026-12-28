@@ -72,15 +72,15 @@ public class ObjectPlacementBenchmarks {
                     _ => (1 + (index - 1) % Columns, (index - 1) / Columns),
                 };
                 PointF pivot = new((float)(column * 160d + dx), (float)(row * 70d + dy));
-                return (new DocumentEdit.Place(new ObjectSource.Instance(stages[index]), pivot), after);
+                return (DocumentEdit.Place(stages[index], pivot), after);
             })
-            from placed in DocumentEdit.Apply(document, new VerbNoun("Place", "Components"), toSeq(edits.Items))
+            from placed in document.Edit(new VerbNoun("Place", "Components"), toSeq(edits.Items))
             let links = chains.Map(chain => Link(head, chain[0], 0))
                 + chains.Bind(static chain => chain.Zip(chain.Tail)).Map(static pair => Link(pair.First, pair.Second, 0))
                 + chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail)).Map(static pair => Link(pair.First, pair.Second, 1))
                 + chains.Map(chain => Link(chain[^1], tail, 0))
-            from wired in DocumentEdit.Apply(document, new VerbNoun("Wire", "Components"), links.Map(static DocumentEdit (link) =>
-                new DocumentEdit.Wire(new WireEdit.Connect(link.Source.Parameters.Output(0), link.Target.Parameters.Input(link.Input)))).Strict())
+            from wired in document.Edit(new VerbNoun("Wire", "Components"), links.Map(static DocumentEdit (link) =>
+                DocumentEdit.Connect(link.Source.Parameters.Output(0), link.Target.Parameters.Input(link.Input))).Strict())
             let objects = toSeq(document.Objects.Forwards).Strict()
             let initial = toHashMap(objects.Map(static item => (item.InstanceId, (item.Attributes.Pivot, item.Attributes.AggregateBounds))))
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()

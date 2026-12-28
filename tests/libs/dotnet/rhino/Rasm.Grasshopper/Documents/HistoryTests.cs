@@ -31,9 +31,8 @@ public sealed class HistoryTests {
             from graph in Definition.With<Subtraction>()
             let relay = new Relay { UserName = "inlet" }
             from placed in IO.lift(() => Assert.True(graph.Document.Objects.Add(relay)))
-            let both = new ObjectQuery.Ids(relay.InstanceId, graph.Component.InstanceId)
-            let rename = ObjectChange.Setting(static (Relay owner) => owner.UserName, "edited")
-            from refused in DocumentEdit.Apply(graph.Document, ("Rename", "Inputs"), new DocumentEdit.Change(both, rename)).Try().Run().As()
+            from refused in graph.Document.Edit(("Rename", "Inputs"),
+                DocumentEdit.Set(Seq(relay.InstanceId, graph.Component.InstanceId), static (Relay owner) => owner.UserName, "edited")).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal((graph.Component.InstanceId, typeof(Relay)), Expect.FailedReason(refused, RhinoReason.Mismatched).Subject);
                 Assert.Equal("inlet", relay.UserName);
@@ -49,11 +48,11 @@ public sealed class HistoryTests {
             let right = new Relay()
             let outside = new Relay()
             from initial in IO.lift(() => Assert.All([left, outside, right], row => Assert.True(document.Objects.Add(row))))
-            let members = new ObjectQuery.Ids(right.InstanceId, left.InstanceId, right.InstanceId)
-            from grouped in DocumentEdit.Apply(document, ("Group", "Pair"), new DocumentEdit.Change(members, new ObjectChange.Grouped("bay", None)))
+            let members = new ObjectQuery(Seq(right.InstanceId, left.InstanceId, right.InstanceId))
+            from grouped in document.Edit(("Group", "Pair"), DocumentEdit.Group(members, "bay"))
             let bay = Assert.IsType<GroupObject>(Assert.Single(grouped.Placed))
-            let parents = new ObjectQuery.Related(members, Relationship.Groups)
-            let contents = new ObjectQuery.Related(new ObjectQuery.Ids(bay.InstanceId), Relationship.Content)
+            let parents = members.Related(Relationship.Groups)
+            let contents = new ObjectQuery(Seq(bay.InstanceId)).Related(Relationship.Content)
             from observed in IO.lift(() => {
                 Assert.Same(bay, Assert.Single(parents.Find(document)));
                 Assert.Empty(document.Objects.ContainingGroups(outside.InstanceId));
@@ -73,22 +72,22 @@ public sealed class HistoryTests {
             from document in GrasshopperHost.Inert
             let left = new Relay { UserName = "left" }
             let right = new Relay { UserName = "right" }
-            from built in DocumentEdit.Apply(document, ("Build", "Pair"),
-                new DocumentEdit.Place(new ObjectSource.Instance(left), PointF.Empty),
-                new DocumentEdit.Place(new ObjectSource.Instance(right), new PointF(200, 0)))
+            from built in document.Edit(("Build", "Pair"),
+                DocumentEdit.Place(left, PointF.Empty),
+                DocumentEdit.Place(right, new PointF(200, 0)))
             let placement = document.Undo.FirstUndo
-            from earlier in DocumentEdit.Apply(document, ("Rename", "Left"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(left.InstanceId), new ObjectChange.Named("width")))
+            from earlier in document.Edit(("Rename", "Left"),
+                DocumentEdit.Rename(left, "width"))
             let rename = document.Undo.FirstUndo
-            from later in DocumentEdit.Apply(document, ("Rename", "Right"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(right.InstanceId), new ObjectChange.Named("height")))
+            from later in document.Edit(("Rename", "Right"),
+                DocumentEdit.Rename(right, "height"))
             let last = document.Undo.FirstUndo
             from refused in earlier.Withdraw
             from retained in IO.lift(() => {
                 Assert.False(refused);
                 Assert.Same(rename, last.Parent);
             })
-            from removed in DocumentHistory.Withdraw(document.Undo, rename)
+            from removed in document.Undo.Withdraw(rename)
             from observed in IO.lift(() => {
                 Assert.False(document.Undo.Root.IsDescendantNode(rename));
                 Assert.Same(last, document.Undo.FirstUndo);
@@ -109,17 +108,17 @@ public sealed class HistoryTests {
             let left = new Relay { UserName = "first" }
             let right = new Relay { UserName = "last" }
             let history = document.Undo
-            from placed in DocumentEdit.Apply(document, ("Build", "Pair"),
-                new DocumentEdit.Place(new ObjectSource.Instance(left), PointF.Empty),
-                new DocumentEdit.Place(new ObjectSource.Instance(right), new PointF(200, 0)))
+            from placed in document.Edit(("Build", "Pair"),
+                DocumentEdit.Place(left, PointF.Empty),
+                DocumentEdit.Place(right, new PointF(200, 0)))
             let pair = history.FirstUndo
-            from changed in DocumentEdit.Apply(document, ("Rename", "First"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(left.InstanceId), new ObjectChange.Named("saved")))
+            from changed in document.Edit(("Rename", "First"),
+                DocumentEdit.Rename(left, "saved"))
             let rename = history.FirstUndo
-            from connected in DocumentEdit.Apply(document, ("Connect", "Pair"), new DocumentEdit.Wire(new WireEdit.Connect(left, right)))
+            from connected in document.Edit(("Connect", "Pair"), DocumentEdit.Connect(left, right))
             let connection = history.FirstUndo
-            from reverted in DocumentHistory.Restore(history, rename)
-            from actions in DocumentHistory.Actions(history)
+            from reverted in history.Restore(rename)
+            from actions in history.Actions
             from split in IO.lift(() => {
                 Assert.Equal("first", left.UserName);
                 Assert.Empty(right.Inputs.Forwards);
@@ -131,7 +130,7 @@ public sealed class HistoryTests {
                 WireData wire = Assert.IsType<ConnectAction>(actions[3].Action).Wire;
                 Assert.Equal((left.InstanceId, right.InstanceId), (wire.Source, wire.Target));
             })
-            from restored in DocumentHistory.Restore(history, connection)
+            from restored in history.Restore(connection)
             from final in IO.lift(() => {
                 Assert.Equal("saved", left.UserName);
                 Assert.True(Definition.Wired(left, right));
@@ -146,11 +145,11 @@ public sealed class HistoryTests {
             from document in GrasshopperHost.Inert
             from other in GrasshopperHost.Inert
             let relay = new Relay()
-            from placed in DocumentEdit.Apply(document, ("Place", "Relay"), new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty))
-            from foreign in DocumentEdit.Apply(other, ("Place", "Other"), new DocumentEdit.Place(new ObjectSource.Instance(new Relay()), PointF.Empty))
+            from placed in document.Edit(("Place", "Relay"), DocumentEdit.Place(relay, PointF.Empty))
+            from foreign in other.Edit(("Place", "Other"), DocumentEdit.Place(new Relay(), PointF.Empty))
             let node = other.Undo.FirstUndo
             from undone in IO.lift(document.Undo.Undo)
-            from refused in DocumentHistory.Restore(document.Undo, node).Try().Run().As()
+            from refused in document.Undo.Restore(node).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Same(node, Expect.FailedReason(refused, RhinoReason.Missing).Subject);
                 Assert.Empty(document.Objects.Forwards);
@@ -162,15 +161,15 @@ public sealed class HistoryTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CancellationAfterAssignmentRestoresTheLastSolvableInputsWithoutAnUndoStep() {
-        (Fin<Applied> failure, double difference, int history) = await RhinoHost.RunAsync((
+        (Fin<EditResult> failure, double difference, int history) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-            from cancelled in IO.liftVAsync(() => DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
-                new DocumentEdit.Effect(_ => {
+            from cancelled in IO.liftVAsync(() => graph.Document.Edit(("Change", "Balance"),
+                DocumentEdit.SetData(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
+                DocumentEdit.Of((_, actions) => {
                     IParameter input = graph.Component.Parameters.Input(1);
-                    return (new PersistentDataAction(input, Guid.NewGuid()),
-                        IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source));
+                    actions.Add(new PersistentDataAction(input, Guid.NewGuid()));
+                    return IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source);
                 })).RunAsync(source.Token)).Try().Run().As()
             from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
@@ -183,23 +182,23 @@ public sealed class HistoryTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ARefusedLastWireRollsBackTheEarlierRenameAndKeepsTheRedoBranch() {
-        (Fin<Applied> refused, string[] names, string redone) = await RhinoHost.RunAsync((
+        (Fin<EditResult> refused, string[] names, string redone) = await RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
             from other in GrasshopperHost.Inert
             let a = new Relay { UserName = "source" }
             let b = new Relay { UserName = "target" }
             let foreign = new Relay()
-            from placed in DocumentEdit.Apply(document, ("Build", "Chain"),
-                new DocumentEdit.Place(new ObjectSource.Instance(a), PointF.Empty),
-                new DocumentEdit.Place(new ObjectSource.Instance(b), new PointF(200, 0)),
-                new DocumentEdit.Wire(new WireEdit.Connect(a, b)))
-            from added in DocumentEdit.Apply(other, ("Place", "Other"), new DocumentEdit.Place(new ObjectSource.Instance(foreign), PointF.Empty))
-            from changed in DocumentEdit.Apply(document, ("Rename", "Target"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(b.InstanceId), new ObjectChange.Named("saved")))
+            from placed in document.Edit(("Build", "Chain"),
+                DocumentEdit.Place(a, PointF.Empty),
+                DocumentEdit.Place(b, new PointF(200, 0)),
+                DocumentEdit.Connect(a, b))
+            from added in other.Edit(("Place", "Other"), DocumentEdit.Place(foreign, PointF.Empty))
+            from changed in document.Edit(("Rename", "Target"),
+                DocumentEdit.Rename(b, "saved"))
             from undone in IO.lift(document.Undo.Undo)
-            from failed in DocumentEdit.Apply(document, ("Extend", "Chain"),
-                new DocumentEdit.Wire(new WireEdit.Rename(a, Side.Output, "edited")),
-                new DocumentEdit.Wire(new WireEdit.Connect(b, foreign))).Try().Run().As()
+            from failed in document.Edit(("Extend", "Chain"),
+                DocumentEdit.Rename(ObjectQuery.Wired(a, Side.Output), "edited"),
+                DocumentEdit.Connect(b, foreign)).Try().Run().As()
             let prior = new[] { a.UserName, b.UserName }
             from restored in IO.lift(document.Undo.Redo)
             select (failed, prior, b.UserName)).Bracket().OnMainThread);
@@ -216,11 +215,11 @@ public sealed class HistoryTests {
             from other in GrasshopperHost.Inert
             let source = new Relay()
             let target = new Relay()
-            from placed in DocumentEdit.Apply(owner, ("Place", "Pair"),
-                new DocumentEdit.Place(new ObjectSource.Instance(source), PointF.Empty),
-                new DocumentEdit.Place(new ObjectSource.Instance(target), new PointF(200, 0)))
-            from failed in DocumentEdit.Apply(other, ("Wire", "Pair"),
-                new DocumentEdit.Wire(new WireEdit.Connect(source, target))).Try().Run().As()
+            from placed in owner.Edit(("Place", "Pair"),
+                DocumentEdit.Place(source, PointF.Empty),
+                DocumentEdit.Place(target, new PointF(200, 0)))
+            from failed in other.Edit(("Wire", "Pair"),
+                DocumentEdit.Connect(source, target)).Try().Run().As()
             from observed in IO.lift(() => {
                 _ = Expect.FailedReason(failed, RhinoReason.Invalid);
                 Assert.Empty(source.Outputs.Forwards);
@@ -243,8 +242,8 @@ public sealed class HistoryTests {
                 Assert.True(Connections.Connect(source, otherTarget, ActionList.Empty));
                 Assert.True(Connections.Connect(source, target, ActionList.Empty));
             })
-            from ordered in DocumentEdit.Apply(document, ("Reorder", "Wire"), new DocumentEdit.Wire(new WireEdit.Connect(source, target, AtTarget: 0)))
-            from repeated in DocumentEdit.Apply(document, ("Reconnect", "Wire"), new DocumentEdit.Wire(new WireEdit.Connect(source, target)))
+            from ordered in document.Edit(("Reorder", "Wire"), DocumentEdit.Connect(source, target, atTarget: 0))
+            from repeated in document.Edit(("Reconnect", "Wire"), DocumentEdit.Connect(source, target))
             from reversed in IO.lift(() => {
                 Assert.True(repeated.Node.IsNone);
                 Assert.Equal([source.InstanceId, otherSource.InstanceId], target.Inputs.Forwards);
@@ -276,7 +275,7 @@ public sealed class HistoryTests {
                 Assert.True(Connections.Connect(middle, y, ActionList.Empty));
                 Assert.True(Connections.Connect(middle, x, ActionList.Empty));
             })
-            from spliced in DocumentEdit.Apply(document, ("Splice", "Fan"), new DocumentEdit.Wire(new WireEdit.Splice(middle)))
+            from spliced in document.Edit(("Splice", "Fan"), DocumentEdit.Splice(middle))
             from inspected in IO.lift(() => {
                 Assert.Null(document.Objects.Find(middle.InstanceId));
                 Assert.Equal([prior.InstanceId, b.InstanceId, a.InstanceId], x.Inputs.Forwards);
@@ -290,24 +289,24 @@ public sealed class HistoryTests {
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<Func<IParameter, WireEdit>> DestructiveEdits
+    public static TheoryData<Func<IParameter, DocumentEdit>> DestructiveEdits
         => new() {
-            static parameter => new WireEdit.Splice(parameter),
-            static parameter => new WireEdit.Retype(parameter),
+            static parameter => DocumentEdit.Splice(parameter),
+            static parameter => DocumentEdit.Retype(parameter),
         };
 
     [Theory]
     [MemberData(nameof(DestructiveEdits), DisableDiscoveryEnumeration = true)]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task ReplacingAFloatingParameterRefusesAComponentPortEvenWhenWired(Func<IParameter, WireEdit> edit) {
-        (Fin<Applied> result, bool wired) = await RhinoHost.RunAsync((
+    public async Task ReplacingAFloatingParameterRefusesAComponentPortEvenWhenWired(Func<IParameter, DocumentEdit> edit) {
+        (Fin<EditResult> result, bool wired) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
             let input = graph.Component.Parameters.Input(0)
             let source = new Relay()
-            from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Input"),
-                new DocumentEdit.Place(new ObjectSource.Instance(source), PointF.Empty), new DocumentEdit.Wire(new WireEdit.Connect(source, input)))
-            from refused in DocumentEdit.Apply(graph.Document, ("Replace", "Input"),
-                new DocumentEdit.Wire(edit(input))).Try().Run().As()
+            from connected in graph.Document.Edit(("Wire", "Input"),
+                DocumentEdit.Place(source, PointF.Empty), DocumentEdit.Connect(source, input))
+            from refused in graph.Document.Edit(("Replace", "Input"),
+                edit(input)).Try().Run().As()
             select (refused, Definition.Wired(source, graph.Component.Parameters.Input(0)))).Bracket());
         _ = Expect.FailedReason(result, RhinoReason.Invalid);
         Assert.True(wired);

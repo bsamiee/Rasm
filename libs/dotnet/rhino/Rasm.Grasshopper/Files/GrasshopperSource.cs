@@ -63,7 +63,7 @@ public closed record GrasshopperSource {
     // --- [CONTENT]
 
     public static IO<Fragment> Capture(Document document, ObjectQuery objects)
-        => DocumentEdit.Exclusive(document, IO.lift(Fin<Fragment> () => {
+        => document.Exclusively(IO.lift(Fin<Fragment> () => {
             Seq<IDocumentObject> roots = objects.Find(document).Map(static member => member.FoundingObject).Distinct().Strict();
             Seq<IDocumentObject> descendants = Reachability.From(roots,
                 static members => members.Bind(static member => member is GroupObject group ? toSeq(group.Content) : []));
@@ -255,7 +255,7 @@ public closed record GrasshopperTarget {
         }
 
         IO<Unit> Written(Func<DocumentIO, bool> write)
-            => DocumentEdit.Exclusive(document, (IO.lift(() => Fault.Unless(write(Writer()), RhinoReason.Unwritable, this))
+            => document.Exclusively((IO.lift(() => Fault.Unless(write(Writer()), RhinoReason.Unwritable, this))
                 | @catch(GrasshopperSource.IoFailure, error => IO.fail<Unit>(Fault.Of(RhinoReason.Unwritable, this, inner: error)))).OnMainThread);
 
         return this switch {
@@ -265,7 +265,7 @@ public closed record GrasshopperTarget {
             Export export => Written(io => io.Export(export.Path.To(), contents)),
             Content { Stream: var stream } => (
                 from buffer in stream is MemoryStream memory ? IO.pure(memory) : use(static () => new MemoryStream())
-                from encoded in DocumentEdit.Exclusive(document, IO.lift(() => {
+                from encoded in document.Exclusively(IO.lift(() => {
                     Node node = Node.Create(nameof(Document));
                     document.Store(node, contents);
                     GrasshopperIO.IO.WriteNodeToStream(node, buffer, context: null);
@@ -279,7 +279,7 @@ public closed record GrasshopperTarget {
                     .Bind(known => Fault.Unless(known is ClipboardKind.Global or ClipboardKind.Local, RhinoReason.Unsupported, known)))
                 from fragment in GrasshopperSource.Capture(document, objects)
                 from detached in Scopes.Acquired(IO.lift(fragment.Decode), GrasshopperSource.Close)
-                from selected in new ObjectQuery.Everything().Select(detached, SelectionMode.Include)
+                from selected in ObjectQuery.Everything.Select(detached, SelectionMode.Include)
                 from copied in IO.lift(() => Fault.Unless(new DocumentIO(detached, TrackFiles, ReportErrors).Copy(kind), RhinoReason.Declined, kind))
                 select unit).Bracket().OnMainThread,
             Parent parent => Returned(parent.Bag),
@@ -287,12 +287,12 @@ public closed record GrasshopperTarget {
         };
 
         IO<Unit> Returned(DocumentBag bag)
-            => DocumentEdit.Exclusive(document, (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
-                                                 from hidden in Scopes.Changed(
-                                                     () => document.Display.Enabled,
-                                                     enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
-                                                     value: false)
-                                                 from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
-                                                 select unit).Bracket().OnMainThread);
+            => document.Exclusively((from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
+                                     from hidden in Scopes.Changed(
+                                         () => document.Display.Enabled,
+                                         enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
+                                         value: false)
+                                     from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
+                                     select unit).Bracket().OnMainThread);
     }
 }

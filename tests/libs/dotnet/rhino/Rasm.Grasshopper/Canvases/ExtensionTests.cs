@@ -26,7 +26,7 @@ public sealed class ExtensionTests {
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(previous.Objects.Add(relay)))
             from failed in CanvasView.Edit(canvas, new RectangleF(0, 0, 80, 30), relay, 7,
-                value => [new DocumentEdit.Assign(relay, Grasshopper2.Data.Garden.TreeFromList([value]))]).Try().Run().As()
+                value => [DocumentEdit.SetData(relay, Grasshopper2.Data.Garden.TreeFromList([value]))]).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(previous.Identity, Expect.FailedReason(failed, RhinoReason.Mismatched).Subject);
                 Assert.Empty(previous.Undo.CentralUndoSequence);

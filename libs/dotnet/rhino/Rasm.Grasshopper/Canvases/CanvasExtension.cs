@@ -91,7 +91,7 @@ public closed record CanvasExtension {
     }
 
     public sealed record Marks(Func<IDocumentObject, Option<Action<Context, Skin>>> Mark) : CanvasExtension {
-        public ObjectQuery Query { get; init; } = new ObjectQuery.Everything();
+        public ObjectQuery Query { get; init; } = ObjectQuery.Everything;
         public HostEvent<Unit> Changed { get; init; } = HostEvent.Empty<Unit>();
     }
 
@@ -198,10 +198,7 @@ public closed record CanvasExtension {
 
     private static Unit Marked(Marks marks, RectangleF visible, CanvasPaintEventArgs args, Document document) {
         Context context = args.Graphics.ContentContext;
-        return (marks.Query switch {
-            ObjectQuery.Everything => toSeq(document.Objects.Forwards),
-            var query => query.Find(document),
-        }).Filter(item => item.Attributes.Intersects(visible)).Choose(marks.Mark).Iter(draw => draw(context, args.Skin));
+        return marks.Query.Find(document).Filter(item => item.Attributes.Intersects(visible)).Choose(marks.Mark).Iter(draw => draw(context, args.Skin));
     }
 
     private static IO<Unit> Floated(Canvas canvas, Floating item)
@@ -358,7 +355,7 @@ public closed record CanvasExtension {
     private static bool DeletesRestricted(CanvasActions actions) => !actions.AllowDeleteObject || !actions.AllowDeleteWire || actions.DeleteWireFilter is not null;
 
     private static IO<Unit> DeleteRestricted(Document document, CanvasActions restrictions)
-        => DocumentEdit.Apply(document, ("Delete", "Selection"), () => {
+        => document.Edit(("Delete", "Selection"), IO.lift(() => {
             ObjectList objects = document.Objects;
             Seq<(WireEnds Wire, Guid Source, Guid Target)> protectedWires = toSeq(objects.AllWires).Choose(wire =>
                 from pair in WireGraph.Endpoints(document, wire)
@@ -367,10 +364,8 @@ public closed record CanvasExtension {
             HashSet<Guid> kept = toHashSet(protectedWires.Bind(static row => Seq(row.Source, row.Target)));
             Seq<Guid> removed = restrictions.AllowDeleteObject
                 ? toSeq(objects.SelectedObjects).Map(static member => member.InstanceId).Filter(id => !kept.Contains(id)).Strict() : [];
-            return Seq<DocumentEdit>(new DocumentEdit.Change(new ObjectQuery.Ids(removed), new Documents.ObjectChange.Removed {
-                Wires = toSeq(objects.SelectedWires.Except(protectedWires.Select(static row => row.Wire))).Strict(),
-            }));
-        }).Map(unit);
+            return Seq(DocumentEdit.Disconnect(toSeq(objects.SelectedWires.Except(protectedWires.Select(static row => row.Wire))).Strict()), DocumentEdit.Delete(removed));
+        })).Map(unit);
 
     private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions actions) {
         Seq<MenuItem> barred = Seq<(MenuItem Item, bool Allowed)>(
@@ -409,7 +404,7 @@ internal static class CanvasEvents {
 
     internal static IO<Unit> InDocument(Canvas canvas, Func<Document, IO<Unit>> attach)
         => from scope in IO.env
-           let subscription = new DocumentSync.Attachment<Document>(attach)
+           let subscription = new Attachment<Document>(attach)
            let open = IO.lift(() => canvas.Document).Bind(subscription.Set).OnMainThread.Scoped(Some(scope))
            from released in Scopes.Released(subscription.Set(target: null).OnMainThread)
            from changed in DocumentChanged(canvas).Within(_ => open)
@@ -420,7 +415,7 @@ internal static class CanvasEvents {
         => DocumentChanged(canvas).Within(_ => refresh) >> InDocument(canvas, document => ModelChanged(canvas, document).PerTurn().Within(_ => refresh));
 
     internal static HostEvent<Unit> ModelChanged(Canvas canvas, Document document)
-        => DocumentHistory.Changed(document.Undo)
+        => document.Undo.Changed
             + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler).Signal()
             + HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler).Signal()
             + HostEvent.Of<EventHandler, Unit>(handler => canvas.DocumentModified += handler, handler => canvas.DocumentModified -= handler,

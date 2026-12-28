@@ -34,7 +34,7 @@ public static class ParameterValue {
 
     public static IO<bool> Apply<T>(IParameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, VerbNoun name, Guid gesture = default) where T : notnull
         => IO.lift(() => parameter.Document is { } document
-            ? DocumentEdit.Apply(document, name, () => DocumentEdit.Assign.Updated(parameter, change, gesture)).Map(static applied => applied.ActionCount > 0)
+            ? document.Edit(name, DocumentEdit.SetData(parameter, change, gesture)).Map(static edited => edited.ActionCount > 0)
             : IO.lift(() =>
                 from ready in Fault.Unless(!parameter.IsDriven(), RhinoReason.Unwritable, parameter.InstanceId)
                 let before = parameter.PersistentData

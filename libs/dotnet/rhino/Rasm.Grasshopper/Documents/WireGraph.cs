@@ -8,6 +8,7 @@ using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Condensation;
 using QuikGraph.Graphviz;
 using QuikGraph.Graphviz.Dot;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
@@ -78,6 +79,8 @@ public sealed class WireGraph {
         => from source in Optional(document.Objects.FindParameter(wire.Source))
            from target in Optional(document.Objects.FindParameter(wire.Target))
            select (source, target);
+
+    internal static Seq<IParameter> Ends(Document document, Connections links) => Conversions.Rows(links.Forwards.Select(document.Objects.FindParameter));
 
     public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
         => Optional(document.Objects.Find(pair.Target)).ToSeq()

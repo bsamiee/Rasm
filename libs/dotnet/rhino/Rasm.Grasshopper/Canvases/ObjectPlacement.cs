@@ -91,7 +91,7 @@ public closed record ObjectPlacement {
                 fun(static ObjectPlacement (SnappingSettings _) => new Layered())))
         .Map(static place => new CanvasCommand(
             place(SnappingSettings.Default).Nomen,
-            new CanvasAction.Edit(_ => IO.lift(static () => SnappingSettings.Current).Map(settings => Seq<DocumentEdit>(new DocumentEdit.Arrange(new ObjectQuery.Selected(), place(settings)))))) {
+            new CanvasAction.Edit(_ => IO.lift(static () => SnappingSettings.Current).Map(settings => Seq(DocumentEdit.Arrange(ObjectQuery.Selected(), place(settings)))))) {
             Places = [new CommandPlace.Menu()],
             Requires = [CanvasAllowance.Drag],
             Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },
@@ -176,8 +176,8 @@ public closed record ObjectPlacement {
             return (restore, changed.Count) switch {
                 (_, 0) => unitIO,
                 (true, _) => original,
-                (false, var count) => DocumentEdit.Apply(Document, ("Nudge", count is 1 ? "Object" : "Objects"),
-                        changed.Map<DocumentEdit>(row => new DocumentEdit.Effect(_ => (row.Prior, unitIO)))).Map(unit)
+                (false, var count) => Document.Edit(("Nudge", count is 1 ? "Object" : "Objects"),
+                        DocumentEdit.Of((_, actions) => IO.lift(() => changed.Iter(row => actions.Add(row.Prior))))).Map(unit)
                     | @catch(error => original >> IO.fail<Unit>(error)),
             };
         }

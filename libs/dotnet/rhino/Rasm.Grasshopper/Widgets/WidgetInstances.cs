@@ -430,7 +430,7 @@ internal sealed class WidgetInstances<TState>(
     private static IO<Unit> Committed(Component owner, Seq<EditScope> scopes, Commit<TState> commit) {
         HashSet<Key> requested = commit.Selection.IfNone(() => toHashSet(scopes.Bind(static scope => scope.Rows.Map(static row => row.Selection))));
         return (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                from applied in DocumentEdit.Apply(document, new VerbNoun(commit.Name, owner.Nomen.Name), () => {
+                from edited in document.Edit((commit.Name, owner.Nomen.Name), IO.lift(() => {
                     Seq<(EditScope Scope, Seq<Instance<TState>> Rows)> current = scopes.Map(scope =>
                         (Scope: scope, Rows: scope.Rows.Filter(row => requested.Contains(row.Selection)).Strict())).Strict();
                     Guid gesture = Guid.NewGuid();
@@ -438,7 +438,7 @@ internal sealed class WidgetInstances<TState>(
                                held.Rows.Map(static row => row.Selection)))), RhinoReason.Declined, owner.InstanceId)
                            from edits in current.Traverse(held => held.Scope.Widget.Planned(held.Rows, commit, held.Scope.Owns, gesture)).As()
                            select edits.Flatten().Strict();
-                })
+                }))
                 select unit).OnMainThread;
     }
 
@@ -459,10 +459,10 @@ internal sealed class WidgetInstances<TState>(
                let first = bindings[0].Binding
                from shared in Fault.Unless(bindings.ForAll(row => ReferenceEquals(first.Parameter, row.Binding.Parameter)
                    && ReferenceEquals(first.Persistent, row.Binding.Persistent)), RhinoReason.Mismatched, link.Link.Key)
-               from assignments in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
-               select assignments).As()
+               from stored in link.Link.Stored(first, bindings.Map(static row => (row.Site, row.After)), gesture)
+               select stored).As()
            from valid in Fault.Unless(rows.ForAll(owns), RhinoReason.Declined, Owner.InstanceId)
-           select edits.Flatten().Strict();
+           select edits.Strict();
 
     // --- [VALIDITY]
 

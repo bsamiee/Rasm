@@ -126,10 +126,8 @@ internal sealed class ComponentHost {
         DropDown<int> choice = new(input.Nomen, chosen => ignore(Session.Run(Optional(input.Document)
             .Filter(_ => Editable(typed))
             .Match(
-                Some: document => DocumentEdit.Apply(document, (nameof(Choose), input.Nomen.Name),
-                    new DocumentEdit.Assign(input, typed.PersistentData.WithPear(typed.PersistentData.FirstSite(Access.Item), Garden.Pear(chosen), preserve: true)) {
-                        Expected = Some<ITree>(typed.PersistentData),
-                    }).Map(unit),
+                Some: document => document.Edit((nameof(Choose), input.Nomen.Name), DocumentEdit.SetData(input,
+                    typed.PersistentData.WithPear(typed.PersistentData.FirstSite(Access.Item), Garden.Pear(chosen), preserve: true), Some<ITree>(typed.PersistentData))).Map(unit),
                 None: static () => unitIO))));
         _ = toSeq(typed.Presets.AllPresets).Iter(preset => choice.AddOption(preset.Value,
             new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), input.Nomen.Info)));
@@ -273,7 +271,7 @@ internal sealed class ComponentHost {
                       + HostEvent.Of<ObjectEventArgs>(handler => Owner.ActivityChanged += handler, handler => Owner.ActivityChanged -= handler)
                       + HostEvent.Of<ObjectEventArgs>(handler => Owner.Expired += handler, handler => Owner.Expired -= handler)
                   from watching in (owner.Signal() + WidgetPreview.Changed(display) + HostEvent.Of(_widgetRules).Signal() + HostEvent.Of(_pose).Signal()
-                          + DocumentHistory.Changed(document.Undo).Choose(_ => Conversions.Present(_widgetRules.Value.Exists(held =>
+                          + document.Undo.Changed.Choose(_ => Conversions.Present(_widgetRules.Value.Exists(held =>
                               held.Preview.Overrides != WidgetPreview.ColoursOf(Owner)), unit))
                           + HostEvent.Of<ParameterEventArgs>(handler => Owner.Parameters.ParameterDisplayChanged += handler,
                               handler => Owner.Parameters.ParameterDisplayChanged -= handler).Signal()

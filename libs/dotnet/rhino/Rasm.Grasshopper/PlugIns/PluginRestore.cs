@@ -71,7 +71,7 @@ public static class PluginRestore {
         Option<IProgress<string>> log = default)
         => from required in Required(document)
            from packages in Restore(required, installation, log)
-           from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread.Uninterrupted)
+           from restored in document.Exclusively(IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread.Uninterrupted)
            select (packages, restored);
 
     public static IO<Seq<Fin<RestoreReport>>> Restore(

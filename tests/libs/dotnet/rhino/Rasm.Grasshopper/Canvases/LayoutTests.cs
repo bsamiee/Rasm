@@ -29,11 +29,10 @@ public sealed class LayoutTests {
             PointF[] initial = [new(origin + 375, 196), new(origin, 72), new(origin + 159, 121)];
             await RhinoHost.RunAsync((
                 from graph in Relays(initial)
-                let edit = new DocumentEdit.Arrange(new ObjectQuery.Everything(),
-                    new ObjectPlacement.Align(Orientation.Vertical, 0), new ObjectPlacement.Space(Orientation.Horizontal, Some(gap)))
-                from arranged in DocumentEdit.Apply(graph.Document, ("Stack", "Row"), edit)
+                let edit = DocumentEdit.Arrange(ObjectQuery.Everything, new ObjectPlacement.Align(Orientation.Vertical, 0), new ObjectPlacement.Space(Orientation.Horizontal, Some(gap)))
+                from arranged in graph.Document.Edit(("Stack", "Row"), edit)
                 let bounds = graph.Rows.Map(static row => row.Attributes.AggregateBounds).Strict()
-                from repeated in DocumentEdit.Apply(graph.Document, ("Stack", "Row"), edit)
+                from repeated in graph.Document.Edit(("Stack", "Row"), edit)
                 from observed in IO.lift(() => {
                     Assert.Equal(bounds[1].Top, bounds[0].Top, precision: 3);
                     Assert.Equal(bounds[1].Top, bounds[2].Top, precision: 3);
@@ -51,8 +50,8 @@ public sealed class LayoutTests {
     public Task DistributionWithoutAFixedGapKeepsTheOuterEdgesAndEqualisesTheSpaceBetweenNeighbours()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(300, 91), new PointF(170, -30), new PointF(-100, 16))
-            from placed in DocumentEdit.Apply(graph.Document, ("Distribute", "Row"),
-                new DocumentEdit.Arrange(new ObjectQuery.Everything(), new ObjectPlacement.Space(Orientation.Horizontal, None)))
+            from placed in graph.Document.Edit(("Distribute", "Row"),
+                DocumentEdit.Arrange(ObjectQuery.Everything, new ObjectPlacement.Space(Orientation.Horizontal, None)))
             from observed in IO.lift(() => Assert.Equal([new PointF(300, 91), new PointF(100, -30), new PointF(-100, 16)],
                 graph.Rows.Map(static row => row.Attributes.Pivot)))
             select unit).Bracket().OnMainThread);
@@ -65,8 +64,8 @@ public sealed class LayoutTests {
             let source = graph.Rows[1]
             let target = graph.Rows[0]
             from connected in IO.lift(() => Assert.True(Connections.Connect(source, target, ActionList.Empty)))
-            from arranged in DocumentEdit.Apply(graph.Document, ("Arrange", "Pair"),
-                new DocumentEdit.Arrange(new ObjectQuery.Everything(), new ObjectPlacement.Layered(), new ObjectPlacement.Level()))
+            from arranged in graph.Document.Edit(("Arrange", "Pair"),
+                DocumentEdit.Arrange(ObjectQuery.Everything, new ObjectPlacement.Layered(), new ObjectPlacement.Level()))
             from observed in IO.lift(() => {
                 Assert.Equal(200f, target.Attributes.Pivot.X);
                 Assert.True(source.Attributes.AggregateBounds.Right < target.Attributes.AggregateBounds.Left);
@@ -87,8 +86,8 @@ public sealed class LayoutTests {
             })
             let grid = new ObjectPlacement.Grid(SnapSpace.CreateOrthogonal(0, 0, 20, 30))
             let moves = ObjectPlacement.Arranged(graph.Document, [grouping, graph.Rows[0]], [grid], SnappingSettings.Default)
-            from arranged in DocumentEdit.Apply(graph.Document, ("Snap", "Group"),
-                new DocumentEdit.Arrange(new ObjectQuery.Ids(grouping.InstanceId, graph.Rows[0].InstanceId), grid))
+            from arranged in graph.Document.Edit(("Snap", "Group"),
+                DocumentEdit.Arrange(Seq(grouping.InstanceId, graph.Rows[0].InstanceId), grid))
             from observed in IO.lift(() => {
                 Assert.Equal([graph.Rows[0].InstanceId, graph.Rows[1].InstanceId], moves.Map(static move => move.Object.InstanceId));
                 Assert.Equal([new PointF(-20, 30), new PointF(60, -90), new PointF(127, 163)], graph.Rows.Map(static row => row.Attributes.Pivot));
@@ -103,7 +102,7 @@ public sealed class LayoutTests {
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(30, 72), new PointF(30, 73))
             let before = graph.Rows[0].Attributes.AggregateBounds.Bottom - graph.Rows[1].Attributes.AggregateBounds.Top
-            from arranged in DocumentEdit.Apply(graph.Document, ("Tidy", "Pair"), new DocumentEdit.Arrange(new ObjectQuery.Everything(), new ObjectPlacement.Tidy()))
+            from arranged in graph.Document.Edit(("Tidy", "Pair"), DocumentEdit.Arrange(ObjectQuery.Everything, new ObjectPlacement.Tidy()))
             from observed in IO.lift(() => {
                 Assert.True(before > 0);
                 Assert.True(graph.Rows[0].Attributes.AggregateBounds.Bottom <= graph.Rows[1].Attributes.AggregateBounds.Top);
@@ -117,7 +116,7 @@ public sealed class LayoutTests {
             from graph in Relays(new PointF(-100, 0), new PointF(230, 205), new PointF(500, 400))
             let frame = new RectangleF(100, 100, 300, 250)
             let sizes = graph.Rows.Map(static row => row.Attributes.AggregateBounds.Size).Strict()
-            from arranged in DocumentEdit.Apply(graph.Document, ("Frame", "Row"), new DocumentEdit.Arrange(new ObjectQuery.Everything(), new ObjectPlacement.Frame(frame)))
+            from arranged in graph.Document.Edit(("Frame", "Row"), DocumentEdit.Arrange(ObjectQuery.Everything, new ObjectPlacement.Frame(frame)))
             from observed in IO.lift(() => {
                 Assert.All(graph.Rows, row => Assert.True(frame.Contains(row.Attributes.AggregateBounds)));
                 Assert.Equal(sizes, graph.Rows.Map(static row => row.Attributes.AggregateBounds.Size));

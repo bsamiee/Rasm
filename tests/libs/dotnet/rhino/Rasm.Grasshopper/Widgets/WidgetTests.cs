@@ -139,9 +139,9 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromArrays<WidgetState>(paths,
                 [[new(2), new(3), new(5)], [new(7), new(11)], [new(17), new(19)], [new(23), new(29)]]))
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
-            from shown in DocumentEdit.Apply(graph.Document, ("Show", link.Nomen.Name), new DocumentEdit.Sides(graph.Component, new SideEdit.Show(link, Shown: true)))
-            from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name),
-                new DocumentEdit.Assign(link, Garden.TreeFromArrays<double>(new Paths([Grasshopper2.Data.Path.Zero, paths[0], paths[1], paths[2]]),
+            from shown in graph.Document.Edit(("Show", link.Nomen.Name), DocumentEdit.ShowParameter(graph.Component, link, shown: true))
+            from assigned in graph.Document.Edit(("Set", link.Nomen.Name),
+                DocumentEdit.SetData(link, Garden.TreeFromArrays<double>(new Paths([Grasshopper2.Data.Path.Zero, paths[0], paths[1], paths[2]]),
                     [[999], [31, 37], [], [41, 0]], nulls: [[false], [false, false], [], [false, true]])))
             let archive = GrasshopperIO.DataBase.Node.Create(nameof(Document))
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects)).OnMainThread
@@ -163,8 +163,8 @@ public sealed class WidgetTests(Fixtures fixtures) {
         => RhinoHost.RunAsync((
             from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2), new(7)]))
             let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
-            from shown in DocumentEdit.Apply(graph.Document, ("Show", link.Nomen.Name), new DocumentEdit.Sides(graph.Component, new SideEdit.Show(link, Shown: true)))
-            from assigned in DocumentEdit.Apply(graph.Document, ("Set", link.Nomen.Name), new DocumentEdit.Assign(link, Garden.TreeFromList([17d])))
+            from shown in graph.Document.Edit(("Show", link.Nomen.Name), DocumentEdit.ShowParameter(graph.Component, link, shown: true))
+            from assigned in graph.Document.Edit(("Set", link.Nomen.Name), DocumentEdit.SetData(link, Garden.TreeFromList([17d])))
             from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from undo in IO.lift(() => {
                 Assert.Equal([34d, 14d], Definition.Output<double>(graph.Component).AllItems);

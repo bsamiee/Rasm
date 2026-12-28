@@ -70,7 +70,7 @@ public abstract record Port {
 
     internal abstract Fin<object?> Setting(Component owner, Solving? at = null);
 
-    internal abstract Fin<ObjectChange.Stored> Stored(object? value);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, object? value);
 
     internal abstract Option<BarControl> Row(IDocumentObject owner);
 
@@ -122,9 +122,9 @@ public sealed record Port<T> : Port where T : notnull {
         })
             .ToFin(Fault.Of(RhinoReason.Missing, Key)).Map(static object? (value) => Garden.Pear(value));
 
-    internal override Fin<ObjectChange.Stored> Stored(object? value)
+    internal override Fin<DocumentEdit> Stored(Component owner, object? value)
         => Conversions.Cast<T>(value is Pear<T> pear ? pear.Item : value, Key).Bind(Entered)
-            .Map(held => ObjectValue.Storing(Key, held));
+            .Map(held => ObjectValue.Storing(owner, Key, held));
 
     private Fin<T> Entered(T value) => Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As();
 
@@ -169,9 +169,7 @@ public sealed record Port<T> : Port where T : notnull {
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
                                                                       from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
                                                                       from checkedValue in Entered(value)
-                                                                      from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
-                                                                          ? unit
-                                                                          : Session.Run(ObjectValue.Storing(Key, checkedValue, gesture).Commit(owner, ("Set", Nomen.Name)))
+                                                                      from stored in Session.Run(ObjectValue.Modify(owner, Key, latest, ("Set", Nomen.Name), _ => Fin.Succ(checkedValue), gesture))
                                                                       select checkedValue;
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed

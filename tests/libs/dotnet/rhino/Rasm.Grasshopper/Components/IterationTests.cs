@@ -69,8 +69,8 @@ public sealed class IterationTests {
             from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))
             from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([25, -10, 46], Definition.Output<int>(graph.Component).AllItems))
-            from changed in DocumentEdit.Apply(graph.Document, ("Change", "Scale"),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
+            from changed in graph.Document.Edit(("Change", "Scale"),
+                DocumentEdit.SetData(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
             from second in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from refreshed in IO.lift(() => Assert.Equal([7, 17, 1], Definition.Output<int>(graph.Component).AllItems))
             select unit).Bracket());

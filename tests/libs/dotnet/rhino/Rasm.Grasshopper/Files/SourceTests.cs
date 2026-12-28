@@ -108,8 +108,8 @@ public sealed class SourceTests(Fixtures fixtures) {
         double[] differences = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([7d]))
             from saved in new GrasshopperTarget.File(original).Write(graph.Document, FileContents.Objects)
-            from edited in DocumentEdit.Apply(graph.Document, ("Change", "Stock"),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([23d])))
+            from edited in graph.Document.Edit(("Change", "Stock"),
+                DocumentEdit.SetData(graph.Component.Parameters.Input(0), Garden.TreeFromList([23d])))
             from copied in new GrasshopperTarget.Copy(copy).Write(graph.Document, FileContents.Objects)
             from borrowed in new GrasshopperSource.OnDisk(original).Open(new Opening { Blocking = [graph.Document] }).Bracket()
             from associated in IO.lift(() => {
@@ -216,10 +216,10 @@ public sealed class SourceTests(Fixtures fixtures) {
             from document in GrasshopperHost.Inert
             from first in use(() => new MemoryStream(content, writable: false))
             from second in use(() => new MemoryStream(content, writable: false))
-            from left in DocumentEdit.Apply(document, ("Merge", "Left"),
-                new DocumentEdit.Merge(new GrasshopperSource.Content(first), new PointF(-300, 20)))
-            from right in DocumentEdit.Apply(document, ("Merge", "Right"),
-                new DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
+            from left in document.Edit(("Merge", "Left"),
+                DocumentEdit.Merge(new GrasshopperSource.Content(first), new PointF(-300, 20)))
+            from right in document.Edit(("Merge", "Right"),
+                DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
             from observed in IO.lift(() => {
                 Assert.Equal(4, document.Objects.Count);
                 Seq<WireEnds> wires = Seq(left, right).Map(copy => {
