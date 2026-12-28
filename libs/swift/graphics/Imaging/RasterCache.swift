@@ -385,7 +385,7 @@ public struct RasterSnapshot: Equatable, Sendable {
     private func empty(width: Int = 0, height: Int = 0) -> Self { Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: [:]) }
 }
 
-public final class RasterCache: Sendable {
+public final class RasterCache: MemoryPressureResponder {
     public struct Configuration: Equatable, Sendable {
         public var frameTTL: UInt64
         public var idleDuration: Duration
@@ -432,21 +432,18 @@ public final class RasterCache: Sendable {
         }
     }
 
+    public let pressure = PressureSubscription()
     private let editBakeDimensionLimit: Int
     private let elapsed: @Sendable () -> Duration
     private let state: Mutex<CacheState>
     private let preparations = SharedTasks<Preparation, any MTLTexture, RenderingError>()
-    private let pressure = PressureSubscription()
 
     public init<C: Clock<Duration>>(configuration: Configuration = .standard, clock: C = ContinuousClock()) {
         let start = clock.now
         self.editBakeDimensionLimit = configuration.maxEditBakeDimension
         self.elapsed = { start.duration(to: clock.now) }
         self.state = Mutex(CacheState(textures: TieredCache(configuration)))
-        switch configuration.pressurePolicy {
-        case .manual: ()
-        case .automatic: observeSystemPressure()
-        }
+        observePressure(by: configuration.pressurePolicy)
     }
 
     public var count: Int { state.withLock { held in held.textures.count } }
@@ -513,9 +510,8 @@ public final class RasterCache: Sendable {
                 switch larger {
                 case nil: scaled = source
                 case let larger?:
-                    let space = try queue.colorContract.colorSpace(for: .working)
                     let filter = CIFilter.lanczosScaleTransform()
-                    filter.inputImage = try ImageTexture(larger, colorSpace: space, orientation: .downMirrored, alpha: .premultiplied).image().clampedToExtent()
+                    filter.inputImage = try queue.picture(rendered: larger).image().clampedToExtent()
                     filter.scale = Float(height) / Float(larger.height)
                     filter.aspectRatio = Float(width) / Float(larger.width) / filter.scale
                     switch filter.outputImage {
@@ -573,12 +569,6 @@ public final class RasterCache: Sendable {
 
     // --- [MEMORY_PRESSURE]
 
-    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
-
-    @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.observe(levels) { [weak self] level in self?.applyMemoryPressure(level) }
-    }
-
     @discardableResult public func applyMemoryPressure(_ level: MemoryPressure) -> Int {
         state.withLock { held in
             held.waiters = held.waiters.mapValues { waiter in
@@ -587,6 +577,4 @@ public final class RasterCache: Sendable {
             return held.textures.release(under: level)
         }
     }
-
-    public func stopObservingPressure() { pressure.stop() }
 }

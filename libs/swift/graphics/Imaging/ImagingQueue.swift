@@ -1,4 +1,3 @@
-internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -15,11 +14,6 @@ public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PressurePolicy: Sendable {
-    case manual
-    case automatic
-}
 
 public struct ImageTexture: Sendable {
     public let texture: any MTLTexture
@@ -46,21 +40,6 @@ public struct ImageTexture: Sendable {
         case nil: throw .unreadableImage(nil)
         }
     }
-}
-
-internal final class PressureSubscription: Sendable {
-    private let task = Mutex<Task<Void, Never>?>(nil)
-
-    deinit { stop() }
-
-    func observe<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S, handler: @escaping @Sendable (MemoryPressure) async -> Void) -> Task<Void, Never> {
-        let next = Task { await levels.prefix(while: { _ in !Task.isCancelled }).forEach(handler) }
-        let previous = task.withLock { held in exchange(&held, with: next) }
-        previous?.cancel()
-        return next
-    }
-
-    func stop() { task.withLock { held in held.take() }?.cancel() }
 }
 
 actor PixelBufferTextureCache {
@@ -111,7 +90,7 @@ actor PixelBufferTextureCache {
     func flush() { CVMetalTextureCacheFlush(cache, 0) }
 }
 
-final class ImageResources: Sendable {
+final class ImageResources: MemoryPressureResponder {
     private struct Context: Hashable {
         let device: ObjectIdentifier
         let space: PixelColorSpace
@@ -122,7 +101,7 @@ final class ImageResources: Sendable {
     let queue: any MTLCommandQueue
     let context: CIContext
     let textureCache: PixelBufferTextureCache
-    private let pressure = PressureSubscription()
+    let pressure = PressureSubscription()
 
     init(device: any MTLDevice, color: PixelContract, label: String) throws(RenderingError) {
         let queue: any MTLCommandQueue =
@@ -152,8 +131,6 @@ final class ImageResources: Sendable {
         }
     }
 
-    func observeSystemPressure() { _ = pressure.observe(MemoryPressure.levels().filter { level in level > .normal }) { [weak self] level in await self?.applyMemoryPressure(level) } }
-
     func applyMemoryPressure(_ level: MemoryPressure) async {
         await textureCache.flush()
         switch level {
@@ -163,11 +140,11 @@ final class ImageResources: Sendable {
     }
 }
 
-public final class ImagingQueue: Sendable {
+public final class ImagingQueue: MemoryPressureResponder {
     public let ring: FrameRing
     public let colorContract: PixelContract
+    public let pressure = PressureSubscription()
     private let resources: ImageResources
-    private let pressure = PressureSubscription()
 
     fileprivate init(ring: FrameRing, colorContract: PixelContract, resources: ImageResources) {
         self.ring = ring
@@ -178,10 +155,7 @@ public final class ImagingQueue: Sendable {
     public convenience init(ring: FrameRing, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue") throws(RenderingError) {
         let resources = try ImageResources(device: ring.device, color: colorContract, label: label)
         self.init(ring: ring, colorContract: colorContract, resources: resources)
-        switch pressurePolicy {
-        case .manual: ()
-        case .automatic: observeSystemPressure()
-        }
+        observePressure(by: pressurePolicy)
     }
 
     public convenience init(
@@ -301,15 +275,14 @@ public final class ImagingQueue: Sendable {
         try await resources.textureCache.makeTexture(from: pixelBuffer, pixelFormat: pixelFormat, planeIndex: planeIndex, fallback: colorContract.pixelFormat(for: .working))
     }
 
+    public func picture(rendered texture: any MTLTexture, role: ColorRole = .working) throws(RenderingError) -> ImageTexture {
+        let alpha: metal_pixel_alpha = colorContract.alphaMode(for: role) == .premultiplied ? .premultiplied : .opaque
+        return ImageTexture(texture, colorSpace: try colorContract.colorSpace(for: role), orientation: .downMirrored, alpha: alpha)
+    }
+
     public func flushTextureCache() async { await resources.textureCache.flush() }
 
     // --- [MEMORY_PRESSURE]
-
-    public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
-
-    @discardableResult public func observePressure<S: AsyncSequence<MemoryPressure, Never> & Sendable>(_ levels: S) -> Task<Void, Never> {
-        pressure.observe(levels) { [weak self] level in await self?.applyMemoryPressure(level) }
-    }
 
     public func applyMemoryPressure(_ level: MemoryPressure) async {
         await resources.applyMemoryPressure(level)
@@ -318,8 +291,6 @@ public final class ImagingQueue: Sendable {
         case .critical: ring.releaseIdleMemory()
         }
     }
-
-    public func stopObservingPressure() { pressure.stop() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -364,8 +335,7 @@ extension Renderer {
         case nil: return try await queue.createCGImage(from: image, bounds: extent.integral, role: outputRole, highlights: highlights)
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
-            let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
-            let evaluated = try program(source, queue)
+            let evaluated = try program(queue.picture(rendered: texture), queue)
             try await queue.render(image, to: texture, bounds: extent.integral, role: .working)
             return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole, highlights: highlights)
         }
