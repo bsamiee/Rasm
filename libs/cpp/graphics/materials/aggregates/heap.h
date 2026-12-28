@@ -96,8 +96,8 @@ struct Heap_reach {
         const float breadth = scale * safe_div(area, metal::max(length, metal::sqrt(area)));
         const float within = metal::min(area * scale * scale, breadth * metal::max(breadth, at.footprint()));
         const float count = grain_population(at, metal::sqrt(within));
-        const Dual<2> stray = grain_deviation(at, breadth, resolved, 0.0F, branch(heap.seed, 2U));
-        return {count, stray * metal::sqrt(grain_population(at, breadth) / count)};
+        const Dual<2> scatter = grain_deviation(at, breadth, resolved, 0.0F, branch(heap.seed, 2U));
+        return {count, scatter * metal::sqrt(grain_population(at, breadth) / count)};
     }
 
     auto seen(const Surface_location at) const -> float { return width > 0.0F ? frequency_clamp(at.footprint() / width) : 0.0F; }
@@ -150,7 +150,7 @@ struct Heap {
     auto holds(const uint place) const -> bool { return pieces[place].size > 0.0F; }
 
     template <typename T, typename Earlier>
-    [[gnu::always_inline]] static auto laid(const thread metal::array<T, layers>& before, const T next, const Earlier earlier) -> metal::array<T, layers> {
+    [[gnu::always_inline]] static auto laid(const metal::array<T, layers> before, const T next, const Earlier earlier) -> metal::array<T, layers> {
         return collected<layers>([&](const uint rank) {
             const auto shifted = [&] { return rank == 0U || earlier(before[rank - 1U]) ? next : before[rank - 1U]; };
             return earlier(before[rank]) ? before[rank] : shifted();

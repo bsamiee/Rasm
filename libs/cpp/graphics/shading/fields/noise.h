@@ -1019,7 +1019,7 @@ template <uint Most = shading_octaves_limit_count>
     return self_affine<Most>(at.coordinates(), wavelength, hurst, seed, finest, span, at.tile());
 }
 
-[[gnu::noinline]] static inline auto undulation(const Surface_location& at, const float3 pitch, const uint seed) -> Dual<2> {
+static inline auto undulation(const Surface_location& at, const float3 pitch, const uint seed) -> Dual<2> {
     return along(gradient_noise(seed).repeating(at.tile(), metal::max(pitch, finest_relief))(at), at);
 }
 
@@ -1146,7 +1146,7 @@ template <shading_noise_basis Basis, typename At>
 
 template <int Rank>
 [[gnu::always_inline]] static inline auto noise_warped(const thread field_noise& noise, const thread Noise_place& laid, const float pull) -> Place<Rank, 2, true, true> {
-    return by_reference<true>([&]() __attribute__((always_inline)) {
+    return by_reference([&]() __attribute__((always_inline)) {
         constexpr uint streams = 16U;
         const uint field = branch(noise.seed, 0U);
         const auto still = laid.template place<Rank>();
@@ -1157,7 +1157,7 @@ template <int Rank>
 }
 
 template <shading_noise_basis Basis, int Rank>
-[[gnu::noinline]] static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
+static inline auto noise_answer(const thread field_noise& noise, const thread Noise_place& laid) -> Field_sample {
     constexpr bool bends = Basis != shading_noise_basis_wave && Basis != shading_noise_basis_magic;
     const auto at = bends && noise.distortion != 0.0F ? noise_warped<Rank>(noise, laid, noise.distortion) : laid.template place<Rank>();
     return noise.template answered<Basis>(at, branch(branch(noise.seed, 0U), 1U));

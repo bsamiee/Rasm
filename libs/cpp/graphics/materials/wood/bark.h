@@ -257,14 +257,14 @@ struct Bark_furrow {
                 const Dual<2> rounded = smoothstep(-1.0F, 1.0F, distance) * 2.0F - 1.0F;
                 return bark.furrow(rounded, 1.0F) * sound * -parting.depth * crack.presence;
             };
-            const Dual<2> open = split ? crack.within(crack.opening) * sound * crack.presence : Dual<2>();
+            const Dual<2> gap = split ? crack.within(crack.opening) * sound * crack.presence : Dual<2>();
             return {
                 crack.stock,
                 crack.piece,
                 crack.edge,
-                open,
+                gap,
                 split ? furrowed() : Dual<2>(),
-                crack.lift(motion, 1.0F - open) + crack.settled,
+                crack.lift(motion, 1.0F - gap) + crack.settled,
                 crack.influence(metal::min(0.5F * width, bark.reach)) * sound * crack.presence,
                 split && crack.deep > 0.0F ? slotted(cracks, crack, crack.stock.footprint(), 1.0F).light : 1.0F
             };
