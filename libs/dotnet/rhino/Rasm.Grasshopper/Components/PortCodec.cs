@@ -45,6 +45,9 @@ public abstract record PortCodec {
     internal abstract Fin<AbstractParameter> Create(Port port);
     internal abstract Fin<Option<ITree>> Initial(Port port);
 
+    [System.ComponentModel.Description("Gives a parameter from a file the values and the range this version of the plug-in offers, in place of those it was stored with. One its author configures by hand stays as it is")]
+    internal abstract Unit Renewed(IParameter parameter, Port port);
+
     // --- [CARRIERS]
 
     internal abstract Fin<object?> Unpacked(object? data);
@@ -168,25 +171,34 @@ public sealed record PortCodec<T> : PortCodec where T : notnull {
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
             .Bind(parameter => Try.lift(() => {
                 _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
-                _ = Optional(parameter as IParameter<T>)
-                    .Filter(_ => Carrier.IsNone)
-                    .Iter(typed => Presets.Iter(preset => typed.Presets.Add(preset)));
-                _ = Optional(port as Port<T>)
-                    .Filter(_ => Carrier.IsNone)
-                    .Bind(static typed => typed.Hint)
-                    .Iter(hint => ignore(parameter switch {
-                        NumberParameter number => ignore(number.Hint = hint),
-                        IntegerParameter integer => fun(() => {
-                            int lower = int.CreateSaturating(decimal.Floor(hint.Lower));
-                            int upper = int.Max(lower, int.CreateSaturating(decimal.Ceiling(hint.Upper)));
-                            int current = int.Clamp(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)), lower, upper);
-                            integer.Hint = new UiInteger(current, lower, upper);
-                        })(),
-                        _ => unit,
-                    }));
+                _ = Carrier.IsNone ? Offered(parameter, port) : unit;
                 _ = Configure.Iter(configure => configure(parameter));
                 return parameter;
             }).Run());
+
+    internal override Unit Renewed(IParameter parameter, Port port)
+        => Carrier.Match(
+            Some: carrier => carrier.Renewed(parameter, port),
+            None: () => (Configure.IsSome, parameter) switch {
+                (true, _) => unit,
+                (_, IParameter<int> choices) when this is PortCodec<int> { Indexed: true, Presets: var options } => ParameterLayout.Restored(choices, options),
+                (_, IParameter<T> typed) when !Presets.IsEmpty && parameter is not (IDeclaredParameter or IPin) => fun(typed.Presets.Clear)().Return(Offered(parameter, port)),
+                _ => Offered(parameter, port),
+            });
+
+    private Unit Offered(IParameter parameter, Port port) {
+        _ = Optional(parameter as IParameter<T>).Iter(typed => Presets.Iter(preset => typed.Presets.Add(preset)));
+        return Optional(port as Port<T>).Bind(static typed => typed.Hint).Iter(hint => ignore(parameter switch {
+            NumberParameter number => ignore(number.Hint = hint),
+            IntegerParameter integer => fun(() => {
+                int lower = int.CreateSaturating(decimal.Floor(hint.Lower));
+                int upper = int.Max(lower, int.CreateSaturating(decimal.Ceiling(hint.Upper)));
+                int current = int.Clamp(int.CreateSaturating(decimal.Round(hint.Value, MidpointRounding.ToEven)), lower, upper);
+                integer.Hint = new UiInteger(current, lower, upper);
+            })(),
+            _ => unit,
+        }));
+    }
 
     // --- [CARRIERS]
 

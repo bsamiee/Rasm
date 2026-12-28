@@ -88,8 +88,10 @@ internal sealed class ParameterLayout {
         Seq<IParameter> held = [.. parameters];
         return Planned(ports, held, resize).Map(plan => {
             Seq<System.Action> edits = plan.Rows.Map<System.Action>(row => () => {
-                _ = plan.Used.Contains(row.Parameter.InstanceId) ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
+                bool kept = plan.Used.Contains(row.Parameter.InstanceId);
+                _ = kept ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
                 Describe(row.Port, row.Parameter);
+                _ = kept && resize ? row.Port.Codec.Renewed(row.Parameter, row.Port) : unit;
             });
             return resize ? [
                 .. held.Filter(parameter => !plan.Used.Contains(parameter.InstanceId)).Map<System.Action>(parameter => () => remove(parameter, ActionList.Empty)),
@@ -131,7 +133,7 @@ internal sealed class ParameterLayout {
             .Map(static row => (row.Port, Former: row.Match, Kept: row.Match.Filter(row.Port.Codec.Fits))).Filter(row => resize || row.Kept.IsSome).Strict();
         return resolved.Traverse(row => row.Kept.Match(
                     Some: static parameter => Fin.Succ(parameter),
-                    None: () => Created(row.Port).Map(created => row.Former.Map(former => Replacing(former, created)).IfNone(created)))
+                    None: () => Created(row.Port).Bind(created => Try.lift(() => row.Former.Map(former => Replacing(former, created)).IfNone(created)).Run()))
                 .Map(parameter => (row.Port, parameter))).As()
             .Map(rows => (toHashSet(resolved.Choose(static row => row.Kept).Map(static parameter => parameter.InstanceId)), rows));
     }
@@ -139,8 +141,16 @@ internal sealed class ParameterLayout {
     private static IParameter Replacing(IParameter former, AbstractParameter created) {
         AbstractParameter.SiphonProperties(former, created, StateAspects.Name | StateAspects.Display | StateAspects.Modifiers | StateAspects.Expression
             | (former.PersistentDataWeak.PathCount > 0 ? StateAspects.Data : StateAspects.None));
-        _ = Optional(created as IDeclaredParameter).Iter(declared => toSeq(declared.ValueNames).Filter(former.CustomValues.IsDefined).Iter(name => created.CustomValues.Set(name, value: false)));
+        (created.HardMetaData, created.SoftMetaData, created.Activity) = (former.HardMetaData, former.SoftMetaData, former.Activity);
+        _ = (former.AccessVariability, created.AccessVariability, former.Access) switch {
+            (AccessVariability.None, _, _) or (_, AccessVariability.None, _) or (_, AccessVariability.ItemsAndTwigs, Access.Tree)
+                or (_, AccessVariability.ItemsAndTrees, Access.Twig) or (_, AccessVariability.TwigsAndTrees, Access.Item) => unit,
+            (_, _, var chosen) => fun(() => created.OverrideAccess(chosen, expire: false))(),
+        };
+        _ = Optional(created as IDeclaredParameter).Map(static declared => toSeq(declared.ValueNames)).IfNone([]).Add(ModularComponent.__HiddenWires)
+            .Filter(former.CustomValues.IsDefined).Iter(name => created.CustomValues.Set(name, value: false));
         created.CustomValues.Transfer(former.CustomValues, "*");
+        _ = ModularList.IsOptional(created) && !ModularList.IsOptional(former) ? fun(() => created.CustomValues.Set(ShownKey, value: true))() : unit;
         created.InstanceId = former.InstanceId;
         _ = created.Inputs.Mimic(former.Inputs);
         _ = created.Outputs.Mimic(former.Outputs);
@@ -154,11 +164,8 @@ internal sealed class ParameterLayout {
         Access access = parameter.Access;
         parameter.AccessVariability = port.Variability;
         parameter.CustomValues.Set(PortCodec.KeyName, port.Key.ToString());
-        _ = !created && parameter is IParameter<int> choices && port.Codec.Storage is PortCodec<int> { Indexed: true } codec
-            ? Restored(choices, codec.Presets)
-            : unit;
         _ = port.Placement switch {
-            Placement.Optional option => Modularity(parameter.CustomValues, option),
+            Placement.Optional option => Modularity(parameter.CustomValues, option, created),
             _ when ModularList.IsOptional(parameter) => Seq(ShownKey, ModularComponent.__Optional, ModularComponent.__HideByDefault,
                 ModularComponent.__Category, ModularComponent.__Colour, ModularComponent.__Icon).Iter(parameter.CustomValues.Delete),
             Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => unit,
@@ -167,7 +174,7 @@ internal sealed class ParameterLayout {
             .Iter(typed => typed.OverrideAccess(port.Access, expire: false));
     }
 
-    private static Unit Restored(IParameter<int> parameter, Seq<Preset<int>> choices) {
+    internal static Unit Restored(IParameter<int> parameter, Seq<Preset<int>> choices) {
         Presets<int> presets = parameter.Presets;
         return presets.AllPresets.Select(static preset => (preset.Name, preset.Info, preset.Value))
             .SequenceEqual(choices.Select(static preset => (preset.Name, preset.Info, preset.Value))) ? unit : Update();
@@ -183,8 +190,8 @@ internal sealed class ParameterLayout {
         }
     }
 
-    private static Unit Modularity(KeyedValues values, Placement.Optional option) {
-        values.Set(ShownKey, values.Get(ShownKey, !values.Get(ModularComponent.__HideByDefault, option.Hidden)));
+    private static Unit Modularity(KeyedValues values, Placement.Optional option, bool created) {
+        values.Set(ShownKey, values.Get(ShownKey, (!created && !values.Get(ModularComponent.__Optional, @default: false)) || !values.Get(ModularComponent.__HideByDefault, option.Hidden)));
         values.Set(ModularComponent.__Optional, value: true);
         values.Set(ModularComponent.__HideByDefault, option.Hidden);
         values.Set(ModularComponent.__Category, option.Category);

@@ -37,7 +37,8 @@ public abstract record ValueDefinition<T>(Guid Id) : ObjectDefinition(Id) where 
         => (Control || TypeDefinition.Declared<T>().Bind(static type => type.Control)).Map(create => create(parameter));
 
     internal Unit Bind(Parameter<T> parameter) {
-        _ = (Presets + TypeDefinition.Declared<T>().Map(static type => type.Presets).IfNone([])).Iter(preset => parameter.Presets.Add(preset));
+        Seq<Preset<T>> presets = Presets + TypeDefinition.Declared<T>().Map(static type => type.Presets).IfNone([]);
+        _ = presets.IsEmpty ? unit : fun(parameter.Presets.Clear)().Return(presets.Iter(preset => parameter.Presets.Add(preset)));
         return Attach(parameter);
     }
 }
