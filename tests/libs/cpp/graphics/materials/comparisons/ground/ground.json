@@ -60,12 +60,7 @@
                 "moisture": 0.24,
                 "debris": {
                     "bark": { "heap": { "share": 0.15, "depth": 0.0014, "draping": 0.78 }, "piece": { "length": 0.028, "width": 0.43, "tilt": 0.037, "thickness": 0.0012 }, "matrix": { "body": { "roughness": 0.88 } }, "color": [[0, [0.335, 0.156, 0.066]]] },
-                    "chip": {
-                        "heap": { "share": 0.095, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } },
-                        "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 },
-                        "matrix": { "body": { "roughness": 0.94 } },
-                        "color": [[0, [0.34, 0.216, 0.126]]]
-                    }
+                    "chip": { "heap": { "share": 0.095, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } }, "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 }, "matrix": { "body": { "roughness": 0.94 } }, "color": [[0, [0.34, 0.216, 0.126]]] }
                 }
             },
             {

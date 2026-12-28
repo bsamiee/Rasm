@@ -75,21 +75,7 @@
             {
                 "stage": "material_fractures",
                 "base": "joints",
-                "network": {
-                    "spacing": 0.277,
-                    "length": 0.41,
-                    "finest": 0.128,
-                    "depth": 0.01,
-                    "aperture": 0.0043,
-                    "maturity": 0.85,
-                    "bend": 0.43,
-                    "turn": 1.18,
-                    "spread": 0.89,
-                    "division": 0.34,
-                    "rounding": 0.14,
-                    "walls": { "amplitude": 0.012, "wavelength": 0.179, "hurst": 0.59 },
-                    "seed": 14
-                },
+                "network": { "spacing": 0.277, "length": 0.41, "finest": 0.128, "depth": 0.01, "aperture": 0.0043, "maturity": 0.85, "bend": 0.43, "turn": 1.18, "spread": 0.89, "division": 0.34, "rounding": 0.14, "walls": { "amplitude": 0.012, "wavelength": 0.179, "hurst": 0.59 }, "seed": 14 },
                 "motion": { "rise": 0.0016, "tilt": 0.012 },
                 "chips": { "size": 0.009, "share": 0.17 },
                 "filling": { "body": { "color": [0.376, 0.173, 0.068] }, "margin": { "color": [0.422, 0.232, 0.09] }, "margin_width": 0.002, "opacity": 0.46 }
@@ -111,7 +97,10 @@
                 "crust": { "mottle": 0.48, "patch": 0.08, "body": { "color": [0.18, 0.174, 0.165], "roughness": 0.48 }, "spots": { "marks": { "share": 0.018 } } },
                 "refolding": 9,
                 "sheen": 0.19,
-                "color": [[0, [0.013, 0.013, 0.016]], [7, [0.191, 0.188, 0.207]]],
+                "color": [
+                    [0, [0.013, 0.013, 0.016]],
+                    [7, [0.191, 0.188, 0.207]]
+                ],
                 "age": 1.08,
                 "toe": { "base": "lava_toe", "thickness": 0.048, "width": 0.44 },
                 "toes": { "share": 2.38, "depth": 0.043, "least": 0.59, "draping": 0.61, "direction": 0.86, "disorder": 0.41 }
@@ -212,12 +201,7 @@
             },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0036, "wavelength": 0.13, "hurst": 0.72, "finest": 0.0031 }, "splitting": 0, "bruising": 0.07 },
             { "stage": "material_rind", "base": "spalled", "thickness": 0.0034 },
-            {
-                "stage": "material_fractures",
-                "base": "joints",
-                "network": { "spacing": 0.38, "length": 0.64, "finest": 0.35, "division": 0, "depth": 0.013, "aperture": 0.005, "maturity": 0.73, "seed": 91, "attitude": { "strike": 1.56 } },
-                "motion": { "rise": 0.002, "tilt": 0.044 }
-            },
+            { "stage": "material_fractures", "base": "joints", "network": { "spacing": 0.38, "length": 0.64, "finest": 0.35, "division": 0, "depth": 0.013, "aperture": 0.005, "maturity": 0.73, "seed": 91, "attitude": { "strike": 1.56 } }, "motion": { "rise": 0.002, "tilt": 0.044 } },
             {
                 "stage": "material_fractures",
                 "base": "joints",

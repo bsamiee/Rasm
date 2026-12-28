@@ -78,14 +78,7 @@
             {
                 "stage": "material_bed",
                 "base": "rained_sand",
-                "fines": {
-                    "body": { "color": [0.188, 0.134, 0.091] },
-                    "mottle": 0.067,
-                    "pitch": 0.0033,
-                    "speckle": 0.11,
-                    "relief": 0.000069,
-                    "spots": { "marks": { "base": "specks", "size": 0.024, "halvings": 2, "share": 0.011, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 }
-                },
+                "fines": { "body": { "color": [0.188, 0.134, 0.091] }, "mottle": 0.067, "pitch": 0.0033, "speckle": 0.11, "relief": 0.000069, "spots": { "marks": { "base": "specks", "size": 0.024, "halvings": 2, "share": 0.011, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 } },
                 "swell": { "amplitude": 0.0033, "wavelength": 0.195, "skew": -0.41, "hurst": 0.94, "ductility": 0.57, "finest": 0.095, "stretch": 1.38, "direction": -0.44 },
                 "stones": { "aggregate": { "packing": { "volume": 0.055 }, "parts": { "quartz": { "kind": { "body": { "color": [0.288, 0.185, 0.108] } } } } } }
             }
@@ -103,10 +96,7 @@
                 "swell": { "amplitude": 0.00034, "wavelength": 0.14, "stretch": 2.3, "direction": 0.66, "hurst": 0.52 },
                 "stones": {
                     "exposure": { "recess": 0.00073 },
-                    "aggregate": {
-                        "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.12 },
-                        "parts": { "quartz": { "kind": { "body": { "color": [0.213, 0.143, 0.091] } } } }
-                    }
+                    "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.12 }, "parts": { "quartz": { "kind": { "body": { "color": [0.213, 0.143, 0.091] } } } } }
                 }
             }
         ]

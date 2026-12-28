@@ -211,16 +211,7 @@
             },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.001065, "wavelength": 0.19, "hurst": 0.74 }, "splitting": 0.064, "bruising": 0.077 },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.216, 0.216, 0.216] } } },
-            {
-                "stage": "material_pointing",
-                "base": "rubble_lime",
-                "mortar": { "matrix": { "body": { "color": [0.075, 0.056, 0.042] }, "speckle": 0.52, "relief": 0.00093, "pitch": 0.006 } },
-                "joint": { "recess": 0.0035499999999999998 },
-                "smear": 0.172,
-                "missing": 0.063,
-                "crumble": 0.04,
-                "cavity": 0.021
-            }
+            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.075, 0.056, 0.042] }, "speckle": 0.52, "relief": 0.00093, "pitch": 0.006 } }, "joint": { "recess": 0.0035499999999999998 }, "smear": 0.172, "missing": 0.063, "crumble": 0.04, "cavity": 0.021 }
         ]
     }
 ]

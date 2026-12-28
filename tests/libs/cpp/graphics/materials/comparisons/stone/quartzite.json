@@ -25,13 +25,7 @@
                 "veins": [{ "name": "healed", "base": "hairlines", "length": 0.54, "spacing": 0.43, "width": 0.007, "fractures": { "network": { "attitude": { "strike": -0.41 }, "seed": 13 } } }],
                 "inclusions": {
                     "lens": { "mineral": "milk", "bodies": { "grading": { "sieves": [{ "opening": 0.2, "passing": 1 }, { "opening": 0.1 }] }, "volume": 0.066, "film": 0.016, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } }, "concentration": 0.89 },
-                    "[1]": {
-                        "name": "rose",
-                        "base": "lens",
-                        "mineral": "ochre",
-                        "bodies": { "grading": { "sieves": [{ "opening": 0.157, "passing": 1 }, { "opening": 0.0785 }] }, "volume": 0.037, "film": 0.01256, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } },
-                        "concentration": 0.89
-                    }
+                    "[1]": { "name": "rose", "base": "lens", "mineral": "ochre", "bodies": { "grading": { "sieves": [{ "opening": 0.157, "passing": 1 }, { "opening": 0.0785 }] }, "volume": 0.037, "film": 0.01256, "shape": { "flatness": 0.24, "elongation": 0.65, "raggedness": 0.12 } }, "concentration": 0.89 }
                 }
             },
             { "stage": "material_abrasion", "base": "polished" }

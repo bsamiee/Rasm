@@ -29,7 +29,10 @@
                 "stones": {
                     "aggregate": {
                         "packing": { "grading": { "sieves": [{ "opening": 0.131, "passing": 1 }, { "opening": 0.079, "passing": 0.62 }, { "opening": 0.032, "passing": 0.23 }, { "opening": 0.008 }] }, "volume": 0.71, "shape": { "flatness": 0.61, "roundness": 0.15 }, "alignment": 0.62 },
-                        "parts": [{ "name": "sandstone", "kind": { "base": "sandstone", "body": { "color": [0.246, 0.181, 0.121] } }, "share": 0.74 }, { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.123, 0.108, 0.084] } }, "share": 0.26 }]
+                        "parts": [
+                            { "name": "sandstone", "kind": { "base": "sandstone", "body": { "color": [0.246, 0.181, 0.121] } }, "share": 0.74 },
+                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.123, 0.108, 0.084] } }, "share": 0.26 }
+                        ]
                     },
                     "exposure": { "recess": 0.011, "cut": 0.0034, "proud": 0.44, "residue": 0.26 }
                 },

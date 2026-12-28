@@ -119,11 +119,7 @@
             {
                 "stage": "material_growth",
                 "base": "moss",
-                "cover": {
-                    "matter": { "fresh": { "color": [0.094, 0.105, 0.015] }, "aged": { "color": [0.068, 0.067, 0.012] } },
-                    "fronts": { "sites": { "delay": 11, "speed": 0.00122, "sizes": { "least": 0.00027, "most": 0.019, "reach": 0.076, "contrast": 0.993, "bare": 0.281 } } },
-                    "thickness": 0.0014
-                },
+                "cover": { "matter": { "fresh": { "color": [0.094, 0.105, 0.015] }, "aged": { "color": [0.068, 0.067, 0.012] } }, "fronts": { "sites": { "delay": 11, "speed": 0.00122, "sizes": { "least": 0.00027, "most": 0.019, "reach": 0.076, "contrast": 0.993, "bare": 0.281 } } }, "thickness": 0.0014 },
                 "years": { "age": 19 }
             },
             { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.002 } } } }
@@ -143,21 +139,7 @@
             {
                 "stage": "material_fractures",
                 "base": "block_cracks",
-                "network": {
-                    "attitude": { "strike": 0 },
-                    "length": 0.47,
-                    "spacing": 0.233,
-                    "finest": 0.154,
-                    "turn": 0.129,
-                    "division": 0,
-                    "rounding": 0.14,
-                    "aperture": 0.038,
-                    "aperture_spread": 0.71,
-                    "walls": { "amplitude": 0.008, "wavelength": 0.142, "hurst": 0.61 },
-                    "maturity": 0.54,
-                    "share": 0.71,
-                    "bias": 0.93
-                },
+                "network": { "attitude": { "strike": 0 }, "length": 0.47, "spacing": 0.233, "finest": 0.154, "turn": 0.129, "division": 0, "rounding": 0.14, "aperture": 0.038, "aperture_spread": 0.71, "walls": { "amplitude": 0.008, "wavelength": 0.142, "hurst": 0.61 }, "maturity": 0.54, "share": 0.71, "bias": 0.93 },
                 "filling": { "body": { "color": [0.088, 0.064, 0.059] }, "margin": { "color": [0.083, 0.061, 0.046] }, "open": 0.15 },
                 "chips": { "size": 0.024, "share": 0.81 }
             }
@@ -790,16 +772,19 @@
         "reference": "City Street Road Asphalt Single Lane Damaged_003_Poliigon",
         "width": 12,
         "formed": [
-            {
-                "stage": "material_bed",
-                "base": "new_asphalt",
-                "fines": { "body": { "color": [0.037, 0.037, 0.04] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.22, "patch": 0.78, "relief": 0.00031, "speckle": 0.23 },
-                "stones": { "film": 0.000049, "stripping": 0.007, "adhesion": 0.24, "roughness": 0.91 }
-            },
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.037, 0.037, 0.04] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.22, "patch": 0.78, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.007, "adhesion": 0.24, "roughness": 0.91 } },
             {
                 "stage": "material_mixture",
                 "name": "tire_rubber",
-                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] }, "knots": [[0, 0.39], [0.54, 0.21], [1.38, 0]], "blend": "smooth" },
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] },
+                    "knots": [
+                        [0, 0.39],
+                        [0.54, 0.21],
+                        [1.38, 0]
+                    ],
+                    "blend": "smooth"
+                },
                 "contrast": 0,
                 "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
             },
@@ -807,7 +792,13 @@
             {
                 "stage": "material_mixture",
                 "name": "repairs",
-                "share": { "field": { "stage": "field_stroke", "waypoints": "M1.4 3H2.9V6H1.4ZM6 8H9V9.3H6ZM9 1H10V2H9Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 }, "knots": [[-0.028, 1], [0.014, 0]] },
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M1.4 3H2.9V6H1.4ZM6 8H9V9.3H6ZM9 1H10V2H9Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
+                    "knots": [
+                        [-0.028, 1],
+                        [0.014, 0]
+                    ]
+                },
                 "contrast": 1,
                 "with": [
                     { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
@@ -819,7 +810,15 @@
                 "base": "alligator_cracks",
                 "network": {
                     "walls": { "amplitude": 0.006, "wavelength": 0.115, "hurst": 0.58 },
-                    "share": { "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] }, "knots": [[0, 0.89], [0.53, 0.69], [1.26, 0.03]], "blend": "smooth" },
+                    "share": {
+                        "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] },
+                        "knots": [
+                            [0, 0.89],
+                            [0.53, 0.69],
+                            [1.26, 0.03]
+                        ],
+                        "blend": "smooth"
+                    },
                     "attitude": { "strike": 0.09 },
                     "spacing": 0.176,
                     "length": 0.311,
@@ -853,7 +852,19 @@
                         "heap": {
                             "share": 1,
                             "depth": 0.0028,
-                            "clustering": { "rich": { "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.9, "period": [12, 12] }, "knots": [[0, 0.25], [0.54, 0.138], [1.8, 0.005]], "blend": "smooth" }, "contrast": 1.46, "reach": [0.38, 0.37, 0] }
+                            "clustering": {
+                                "rich": {
+                                    "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.9, "period": [12, 12] },
+                                    "knots": [
+                                        [0, 0.25],
+                                        [0.54, 0.138],
+                                        [1.8, 0.005]
+                                    ],
+                                    "blend": "smooth"
+                                },
+                                "contrast": 1.46,
+                                "reach": [0.38, 0.37, 0]
+                            }
                         },
                         "piece": { "length": 0.046 }
                     }
@@ -1047,14 +1058,29 @@
             {
                 "stage": "material_layer",
                 "name": "stripe",
-                "share": { "field": { "stage": "field_stroke", "waypoints": "M0 1.18H2.5", "width": 1, "reach": 0.074, "period": [2.5, 2.5] }, "knots": [[0.064, 1], [0.073, 0]] },
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 1.18H2.5", "width": 1, "reach": 0.074, "period": [2.5, 2.5] },
+                    "knots": [
+                        [0.064, 1],
+                        [0.073, 0]
+                    ]
+                },
                 "thickness": 0.00027,
                 "leveling": 0.045,
                 "blend": 0.00015,
                 "with": [
                     { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.547, 0.496, 0.381] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.25 },
                     { "stage": "material_beads", "base": "road" },
-                    { "stage": "material_displacement", "height": { "field": { "stage": "material_patches", "share": 0.58, "size": 0.032, "finest": 0.004, "hurst": 0.58, "seed": 82, "border": 0.0013 }, "knots": [[0, -0.002], [1, 0.00011]] } }
+                    {
+                        "stage": "material_displacement",
+                        "height": {
+                            "field": { "stage": "material_patches", "share": 0.58, "size": 0.032, "finest": 0.004, "hurst": 0.58, "seed": 82, "border": 0.0013 },
+                            "knots": [
+                                [0, -0.002],
+                                [1, 0.00011]
+                            ]
+                        }
+                    }
                 ]
             },
             { "stage": "material_abrasion", "base": "driven", "years": 0.68, "sizes": { "least": 0.0014, "most": 0.029, "exponent": 1.36, "reach": 0.062, "contrast": 0.08, "bare": 0.005 } }
