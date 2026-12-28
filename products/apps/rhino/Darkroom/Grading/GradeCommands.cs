@@ -99,11 +99,7 @@ internal static class GradeCommands {
                select kept;
 
         static IO<Unit> Imported(CommandRun run)
-            => from file in LookFile(run.Document, FileChoice.Open)
-               from look in LookStorage.Import(file)
-               from library in LookLibrary.Read(run.Document)
-               from kept in Edited(run, library, new LookEdit.Saved(look))
-               select kept;
+            => LookFile(run.Document, FileChoice.Open).Bind(file => LookLibrary.Import(run.Document, file));
     }
 
     // --- [EFFECTS]
@@ -164,7 +160,7 @@ internal static class GradeCommands {
 
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)
-           from written in LookStorage.Export(file, look)
+           from written in LookLibrary.Export(look, file)
            from said in CommandRun.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
            select unit;
 
@@ -182,7 +178,7 @@ internal static class GradeCommands {
     }
 
     private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
-        => LookStorage.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
+        => LookLibrary.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
 
     private static string LookChoice(Look look)
         => Wording.Write(LocalText.Culture, "Command.LookChoice", ("name", look.DisplayName(LocalText.Culture)),

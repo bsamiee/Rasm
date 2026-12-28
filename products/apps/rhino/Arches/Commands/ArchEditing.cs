@@ -53,8 +53,8 @@ internal static class ArchEditing {
         static run => from ids in s_arches.Ask(run.Document)
                       from selected in Selected(run.Document, ids)
                       select ArchState.Selected(run.Document, ids.Head),
-        static (run, source) => RowOptions(run.Document, source, (commit, targets) =>
-            run.Commit(commit.Name, source.Apply(commit, targets)) >> CommandRun.Tell(commit.Name)))) {
+        static (run, source) => RowOptions(run.Document, source, commit =>
+            run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
 
@@ -96,15 +96,15 @@ internal static class ArchEditing {
     internal static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => Selection.OfObjects(ids).Select(doc, SelectionChange.Replaced);
 
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source,
-        Func<Commit<ArchState>, Option<HashSet<Key>>, IO<Unit>> written) => [
+        Func<Commit<ArchState>, IO<Unit>> written) => [
         new Operation<ArchState>(_ =>
-            from targets in source.Keyed.Traverse(static keyed => keyed.Read.Map(rows => toHashSet(rows.Map(static row => row.Identity)))).As()
+            from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Identity)))
             from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
             }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArcadeRail.Of(curve))).Bracket()).Ask(doc)
             from changed in written(new Commit<ArchState>("Bays along a curve",
-                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)), targets)
+                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)) { Selection = Some(targets) })
             select unit) { Name = AlongCurve },
         new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
             Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
