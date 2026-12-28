@@ -82,6 +82,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
 
     auto lost(const float crossed) const -> float;
 
+    MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground ground) const -> Surface_fold;
+
     [[gnu::always_inline]] auto lying(const struct Nap_ground ground) const -> struct Nap_lie;
 
     [[gnu::always_inline]] auto tufted(const struct Nap_ground ground) const -> struct Nap_tuft;
@@ -203,9 +205,10 @@ struct Nap_lie {
         return distance < whorl.reach ? swirled() : *this;
     }
 
-    auto parted(const Dual<2> away, const material_nap_parting parting) const -> Nap_lie {
-        const float2 aside = away.slope * metal::copysign(metal::tan(parting.lean), away.value);
-        const Dual<2> kept = -expm1(squared(away * (1.0F / parting.reach)) * -0.5F);
+    MEANING("Leaning away from a ridge or a line to both sides, and together over a valley") auto parted(const Surface_fold crease) const -> Nap_lie {
+        const Dual<2> away = crease.away.field();
+        const float2 aside = away.slope * (metal::tan(crease.tilt) * metal::copysign(1.0F, away.value));
+        const Dual<2> kept = -expm1(squared(away * (1.0F / crease.reach)) * -0.5F);
         return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
     }
 
@@ -222,6 +225,15 @@ struct Nap_ground {
     metal::float2x2 sides MEANING("Sides of the tile the lie closes on, counted the same way, 0 for open ones") = at.tile();
     metal::float2x2 axes MEANING("Directions of those two ways in the plane of the surface") = metal::float2x2(1.0F);
     float turn MEANING("Radians the form of the body turns the lie by there") = 0.0F;
+    Surface_fold fold MEANING("Nearest fold of the sheet, its distance changing over a meter to the right and down"){};
+
+    MEANING("A place on a sheet, beside the one its state was formed at") [[gnu::always_inline]] static auto over(const Surface_state held, const Surface_location there) -> Nap_ground {
+        const float2 rate = held.fold.away.field().pulled_back(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy))).slope;
+        const float away = held.fold.away.value + metal::dot(rate, there.point.xy - held.stock.point.xy);
+        return {.at = there, .fold = with<&Surface_fold::away>(held.fold, Dual<2>(away, rate))};
+    }
+
+    auto followed(const material_guide guide) const -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * axes); }
 
     auto mapped(const Nap_lie lie) const -> Nap_lie {
         const float2 laid = axes * lie.lean;
@@ -664,6 +676,12 @@ inline auto material_nap::wetted(const float wet) const -> material_nap {
     return with<&material_nap::lean>(*this, metal::mix(lean, metal::max(lean, sodden), wet));
 }
 
+inline auto material_nap::parted(const Nap_ground ground) const -> Surface_fold {
+    const Surface_fold pressed = with<&Surface_fold::away>(ground.fold, ground.fold.away.field().pulled_back(ground.axes));
+    const Surface_fold nearest = parting.active() ? pressed.nearer({ground.followed(parting.line), parting.lean, parting.reach}) : pressed;
+    return with<&Surface_fold::tilt>(nearest, metal::clamp(nearest.tilt, -flattest, flattest));
+}
+
 inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     constexpr float steepest = 3.0F;
     constexpr float fan = 0.9F;
@@ -671,8 +689,7 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     const float width = at.footprint();
     const float steep = metal::tan(metal::min(lean, flattest));
     const auto swayed = [&]() -> Dual<2> { return sway * gradient_noise(branch(seed, 3U)).repeating(ground.sides, float2(flow))(ground.place, width); };
-    const auto drawn = [&](const material_guide guide) -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * ground.axes); };
-    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? drawn(turn) : Dual<2>());
+    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? ground.followed(turn) : Dual<2>());
     const Nap_lie whorled = fold(Steps<field_rows_limit>(whorls.count), Nap_lie{bearing(direction + ground.turn) * steep}.turned(angle), [&](const uint index, const Nap_lie held) {
         return held.about(whorls.first[index], ground.place, width);
     });
@@ -685,7 +702,8 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     };
     const Nap_lie marked = strokes * stroke_length * stroke_width > 0.0F ? whorled + stroked(0U) + stroked(1U) : whorled;
     const Nap_lie brushed = swaths.active() ? marked + swaths.laid(ground.place, width) : marked;
-    const Nap_lie laid = parting.active() ? brushed.parted(drawn(parting.line), parting) : brushed;
+    const Surface_fold crease = parted(ground);
+    const Nap_lie laid = crease.stated() && crease.reach > 0.0F ? brushed.parted(crease) : brushed;
     const float magnitude = metal::length(laid.lean);
     const float most = metal::max(steepest, steep);
     const auto pressed = [&]() -> Nap_lie {
@@ -728,9 +746,9 @@ inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground ground, c
         const material_whorl own = whorls.first[index];
         return held || metal::distance(ground.place, float2(own.center)) < own.reach + near;
     });
-    const bool parts = parting.active() && metal::abs(parting.line(ground.at).value) < 3.0F * parting.reach + grown;
-    const float astray =
-        metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean)) + (parts ? steep + metal::tan(metal::min(parting.lean, flattest)) : 0.0F);
+    const Surface_fold crease = parted(ground);
+    const float opened = metal::abs(crease.away.value) < 3.0F * crease.reach + grown ? steep + metal::tan(metal::abs(crease.tilt)) : 0.0F;
+    const float astray = metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean)) + opened;
     return {lie.lean, disorder + astray / 3.0F, grown, looped, cover};
 }
 
@@ -880,7 +898,7 @@ MEANING("Share of the open sky a fiber loses to those it lies under, by how many
 inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
     const auto raised = [&] {
         const Surface_location at = held.stock;
-        const Nap_tuft tuft = closing(held.period.on(at)).tufted({at});
+        const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));
         const Dual<2> stand = tuft.lie.upright();
         const float shaded = 1.0F - cover * hollow * stand.value * stand.value;
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
