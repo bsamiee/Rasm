@@ -282,7 +282,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     };
     const Dual<2> covered = kissed.band > 0.0F && kissed.pieces.holds(held.unit, setting) ? crossed() : Dual<2>();
     const Dual<2> uneven = drift > 0.0F ? rough(held.stock, patch, heat_hurst, branch(seed, 1U)) * drift : Dual<2>();
-    const Dual<2> rimmed = arris != 0.0F && margin > 0.0F && held.unit.sawn == 0U ? exp(min(held.edge, 0.0F) * (1.0F / margin)) * (arris * face) : Dual<2>();
+    const Dual<2> rimmed = arris != 0.0F && held.unit.sawn == 0U ? bordering(held, -min(held.edge, 0.0F), margin) * (arris * face) : Dual<2>();
     const Dual<2> core = heart > 0.0F && rind > 0.0F ? body.deeper(0.5F * rind, 1.5F * rind) : Dual<2>();
     const Kiln_heat still{
         piece.temperature + uneven + rimmed - covered * kissed.heat, 1.0F - (1.0F - core * heart) * (1.0F - piece.lot.reduction), 1.0F - body.deeper(0.0F, finest_relief), bordered(core) * heart
