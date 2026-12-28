@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -45,8 +46,6 @@ struct Extent {
 
     explicit Extent(const packed_float3& held)
         : sides{held.x, held.y, held.z} {}
-
-    auto packed() const -> packed_float3 { return {.x = sides[0], .y = sides[1], .z = sides[2]}; }
 
     auto longest() const -> float { return std::ranges::max(sides); }
 
@@ -129,7 +128,6 @@ auto boxed(effect_volume volume) -> effect_volume {
     const bool flaming = volume.form == effect_volume_form_flame;
     volume.size = stated ? volume.size : flaming ? room_of(volume.flame) : volume.density.extent;
     volume.place = stated || flaming ? volume.place : volume.density.place;
-    volume.sheet = volume.variation > 0.0F ? volume.sheet : 0.0F;
     return volume;
 }
 
@@ -148,25 +146,6 @@ auto froxels_of(const effect_volume_scene& scene, std::span<const effect_volume>
 
 constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>& cells, std::uint32_t levels = 1U) -> scheduling_resource {
     return {.kind = scheduling_resource_kind_volume, .format = format, .extent = {cells[0], cells[1], cells[2]}, .levels = levels};
-}
-
-auto stored_noise(const effect_volume& volume, std::uint32_t slot) -> effect_volume {
-    auto held = volume;
-    held.density = {
-        .picture = {.texture = nullptr, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
-        .place = volume.place,
-        .extent = volume.size,
-        .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-        .unit = volume.density.unit,
-        .scale = 1.0F,
-        .offset = 0.0F,
-        .first = 0U,
-        .lanes = 1U,
-        .weight = 0U,
-        .staggered = 0U,
-        .time = 0.0F
-    };
-    return held;
 }
 
 // --- [REFUSALS]
@@ -276,17 +255,14 @@ auto joined(std::initializer_list<std::span<const Resource>> lists) -> std::vect
 
 // --- [PASSES]
 
-auto prepare_grids(Plan& plan, Lit_scene& lit) -> std::vector<Resource> {
-    const auto given = supplied(plan, effect_volume_role_grid, effect_volume_most_grids, scheduling_resource_kind_volume);
-    auto grids = given;
+auto prepare_grids(Plan& plan, const Lit_scene& lit) -> std::vector<Resource> {
+    auto grids = supplied(plan, effect_volume_role_grid, effect_volume_most_grids, scheduling_resource_kind_volume);
     grids.resize(volume_stored_grids, Resource::none);
     std::ranges::for_each(std::views::indices(lit.volumes.size()) | std::views::filter([&](std::size_t index) { return lit.volumes[index].variation > 0.0F; }), [&](std::size_t index) {
-        auto& volume = lit.volumes[index];
-        const auto slot = effect_volume_most_grids + index;
-        grids[slot] = plan.run({.function = "effect_volume_noise", .weight = volume.noise.octaves.detail + 1.0F},
+        const auto& volume = lit.volumes[index];
+        grids[effect_volume_most_grids + index] = plan.run({.function = "effect_volume_noise", .weight = volume.noise.octaves.detail + 1.0F},
             grid(scheduling_format_r32_float, Extent{volume.size}.cells(volume.noise_cells, 1U)),
-            {.resources = given, .records = {Record{volume, lit.scene.view.up}}});
-        volume = volume.sheet > 0.0F ? volume : stored_noise(volume, static_cast<std::uint32_t>(slot) + 1U);
+            {.records = {Record{volume}, Record{lit.scene.view.up}}});
     });
     return grids;
 }
@@ -295,7 +271,7 @@ auto prepare_matter(Plan& plan, const Lit_scene& lit) -> Resource {
     const auto count = static_cast<std::uint32_t>(std::max(lit.volumes.size(), 1UZ));
     const auto matter = plan.scratch(buffer(std::uint64_t{count} * sizeof(Volume_matter)));
     const auto rows = lit.volumes.empty() ? Record{effect_volume{}} : Record{lit.volumes};
-    plan.update({.function = "effect_volume_matter", .grid = {count, 1U, 1U}}, matter, {.records = {rows, Record{lit.scene.view}}}, scheduling_access_written);
+    plan.update({.function = "effect_volume_matter", .grid = {count, 1U, 1U}}, matter, {.records = {rows}}, scheduling_access_written);
     return matter;
 }
 
@@ -308,7 +284,7 @@ auto prepare_glow(Plan& plan, const Lit_scene& lit) -> Resource {
     return lit.burning() ? plan.prepared(effect_volume_role_glow, content, made) : Resource::none;
 }
 
-auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::uint32_t index) -> Resource {
+auto emission_of(Plan& plan, const Lit_scene& lit, const Volume_frame& frame, const Prepared& held, std::uint32_t index) -> Resource {
     const auto cells = Extent{lit.volumes[index].size}.cells(lit.scene.view.cells, volume_level_cells);
     const auto emission = plan.scratch(grid(scheduling_format_rgba32_float, cells, volume_levels));
     const auto level = [&](std::uint32_t at) {
@@ -325,7 +301,7 @@ auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::ui
     };
     std::vector arguments{bound(0U, 0U, scheduling_access_written)};
     std::ranges::for_each(joined({std::array{held.glow}, held.grids, std::array{held.matter}}), [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
-    plan.add(written(0U, "effect_volume_emission", 27.0F), std::move(arguments), {.records = {Record{Volume_cells{.volume = index, .cells = {cells[0], cells[1], cells[2]}}}}});
+    plan.add(written(0U, "effect_volume_emission", 27.0F), std::move(arguments), {.records = {Record{frame}, Record{Volume_cells{.volume = index, .cells = {cells[0], cells[1], cells[2]}}}}});
     std::ranges::for_each(std::views::iota(1U, std::uint32_t{volume_levels}),
         [&](std::uint32_t at) { plan.add(written(at, "effect_volume_emission_level", 1.0F), {bound(0U, at, scheduling_access_written), bound(1U, at - 1U, scheduling_access_read)}); });
     return emission;
@@ -334,8 +310,8 @@ auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::ui
 auto prepare_light(Plan& plan, const Lit_scene& lit, const Volume_frame& frame, Prepared held) -> Prepared {
     const auto count = static_cast<std::uint32_t>(lit.volumes.size());
     std::vector<Resource> emissions(effect_volume_most, Resource::none);
-    std::ranges::for_each(
-        std::views::indices(count) | std::views::filter([&](std::uint32_t index) { return lit.burns(index); }), [&](std::uint32_t index) { emissions[index] = emission_of(plan, lit, held, index); });
+    std::ranges::for_each(std::views::indices(count) | std::views::filter([&](std::uint32_t index) { return lit.burns(index); }),
+        [&](std::uint32_t index) { emissions[index] = emission_of(plan, lit, frame, held, index); });
     held.emitters = plan.scratch(buffer(std::uint64_t{std::max(count, 1U)} * sizeof(Volume_emitter)));
     plan.update({.function = "effect_volume_emitter", .grid = {std::max(count, 1U), 1U, 1U}}, held.emitters, {.resources = joined({emissions, std::array{held.matter}})}, scheduling_access_written);
     held.flames.assign(effect_volume_most, Resource::none);
@@ -406,11 +382,25 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         const auto searched = 1.0F + static_cast<float>(scene.view.shadow_samples * count) * (static_cast<float>(frame.lamps) + (scene.view.stored != 0U ? 0.0F : 2.0F));
         const auto cost = static_cast<float>(scene.view.march.samples) * searched;
 
+        const auto marched = [&](std::span<const scheduling_resource> outputs, Resource scene_depth, std::array<std::uint32_t, 2> rays, float weight) {
+            return plan.run({.function = "effect_volume_light", .grid = {rays[0], rays[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
+                outputs,
+                {.resources = joined({std::array{scene_depth}, around}), .records = lamps.records, .handles = lamps.handles});
+        };
+
         // --- [PIXELS]
 
-        const auto drawn = plan.run({.function = "effect_volume_light", .weight = cost},
-            std::array{as_role(effect_volume_role_light, image(scheduling_format_rgba32_float)), as_role(effect_volume_role_transmission, image(scheduling_format_rgba16_float))},
-            {.resources = joined({std::array{surfaces}, around}), .records = lamps.records, .handles = lamps.handles});
+        const auto drawn = marched(
+            std::array{
+                as_role(effect_volume_role_light, image(scheduling_format_rgba32_float)),
+                as_role(effect_volume_role_transmission, image(scheduling_format_rgba16_float)),
+                scheduling_resource{},
+                scheduling_resource{},
+                scheduling_resource{}
+            },
+            surfaces,
+            {request.width, request.height},
+            cost);
         const bool bends = lit.hot() && scene.view.refractivity > 0.0F;
         const auto deflection = bends ? plan.run({.function = "effect_volume_deflection", .weight = 6.0F * static_cast<float>(scene.view.march.samples)},
                                             as_role(effect_volume_role_deflection, image(scheduling_format_rg16_float)),
@@ -432,16 +422,11 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
             Slices{.roles = {effect_volume_role_froxel_transmission, effect_volume_role_froxel_transmission_state}, .content = grid(scheduling_format_rgba16_float, slices)},
             Slices{.roles = {effect_volume_role_froxel_fluence, effect_volume_role_froxel_fluence_state}, .content = arriving ? sliced : scheduling_resource{}}
         };
-        const auto outputs = results
-                             | std::views::transform([&](const Slices& result) { return averages || result.content.extent[0] == 0U ? result.content : as_role(result.roles[0], result.content); })
-                             | std::ranges::to<std::vector>();
-        const auto froxels = plan.run({.function = "effect_volume_froxels",
-                                          .grid = {sliced.extent[0], sliced.extent[1], 1U},
-                                          .cut = scheduling_axis_flags_all,
-                                          .weight = cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F)},
-            outputs,
-            {.resources = around, .records = lamps.records, .handles = lamps.handles});
-        std::ranges::for_each(std::views::zip(results, froxels) | std::views::filter([&](const auto& row) { return averages && plan.wants(std::get<0>(row).roles[0]); }),
+        std::vector<scheduling_resource> outputs(2UZ);
+        std::ranges::transform(
+            results, std::back_inserter(outputs), [&](const Slices& result) { return averages || result.content.extent[0] == 0U ? result.content : as_role(result.roles[0], result.content); });
+        const auto froxels = marched(outputs, Resource::none, {slices[0], slices[1]}, cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F));
+        std::ranges::for_each(std::views::zip(results, froxels | std::views::drop(2)) | std::views::filter([&](const auto& row) { return averages && plan.wants(std::get<0>(row).roles[0]); }),
             [&](const auto& row) { averaged(plan, scene, frame.froxels, std::get<1>(row), std::get<0>(row)); });
         return plan;
     });

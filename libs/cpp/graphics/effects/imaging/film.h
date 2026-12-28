@@ -1,34 +1,123 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-
-#include "graphics/effects/effect.h"
 #include "graphics/imaging/film/damage.h"
+#include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/film/light_leaks.h"
+#include "graphics/imaging/film/stocks.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct effect_film_strip {
+    Film_damage wear MEANING("Age and dirt of the strip, and its stock, none for no strip. The number of its marks is the amount of its marking, and its own frame can stand while the others run");
+    packed_float3 grain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Grain of its fast, medium and slow crystals against the published one. The fast ones carry the shadows of a negative")
+        USUAL(0.0F, 3.0F);
+    float chroma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 gives the three layers one grain, 1 each its own");
+    float marked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of its marks at each place. A field over it keeps a face clean of them");
+    uint32_t rows MEANING("Bytes from the leaks that follow the record to the marks, events and points of this strip");
+} effect_film_strip;
+
+typedef struct effect_worn_film {
+    effect_film_strip camera MEANING("Film in the camera. Light that leaked in lies under its grain, and its dust prints white where it is a negative");
+    effect_film_strip print MEANING("Film in the projector, whose dust is dark");
+    Film_gate gate MEANING("Its frame is stated for film that lies still too, as it says where the picture lies. The pixel of every frame here is the um of film in a point of the layer");
+    packed_float2 corner PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from the corner of the frame to that of the layer, which can be one part of a larger picture");
+    uint32_t gate_rows MEANING("Bytes from the leaks to the marks, events and points of the gate");
+    uint32_t gated PARAMETER(parameter_unit_one, 0U, 1U, "1 where the film runs through the gate, 0 for film that lies still under no opening and no lamp");
+    uint32_t leaks PARAMETER(parameter_unit_one, 0U, light_leak_limit_leaks, "Light_leak records that follow this one, each with a color of the palette over its own");
+} effect_worn_film;
+
+static_assert(sizeof(effect_film_strip) == 136U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 112U);
+static_assert(sizeof(effect_worn_film) == 432U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 136U && __builtin_offsetof(effect_worn_film, gate) == 272U && __builtin_offsetof(effect_worn_film, corner) == 412U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto drawn(const Light_leak record, const Site at) -> float4 {
-    const auto leak = with<&Light_leak::color>(record, metal::packed_float3(float3(record.color) * at.ink(0U).rgb));
-    return at.shown(leaked(at.linear(at.color), leak(leak.frame.gate(at.texel()))));
+#ifndef __METAL_VERSION__
+
+MEANING("Farthest a pixel reads the layer from its own place, in points across and down. Infinite once the frame leaves for the next")
+
+static inline packed_float2 effect_worn_film_reach(const effect_worn_film film) {
+    const packed_float2 moved = imaging_film_gate_reach(film.gate);
+    const packed_float2 reach = {moved.x / film.gate.marking.frame.pixel, moved.y / film.gate.marking.frame.pixel};
+    const packed_float2 none = {0.0F, 0.0F};
+    return film.gated != 0U ? reach : none;
 }
 
-static inline auto drawn(const Picture_grain record, const Site at) -> float4 { return at.shown(apply_picture_grain(at.linear(at.color), uint2(metal::max(at.texel(), 0.0F)), record)); }
+#else
 
-[[gnu::always_inline]] static inline auto film_marks(const Site at, const Film_marking marking, const film_place_code place) {
-    return [marked = Film_marked{marking, place, Film_rows::after(at.payload, marking), Film_drawings{}}](const float2 point, const Film_layers layers) { return marked.worn(point, layers); };
+// --- [STRIP]
+
+[[gnu::always_inline]] static inline auto film_marks(const device uchar* const rows, const Film_marking marking, const film_place_code place, const float strength) {
+    return [strength, marked = Film_marked{marking, place, Film_rows::after(rows, marking), Film_drawings{}}](const float2 point, const Film_layers layers)
+               __attribute__((always_inline)) { return strength * marked.worn(point, layers); };
 }
 
-[[gnu::always_inline]] static inline auto drawn(const Film_damage record, const Site at) -> float4 {
-    return at.shown(damaged_picture(at.linear(at.color), at.texel(), record, film_marks(at, record.marking, film_place_code_strip)));
+static inline auto film_scaled(const Film_frame frame, const float points) -> Film_frame { return with<&Film_frame::pixel>(frame, frame.pixel * points); }
+
+[[gnu::always_inline]] static inline auto film_fogged(const float4 light, const float2 place, const Site at, const uint leaks) -> float4 {
+    const auto lit = [&](const uint index, const float4 held) {
+        Light_leak leak = at.items<Light_leak>()[index];
+        leak.frame = film_scaled(leak.frame, at.pixel);
+        const float4 tint = at.ink(index);
+        return held + float4(tint.a * tint.rgb, tint.a) * leak(leak.frame.gate(place));
+    };
+    return leaks > 0U ? leaked(light, fold(Steps<light_leak_limit_leaks>(leaks), float4(0.0F), lit)) : light;
 }
+
+[[gnu::always_inline]] static inline auto film_worn(const float4 light, const float2 place, const float blur, const thread effect_film_strip& strip, const Site at) -> float4 {
+    const auto exposed = [&]() __attribute__((always_inline)) {
+        Film_damage wear = strip.wear;
+        const bool positive = film_stock(wear.stock, nullptr)->image == film_image_code_unexposed;
+        const Film_frame scaled = film_scaled(wear.marking.frame, at.pixel);
+        const Film_frame frame = with<&Film_frame::stage>(scaled, positive ? film_stage_code_print : scaled.stage);
+        wear.marking.frame = frame;
+        const auto grained = [&]() __attribute__((always_inline)) {
+            const float kept = metal::rsqrt(1.0F + M_PI_F * blur * blur / (frame.pixel * frame.pixel));
+            return apply_picture_grain(light, place - 0.5F, Picture_grain{{}, {frame, packed_float3(kept * float3(strip.grain))}, wear.stock, strip.chroma});
+        };
+        const float4 developed = metal::any(float3(strip.grain) > 0.0F) ? grained() : light;
+        const auto damaged_here = [&]() __attribute__((always_inline)) {
+            Film_marking softened = wear.marking;
+            softened.frame.pixel = metal::length(float2(frame.pixel, 2.0F * blur));
+            return damaged_picture(developed, place, wear, film_marks(at.payload + strip.rows, softened, film_place_code_strip, strip.marked));
+        };
+        const bool marked = strip.marked > 0.0F && wear.marking.marks > 0U;
+        const bool aged = metal::any(float3(wear.fading) > 0.0F) || wear.stain > 0.0F || wear.unevenness > 0.0F;
+        return marked || aged ? damaged_here() : developed;
+    };
+    return strip.wear.stock != film_stock_code_none ? exposed() : light;
+}
+
+// --- [PROJECTION]
 
 template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const Film_gate record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_worn_film& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
     const Site site = at;
-    const auto picture = [&](const float2 place) { return site.linear(at.clamped(site.bounds.xy + site.pixel * place)); };
-    return site.shown(projected(picture, site.texel(), record, film_marks(site, record.marking, film_place_code_gate), mask(site.position)));
+    const Film_frame frame = film_scaled(record.gate.marking.frame, site.pixel);
+    const float2 corner = float2(record.corner) / site.pixel;
+    const auto position = [&](const float2 texel) { return site.bounds.xy + site.pixel * (texel - corner); };
+    const auto strip = [&](const float4 light, const float2 place, const float blur) __attribute__((always_inline)) {
+        const float share = mask(position(frame.picture(rotation(frame.gauge.travel) * frame.gate(place)).texel));
+        const auto worn = [&]() __attribute__((always_inline)) {
+            return film_worn(film_worn(film_fogged(light, place, site, record.leaks), place, blur, record.camera, site), place, blur, record.print, site);
+        };
+        return share > 0.0F && light.a > 0.0F ? metal::mix(light, worn(), share) : light;
+    };
+    const float2 place = site.texel() + corner;
+    const auto run = [&]() __attribute__((always_inline)) {
+        Film_gate gate = record.gate;
+        gate.marking.frame = frame;
+        const auto content = [&](const float2 texel) __attribute__((always_inline)) { return site.linear(at.clamped(position(texel))); };
+        return projected(content, place, gate, film_marks(site.payload + record.gate_rows, gate.marking, film_place_code_gate, 1.0F), mask(site.position), strip);
+    };
+    return site.shown(record.gated != 0U ? run() : strip(site.linear(site.color), place, 0.0F));
 }
 
 #endif

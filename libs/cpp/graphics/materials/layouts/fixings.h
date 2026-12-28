@@ -65,11 +65,13 @@ struct Fixing {
 
     auto distance() const -> Dual<2> { return length(along, across); }
 
-    auto covered(const float radius) const -> Dual<2> {
+    auto covered(const float radius, const float corner = 1.0F) const -> Dual<2> {
         const auto met = [&] {
-            const Dual<2> edge = distance() - radius;
+            const float2 half_size(radius);
+            const Dual<2> edge = rounded_box(half_size, corner * radius)(along, across).distance;
             const Dual<2> seen = frequency_clamp(2.0F * length(gradient(edge.without_unresolved_variance())) / metal::min(apart.x, apart.y));
-            return shape_coverage(edge) * seen + metal::min(M_PI_F * radius * radius / (apart.x * apart.y), 1.0F) * (1.0F - seen);
+            const float filled = 4.0F * radius * radius * Shape_bounds::box(half_size, corner * radius).filled;
+            return shape_coverage(edge) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
         };
         return own && radius > 0.0F ? met() : Dual<2>();
     }
@@ -191,12 +193,12 @@ struct Fixing_rows {
         const float facing = safe_div(wedge(along, step), rise);
         const bool level = metal::abs(facing) > M_SQRT1_2_F;
         const float2 heading = level ? float2(step.y, -step.x) * (metal::sign(facing) / rise) : along;
-        const Repeating_lines lines = repeating_lines(spacing.x, Pattern_period(period, held.period.stretch), metal::precise::atan2(heading.y, heading.x));
+        const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), Pattern_period(period, held.period.stretch), metal::precise::atan2(heading.y, heading.x));
         const float stretch = 1.0F / (lines.stated * heading).x;
         return {
             float2(stretch, 1.0F),
             -stretch * (lines.stated * float3(held.unit.center).xy).x,
-            int2(lines.count, int(metal::rint(safe_div(metal::dot(metal::abs(step), period), rise * rise)))),
+            int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), period), rise * rise)))),
             level ? metal::copysign(rise, facing) : 0.0F
         };
     };

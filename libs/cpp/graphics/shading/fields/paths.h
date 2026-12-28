@@ -7,9 +7,8 @@
 #include "rows.h"
 
 #ifdef __METAL_VERSION__
+#include "field.h"
 #include "graphics/shading/numerics/bezier.h"
-#include "sample.h"
-#include "site.h"
 #else
 #include <stddef.h>
 #include <stdint.h>

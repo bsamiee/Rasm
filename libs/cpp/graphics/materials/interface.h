@@ -6,6 +6,7 @@
 #include "design.h"
 #include "library.h"
 #include "materials.h"
+#include "sampler.h"
 #include "scene.h"
 #include "search.h"
 #include "spacings.h"
@@ -27,6 +28,7 @@ extern "C" {
     MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
     MATERIAL_COMPARISON_OPERATIONS(OPERATION) \
+    MATERIAL_SAMPLER_OPERATIONS(OPERATION) \
     MATERIAL_UNIT_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)
 

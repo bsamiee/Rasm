@@ -126,9 +126,15 @@ struct Preset {
     Graph graph;
 };
 
+struct Span_in_record {
+    std::size_t offset;
+    std::size_t size;
+};
+
 struct Definition {
     std::string name;
     std::size_t size;
+    std::vector<Span_in_record> omitted;
     std::uint32_t surfaces;
     std::uint32_t lanes;
     material_role role;
@@ -274,6 +280,8 @@ auto parts_of(const Definition& definition, const Record_bytes& record, const Ad
 // --- [COMPARISON]
 
 auto alike(const Node& one, const Node& other) -> bool;
+
+auto holds(const Definition& definition, const std::function<bool(const material_parameter&)>& wanted) -> bool;
 
 // --- [LIBRARIES]
 

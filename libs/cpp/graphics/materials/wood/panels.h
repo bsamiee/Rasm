@@ -33,7 +33,8 @@
 
 typedef struct material_lathe_checks {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from one crack to the next across the grain, 0 for a sheet without") USUAL(0.0005F, 0.005F);
-    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the sheet they run through from the face that lay on the knife") USUAL(0.1F, 0.7F);
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of a thick sheet they run through from the face that lay on the knife") USUAL(0.3F, 0.9F);
+    float thinnest PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of a sheet that bends off the log without a crack, one little over it cracking less deep") USUAL(0.0005F, 0.001F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Width they open to at that face") USUAL(0.00002F, 0.0003F);
     float lean PARAMETER(parameter_unit_radian, -1.4F, 1.4F, "Angle they lean at from square to it") USUAL(0.2F, 0.9F);
     float run PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Length of one along the grain") USUAL(0.01F, 0.2F);
@@ -123,6 +124,7 @@ struct Sanded_face {
 
 inline auto material_lathe_checks::opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample {
     constexpr float deepest = 8.0F;
+    const float usual = depth * (thickness - thinnest);
     const auto place = sheet.coordinates();
     const bool up = unit_draws(key, 7U).x < outward;
     const Dual<2> from = up ? -place[2] : place[2] + thickness;
@@ -131,13 +133,13 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const Dual<2> along = place[0] / run + unit_draws(int2(int(column), 0), key).x;
     const float row = metal::floor(along.value);
     const float4 draw = unit_draws(int2(int(column), 1 + int(row)), key);
-    const Dual<2> reach = (1.0F - squared(2.0F * (along - row) - 1.0F)) * (depth * thickness * (0.5F + draw.x));
+    const Dual<2> reach = (1.0F - squared(2.0F * (along - row) - 1.0F)) * (usual * (0.5F + draw.x));
     const auto parted = [&] {
         const Dual<2> gape = (1.0F - from / reach) * width;
         return outline_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, gape);
     };
     const Dual<2> near = reach.value > metal::max(from.value, 0.0F) ? parted() : Dual<2>();
-    const Dual<2> mean = max(1.0F - from / (depth * thickness), 0.0F) * (width / (3.0F * spacing));
+    const Dual<2> mean = max(1.0F - from / usual, 0.0F) * (width / (3.0F * spacing));
     const Dual<2> share = mix(mean, near, frequency_clamp(length(gradient(across.without_unresolved_variance())) / spacing));
     return {share, share * min(max(reach - from, 0.0F), deepest * width)};
 }
@@ -152,7 +154,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             face, float4(lumen_light(face.base.rgb, mouth), face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
         return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(phase_mixed(face, lumen, crack.share.value)), sheet.solid, sheet.pore.crossed(crack)).raised(-crack.depth);
     };
-    return checks.spacing * checks.width * checks.depth * ply.ply.thickness > 0.0F ? checked() : sheet.state;
+    return checks.spacing * checks.width * checks.depth * (ply.ply.thickness - checks.thinnest) > 0.0F ? checked() : sheet.state;
 }
 
 // --- [MATS]

@@ -6,10 +6,24 @@
 #if __STDC_HOSTED__ && __has_include(<simd/base.h>)
 #ifdef __cplusplus
 extern "C++" {
-#include <simd/simd.h> // IWYU pragma: export
+#endif
+// IWYU pragma: begin_exports
+#include <simd/common.h>
+#include <simd/conversion.h>
+#include <simd/geometry.h>
+#include <simd/logic.h>
+#include <simd/math.h>
+#include <simd/matrix.h>
+#include <simd/matrix_types.h>
+#include <simd/packed.h>
+#include <simd/quaternion.h>
+#include <simd/simd.h>
+#include <simd/types.h>
+#include <simd/vector_make.h>
+#include <simd/vector_types.h>
+// IWYU pragma: end_exports
+#ifdef __cplusplus
 }
-#else
-#include <simd/simd.h> // IWYU pragma: export
 #endif
 #elif !__STDC_HOSTED__ || !__has_include(<math.h>)
 #include <stdint.h>

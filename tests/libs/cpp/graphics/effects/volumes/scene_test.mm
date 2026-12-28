@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-#include "graphics/effects/volumes/flames.h"
+#include "graphics/effects/volumes/fire.h"
 #include "graphics/effects/volumes/scene.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/session/session.h"

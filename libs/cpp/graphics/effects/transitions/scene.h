@@ -746,14 +746,15 @@ static inline float effect_transition_footprint(const effect_transition* _Nonnul
     const float taps = __builtin_fmaxf((float)scene->frame.taps, 1.0F);
     const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
-    const simd_float4 rectangle = transition->container.from_rect + (transition->container.to_rect - transition->container.from_rect) * progress;
+    const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
+    const float down = transition->container.from_rect.w + (transition->container.to_rect.w - transition->container.from_rect.w) * progress;
     switch (transition->geometry) {
     case effect_transition_geometry_flat:
         return __builtin_fmaxf(blurred, 1.0F) * zoomed;
     case effect_transition_geometry_genie:
         return 1.0F / __builtin_fmaxf(1.0F + (transition->genie.into.z - 1.0F) * progress, 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_container:
-        return 1.0F / __builtin_fmaxf(__builtin_fmaxf(rectangle.z, rectangle.w), 1.0F / __builtin_fmaxf(extent.x, extent.y));
+        return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_prisms:
         return 1.0F + camera->perspective * transition->prisms.recede * unit / __builtin_fminf(extent.x, extent.y) * middle;
     case effect_transition_geometry_panels:

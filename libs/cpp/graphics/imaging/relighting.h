@@ -67,7 +67,8 @@ typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint3
 
 typedef struct Relit_scene {
     Relighting relighting;
-    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade");
+    Present_light present MEANING(
+        "How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade. The plan fills its depth, distance between surfaces and spacing");
     const Relighting_lamp* _Nullable lamps;
 } Relit_scene;
 

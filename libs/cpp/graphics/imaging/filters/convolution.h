@@ -29,7 +29,7 @@ enum { fourier_tile_side = 256, fourier_samples_per_lane = 16, fourier_lines_per
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_convolution_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_role : uint32_t {
     imaging_convolution_role_scene MEANING("Picture whose light spreads, linear and premultiplied"),
     imaging_convolution_role_spread MEANING("Where the light of one pixel lands, in red, green and blue. Each lane counts by its share of its own sum"),
     imaging_convolution_role_spectrum MEANING("Transform of the spread, for every picture it is laid on"),

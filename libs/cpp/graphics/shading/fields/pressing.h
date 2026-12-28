@@ -5,12 +5,11 @@
 #include "repeats.h"
 #include "section.h"
 #ifdef __METAL_VERSION__
+#include "field.h"
 #include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,7 +57,7 @@ struct Pressed_axis {
     template <typename Section>
     [[gnu::always_inline]] static auto of(const Dual<2>& across, const float pitch, const Section drawn) -> Pressed_axis {
         const Dual<2> passed = across / pitch;
-        return {passed, Repeated<Section>{drawn}.alternated(passed.value, Blur::of(passed.slope, passed.variance))};
+        return {passed, repeated(drawn).alternated(passed.value, Blur::of(passed.slope, passed.variance))};
     }
 
     template <auto Moment>
@@ -127,14 +126,12 @@ struct Pressed_face {
         const float2 square(a.square, b.square);
         const float2 rate(a.slope, b.slope);
         const float apart = metal::length(float3(metal::sqrt(metal::fdim(square, height * height)), finest));
-        const float standard = (height.y - height.x) / apart;
-        const float density = normal_density(standard);
-        const float turning = density / apart;
-        const float2 share(normal_survival(-standard), normal_survival(standard));
+        const Normal_excess above = Normal_excess::of(height.x - height.y, apart);
+        const float2 share(1.0F - above.share, above.share);
         const float over = levels.x < 0.0F ? 0.0F : safe_div(1.0F, levels.y);
         const auto least = [&](const auto met, const auto product) { return over > 0.0F ? metal::max(met, product) : met; };
-        const float level = least(metal::dot(share, height) - apart * density, height.x * height.y * over);
-        const float energy = least(metal::dot(share, square) - (height.x + height.y) * apart * density, square.x * square.y * over * over);
+        const float level = least(height.x - above.mean, height.x * height.y * over);
+        const float energy = least(metal::dot(share, square) - (height.x + height.y) * apart * apart * above.bend, square.x * square.y * over * over);
         const float turned = metal::clamp(safe_div(x.rib.turned.height * y.rib.turned.height, height.x * height.y), -1.0F, 1.0F);
         const float kept = metal::mix(1.0F, turned, alternation);
         const float whole = kept * kept + alternation * alternation * (1.0F - turned * turned);
@@ -144,8 +141,8 @@ struct Pressed_face {
             metal::fdim(energy * whole, level * level * kept * kept),
             slope,
             metal::fdim(least(share, square.yx * (over * over)) * float2(a.power, b.power) * whole, slope * slope),
-            (share * float2(a.bend, b.bend) - turning * rate * rate) * kept,
-            turning * rate.x * rate.y * kept,
+            (share * float2(a.bend, b.bend) - above.bend * rate * rate) * kept,
+            above.bend * rate.x * rate.y * kept,
             -slope.x * slope.y
         };
     }
@@ -194,7 +191,7 @@ inline auto field_pressing::operator()(const Dual<2> x, const Dual<2> y, const d
 
 inline auto field_pressing::operator()(const Surface_location at, const Pattern_period period, const device field_section_corner* const drawn) const -> Dual<2> {
     const float2 heading = bearing(turn);
-    const metal::float2x2 axes = metal::transpose(pitch.y > 0.0F ? repeating(steps(), period).stated : repeating_lines(steps().along.x, period, turn).stated);
+    const metal::float2x2 axes = metal::transpose(repeating(steps(), period).stated);
     return pressed(plane_axis(at, axes[0]) - metal::dot(float2(origin), heading), plane_axis(at, axes[1]) - wedge(heading, float2(origin)), drawn);
 }
 

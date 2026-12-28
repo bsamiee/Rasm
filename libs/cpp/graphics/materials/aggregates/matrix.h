@@ -37,7 +37,7 @@ struct Particle_bed {
 
 struct Matrix_face {
     float diameter MEANING("Mean diameter of the bodies set in it, which stand on the rises wider than that, 0 where none follow") = 0.0F;
-    Dual<2> lost MEANING("Meters taken off its formed face here, beside what its recess, a chip of the unit and later events took") = 0.0F;
+    Dual<2> lost MEANING("Meters taken off its formed face here, brushed, washed or broken away, beside what a chip of the unit and later events took") = 0.0F;
     Dual<2> pressed MEANING("Share of its skin that the form, the blade or the hand closed here, 0 on a side that was cut") = 1.0F;
     Dual<2> openness MEANING("Share of its pores that pressing or tooling left open, with the tone between its grains") = 1.0F;
     Dual<2> standing MEANING("Share of its relief that tooling, water or a foot left standing") = 1.0F;
@@ -62,12 +62,7 @@ typedef struct ROLE(finish, 0.05F) material_spots {
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_spot_sizes, "Halvings from the largest spot to the smallest, each size taking an equal share");
     uint32_t seed SEED("Draw of the spots");
 #ifdef __METAL_VERSION__
-    auto crest() const -> float;
-
     auto settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude = 1.0F) const -> Surface_state;
-
-    template <typename Emerged>
-    auto settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Emerged emerged) const -> Surface_state;
 #endif
     STAGE
 } material_spots;
@@ -86,8 +81,6 @@ typedef struct material_skin {
 typedef struct ROLE(substance, 0.1F) material_matrix {
     material_constituent body MEANING("Fines and binder once set and dry. Where none is stated there is no matrix and the surface beneath stays");
     material_skin skin MEANING("What the making of its face left over it, which wear opens from the crests down");
-    float recess PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the fines brushed, washed, blasted or etched from between its grains, which show past the thickness of the skin")
-        USUAL(0.0F, 0.002F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.3F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places, 0 for one tone") USUAL(0.01F, 1.5F);
     float mottle_hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that tone, 1 for soft clouds and 0.2 for a ragged marbling") USUAL(0.2F, 1.0F);
@@ -98,13 +91,10 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
         USUAL(0.5F, 1.0F);
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matrix that is open pore") USUAL(0.0F, 0.5F);
     float moisture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those pores water fills");
-    material_spots sand;
-    material_spots grit;
+    material_spots spots MEANING("Pits that air or gas left, and stains or specks that lie on its face alone");
     uint32_t seed SEED("Draw of the batch");
 #ifdef __METAL_VERSION__
     auto crest() const -> float;
-
-    auto coarsest() const -> float { return metal::max3(sand.size, grit.size, pitch); }
 
     auto colored(const float3 color) const -> material_matrix;
 
@@ -119,10 +109,7 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 // --- [SPOTS]
 
-inline auto material_spots::crest() const -> float { return share > 0.0F ? metal::max(relief, 0.0F) * size * (1.0F - 0.5F * metal::exp2(-float(halvings))) : 0.0F; }
-
-template <typename Emerged>
-[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Emerged emerged) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
     constexpr float least = 0.5F;
     constexpr float outline = 0.6F;
     constexpr float widest = 2.0F;
@@ -130,11 +117,6 @@ template <typename Emerged>
     struct Spot_sample {
         Dual<2> cover;
         float tone = 0.0F;
-        Dual<2> rise;
-    };
-
-    struct Spot_cap {
-        Dual<2> breadth;
         Dual<2> rise;
     };
 
@@ -146,34 +128,23 @@ template <typename Emerged>
         return reach * (reach * (3.0F - 2.0F * reach));
     };
     const Dual<2> retained = depth > 0.0F ? kept * formed() : kept;
-    const auto cap = [&](const float radius) -> Spot_cap {
-        const Dual<2> out = emerged(radius);
-        return {sqrt(max(out * (2.0F - out), 0.0F)), min(out * safe_div(1.0F, metal::min(metal::abs(relief), 1.0F)), 1.0F) * relief};
-    };
     const auto scattered = [&] {
         const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
         const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
         const auto painted = [&](const Spot_sample before, const Boolean_element<2> spot) {
-            const Spot_cap own = cap(spot.radius);
-            const auto shown = [&] {
-                const Dual<2> distance = length(spot.local) + ragged;
-                const Dual<2> cover = shape_coverage((distance - own.breadth) * spot.radius, grading * spot.radius);
-                const Dual<2> crown = max(1.0F - squared(distance / own.breadth), 0.0F) * own.rise * spot.radius;
-                const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
-                return Spot_sample{max(before.cover, cover), cover.value > before.cover.value ? cover.value * spot.draw.y : before.tone, higher ? crown : before.rise};
-            };
-            return own.breadth.value > 0.0F ? shown() : before;
+            const Dual<2> distance = length(spot.local) + ragged;
+            const Dual<2> cover = shape_coverage((distance - 1.0F) * spot.radius, grading * spot.radius);
+            const Dual<2> crown = max(1.0F - squared(distance), 0.0F) * (relief * spot.radius);
+            const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
+            return Spot_sample{max(before.cover, cover), cover.value > before.cover.value ? cover.value * spot.draw.y : before.tone, higher ? crown : before.rise};
         };
         const auto joined = [&](const Spot_sample before, const Spot_sample drawn, const Boolean_level level) {
-            const Spot_cap mean = cap(level.radius);
-            const Dual<2> area = squared(mean.breadth);
-            const Dual<2> lost = level.covered() * area;
+            const Dual<2> lost = level.covered();
             const Dual<2> open = 1.0F - before.cover;
-            const Dual<2> bowls = level.bowls(mean.rise.value);
             return Spot_sample{
                 before.cover + open * (lost + level.seen * drawn.cover),
                 before.tone + open.value * (0.5F * lost.value + level.seen * drawn.tone),
-                before.rise + drawn.rise * level.seen + with<&Dual<2>::value>(bowls, bowls.value * area.value)
+                before.rise + drawn.rise * level.seen + level.bowls(relief)
             };
         };
         const Boolean_model law{.share = -log1p(-share), .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
@@ -192,18 +163,11 @@ template <typename Emerged>
     return share * size * retained.value > 0.0F ? spotted() : held;
 }
 
-[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
-    return settled(held, kept, amplitude, [](const float) { return Dual<2>(1.0F); });
-}
-
 [[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F); }
 
 // --- [MATRIX]
 
-inline auto material_matrix::crest() const -> float {
-    const float highest = farthest_deviation * relief;
-    return skin.thickness > recess ? highest * (1.0F - skin.leveling) : highest + sand.crest() + grit.crest() - recess;
-}
+inline auto material_matrix::crest() const -> float { return farthest_deviation * relief * (skin.thickness > 0.0F ? 1.0F - skin.leveling : 1.0F); }
 
 [[gnu::always_inline]] inline auto material_matrix::colored(const float3 color) const -> material_matrix {
     return with<&material_matrix::body>(*this, with<&material_constituent::color>(body, packed_float3(color)));
@@ -215,10 +179,9 @@ inline auto material_matrix::crest() const -> float {
     const Surface_location at = held.stock;
     const auto set = [&]() -> Particle_bed {
         const bool closed = skin.thickness > 0.0F;
-        const Dual<2> depth = recess + face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
+        const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
         const Relief_bands bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at.coordinates(), float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands{};
         const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
-        const Dual<2> left = margin * (0.5F * skin.thickness / steadiness);
         const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
 
         const auto speckled = [&] { return uneven(rough<speckles>(at, float3(pitch), hurst, branch(seed, 6U)), speckle * face.openness.value).value; };
@@ -251,11 +214,9 @@ inline auto material_matrix::crest() const -> float {
                                            INFINITY,
                                            Dual<2>(),
                                            metal::max(held.wear, closed ? metal::saturate(face.pressed.value - covered.value) : 0.0F))
-                                       .raised(recess * (covered - 1.0F) + bands.support * amplitude);
+                                       .raised(bands.support * amplitude);
 
-        const auto emerged = [&](const float radius) -> Dual<2> { return closed ? 1.0F - face.pressed * (1.0F - saturate(-left / radius)) : Dual<2>(1.0F); };
-        const Surface_state blank = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height);
-        const Surface_state filled = grit.settled(sand.settled(blank, 1.0F, 1.0F, emerged), 1.0F, 1.0F, emerged);
+        const Surface_state filled = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height) >> spots;
         return {
             .state = filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),
             .grains = (bands.height - bands.support) * amplitude + filled.height,

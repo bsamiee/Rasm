@@ -182,7 +182,7 @@ TEST_CASE("The share of light let in by a moment undoes the moment of a share, f
     const packed_float2 place = GENERATE(packed_float2{0.0F, 0.0F}, packed_float2{0.5F, 0.5F}, packed_float2{1.0F, 0.2F});
     CAPTURE(shutter.seconds, shutter.opening, light, place.x, place.y);
     const auto moment = imaging_shutter_moment(shutter, light, place);
-    const auto span = imaging_shutter_span(shutter);
+    const auto span = imaging_shutter_span(shutter, {0.0F, 1.0F});
     CHECK_THAT(imaging_shutter_share(shutter, moment, place), WithinAbs(double{light}, 1e-3));
     CHECK(moment >= span.x - 1e-5F);
     CHECK(moment <= span.y + 1e-5F);

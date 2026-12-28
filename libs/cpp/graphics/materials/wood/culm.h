@@ -73,7 +73,7 @@ typedef struct ROLE(substance, 0.3F) material_culm {
     material_fibers fibers;
     material_culm_nodes nodes;
     material_spots stains MEANING("Mold and lichen that spot the skin of an old stalk");
-    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin") USUAL(0.01F, 0.08F);
+    float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the pole it fills") USUAL(0.01F, 0.08F);
     float wall PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Thickness of the wall under it, the radius for a solid stalk") USUAL(0.005F, 0.02F);
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Median diameter of a strand") USUAL(0.0003F, 0.0015F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings their diameters reach either side of the median") USUAL(0.0F, 0.6F);

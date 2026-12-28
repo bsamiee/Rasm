@@ -1,14 +1,13 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "sample.h"
 #ifdef __METAL_VERSION__
 #include "chain.h"
 #include "evaluation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/surfaces/location.h"
-#include "site.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

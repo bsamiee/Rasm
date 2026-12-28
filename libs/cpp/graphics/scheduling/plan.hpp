@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/chain.h"
 #include "plan.h"
@@ -81,6 +82,10 @@ struct Reads {
 struct Kept {
     Resource previous;
     Resource next;
+};
+
+inline constexpr auto spelled = [](const char* _Nullable text) static {
+    return data::outcomes::borrowed(text).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
 };
 
 template <typename Item>
@@ -243,7 +248,7 @@ private:
 
         explicit Drawn(const scheduling_draw& stated)
             : vertex{stated.vertex},
-              object{stated.object != nullptr ? stated.object : ""},
+              object{spelled(stated.object)},
               targets{std::from_range, listed(stated.targets, stated.target_count)},
               depth{std::from_range, listed(stated.depth, 1UZ)},
               primitive{stated.primitive},
@@ -257,7 +262,7 @@ private:
         std::uint32_t inputs;
 
         explicit Chained(const scheduling_chain& stated)
-            : name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{stated.advance != nullptr ? stated.advance : ""}, inputs{stated.inputs} {}
+            : name{stated.name}, steps{std::from_range, listed(stated.steps, stated.step_count)}, advance{spelled(stated.advance)}, inputs{stated.inputs} {}
     };
 
     struct Stored {
@@ -447,10 +452,11 @@ private:
                     std::ranges::for_each(
                         step.arguments | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
                         [&](const scheduling_argument& argument) {
+                            const auto texels = std::span{argument.reach}[axis];
                             const auto pixels = spacing(resources_[argument.resource - 1U], argument.level);
-                            const auto wanted = std::uint64_t{decided} + (std::uint64_t{argument.reach[axis]} - 1U) * pixels;
+                            const auto wanted = std::uint64_t{decided} + (std::uint64_t{texels} - 1U) * pixels;
                             const auto rounded = std::min((wanted + pixels - 1U) / pixels * pixels, std::uint64_t{whole});
-                            margins[argument.resource] = argument.reach[axis] == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
+                            margins[argument.resource] = texels == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
                         });
                 });
             const auto widest = std::ranges::max(margins);

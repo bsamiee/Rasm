@@ -9,9 +9,10 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -64,25 +65,20 @@ inline auto material_printed_wall::operator()(const Surface_state substrate) con
     const Dual<2> seen = bead.visibility(at);
     const Dual<2> place = bead.fraction();
     const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
-    const auto section = [&](const Dual<2> height) {
-        const Dual<2> across = 2.0F * saturate(height) - 1.0F;
-        return 1.0F - powr(abs(across + sag * (1.0F - squared(across))), fullness);
-    };
-    const Dual<2> profile = mix(mean, seen.value > 0.0F ? swept(section, place) : Dual<2>(), seen);
+    const Dual<2> across = 2.0F * place - 1.0F;
+    const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
     const auto beat = [&](const float span, const float phase) {
         const Dual<2> turns = travel * (1.0F / span) + phase;
         return cospi(2.0F * turns) * frequency_clamp(length(gradient(turns.without_unresolved_variance())));
     };
     const auto restarted = [&] {
         const float length = closed(run).pitch.x;
-        const float lead = metal::min(0.5F * length, splice);
-        const float tail = metal::min(lead, courses.height);
+        const float2 ends(metal::min(0.5F, splice / length), metal::min3(0.5F, splice / length, courses.height / length));
         const Dual<2> through = travel / length + stagger * draw.x;
-        const auto fed = [&](const Dual<2> phase) {
-            const Dual<2> after = length * (phase - metal::floor(phase.value));
-            return smoothstep(0.0F, lead, after) * smoothstep(0.0F, tail, length - after);
+        const auto corners = [=](const uint index) {
+            return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{ends.x, 1.0F, 0.5F * ends.x} : field_section_corner{1.0F - ends.y, 1.0F, 0.5F * ends.y};
         };
-        return mix(Dual<2>(1.0F - 0.5F * (lead + tail) / length), swept(fed, through), frequency_clamp(metal::length(through.slope)) * seen);
+        return mix(Dual<2>(1.0F - 0.5F * (ends.x + ends.y)), repeated(drawn_section(corners, 3U))(through), seen);
     };
     const Dual<2> feed = run * splice > 0.0F ? restarted() : Dual<2>(1.0F);
     const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, courses.reach, branch(key, 1U)) * stray : Dual<2>();

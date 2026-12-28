@@ -15,6 +15,7 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #endif
@@ -105,7 +106,7 @@ typedef struct ROLE(substance, 1.0F) material_glazing {
         const Dual<2> crossing = length(0.5F * heart - unit.corner.across.field(), 0.5F * heart - unit.corner.along.field());
         const Dual<2> soldered = blob > 0.0F ? shape_coverage(crossing - blob) * unit.corner.visibility : Dual<2>();
         const Dual<2> risen = blob > 0.0F ? mound<2>(crossing, 0.6F * blob, pixel) * (swell * unit.corner.visibility) : Dual<2>();
-        const Dual<2> top = unit.bed + power_cap(away * (2.0F / width), fullness, false) * crown + risen;
+        const Dual<2> top = unit.bed + crowned(fullness, true)(away * (2.0F / width)) * crown + risen;
         const auto face = phase_mixed(metal.surface(), solder.surface(), soldered.value);
         const Surface_state leaf =
             unit.with<&Surface_state::stock, &Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::constituent, &Surface_state::element, &Surface_state::part>(

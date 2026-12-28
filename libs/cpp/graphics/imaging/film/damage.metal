@@ -67,5 +67,6 @@
     const Film_marked marked{gate.marking, film_place_code_gate, Film_rows::after(&record + 1, gate.marking), {drawings, guide}};
     const float2 half_box = 0.5F * float2(group);
     const auto marks = listed_marks(marked, gate.marking.frame.gate(float2(at - within) + half_box), half_box * gate.marking.frame.pixel, {lane, group.x * group.y}, count, found);
-    output.write(projected([&](const float2 place) { return picture.sample(linear, place); }, shading::sample_position(at), gate, marks), at);
+    const auto light = [&](const float2 place) { return picture.sample(linear, place); };
+    output.write(projected(light, shading::sample_position(at), gate, marks, 1.0F, [](const float4 passed, const float2, const float) { return passed; }), at);
 }

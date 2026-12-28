@@ -23,7 +23,7 @@ enum : uint32_t { repair_most_donors = 2U, repair_most_radius = 4U, repair_most_
 
 // --- [ROLES]
 
-typedef enum imaging_repair_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_repair_role : uint32_t {
     imaging_repair_role_picture MEANING("Picture with holes, in linear light"),
     imaging_repair_role_holes MEANING("Share of each pixel to replace, in alpha"),
     imaging_repair_role_first MEANING("Picture the first donor comes from"),
@@ -39,13 +39,13 @@ typedef enum imaging_repair_role : uint32_t {
 
 // --- [DONORS]
 
-typedef enum Repair_stage : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Repair_stage : uint32_t {
     repair_stage_light MEANING("Noise of the electronics, as strong in shadow as in light"),
     repair_stage_photons MEANING("Grain of counted light, even in the square root"),
     repair_stage_density MEANING("Grain of film and texture of a surface, which are shares of the light")
 } Repair_stage;
 
-typedef enum Repair_evidence : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Repair_evidence : uint32_t {
     repair_evidence_recorded MEANING("The same thing, recorded at another moment"),
     repair_evidence_copied MEANING("Something else that looks alike, a plausible filling")
 } Repair_evidence;

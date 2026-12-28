@@ -129,7 +129,8 @@ PRESET metal_packed_float4x4 warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 
 MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time")
 
 static inline float imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
-    const packed_float2 span = imaging_shutter_span(sampling.shutter);
+    const packed_float2 whole = {0.0F, 1.0F};
+    const packed_float2 span = imaging_shutter_span(sampling.shutter, whole);
     const float spread = span.y > span.x ? span.y - span.x : sampling.interval;
     const float share = sampling.moments > 1U ? (float)index / (float)(sampling.moments - 1U) - 0.5F : 0.0F;
     return 0.5F * (span.x + span.y) + share * spread;

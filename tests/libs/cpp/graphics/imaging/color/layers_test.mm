@@ -27,7 +27,7 @@
 extern "C" {
 #include "graphics/imaging/color/layers.h"
 #include "graphics/imaging/masks/selection.h"
-#include "graphics/shading/fields/ramp.h"
+#include "graphics/shading/fields/values.h"
 }
 
 namespace imaging {

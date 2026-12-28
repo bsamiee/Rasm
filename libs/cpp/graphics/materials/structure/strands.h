@@ -288,21 +288,6 @@ struct Crease_profile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PERIODIC_LINES]
-
-static inline auto periodic_coverage(const Dual<2> coordinate, const float pitch, const float width, const metal::float2x2 pixel = metal::float2x2(1.0F)) -> Dual<2> {
-    const float band = metal::min(width, pitch);
-    const float2 steps = coordinate.slope * pixel;
-    const Dual<2> span(metal::abs(steps.x) + metal::abs(steps.y), coordinate.curvature * (pixel * metal::sign(steps)));
-    const Dual<2> local = coordinate - metal::rint(coordinate.value / pitch) * pitch;
-    const auto measured = [&](const Dual<2> end) {
-        const Dual<2> place = local + end + 0.5F * band;
-        const float repeat = metal::floor(place.value / pitch);
-        return band * repeat + min(place - repeat * pitch, band);
-    };
-    return span.value > 0x1p-12F * pitch ? saturate((measured(0.5F * span) - measured(-0.5F * span)) / span) : Dual<2>(float(metal::abs(local.value) < 0.5F * band));
-}
-
 // --- [POPULATIONS]
 
 static inline auto paired_draws(const uint4 words) -> metal::float2x4 { return {unit_draws(words << 16U), unit_draws(words & 0xFFFF0000U)}; }
@@ -317,7 +302,7 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 // --- [UNRESOLVED_SLOPES]
 
-static inline auto hidden(const metal::float2x2 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, slopes}; }
+static inline auto hidden(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
 
 MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare")
 
@@ -338,8 +323,6 @@ MEANING("Widens each highlight by the slopes in meters hidden under it, the coat
         &metal_surface_properties::coat_roughness,
         &metal_surface_properties::coat_anisotropy>(surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment), coat.roughness, float2(coat.moment));
 }
-
-static inline auto hidden(const float3 spread) -> Dual<2> { return hidden(metal::float2x2(spread.x, spread.z, spread.z, spread.y)); }
 
 // --- [ONE_STRAND]
 

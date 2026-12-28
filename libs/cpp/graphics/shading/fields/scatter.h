@@ -1,11 +1,11 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "placement.h"
 #ifdef __METAL_VERSION__
 #include "coverage.h"
 #include "graphics/shading/numerics/dual.h"
@@ -14,8 +14,6 @@
 #include "graphics/shading/random/sequences.h"
 #include "noise.h"
 #include "repeats.h"
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

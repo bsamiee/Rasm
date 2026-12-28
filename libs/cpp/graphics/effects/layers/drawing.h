@@ -7,7 +7,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

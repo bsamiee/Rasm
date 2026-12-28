@@ -41,13 +41,13 @@ typedef struct ROLE(join, 2.0F) material_patching {
     const auto cut_out = [&] {
         const float2 ahead = bearing(direction);
         const Repeating_lattice lattice = repeating(metal::float2x2(ahead * spacing.x, float2(-ahead.y, ahead.x) * spacing.y), held.period);
-        const Repeating_lines rows{lattice.stated, lattice.rows()};
+        const int rows = lattice.rows();
         const bool endless = size.x >= spacing.x;
         const float2 room = 0.5F * metal::max(float2(spacing) - float2(size), 0.0F);
         const int2 corner = int2(metal::floor(lattice.inverse * held.site.point.xy - 0.5F));
         const Dual<2> outline = fold(Steps<4U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2>& nearest) {
             const int2 cell = corner + int2(int(index & 1U), int(index >> 1U));
-            const float4 draw = unit_draws(endless ? int2(0, rows.wrapped(cell.y)) : lattice.wrapped(cell), seed);
+            const float4 draw = unit_draws(endless ? int2(0, wrapped_index(cell.y, rows)) : lattice.wrapped(cell), seed);
             const auto beside = [&] {
                 const float2 middle = lattice.cell * (float2(cell) + 0.5F) + rotation(ahead) * (room * (2.0F * draw.yz - 1.0F));
                 const float2 along = bearing(direction + disorder * (2.0F * draw.w - 1.0F));

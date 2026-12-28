@@ -113,7 +113,7 @@
     "material_stitching": {
         "sashiko_waves": {
             "source": "Seigaiha. Stitches of 3 to 5 mm, longer above the cloth than below, flossfield.com/embroidery/guides/how-to-do-sashiko. The thread and the size of the waves are estimates",
-            "thread": {
+            "cord": {
                 "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.72, 0.7, 0.64], "diameter": 0.0008, "plies": 4, "ply_press": 0.5, "ply_twist": -140.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.25
             },
@@ -266,7 +266,7 @@
         },
         "sashiko_steps": {
             "source": "Hitomezashi, one stitch to a square, each line starting early or late",
-            "thread": {
+            "cord": {
                 "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.72, 0.7, 0.64], "diameter": 0.0008, "plies": 4, "ply_press": 0.5, "ply_twist": -140.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.25
             },
@@ -279,7 +279,7 @@
         },
         "cross_stitch": {
             "source": "14 stitches to the inch. The floss is an estimate",
-            "thread": {
+            "cord": {
                 "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.45, 0.02, 0.03], "diameter": 0.00042, "plies": 2, "ply_press": 0.5, "ply_twist": -40.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.3
             },
@@ -293,7 +293,7 @@
         },
         "chain_scroll": {
             "source": "The stitch and its wool are estimates",
-            "thread": { "strand": { "fiber": "wool", "color": [0.04, 0.11, 0.13], "diameter": 0.0007, "plies": 2, "ply_press": 0.4, "ply_twist": -130.0, "twist": 200.0, "unevenness": 0.08, "reach": 0.015, "drift": 5.3, "looseness": 0.25, "shade": 0.05, "wander": 0.04 }, "compression": 0.15 },
+            "cord": { "strand": { "fiber": "wool", "color": [0.04, 0.11, 0.13], "diameter": 0.0007, "plies": 2, "ply_press": 0.4, "ply_twist": -130.0, "twist": 200.0, "unevenness": 0.08, "reach": 0.015, "drift": 5.3, "looseness": 0.25, "shade": 0.05, "wander": 0.04 }, "compression": 0.15 },
             "stitch": "chain",
             "path": {
                 "waypoints": [
@@ -348,7 +348,7 @@
         "stem_scroll": { "base": "chain_scroll", "stitch": "stem", "size": [0.0032, 0.0011], "seed": 7 },
         "couched_gold": {
             "source": "Passing thread held by ties of silk. The thread and the spacing of the ties are estimates",
-            "thread": { "strand": { "fiber": "polyester", "color": [0.6, 0.36, 0.1], "diameter": 0.00014, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 }, "compression": 0.2 },
+            "cord": { "strand": { "fiber": "polyester", "color": [0.6, 0.36, 0.1], "diameter": 0.00014, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 }, "compression": 0.2 },
             "stitch": "tie",
             "couched": { "strand": { "fiber": { "base": "silk", "diameter": 0.00016, "roughness": 0.3, "mottle": 0.05, "relief": 0.12, "tuft": 1.0 }, "color": [0.83, 0.55, 0.2], "diameter": 0.0005, "twist": 900.0, "reach": 0.02, "drift": 5.3, "shade": 0.03 }, "strands": 2, "turn": 0.0042, "compression": 0.1 },
             "path": {
@@ -400,7 +400,7 @@
         },
         "satin_leaves": {
             "source": "Threads 0.4 mm apart, stitchtoolbox.com/guides/embroidery-stitch-density-explained. A column draws its cloth in by 0.25 mm, stitchfile.app",
-            "thread": { "strand": { "fiber": "polyester", "color": [0.05, 0.2, 0.06], "diameter": 0.00023, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 }, "compression": 0.45 },
+            "cord": { "strand": { "fiber": "polyester", "color": [0.05, 0.2, 0.06], "diameter": 0.00023, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 }, "compression": 0.45 },
             "stitch": "satin",
             "path": {
                 "waypoints": [
@@ -424,7 +424,7 @@
         },
         "eyelet": {
             "source": "Rings that bind the round openings of material_cutwork. Their spacing is an estimate",
-            "thread": { "strand": { "fiber": "cotton", "color": [0.8, 0.79, 0.79], "diameter": 0.0002, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.1, "shade": 0.02, "wander": 0.05 }, "compression": 0.3 },
+            "cord": { "strand": { "fiber": "cotton", "color": [0.8, 0.79, 0.79], "diameter": 0.0002, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.1, "shade": 0.02, "wander": 0.05 }, "compression": 0.3 },
             "stitch": "satin",
             "path": {
                 "waypoints": [
@@ -459,7 +459,7 @@
         },
         "french_knots": {
             "source": "The floss and the spacing are estimates",
-            "thread": {
+            "cord": {
                 "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.7, 0.52, 0.12], "diameter": 0.0009, "plies": 4, "ply_press": 0.5, "ply_twist": -60.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.1
             },
@@ -493,7 +493,7 @@
     "material_quilting": {
         "diamond": {
             "seam": {
-                "thread": { "strand": { "fiber": "polyester", "color": [0.02, 0.018, 0.016], "diameter": 0.00055, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 }, "compression": 0.2 },
+                "cord": { "strand": { "fiber": "polyester", "color": [0.02, 0.018, 0.016], "diameter": 0.00055, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 }, "compression": 0.2 },
                 "stitch": "lockstitch",
                 "lines": { "pitch": [0.036, 0.036], "direction": [0.96, -0.96] },
                 "size": [0.0036, 0.0],
@@ -506,7 +506,7 @@
         },
         "channel": {
             "seam": {
-                "thread": { "strand": { "fiber": "polyester", "color": [0.55, 0.42, 0.26], "diameter": 0.0007, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 }, "compression": 0.2 },
+                "cord": { "strand": { "fiber": "polyester", "color": [0.55, 0.42, 0.26], "diameter": 0.0007, "plies": 3, "ply_press": 0.35, "ply_twist": -260.0, "twist": 400.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02 }, "compression": 0.2 },
                 "stitch": "lockstitch",
                 "lines": { "pitch": [0.045, 0.0], "direction": [1.5708, 0.0] },
                 "size": [0.004, 0.0],
@@ -517,7 +517,7 @@
             "loft": 0.006,
             "fullness": 2.8
         },
-        "kantha": { "seam": { "thread": { "strand": "indigo_slub", "compression": 0.2 }, "stitch": "running", "lines": { "pitch": [0.006, 0.0], "stagger": [0.37, 0.0] }, "size": [0.005, 0.0], "pucker": 0.00011, "gather": 0.0011, "unevenness": 0.04, "seed": 3 }, "loft": 0.00055, "fullness": 2.0 },
+        "kantha": { "seam": { "cord": { "strand": "indigo_slub", "compression": 0.2 }, "stitch": "running", "lines": { "pitch": [0.006, 0.0], "stagger": [0.37, 0.0] }, "size": [0.005, 0.0], "pucker": 0.00011, "gather": 0.0011, "unevenness": 0.04, "seed": 3 }, "loft": 0.00055, "fullness": 2.0 },
         "wadded_waves": { "source": "Sashiko sewn through a layer of wadding", "seam": "sashiko_waves", "loft": 0.0016, "fullness": 2.0, "reach": 0.004 }
     }
 }

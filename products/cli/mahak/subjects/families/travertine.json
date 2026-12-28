@@ -83,7 +83,7 @@
                 "inclusions": { "fenestrae": { "spacing": 0.02 } }
             },
             { "stage": "material_abrasion", "base": "rubbed" },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.13, 0.12, 0.11] } }, "joint": { "recess": 0.002 } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.13, 0.12, 0.11] } } }, "joint": { "recess": 0.002 } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.18, 0.2, 0.24] } } }
         ]
     }

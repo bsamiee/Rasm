@@ -1,9 +1,9 @@
 #pragma once
 
 #ifdef __OBJC__
-#import <Foundation/Foundation.h>
+#include <Foundation/Foundation.h>
 #include <MacTypes.h>
-#import <Metal/Metal.h>
+#include <Metal/Metal.h>
 #endif
 
 #include <algorithm>

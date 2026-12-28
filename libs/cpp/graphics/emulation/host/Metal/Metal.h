@@ -50,8 +50,6 @@ struct MTLResourceID {
 
 struct MTL4UpdateSparseTextureMappingOperation {};
 
-typedef struct dispatch_queue_s* dispatch_queue_t;
-
 // --- [ENUMERATIONS]
 
 enum MTLPixelFormat : NSUInteger {
@@ -83,8 +81,6 @@ typedef NSUInteger MTLTextureUsage;
 typedef NSUInteger MTLResourceOptions;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-#define DISPATCH_QUEUE_SERIAL nullptr
 
 inline constexpr MTLTextureUsage MTLTextureUsageUnknown = 0U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderRead = 1U;
@@ -176,11 +172,7 @@ public:
     virtual ~NSObject() = default;
 };
 
-class NSString;
 class NSURL;
-
-template <typename Item>
-class NSMutableSet;
 
 class MTLDevice final : public NSObject {
 public:
@@ -270,27 +262,15 @@ private:
     graphics::emulation::Image pictured_{};
 };
 
-class MTLComputePipelineState final : public NSObject {
-public:
-    explicit MTLComputePipelineState(const graphics::emulation::Kernel& named)
-        : kernel{named} {}
-
-    const graphics::emulation::Kernel& kernel;
-};
-
 class MTLHeap final : public MTLAllocation {};
 
 class MTLAccelerationStructure final : public MTLResource {};
 
-class MTLRenderPipelineState final : public NSObject {};
-
-class MTLDepthStencilState final : public NSObject {};
+class MTLComputePipelineState final : public NSObject {};
 
 class MTLLibrary final : public NSObject {};
 
 class MTLFence final : public NSObject {};
-
-class MTLSharedEvent final : public NSObject {};
 
 class MTLCommandBuffer final : public NSObject {};
 
@@ -304,17 +284,9 @@ class MTL4ComputeCommandEncoder final : public NSObject {};
 
 class MTL4Compiler final : public NSObject {};
 
-class MTL4Archive final : public NSObject {};
-
-class MTL4FunctionDescriptor;
-class MTL4PipelineDescriptor;
-class MTL4StaticLinkingDescriptor;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }
-
-inline auto dispatch_queue_create(const char* _Nullable, void* _Nullable) -> dispatch_queue_t _Nullable { return nullptr; }
 
 auto shared_device() -> const id<MTLDevice>&;
 

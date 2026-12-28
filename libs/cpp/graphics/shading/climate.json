@@ -141,7 +141,7 @@
             "chloride": 30.0
         },
         "museum_room": {
-            "source": "Assumed, apart from its light, sulfur, chloride and dust",
+            "source": "Assumed, apart from its light, sulfur, chloride and dust. Hydrogen sulfide within the 86 to 600 parts in 1e12 quoted for museum rooms",
             "latitude": 0.8727,
             "temperature": 293.15,
             "temperature_season": 1.0,
@@ -155,7 +155,8 @@
             "rain_rate": 1.0,
             "dust": 3.0,
             "sulfur": 1.0,
-            "chloride": 0.5
+            "chloride": 0.5,
+            "sulfide": 2e-10
         },
         "cellar": { "source": "Assumed", "latitude": 0.8727, "temperature": 285.15, "temperature_season": 2.0, "temperature_day": 0.2, "temperature_spread": 0.5, "humidity": 0.85, "humidity_season": 0.05, "wind": 0.05, "roughness": 0.001, "rain_rate": 1.0, "dust": 5.0, "sulfur": 1.0, "chloride": 0.5 }
     }

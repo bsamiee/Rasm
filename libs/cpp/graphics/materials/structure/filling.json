@@ -5,6 +5,14 @@
         "lime": { "filler": { "color": [0.72, 0.7, 0.66], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.3 },
         "white_paste": { "filler": { "color": [0.74, 0.72, 0.68], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.5, "veil": 0.45 },
         "ceruse": { "filler": { "color": [0.62, 0.62, 0.62], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.2, "veil": 0.6 },
+        "black_wax": {
+            "source": "Beeswax with lampblack, melted into cut letters and wiped off the face. Its index is that of beeswax, 1.44, and the other figures are estimates",
+            "filler": { "color": [0.012, 0.011, 0.01], "roughness": 0.35, "ior": 1.44, "hardness": 0.03 },
+            "place": { "share": 1.0 },
+            "sinking": 0.08,
+            "grooves": 0.92,
+            "veil": 0.12
+        },
         "dark_putty": { "filler": { "color": [0.02, 0.017, 0.014], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.002 }
     }
 }

@@ -17,13 +17,10 @@
 
 using data::outcomes::each;
 using graphics::materials::answered;
-using graphics::materials::borrowed;
 using graphics::materials::Built;
-using graphics::materials::got;
 using graphics::materials::kernels_of;
 using graphics::materials::Library;
 using graphics::materials::Node;
-using graphics::materials::Picture_slot;
 using graphics::materials::Program;
 using graphics::materials::Refusal;
 using graphics::materials::weathering_stage;
@@ -41,13 +38,10 @@ auto graphics::materials::library_of(const material_program& program) -> const L
 auto graphics::materials::compile_program(const Library& library, Built made, id<NSObject> _Nullable backing)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
-        const auto readable = [&](const Picture_slot& slot) { return library.accepts(borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture), MTLTextureUsageShaderRead); };
-        const auto unread = std::ranges::find_if_not(node.made.pictures, readable);
         const auto local = [](const field_control& control) static { return control.offset == offsetof(material_weathering, burnish) && control.lanes == 1U && control.rows == 0U; };
-        return unread != node.made.pictures.end() ? failure(Cause::invalid, unread->place + " needs a readable 2D texture on the device of the library")
-               : node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
+        return node.stage == weathering_stage && !std::ranges::all_of(node.made.controls, local)
                    ? failure(Cause::unsupported, node.place + " measures the whole surface with one set of process controls. Only burnish follows a field")
-                   : std::expected<void, Failure>{};
+                   : shows(library, node);
     };
     const auto prepare = [&] { return library.queue->prepare(kernels_of(library, made.nodes)); };
     return each(std::views::concat(made.nodes, made.fields), supported).and_then(prepare).transform([&] {

@@ -1,8 +1,8 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <IOSurface/IOSurfaceTypes.h>
-#import <Metal/Metal.h>
+#include <Foundation/Foundation.h>
+#include <IOSurface/IOSurfaceTypes.h>
+#include <Metal/Metal.h>
 #include <dispatch/dispatch.h>
 #include <objc/objc.h>
 #include <simd/simd.h>

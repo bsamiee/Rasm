@@ -35,7 +35,7 @@ struct Volume_lighting {
         constexpr float cells = 2.0F;
         const device Volume_matter& own = volumes.matter[here.densest];
         const metal::texture3d<float> kept = depths[here.densest];
-        const float3 spacing = float3(own.size) / float3(kept.get_width(), kept.get_height(), kept.get_depth());
+        const float3 spacing = float3(own.stated.size) / float3(volume_extent(kept));
         const uint near = frame.view.near_samples;
         const float reach = near > 0U ? cells * metal::max3(spacing.x, spacing.y, spacing.z) : 0.0F;
         const float3 beyond = own.box.share(point + toward * reach);
@@ -132,11 +132,6 @@ Volume_lighting(Body,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel) -> float2 {
-    const Ray beside = world_ray(camera, pixel + float2(1.0F, 0.0F));
-    return float2(metal::length(beside.origin - sight.origin), metal::length(beside.direction - sight.direction));
-}
-
 template <typename Through>
 [[gnu::always_inline]] static inline auto gathered_light(const metal::texture3d<float> emission, const device Volume_box& box, const float3 point, const Through through) -> float3 {
     constexpr float box_variance = 1.0F / 12.0F;
@@ -173,60 +168,35 @@ template <typename Through>
 
 // --- [MATTER]
 
-[[kernel]] void effect_volume_matter(device Volume_matter* output [[buffer(0)]], constant effect_volume* volumes [[buffer(1)]], constant effect_volume_view& view [[buffer(2)]]) {
+[[kernel]] void effect_volume_matter(device Volume_matter* output [[buffer(0)]], constant effect_volume* volumes [[buffer(1)]]) {
     const uint index = grid_index().x;
     const effect_volume held = volumes[index];
     const shading::Medium<> medium = shading::medium_of(held.medium);
     output[index] = Volume_matter{
         .box = Volume_box::of(held.place, float3(held.size), held.form == effect_volume_form_flame ? flame_foot : float3(0.0F)),
-        .density = Volume_grid::of(held.density),
-        .temperature = Volume_grid::of(held.temperature),
-        .burning = Volume_grid::of(held.burning),
-        .color = Volume_grid::of(held.color),
-        .size = held.size,
+        .density = Volume_box::of(held.density),
+        .temperature = Volume_box::of(held.temperature),
+        .burning = Volume_box::of(held.burning),
+        .color = Volume_box::of(held.color),
         .absorption = packed_float3(medium.absorption),
         .scattering = packed_float3(medium.scattering),
         .emission = packed_float3(medium.emission),
-        .tint = held.tint,
-        .up = view.up,
         .phase = shading::phase_of(held.medium),
-        .form = held.form,
-        .amount = held.amount,
-        .feather = held.feather,
-        .base = held.base,
-        .falloff = held.falloff,
-        .dyeing = held.dyeing,
-        .air = held.air,
-        .hottest = held.fire.hottest,
-        .level = held.sheet > 0.0F ? uint(effect_volume_most_grids) + index + 1U : 0U,
-        .sheet = held.sheet,
-        .layers = held.layers,
-        .variation = held.variation,
-        .calm = held.calm,
-        .flame = held.flame
+        .level = held.variation > 0.0F ? uint(effect_volume_most_grids) + index + 1U : 0U,
+        .stated = held
     };
 }
 
-[[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    metal::array<metal::texture3d<float>, effect_volume_most_grids> grids [[texture(1)]],
-    constant effect_volume& volume [[buffer(0)]],
-    constant packed_float3& up [[buffer(1)]]) {
+[[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_volume& volume [[buffer(0)]], constant packed_float3& up [[buffer(1)]]) {
     const uint3 cell = grid_index();
     const float3 cells(volume_extent(output));
-    const Volume_box box = Volume_box::of(volume.place, float3(volume.size));
-    const Volume_grid density = Volume_grid::of(volume.density);
-    const float3 point = box.point((float3(cell) + 0.5F) / cells);
+    const float3 point = Volume_box::of(volume.place, float3(volume.size)).point((float3(cell) + 0.5F) / cells);
     const float3 spacing = float3(volume.size) / cells;
     const float height = metal::max(metal::dot(point, float3(up)) - volume.base, 0.0F);
     const float3 carried = point - float3(volume.drift) - float3(volume.shear) * height;
     const float3 along(volume.along);
     const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
-    const float level = noise_sample(volume.noise, float4(laid, volume.turnover), seeded(volume.seed), metal::max3(spacing.x, spacing.y, spacing.z)).value;
-    const auto swung = [&] {
-        const float stored = density.slot != 0U ? metal::max(density.value(point, Grid_reads{grids}), 0.0F) : 1.0F;
-        return stored * modulated(level, variation_at(volume.variation, volume.calm, height));
-    };
-    output.write(float4(volume.sheet > 0.0F ? level : swung()), cell);
+    output.write(float4(noise_sample(volume.noise, float4(laid, volume.turnover), seeded(volume.seed), metal::max3(spacing.x, spacing.y, spacing.z)).value), cell);
 }
 
 // --- [LIGHT_OF_FLAMES]
@@ -235,11 +205,12 @@ template <typename Through>
     metal_table_texture glow [[texture(1)]],
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(2)]],
     const device Volume_matter* matter [[buffer(0)]],
-    constant Volume_cells& part [[buffer(1)]]) {
+    constant Volume_frame& frame [[buffer(1)]],
+    constant Volume_cells& part [[buffer(2)]]) {
     constexpr uint across = 3U;
     const uint3 cell = grid_index();
     const float3 cells(volume_extent(output));
-    const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), Grid_reads{grids}};
+    const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const device Volume_box& box = matter[part.volume].box;
     const float3 way = box.edge(2U) / cells.z;
     const float width = metal::length(way) / float(across);
@@ -303,7 +274,7 @@ template <typename Through>
     constexpr uint fewest = 8U;
     constexpr float middle = 0.5F;
     const uint3 cell = grid_index();
-    const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), Grid_reads{grids}};
+    const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const float3 point = matter[part.volume].box.point((float3(cell) + 0.5F) / float3(part.cells[0], part.cells[1], part.cells[2]));
     const auto depth = [&](const float3 toward) { return shading::channel_mean(volumes.depth(point, toward, INFINITY, frame.view.shadow_samples, frame.view.shadow_growth, middle)); };
     const float3 up(frame.view.up);
@@ -334,68 +305,47 @@ template <typename Through>
 
 [[kernel]] void effect_volume_light(metal::texture2d<float, metal::access::write> light [[texture(0)]],
     metal::texture2d<float, metal::access::write> transmission [[texture(1)]],
-    metal::texture2d<float, metal::access::read> surfaces [[texture(2)]],
-    metal_table_texture glow [[texture(3)]],
-    metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> shades [[texture(4)]],
-    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(4 + effect_volume_most_shades)]],
-    metal::array<metal::texture3d<float>, effect_volume_most> flames [[texture(4 + effect_volume_most_shades + volume_stored_grids)]],
-    metal::array<metal::texture3d<float>, effect_volume_most> depths [[texture(4 + effect_volume_most_shades + volume_stored_grids + effect_volume_most)]],
+    metal::texture3d<float, metal::access::write> sliced_light [[texture(2)]],
+    metal::texture3d<float, metal::access::write> sliced_transmission [[texture(3)]],
+    metal::texture3d<float, metal::access::write> fluence [[texture(4)]],
+    metal::texture2d<float, metal::access::read> surfaces [[texture(5)]],
+    metal_table_texture glow [[texture(6)]],
+    metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> shades [[texture(7)]],
+    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(7 + effect_volume_most_shades)]],
+    metal::array<metal::texture3d<float>, effect_volume_most> flames [[texture(7 + effect_volume_most_shades + volume_stored_grids)]],
+    metal::array<metal::texture3d<float>, effect_volume_most> depths [[texture(7 + effect_volume_most_shades + volume_stored_grids + effect_volume_most)]],
     const device Volume_matter* matter [[buffer(0)]],
     const device Volume_emitter* emitters [[buffer(1)]],
     constant Volume_frame& frame [[buffer(2)]],
     constant effect_volume_lamp* lamps [[buffer(3)]],
     const device light_mask* masks [[buffer(4)]]) {
     const uint2 position = grid_position();
+    const bool sliced = !metal::is_null_texture(sliced_light);
+    const uint3 extent = sliced ? volume_extent(sliced_light) : uint3(texture_extent(light), 1U);
     const shading_camera_view camera = frame.view.camera;
-    const float2 pixel = shading::sample_position(position) - float2(camera.jitter);
+    const float2 pixel = shading::sample_position(position) * extent_of(camera.camera.lens) / float2(extent.xy) - (sliced ? float2(0.0F) : float2(camera.jitter));
     const Ray sight = world_ray(camera.camera, pixel);
     const auto sequence = sample_sequence(position, frame.view.frame, seeded(frame.view.seed));
     const float2 draws = sequence(0U).square;
-    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), Grid_reads{grids}};
+    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), float3(frame.view.up), Grid_reads{grids}};
     const Volume_spans spans = volumes.spans(sight, metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.froxels.reach));
-    const Scene_shade scene{camera, frame.view.contact, frame.view.contact_reach, surfaces, {}, position, draws.y};
+    const Scene_shade scene{camera, frame.view.contact, frame.view.contact_reach, surfaces, position, draws.y};
     const Volume_lighting source{volumes, frame, lamps, masks, emitters, shades, flames, depths, scene, sight, sequence(0U, 1U).square};
-    const auto march = shading::reaching(metal_march_parameters(frame.view.march), float3(volumes.slowest()));
+    const metal_march_parameters stated = frame.view.march;
+    const metal_march_parameters march = sliced ? metal_march_parameters{metal::max(stated.samples / extent.z, 1U), stated.octaves, 1.0F, -1.0F} : shading::reaching(stated, float3(volumes.slowest()));
     const auto mixture = [&](const float first, const float width, const float place) { return volumes.mixed(spans, sight, first, width, place); };
-    const shading::Transported<> seen = marched_through<metal_march_most_samples + 2 * effect_volume_most>(shading::Traversal<>{}, spans, march.samples, march, draws, mixture, source).light;
-    light.write(float4(seen.radiance, seen.moments.x), position);
-    transmission.write(float4(seen.transmission, seen.moments.y), position);
-}
-
-[[kernel]] void effect_volume_froxels(metal::texture3d<float, metal::access::write> light [[texture(0)]],
-    metal::texture3d<float, metal::access::write> transmission [[texture(1)]],
-    metal::texture3d<float, metal::access::write> fluence [[texture(2)]],
-    metal_table_texture glow [[texture(3)]],
-    metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> shades [[texture(4)]],
-    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(4 + effect_volume_most_shades)]],
-    metal::array<metal::texture3d<float>, effect_volume_most> flames [[texture(4 + effect_volume_most_shades + volume_stored_grids)]],
-    metal::array<metal::texture3d<float>, effect_volume_most> depths [[texture(4 + effect_volume_most_shades + volume_stored_grids + effect_volume_most)]],
-    const device Volume_matter* matter [[buffer(0)]],
-    const device Volume_emitter* emitters [[buffer(1)]],
-    constant Volume_frame& frame [[buffer(2)]],
-    constant effect_volume_lamp* lamps [[buffer(3)]],
-    const device light_mask* masks [[buffer(4)]]) {
-    const uint2 column = grid_position();
-    const uint3 slices = volume_extent(light);
-    const shading_camera_view camera = frame.view.camera;
-    const float2 pixel = shading::sample_position(column) * extent_of(camera.camera.lens) / float2(slices.xy);
-    const Ray sight = world_ray(camera.camera, pixel);
-    const auto sequence = sample_sequence(column, frame.view.frame, seeded(frame.view.seed));
-    const float2 draws = sequence(0U).square;
-    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), Grid_reads{grids}};
-    const Volume_spans spans = volumes.spans(sight, frame.froxels.reach);
-    const Scene_shade scene{camera, frame.view.contact, 0.0F, {}, {}, column, draws.y};
-    const Volume_lighting source{volumes, frame, lamps, masks, emitters, shades, flames, depths, scene, sight, sequence(0U, 1U).square};
-    const metal_march_parameters march{metal::max(frame.view.march.samples / slices.z, 1U), frame.view.march.octaves, 1.0F, -1.0F};
-    const auto mixture = [&](const float first, const float width, const float place) { return volumes.mixed(spans, sight, first, width, place); };
-    const auto edge = [&](const uint slice) { return frame.froxels.reach * shading::step_edge(float(slice) / float(slices.z), frame.froxels.growth); };
-    fold(Steps<effect_volume_most_slices>(slices.z), shading::Traversal<>{}, [&](const uint slice, const shading::Traversal<> held) {
-        const uint3 at(column, slice);
-        const float to = edge(slice + 1U);
-        const auto passed = marched_through<metal_march_most_samples + 2 * effect_volume_most>(held, spans.within(edge(slice), to), march.samples, march, draws, mixture, source);
-        light.write(float4(passed.light.radiance, passed.light.moments.x), at);
-        transmission.write(float4(passed.light.transmission, passed.light.moments.y), at);
-        metal::is_null_texture(fluence) ? void() : fluence.write(source.fluence(sight.origin + sight.direction * to), at);
+    const auto edge = [&](const uint slice) { return frame.froxels.reach * shading::step_edge(float(slice) / float(extent.z), frame.froxels.growth); };
+    fold(Steps<effect_volume_most_slices>(extent.z), shading::Traversal<>{}, [&](const uint slice, const shading::Traversal<> held) {
+        const uint3 at(position, slice);
+        const auto passed =
+            marched_through<metal_march_most_samples + 2 * effect_volume_most>(held, sliced ? spans.within(edge(slice), edge(slice + 1U)) : spans, march.samples, march, draws, mixture, source);
+        const float4 seen(passed.light.radiance, passed.light.moments.x);
+        const float4 left(passed.light.transmission, passed.light.moments.y);
+        write_bound(light, seen, position);
+        write_bound(transmission, left, position);
+        write_bound(sliced_light, seen, at);
+        write_bound(sliced_transmission, left, at);
+        metal::is_null_texture(fluence) ? void() : fluence.write(source.fluence(sight.origin + sight.direction * edge(slice + 1U)), at);
         return passed;
     });
 }
@@ -407,26 +357,28 @@ template <typename Through>
     constant Volume_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
     const shading_camera_view camera = frame.view.camera;
-    const Ray sight = world_ray(camera.camera, shading::sample_position(position) - float2(camera.jitter));
+    const Ray sight = world_ray(camera, shading::sample_position(position));
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.froxels.reach);
-    const auto read = Grid_reads{grids};
+    const Volumes volumes{matter, frame.volumes, metal_table_texture{}, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
     const float3 bent = fold(Steps<effect_volume_most>(frame.volumes), float3(0.0F), [&](const uint index, const float3 held) {
         const device Volume_matter& own = matter[index];
+        const device field_picture& heat = own.stated.temperature;
+        const float air = own.stated.air;
         const auto [first, last] = own.box.crossed(sight);
         const auto summed = [&] {
-            const float3 cells(volume_extent(grids[own.temperature.slot - 1U]));
-            const auto refracted = [&](const float3 point) { return frame.view.refractivity * own.air / metal::max(own.temperature.value(point, read), own.air); };
+            const float3 cells = volumes.read.cells(heat.picture.slot);
+            const auto refracted = [&](const float3 point) { return frame.view.refractivity * air / metal::max(volumes.value(own.temperature, heat, point), air); };
             const Steps<metal_march_most_samples> steps(frame.view.march.samples);
             return shading::marched(
                 shading::Ray_path{{first, metal::min(last, farthest)}}, steps, 1.0F, 0.5F, held, [&](const uint, const float3 sum, const float, const float place, const float width) {
                     const float3 point = sight.origin + sight.direction * place;
                     return unrolled<0, 3>(sum, [&](const int axis, const float3 turned) {
-                        const float3 step = own.temperature.box.edge(uint(axis)) / cells[axis];
+                        const float3 step = own.temperature.edge(uint(axis)) / cells[axis];
                         return turned + width * (refracted(point + step) - refracted(point - step)) * step / (2.0F * metal::length_squared(step));
                     });
                 });
         };
-        return own.temperature.slot != 0U ? summed() : held;
+        return heat.picture.slot != 0U ? summed() : held;
     });
     const metal::float4x4 placed = transform(camera.camera.view_to_world);
     output.write(float4(metal::dot(bent, placed[0].xyz), metal::dot(bent, placed[1].xyz), 0.0F, 0.0F), position);

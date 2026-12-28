@@ -85,20 +85,6 @@ typedef struct ROLE(finish, 0.1F) material_sheeting {
     STAGE
 } material_sheeting;
 
-typedef struct ROLE(finish, 0.3F) material_register {
-    packed_float2 offset PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Distance a later pass lies off the first, along and across") USUAL(-0.003F, 0.003F);
-    float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Share the web grew between the two passes, which adds up along it") USUAL(-0.005F, 0.005F);
-    float skew PARAMETER(parameter_unit_radian, -0.2F, 0.2F, "Turn of the later pass against the first") USUAL(-0.01F, 0.01F);
-    STAGE
-} material_register;
-
-typedef struct ROLE(join, 0.3F) material_press_plate {
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the plate pressed, whose relief the second surface gives");
-    float depth PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Relief the first surface took over that of the plate") USUAL(0.0F, 1.0F);
-    float keeping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the first surface's own relief left where it was pressed");
-    JOIN
-} material_press_plate;
-
 #ifdef __METAL_VERSION__
 
 struct Lapped_sheet {
@@ -235,19 +221,6 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
             held.constituent + uint(cover.value > 0.5F));
     };
     return thickness > 0.0F ? laid_on() : held;
-}
-
-// --- [REGISTER]
-
-inline auto material_register::operator()(const Surface_state held) const -> Surface_state {
-    const float grown = 1.0F + stretch;
-    return held.with<&Surface_state::stock>(((lay_axes(-skew, 1.0F) * held.stock) * float3(grown, grown, 1.0F)).moved(float3(float2(offset), 0.0F), Dual<2>(1.0F)));
-}
-
-inline auto material_press_plate::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
-    const Dual<2> pressed = mix(held.height, held.height * keeping + second.height * depth, area);
-    return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::pore_depth>(
-        pressed, pressed + max(held.coat - held.height, 0.0F), mix(held.pores, second.pores, area), mix(held.pore_depth, second.pore_depth * depth, area));
 }
 
 #endif

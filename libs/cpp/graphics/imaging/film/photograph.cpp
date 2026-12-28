@@ -45,6 +45,13 @@ struct Supplied_marks {
     Resource guide;
 };
 
+struct Film_reach {
+    float scatter;
+    float inhibitor;
+    float cloud;
+    float support;
+};
+
 struct Exposed_strip {
     const Film_strip& strip;
     Film_reach reach;
@@ -58,33 +65,38 @@ struct Exposed_strip {
 
 // --- [PROCESS]
 
-auto measured_stocks(const Film_chemistry& chemistry) -> std::span<const Film_stock> { return listed(chemistry.stocks, chemistry.stock_count); }
-
-auto stocks_named(const Film_chemistry& chemistry) -> std::expected<void, scheduling_refusal> {
-    const std::array named{chemistry.process.camera.stock, chemistry.process.print.stock};
-    const auto count = std::ranges::count(named, film_stock_code_measured);
-    return within("chemistry.stock_count", measured_stocks(chemistry).size(), count, count);
+auto widest_cloud(const Film_stage& stage) -> float {
+    const auto dose = film_dose(stage.stock.development, stage.process);
+    const auto& grain = stage.stock.grain;
+    const auto clouds = std::views::zip_transform(
+        [dose](const Film_layer& layer, const Film_layer_crystals& crystals) {
+            return std::max(film_vigor(layer.completion, dose), 1.0F) * std::ranges::max(crystals.speeds, {}, &Film_population::mass).mass;
+        },
+        stage.stock.layers,
+        grain.layers);
+    return stage.crystal_size * film_cloud_radius(std::ranges::max(clouds), grain.cloud_density);
 }
 
-auto reach_of(const Film_chemistry& chemistry, const Film_stage& stage, std::size_t measured_before) -> Film_reach {
-    const auto measured = measured_stocks(chemistry);
-    const auto& stock = *film_stock(stage.stock, measured.subspan(std::min(measured_before, measured.size())).data());
-    return film_stage_reach(&stage, &stock);
+auto reach_of(const Film_stage& stage) -> Film_reach {
+    return {
+        .scatter = std::ranges::max(stage.stock.layers, {}, &Film_layer::scatter).scatter,
+        .inhibitor = film_inhibitor_reach(stage.stock.inhibitor_reach, stage.process),
+        .cloud = widest_cloud(stage),
+        .support = stage.halation_size * stage.stock.halation.thickness
+    };
 }
 
 auto table_content() -> scheduling_resource { return plane(scheduling_format_rgba32_float, film_table_width, film_table_height); }
 
-auto fill_table(Plan& plan, const Film_chemistry& chemistry, Resource table) -> void {
-    plan.update({.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all},
-        table,
-        {.records = {Record{chemistry.process, measured_stocks(chemistry)}}},
-        scheduling_access_written);
+auto fill_table(Plan& plan, const Film_tables& process, Resource table) -> void {
+    plan.update(
+        {.function = "imaging_film_table", .grid = {film_table_width, film_table_height, 1U}, .cut = scheduling_axis_flags_all}, table, {.records = {Record{process}}}, scheduling_access_written);
 }
 
-auto process_table(Plan& plan, const Film_chemistry& chemistry) -> Resource {
+auto process_table(Plan& plan, const Film_tables& process) -> Resource {
     return plan.prepared(film_role_table, table_content(), [&](Plan& made) {
         const auto table = made.result(film_role_table, table_content());
-        fill_table(made, chemistry, table);
+        fill_table(made, process, table);
         return table;
     });
 }
@@ -177,27 +189,10 @@ auto stop_of(const Film_photograph& photograph) -> imaging_film_stop {
     return photograph.stop != nullptr ? *photograph.stop : imaging_film_stop{.start = std::numeric_limits<float>::infinity(), .length = 0.0F, .crawl = 0.0F, .settling = 0.0F};
 }
 
-auto stood_in(Film_gate gate, const Film_photograph& photograph) -> Film_gate {
-    const auto stop = stop_of(photograph);
-    gate.shift.y -= imaging_film_crawled(stop, photograph.seconds);
-    gate.stood += static_cast<std::int32_t>(std::lround(imaging_film_stood(stop, photograph.seconds) * double{photograph.gauge.rate}));
-    return gate;
-}
-
 auto seen_through(const Film_gate& gate) -> std::vector<Reach> {
     const auto& frame = gate.marking.frame;
-    const auto& [picture, pitch, travel, rate] = frame.gauge;
-    const auto motion = imaging_film_gate_moved(gate);
-    const auto lifted = std::fabs(motion.lifted);
-    const auto cosine = std::cos(travel);
-    const auto sine = std::sin(travel);
-    const auto wider = 0.5F * lifted / gate.focal_length;
-    const auto softened = imaging_film_gate_blur(gate, lifted) + frame.pixel;
-    const auto across = std::fabs(cosine * motion.across + sine * motion.along) + wider * picture.x + softened;
-    const auto down = std::fabs(cosine * motion.along - sine * motion.across) + wider * picture.y + softened;
-    const auto tall = std::fabs(cosine) * picture.y + std::fabs(sine) * picture.x;
-    const bool shows_next = tall + wider * tall + std::fabs(motion.along) + frame.pixel > pitch;
-    return shows_next ? std::vector<Reach>{} : std::vector{Reach{.across = texels(frame, across), .down = texels(frame, down)}};
+    const auto moved = imaging_film_gate_reach(gate);
+    return std::isfinite(moved.x) ? std::vector{Reach{.across = texels(frame, moved.x + frame.pixel), .down = texels(frame, moved.y + frame.pixel)}} : std::vector<Reach>{};
 }
 
 auto passed_through(Plan& plan, const std::optional<Film_gate>& gate, const Film_wear& wear, const Film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource light)
@@ -243,12 +238,12 @@ auto camera_frame(const Film_photograph& photograph, const scheduling_request& r
 }
 
 auto printed_frame(const Film_photograph& photograph, const Film_frame& negative) -> Film_frame {
-    auto frame = imaging_film_frame_printed(negative, photograph.print_gauge, photograph.chemistry.process.printing.enlargement);
+    auto frame = imaging_film_frame_printed(negative, photograph.print_gauge, photograph.process.printing.enlargement);
     frame.reel = photograph.print.reel;
     return frame;
 }
 
-auto is_printed(const Film_photograph& photograph) -> bool { return photograph.chemistry.process.print.stock != film_stock_code_none; }
+auto is_printed(const Film_photograph& photograph) -> bool { return photograph.process.print.stock.layers[0].curve.contrast > 0.0F; }
 
 auto roles(std::uint64_t named, std::initializer_list<film_role> among) -> double {
     return static_cast<double>(std::ranges::count_if(among, [named](film_role role) { return (named >> std::uint32_t{role} & 1U) != 0U; }));
@@ -273,15 +268,14 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
             return within(
                 "scene", roles(request.held, {film_role_scene, film_role_spectrum, film_role_light, film_role_negative, film_role_print, film_role_transmitted, film_role_projected}), 1.0, most);
         })
-        .and_then([&] { return within("chemistry.process.print.stock", roles(request.held | request.wanted, {film_role_print}), 0.0, prints ? 1.0 : 0.0); })
+        .and_then([&] { return within("process.print.stock", roles(request.held | request.wanted, {film_role_print}), 0.0, prints ? 1.0 : 0.0); })
         .and_then([&] { return within("gauge.picture", frame.pixel, least, most); })
-        .and_then([&] { return within("chemistry.process.printing.enlargement", prints ? photograph.chemistry.process.printing.enlargement : 1.0F, least, most); })
+        .and_then([&] { return within("process.printing.enlargement", prints ? photograph.process.printing.enlargement : 1.0F, least, most); })
         .and_then([&] { return carried("camera.wear", photograph.camera.wear); })
         .and_then([&] { return carried("print.wear", photograph.print.wear); })
         .and_then([&] { return carried("taking.wear", photograph.taking.wear); })
         .and_then([&] { return carried("showing.wear", photograph.showing.wear); })
-        .and_then([&] { return within("leak_count", photograph.leak_count, 0.0, light_leak_limit_leaks); })
-        .and_then([&] { return stocks_named(photograph.chemistry); });
+        .and_then([&] { return within("leak_count", photograph.leak_count, 0.0, light_leak_limit_leaks); });
 }
 
 auto photographed(const Film_photograph& photograph, const scheduling_request& request) -> Plan {
@@ -290,15 +284,12 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto supplied = [&](film_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
     const auto scene = supplied(film_role_scene);
     const auto spectrum = plan.supplied(film_role_spectrum, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
-    const auto table = process_table(plan, photograph.chemistry);
+    const auto table = process_table(plan, photograph.process);
     const Supplied_marks marks{
         .drawings = plan.supplied(film_role_drawings, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U}}), .guide = plan.supplied(film_role_guide, plane(scheduling_format_any, 1U, 1U))
     };
-    const auto& process = photograph.chemistry.process;
-    const auto named_before = process.camera.stock == film_stock_code_measured ? 1UZ : 0UZ;
-    const Exposed_strip camera{
-        .strip = photograph.camera, .reach = reach_of(photograph.chemistry, process.camera, 0UZ), .frame = camera_frame(photograph, request), .image = image, .table = table, .marks = marks
-    };
+    const auto& process = photograph.process;
+    const Exposed_strip camera{.strip = photograph.camera, .reach = reach_of(process.camera), .frame = camera_frame(photograph, request), .image = image, .table = table, .marks = marks};
     const auto taken = passed_through(plan, gate_of(photograph.taking), photograph.taking.wear, camera.frame, marks, image, scene);
     const auto light = plan.run({.function = "imaging_film_exposure"},
         as_role(film_role_light, image),
@@ -306,12 +297,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto negative = strip_image(plan, camera, film_role_negative, light);
     const bool prints = is_printed(photograph);
     const Exposed_strip print{
-        .strip = photograph.print,
-        .reach = reach_of(photograph.chemistry, process.print, named_before),
-        .frame = printed_frame(photograph, camera.frame),
-        .image = image,
-        .table = table,
-        .marks = marks
+        .strip = photograph.print, .reach = prints ? reach_of(process.print) : Film_reach{}, .frame = printed_frame(photograph, camera.frame), .image = image, .table = table, .marks = marks
     };
     const auto printed = [&] {
         const auto exposure = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, supplied(film_role_dodging), table}, .reach = {Reach{}}});
@@ -321,7 +307,8 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto dyes = prints ? printed() : negative;
     const auto transmitted =
         plan.run({.function = "imaging_film_transmission"}, as_role(film_role_transmitted, image), {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
-    const auto showing = gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return stood_in(gate, photograph); });
+    const auto showing =
+        gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return imaging_film_gate_stopped(gate, stop_of(photograph), photograph.gauge.rate, photograph.seconds); });
     const auto shown = passed_through(plan, showing, photograph.showing.wear, last.frame, marks, image, transmitted);
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens, film_spread_end(process.projection.lens, film_lens_halo_width));
@@ -340,11 +327,11 @@ extern "C" auto imaging_film_plan(const Film_photograph* photograph, const sched
     return stated([&] { return accepted(*photograph, *request, camera_frame(*photograph, *request)).transform([&] { return photographed(*photograph, *request); }); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_film_table_plan(const Film_chemistry* chemistry, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_film_table_plan(const Film_tables* process, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     const auto baked = [&] {
         Plan plan{*request, film_role_table};
-        fill_table(plan, *chemistry, plan.result(film_role_table, table_content()));
+        fill_table(plan, *process, plan.result(film_role_table, table_content()));
         return plan;
     };
-    return stated([&] { return stocks_named(*chemistry).transform(baked); }, storage, size, refusal);
+    return stated([&] { return std::expected<void, scheduling_refusal>{}.transform(baked); }, storage, size, refusal);
 }

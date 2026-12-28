@@ -1,13 +1,11 @@
 #pragma once
 
+#include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "placement.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
-#include "sample.h"
-#include "site.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,11 +48,9 @@ typedef enum __attribute__((enum_extensibility(closed))) field_sampling : uint32
 typedef struct field_picture {
     field_picture_slot picture;
     field_placement place MEANING("Where its first corner lies, and how it is turned") SUBJECT(pattern);
-    packed_float3 extent PARAMETER(parameter_unit_drawing,
-        0.0F,
-        INFINITY,
-        "Width and height of the whole picture in the lengths of its basis, and the depth of a volume. 0 lays a picture over the whole of what it is laid on") LANES("width", "height", "depth")
-        SUBJECT(pattern);
+    packed_float3 extent PARAMETER(
+        parameter_unit_drawing, 0.0F, INFINITY, "Width and height of the whole picture in the lengths of its basis, and the depth of a volume. 0 lays a picture over the whole of what it is laid on")
+        LANES("width", "height", "depth") SUBJECT(pattern);
     metal_wrap_mode_code sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
     picture_fit fit MEANING("How a picture of another shape lies on the whole");
     field_sampling sampling SUBJECT(quality);

@@ -1,19 +1,23 @@
 #import <Metal/Metal.h>
 #include <benchmark/state.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
+#include "plans.hpp"
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/film/burn.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
@@ -79,6 +83,22 @@ auto light_leak(const Compute_harness& harness, const benchmark::State& state) -
         harness.upload(std::views::single(std::uint32_t{1})));
 }
 
+auto sought_burn(double seconds) {
+    return [seconds](const benchmark::State& state) {
+        const auto lit = [](std::uint32_t x, std::uint32_t y) static { return x / 160U % 3U == 1U && y / 160U % 3U == 1U ? texel_of(0.6F, 0.55F, 0.4F) : texel_of(0.004F, 0.003F, 0.006F); };
+        const auto extent = extent_of(state);
+        return Work{
+            .planner = reinterpret_cast<scheduling_planner>(imaging_film_burn_plan),
+            .record = std::make_shared<Imaging_film_burning>(Imaging_film_burning{
+                .seconds = seconds, .before = 0.0, .burn = imaging_film_burn_stuck_frame, .stop = {}, .frame = film_frame_shown(film_gauge_super8, extent.width, extent.height, 0.0), .stopped = 0
+            }),
+            .picture = imaging_film_burn_role_transmitted,
+            .given = {{.role = imaging_film_burn_role_picture, .texel = lit}},
+            .holds = [](std::span<const Texel> texels) static { return std::ranges::any_of(texels, [](const Texel& texel) static { return texel.lanes[0] > _Float16{0.3F}; }); }
+        };
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -89,6 +109,9 @@ auto register_film(const std::expected<std::shared_ptr<Bench_context>, std::stri
     register_workload(context, "imaging/film/mold", moldy_print);
     register_workload(context, "imaging/film/gate", projector_gate);
     register_workload(context, "imaging/film/light_leak", light_leak);
+    sized(register_plan("imaging/film/burn/glowing", sought_burn(4.0)), resolutions);
+    sized(register_plan("imaging/film/burn/blistered", sought_burn(11.0)), resolutions);
+    sized(register_plan("imaging/film/burn/open", sought_burn(20.0)), resolutions);
 }
 
 }

@@ -1,10 +1,9 @@
 #pragma once
 
 #include "fire.h"
-#include "flames.h"
 #include "froxels.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/shading/fields/placement.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -18,7 +17,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { volume_stored_grids = effect_volume_most_grids + effect_volume_most, volume_levels = 4U, volume_level_cells = 8U };
+enum { volume_stored_grids = effect_volume_most_grids + effect_volume_most, volume_levels = 4U, volume_level_cells = 8U };
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
@@ -28,6 +27,10 @@ constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [ROWS]
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
 
 struct Volume_box {
     packed_float3 corner;
@@ -41,6 +44,8 @@ struct Volume_box {
         };
     }
 
+    static auto of(const field_picture field) -> Volume_box { return of(field.place, float3(field.extent)); }
+
     auto along(const float3 way) const -> float3 { return float3(metal::dot(way, float3(axes[0])), metal::dot(way, float3(axes[1])), metal::dot(way, float3(axes[2]))); }
 
     auto share(const float3 point) const -> float3 { return along(point - float3(corner)); }
@@ -53,77 +58,19 @@ struct Volume_box {
 #endif
 };
 
-struct Volume_grid {
-    Volume_box box;
-    float scale;
-    float offset;
-    uint32_t slot;
-    uint32_t first;
-    uint32_t weight;
-    uint32_t sides[3];
-#ifdef __METAL_VERSION__
-    static auto of(const field_picture field) -> Volume_grid {
-        return {
-            Volume_box::of(field.place, float3(field.extent)),
-            field.gain(),
-            field.offset,
-            field.picture.slot,
-            field.first,
-            field.weight,
-            {uint(field.sides[0]), uint(field.sides[1]), uint(field.sides[2])}
-        };
-    }
-
-    auto laid(const float3 share) const -> float4 {
-        const uint3 side(sides[0], sides[1], sides[2]);
-        const float3 turned = metal::fract(0.5F * share);
-        const float3 repeated = metal::select(share, metal::fract(share), side == uint(metal_wrap_mode_code_periodic));
-        const float3 folded = metal::select(repeated, 1.0F - metal::abs(1.0F - 2.0F * turned), side == uint(metal_wrap_mode_code_mirror));
-        const bool3 outside = side == uint(metal_wrap_mode_code_black) && (share < 0.0F || share > 1.0F);
-        return float4(folded, float(!metal::any(outside)));
-    }
-
-    template <typename Read>
-    auto lanes(const float3 point, const Read read) const -> float4 {
-        const float4 at = laid(box.share(point));
-        return at.w > 0.0F ? read(slot, at.xyz) : float4(0.0F);
-    }
-
-    template <typename Read>
-    auto value(const float3 point, const Read read) const -> float {
-        const float4 at = laid(box.share(point));
-        return at.w > 0.0F ? scale * read(slot, at.xyz)[first] + offset : 0.0F;
-    }
-#endif
-};
-
 struct Volume_matter {
     Volume_box box;
-    Volume_grid density;
-    Volume_grid temperature;
-    Volume_grid burning;
-    Volume_grid color;
-    packed_float3 size;
+    Volume_box density;
+    Volume_box temperature;
+    Volume_box burning;
+    Volume_box color;
     packed_float3 absorption;
     packed_float3 scattering;
     packed_float3 emission;
-    packed_float3 tint;
-    packed_float3 up;
     metal_phase_parameters phase;
-    effect_volume_form form;
-    float amount;
-    float feather;
-    float base;
-    float falloff;
-    float dyeing;
-    float air;
-    float hottest;
     uint32_t level;
-    float sheet;
-    uint32_t layers;
-    float variation;
-    float calm;
-    effect_flame flame;
+    uint32_t reserved;
+    effect_volume stated;
 };
 
 struct Volume_emitter {
@@ -153,8 +100,12 @@ struct Volume_cells {
     uint32_t cells[3];
 };
 
-static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_grid) == 80U && sizeof(Volume_matter) == 616U && alignof(Volume_matter) == 4U);
+static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == 1328U && alignof(Volume_matter) == 8U);
 static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 360U && sizeof(Volume_cells) == 16U);
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -237,8 +188,6 @@ Grid_reads(const thread Grids&) -> Grid_reads<Grids>;
 
 // --- [MATTER]
 
-static inline auto variation_at(const float variation, const float calm, const float height) -> float { return variation * (calm > 0.0F ? metal::smoothstep(0.0F, calm, height) : 1.0F); }
-
 struct Mixed_phase {
     const device Volume_matter* matter;
     metal::array<float, effect_volume_most> shares;
@@ -272,7 +221,23 @@ struct Volumes {
     uint count;
     metal_table_texture glow;
     float2 footprint;
+    float3 up;
     Read read;
+
+    // --- [FIELDS]
+
+    auto lanes(const device Volume_box& box, const device field_picture& field, const float3 point) const -> float4 {
+        const uint3 side(uint(field.sides[0]), uint(field.sides[1]), uint(field.sides[2]));
+        const float3 share = box.share(point);
+        const float3 repeated = metal::select(share, metal::fract(share), side == uint(metal_wrap_mode_code_periodic));
+        const float3 folded = metal::select(repeated, 1.0F - metal::abs(1.0F - 2.0F * metal::fract(0.5F * share)), side == uint(metal_wrap_mode_code_mirror));
+        const bool outside = metal::any(side == uint(metal_wrap_mode_code_black) && (share < 0.0F || share > 1.0F));
+        return outside ? float4(-field.offset / field.gain()) : read(field.picture.slot, folded);
+    }
+
+    auto value(const device Volume_box& box, const device field_picture& field, const float3 point) const -> float {
+        return metal::fma(field.gain(), lanes(box, field, point)[field.first], field.offset);
+    }
 
     // --- [DENSITY]
 
@@ -283,15 +248,15 @@ struct Volumes {
         const float3 middle = 0.5F * (from + to);
         const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
             const float3 step = metal::select(float3(0.0F), cell, int3(0, 1, 2) == axis);
-            before[axis] = (read(held.level, middle + step).x - read(held.level, middle - step).x) / (2.0F * cell[axis] * held.size[axis]);
+            before[axis] = (read(held.level, middle + step).x - read(held.level, middle - step).x) / (2.0F * cell[axis] * held.stated.size[axis]);
             return before;
         });
         const auto level = [&](const float3 share) { return fine ? read.smooth(held.level, share) : read(held.level, share).x; };
         const float2 ends(level(from), level(to));
-        const float stated = 0.5F * held.sheet;
+        const float stated = 0.5F * held.stated.sheet;
         const float drawn = metal::max(stated, 0.5F * metal::fma(footprint.y, first + width, footprint.x));
         const float reach = metal::max(metal::length(rise) * drawn, FLT_EPSILON);
-        const Steps<effect_volume_most_layers> layers(metal::max(held.layers, 1U));
+        const Steps<effect_volume_most_layers> layers(metal::max(held.stated.layers, 1U));
         return stated / drawn * fold(layers, 0.0F, [&](const uint layer, const float before) {
             const float place = 0.25F + 0.5F * (float(layer) + 0.5F) / float(layers.count);
             return before + sheet_crossed((ends - place) / reach);
@@ -301,28 +266,34 @@ struct Volumes {
     auto density(const device Volume_matter& held, const Ray sight, const float first, const float width, const float place, const bool fine) const -> float {
         const float3 point = sight.origin + sight.direction * place;
         const float3 share = held.box.share(point);
-        const float3 within = metal::min(share, 1.0F - share) * float3(held.size);
+        const device effect_volume& own = held.stated;
+        const float3 within = metal::min(share, 1.0F - share) * float3(own.size);
         const float edge = metal::min3(within.x, within.y, within.z);
         const auto filled = [&] {
-            const float faded = held.feather > 0.0F ? metal::smoothstep(0.0F, held.feather, edge) : 1.0F;
-            const float height = metal::max(metal::dot(point, float3(held.up)) - held.base, 0.0F);
-            const float risen = held.falloff > 0.0F ? metal::exp(-held.falloff * height) : 1.0F;
-            const float stored = held.density.slot != 0U ? metal::max(held.density.value(point, read), 0.0F) : 1.0F;
-            const float swung = held.level != 0U ? modulated(folded(held, sight, first, width, fine), variation_at(held.variation, held.calm, height)) : 1.0F;
-            return held.amount * faded * risen * stored * swung;
+            const float height = metal::max(metal::dot(point, up) - own.base, 0.0F);
+            const float faded = own.feather > 0.0F ? metal::smoothstep(0.0F, own.feather, edge) : 1.0F;
+            const float risen = own.falloff > 0.0F ? metal::exp(-own.falloff * height) : 1.0F;
+            const float stored = own.density.picture.slot != 0U ? metal::max(value(held.density, own.density, point), 0.0F) : 1.0F;
+            const auto swung = [&] {
+                const float level = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.level, share).x;
+                return modulated(level, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
+            };
+            return own.amount * faded * risen * stored * (held.level != 0U ? swung() : 1.0F);
         };
         return edge >= 0.0F ? filled() : 0.0F;
     }
 
     auto stained(const device Volume_matter& held, const float3 point) const -> shading::Medium<> {
+        const device field_picture& field = held.stated.color;
+        const float dyeing = held.stated.dyeing;
         const auto sampled = [&] {
-            const float4 lanes = held.color.lanes(point, read);
-            const float borne = held.color.weight != 0U ? lanes[held.color.weight - 1U] : 1.0F;
-            return borne > 0.0F ? held.color.scale * lanes.rgb / borne + held.color.offset : float3(held.tint);
+            const float4 stored = lanes(held.color, field, point);
+            const float borne = field.weight != 0U ? stored[field.weight - 1U] : 1.0F;
+            return borne > 0.0F ? field.gain() * stored.rgb / borne + field.offset : float3(held.stated.tint);
         };
-        const float3 color = metal::saturate(held.color.slot != 0U ? sampled() : float3(held.tint));
-        const float3 taken = metal::mix(float3(1.0F), -metal::log(metal::max(color, 1.0e-4F)), held.dyeing);
-        const float3 scattering = float3(held.scattering) * taken * metal::mix(color, float3(1.0F), held.dyeing);
+        const float3 color = metal::saturate(field.picture.slot != 0U ? sampled() : float3(held.stated.tint));
+        const float3 taken = metal::mix(float3(1.0F), -metal::log(metal::max(color, 1.0e-4F)), dyeing);
+        const float3 scattering = float3(held.scattering) * taken * metal::mix(color, float3(1.0F), dyeing);
         return {(float3(held.absorption) + float3(held.scattering)) * taken - scattering, scattering, float3(held.emission)};
     }
 
@@ -330,16 +301,15 @@ struct Volumes {
 
     auto burned(const uint index, const Ray sight, const float first, const float width) const -> Burning_sheet {
         const device Volume_matter& held = matter[index];
-        const effect_flame flame = held.flame;
-        const float3 foot = flame_foot * float3(held.size);
-        const auto standing = [&](const float place) { return held.box.share(sight.origin + sight.direction * place) * float3(held.size) - foot; };
-        return burning_sheet(flame, standing(first), standing(first + width), metal::fma(footprint.y, first + width, footprint.x), held.air);
+        const effect_flame flame = held.stated.flame;
+        const auto standing = [&](const float place) { return (held.box.share(sight.origin + sight.direction * place) - flame_foot) * float3(held.stated.size); };
+        return burning_sheet(flame, standing(first), standing(first + width), metal::fma(footprint.y, first + width, footprint.x), held.stated.air);
     }
 
     auto between(const uint index, const Ray sight, const float first, const float width, const float place) const -> shading::Medium<> {
         const device Volume_matter& held = matter[index];
         const float3 point = sight.origin + sight.direction * place;
-        const Fire_glow fire{glow, index * uint(effect_fire_rows), held.hottest};
+        const Fire_glow fire{glow, index * uint(effect_fire_rows), held.stated.fire.hottest};
         const auto flaming = [&] {
             const Burning_sheet sheet = burned(index, sight, first, width);
             const auto medium = stained(held, point);
@@ -347,13 +317,13 @@ struct Volumes {
         };
         const auto filled = [&] {
             const float level = density(held, sight, first, width, place, true);
-            const auto hot = [&](const float along) { return held.temperature.value(sight.origin + sight.direction * along, read); };
-            const float3 glowing = held.temperature.slot != 0U && level > 0.0F ? level * fire.soot(float2(hot(first), hot(first + width))) : float3(0.0F);
-            const float3 reacting = held.burning.slot != 0U ? metal::max(held.burning.value(point, read), 0.0F) * fire.reaction() : float3(0.0F);
+            const auto hot = [&](const float along) { return value(held.temperature, held.stated.temperature, sight.origin + sight.direction * along); };
+            const float3 glowing = held.stated.temperature.picture.slot != 0U && level > 0.0F ? level * fire.soot(float2(hot(first), hot(first + width))) : float3(0.0F);
+            const float3 reacting = held.stated.burning.picture.slot != 0U ? metal::max(value(held.burning, held.stated.burning, point), 0.0F) * fire.reaction() : float3(0.0F);
             const auto medium = level > 0.0F ? stained(held, point) * level : shading::Medium<>{};
             return with<&shading::Medium<>::emission>(medium, medium.emission + glowing + reacting);
         };
-        return held.form == effect_volume_form_flame ? flaming() : filled();
+        return held.stated.form == effect_volume_form_flame ? flaming() : filled();
     }
 
     auto mixed(const Volume_spans spans, const Ray sight, const float first, const float width, const float place) const -> Volume_mixture {
@@ -367,8 +337,7 @@ struct Volumes {
             const auto added = [&] {
                 const shading::Medium<> own = between(index, sight, first, width, place);
                 const float scattered = shading::channel_mean(own.scattering);
-                const shading::Medium<> before = held.mixture.medium;
-                held.mixture.medium = {before.absorption + own.absorption, before.scattering + own.scattering, before.emission + own.emission};
+                held.mixture.medium = held.mixture.medium + own;
                 held.mixture.phase.shares[index] = scattered;
                 held.mixture.densest = scattered > held.strongest ? index : held.mixture.densest;
                 held.strongest = metal::max(held.strongest, scattered);
@@ -414,7 +383,7 @@ struct Volumes {
                 const device Volume_matter& own = matter[index];
                 const float3 at = point + toward * place;
                 const float from = metal::fma(-offset, width, place);
-                const float level = own.form == effect_volume_form_flame ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
+                const float level = own.stated.form == effect_volume_form_flame ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
                 return level > 0.0F ? stained(own, at) * level : shading::Medium<>{};
             };
             return held + shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
@@ -423,7 +392,7 @@ struct Volumes {
 };
 
 template <typename Read>
-Volumes(const device Volume_matter*, uint, metal_table_texture, float2, Read) -> Volumes<Read>;
+Volumes(const device Volume_matter*, uint, metal_table_texture, float2, float3, Read) -> Volumes<Read>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

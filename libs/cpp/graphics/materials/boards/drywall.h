@@ -34,7 +34,7 @@ ROWS(material_joint_coat);
 typedef struct ROLE(substance, 1.0F) material_drywall {
     material_units boards MEANING("Boards as they are hung, with the taper of their long edges and the gaps beneath the tape");
     material_matrix face MEANING("Paper of a board. It has fewer open pores than the filler, so a paint flashes between the two");
-    material_matrix compound MEANING("Filler over joints and fixings, its grit the pits air left");
+    material_matrix compound MEANING("Filler over joints and fixings, its spots the pits air left");
     material_joint_coat_rows coats MEANING("Coats of filler from the tape outward, none for an untaped joint");
     material_application sanding MEANING("Passes of the pad that rubbed the filler down, with the scratches it left and the pores it closed");
     float butt PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Reach of the coats over a butt joint, whose ends have no taper, against a tapered one") USUAL(1.5F, 3.0F);

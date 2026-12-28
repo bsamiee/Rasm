@@ -19,7 +19,6 @@ typedef enum __attribute__((enum_extensibility(closed))) film_stock_code : uint3
     film_stock_code_ektar_100,
     film_stock_code_tri_x_400,
     film_stock_code_vision_2383,
-    film_stock_code_measured,
     film_stock_code_kodachrome_64,
     film_stock_code_three_strip,
     film_stock_code_dye_transfer,
@@ -64,28 +63,34 @@ typedef struct Film_layer {
     Film_characteristic curve MEANING("Image the exposed crystals form, which rises with exposure in every stock");
     packed_float3 dyes PARAMETER(parameter_unit_one, 0.0F, 4.0F, "First, second and third dye a unit of this image forms, all 0 for a layer that only holds others back");
     packed_float4 inhibition PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Log exposure the first to the fourth layer lose for a unit of image developed here");
-    Film_population crystals MEANING("Fast, medium and slow crystals, which develop in that order")[film_population_count];
-    float fog PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Variance of the clear layer times its area in um2, which fades as the layer fills");
     float depth PARAMETER(parameter_unit_micrometer, 0.0F, 200.0F, "Depth of its underside below the surface");
     float scatter PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the light spread inside the layer");
-    float halation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light that a clear base returns to it");
     float completion PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Published development against the time in which contrast comes within 1/e of its end, 0 where contrast grows evenly with time");
     float reciprocity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Exponent by which an exposure past one second loses effect");
 } Film_layer;
 
-typedef struct Film_support {
-    float thickness PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
-    float index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
-    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a white base such as paper returns without an image, 0 for a clear one");
-    float antihalation PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the backing that light crosses before it returns");
-    Film_spectrum density MEANING("Density of the base with its tint, its fog and the colored couplers of clear film");
-} Film_support;
+typedef struct Film_layer_crystals {
+    Film_population speeds MEANING("Fast, medium and slow crystals, which develop in that order")[film_population_count];
+    float fog PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Variance of the clear layer times its area in um2, which fades as the layer fills");
+} Film_layer_crystals;
 
-typedef struct Film_gelatin {
+typedef struct Film_granularity {
+    Film_layer_crystals layers MEANING("Crystals of each layer")[film_layer_limit];
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
     float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
-    float inhibitor_reach PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the inhibitor that spreads from developing crystals");
-} Film_gelatin;
+} Film_granularity;
+
+typedef struct Film_halation {
+    packed_float4 shares PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light that a clear base returns to the first to the fourth layer");
+    float thickness PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
+    float index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
+    float antihalation PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the backing that light crosses before it returns");
+} Film_halation;
+
+typedef struct Film_support {
+    float reflectance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a white base such as paper returns without an image, 0 for a clear one");
+    Film_spectrum density MEANING("Density of the base with its tint, its fog and the colored couplers of clear film");
+} Film_support;
 
 typedef struct Film_development {
     float seconds PARAMETER(parameter_unit_second, 1.0F, 1.0e+5F, "Published time in the developer that sets the contrast");
@@ -112,18 +117,20 @@ typedef struct Film_stock {
     Film_layer layers MEANING("Layers that record light. The first three stand for red, green and blue where a control names those")[film_layer_limit];
     Film_spectrum dyes MEANING("Density of a unit of each dye, cyan, magenta and yellow in most stocks and silver alone in a black and white one")[film_dye_count];
     Film_support support;
-    Film_gelatin gelatin;
+    Film_granularity grain MEANING("Crystals of the layers. Those of another stock can stand here");
+    Film_halation halation MEANING("Light the base returns. That of another stock can stand here");
+    float inhibitor_reach PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the inhibitor that spreads from developing crystals");
     Film_development development;
     float middle_exposure PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Log exposure in lux seconds a meter gives an 18 percent gray");
     float middle_image PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Image in which a print on this stock holds a middle gray, 0 for a density of 1");
     float balance PARAMETER(parameter_unit_kelvin, 2000.0F, 25000.0F, "Light under which the layers record gray alike");
     film_image_code image MEANING("Crystals that take the dye in the stock's own process, the exposed ones in a negative and the rest in a slide or an instant print");
-    uint32_t separate MEANING("1 where each layer is a record on a strip of its own that prints through its own image alone");
+    uint32_t separate PARAMETER(parameter_unit_one, 0, 1, "Whether each layer is a record on a strip of its own that prints through its own image alone");
     Film_evidence evidence MEANING("How each group of numbers came to be known");
 } Film_stock;
 
-static_assert(sizeof(Film_spectrum) == 336U && sizeof(Film_characteristic) == 20U && sizeof(Film_population) == 8U && sizeof(Film_layer) == 432U);
-static_assert(sizeof(Film_support) == 352U && sizeof(Film_gelatin) == 12U && sizeof(Film_development) == 28U && sizeof(Film_evidence) == 32U);
+static_assert(sizeof(Film_spectrum) == 336U && sizeof(Film_characteristic) == 20U && sizeof(Film_population) == 8U && sizeof(Film_layer) == 400U);
+static_assert(sizeof(Film_granularity) == 120U && sizeof(Film_halation) == 28U && sizeof(Film_support) == 340U && sizeof(Film_development) == 28U && sizeof(Film_evidence) == 32U);
 static_assert(sizeof(Film_stock) == 3180U && alignof(Film_stock) == 4U);
 
 // --- [PRESETS]
@@ -1171,6 +1178,129 @@ PRESET Film_development film_development_ra4 SOURCE(
     "Kodak E-4070, 0:45 at 35 C. The rest assumed") = {.seconds = 45.0F, .temperature = 308.15F, .activation = 8000.0F, .still = 0.7F, .push_step = 0.3F, .speed_gain = 0.15F, .exhaustion = 0.05F};
 PRESET Film_development film_development_tray SOURCE(
     "Assumed, paper developer at 20 C") = {.seconds = 90.0F, .temperature = 293.15F, .activation = 7651.0F, .still = 0.8F, .push_step = 0.3F, .speed_gain = 0.15F, .exhaustion = 0.1F};
+PRESET Film_granularity film_granularity_vision3_500t = {
+    .layers =
+        {{.speeds = {{.mass = 0.832F, .share = 0.248F}, {.mass = 0.0168F, .share = 0.712F}, {.mass = 0.476F, .share = 0.04F}}, .fog = 0.074F},
+            {.speeds = {{.mass = 1.08F, .share = 0.211F}, {.mass = 0.0219F, .share = 0.299F}, {.mass = 0.0109F, .share = 0.49F}}, .fog = 0.1F},
+            {.speeds = {{.mass = 1.39F, .share = 0.194F}, {.mass = 0.0282F, .share = 0.465F}, {.mass = 0.447F, .share = 0.341F}}, .fog = 1.45F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.04F
+};
+PRESET Film_granularity film_granularity_vision3_250d = {
+    .layers =
+        {{.speeds = {{.mass = 0.489F, .share = 0.322F}, {.mass = 0.00989F, .share = 0.212F}, {.mass = 0.00491F, .share = 0.466F}}, .fog = 0.0674F},
+            {.speeds = {{.mass = 0.643F, .share = 0.248F}, {.mass = 0.0445F, .share = 0.262F}, {.mass = 0.0293F, .share = 0.49F}}, .fog = 0.0508F},
+            {.speeds = {{.mass = 0.685F, .share = 0.196F}, {.mass = 0.277F, .share = 0.764F}, {.mass = 0.00688F, .share = 0.04F}}, .fog = 0.314F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.04F
+};
+PRESET Film_granularity film_granularity_portra_400 = {
+    .layers =
+        {{.speeds = {{.mass = 0.674F, .share = 0.248F}, {.mass = 0.0136F, .share = 0.712F}, {.mass = 0.386F, .share = 0.04F}}, .fog = 0.06F},
+            {.speeds = {{.mass = 0.878F, .share = 0.211F}, {.mass = 0.0178F, .share = 0.299F}, {.mass = 0.00882F, .share = 0.49F}}, .fog = 0.081F},
+            {.speeds = {{.mass = 0.705F, .share = 0.196F}, {.mass = 0.286F, .share = 0.764F}, {.mass = 0.00709F, .share = 0.04F}}, .fog = 0.324F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.04F
+};
+PRESET Film_granularity film_granularity_ektar_100 = {
+    .layers =
+        {{.speeds = {{.mass = 0.467F, .share = 0.322F}, {.mass = 0.00944F, .share = 0.212F}, {.mass = 0.00469F, .share = 0.466F}}, .fog = 0.0644F},
+            {.speeds = {{.mass = 0.47F, .share = 0.248F}, {.mass = 0.0325F, .share = 0.262F}, {.mass = 0.0214F, .share = 0.49F}}, .fog = 0.0371F},
+            {.speeds = {{.mass = 0.309F, .share = 0.196F}, {.mass = 0.125F, .share = 0.764F}, {.mass = 0.0031F, .share = 0.04F}}, .fog = 0.142F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.04F
+};
+PRESET Film_granularity film_granularity_ektachrome_100d = {
+    .layers =
+        {{.speeds = {{.mass = 7.8F, .share = 0.35F}, {.mass = 1.46F, .share = 0.423F}, {.mass = 0.0784F, .share = 0.227F}}},
+            {.speeds = {{.mass = 8.59F, .share = 0.257F}, {.mass = 2.51F, .share = 0.41F}, {.mass = 0.0863F, .share = 0.333F}}},
+            {.speeds = {{.mass = 0.599F, .share = 0.01F}, {.mass = 12.2F, .share = 0.5F}, {.mass = 0.00602F, .share = 0.49F}}, .fog = 0.0029F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.3F
+};
+PRESET Film_granularity film_granularity_kodachrome_64 = {
+    .layers =
+        {{.speeds = {{.mass = 5.49F, .share = 0.35F}, {.mass = 1.03F, .share = 0.423F}, {.mass = 0.0552F, .share = 0.227F}}},
+            {.speeds = {{.mass = 6.05F, .share = 0.257F}, {.mass = 1.77F, .share = 0.41F}, {.mass = 0.0608F, .share = 0.333F}}},
+            {.speeds = {{.mass = 0.422F, .share = 0.01F}, {.mass = 8.59F, .share = 0.5F}, {.mass = 0.00424F, .share = 0.49F}}, .fog = 0.00204F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.3F
+};
+PRESET Film_granularity film_granularity_color_infrared = {
+    .layers =
+        {{.speeds = {{.mass = 26.1F, .share = 0.35F}, {.mass = 4.89F, .share = 0.423F}, {.mass = 0.262F, .share = 0.227F}}},
+            {.speeds = {{.mass = 28.7F, .share = 0.257F}, {.mass = 8.42F, .share = 0.41F}, {.mass = 0.289F, .share = 0.333F}}},
+            {.speeds = {{.mass = 2.0F, .share = 0.01F}, {.mass = 40.8F, .share = 0.5F}, {.mass = 0.0202F, .share = 0.49F}}, .fog = 0.0097F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.3F
+};
+PRESET Film_granularity film_granularity_tri_x_400 = {
+    .layers = {{.speeds = {{.mass = 0.373F, .share = 0.348F}, {.mass = 1.6F, .share = 0.439F}, {.mass = 3.78F, .share = 0.213F}}, .fog = 0.0642F}}, .size_spread = 0.4F, .cloud_density = 0.6F
+};
+PRESET Film_granularity film_granularity_vision_2383 = {
+    .layers =
+        {{.speeds = {{.mass = 0.0246F, .share = 0.164F}, {.mass = 0.428F, .share = 0.552F}, {.mass = 1.18F, .share = 0.284F}}, .fog = 0.012F},
+            {.speeds = {{.mass = 0.0389F, .share = 0.401F}, {.mass = 0.798F, .share = 0.432F}, {.mass = 2.15F, .share = 0.167F}}, .fog = 0.0128F},
+            {.speeds = {{.mass = 0.292F, .share = 0.34F}, {.mass = 13.2F, .share = 0.497F}, {.mass = 29.1F, .share = 0.163F}}, .fog = 0.175F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.4F
+};
+PRESET Film_granularity film_granularity_three_strip = {
+    .layers =
+        {{.speeds = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}}, .fog = 0.04F},
+            {.speeds = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}}, .fog = 0.04F},
+            {.speeds = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}}, .fog = 0.04F}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.6F
+};
+PRESET Film_granularity film_granularity_dye_transfer = {
+    .layers =
+        {{.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}}},
+    .size_spread = 0.0F,
+    .cloud_density = 1.0F
+};
+PRESET Film_granularity film_granularity_instant = {
+    .layers =
+        {{.speeds = {{.mass = 3.0F, .share = 0.25F}, {.mass = 1.0F, .share = 0.5F}, {.mass = 0.3F, .share = 0.25F}}, .fog = 0.02F},
+            {.speeds = {{.mass = 3.0F, .share = 0.25F}, {.mass = 1.0F, .share = 0.5F}, {.mass = 0.3F, .share = 0.25F}}, .fog = 0.02F},
+            {.speeds = {{.mass = 4.0F, .share = 0.25F}, {.mass = 1.4F, .share = 0.5F}, {.mass = 0.4F, .share = 0.25F}}, .fog = 0.02F}},
+    .size_spread = 0.5F,
+    .cloud_density = 0.02F
+};
+PRESET Film_granularity film_granularity_color_paper = {
+    .layers =
+        {{.speeds = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}}}},
+    .size_spread = 0.4F,
+    .cloud_density = 0.4F
+};
+PRESET Film_granularity film_granularity_silver_paper = {
+    .layers = {{.speeds = {{.mass = 0.03F, .share = 0.25F}, {.mass = 0.03F, .share = 0.5F}, {.mass = 0.03F, .share = 0.25F}}}}, .size_spread = 0.4F, .cloud_density = 0.6F
+};
+PRESET Film_granularity film_granularity_scanner = {
+    .layers =
+        {{.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}},
+            {.speeds = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}}}},
+    .size_spread = 0.0F,
+    .cloud_density = 1.0F
+};
+PRESET Film_halation film_halation_motion_picture_negative = {.shares = {0.42F, 0.1F, 0.012F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F};
+PRESET Film_halation film_halation_still_negative = {.shares = {0.42F, 0.1F, 0.012F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 0.6F};
+PRESET Film_halation film_halation_ektachrome_100d = {.shares = {0.42F, 0.12F, 0.015F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 0.9F};
+PRESET Film_halation film_halation_kodachrome_64 = {.shares = {0.42F, 0.12F, 0.015F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F};
+PRESET Film_halation film_halation_color_infrared = {.shares = {0.42F, 0.12F, 0.03F, 0.0F}, .thickness = 100.0F, .index = 1.64F, .antihalation = 0.4F};
+PRESET Film_halation film_halation_tri_x_400 = {.shares = {0.3F, 0.0F, 0.0F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 0.3F};
+PRESET Film_halation film_halation_vision_2383 = {.shares = {0.42F, 0.1F, 0.012F, 0.0F}, .thickness = 120.0F, .index = 1.64F, .antihalation = 1.2F};
+PRESET Film_halation film_halation_three_strip = {.shares = {0.2F, 0.25F, 0.05F, 0.0F}, .thickness = 130.0F, .index = 1.48F, .antihalation = 0.3F};
+PRESET Film_halation film_halation_dye_transfer = {.shares = {0.0F, 0.0F, 0.0F, 0.0F}, .thickness = 125.0F, .index = 1.48F, .antihalation = 1.0F};
+PRESET Film_halation film_halation_instant = {.shares = {0.02F, 0.02F, 0.02F, 0.0F}, .thickness = 100.0F, .index = 1.5F, .antihalation = 1.0F};
+PRESET Film_halation film_halation_color_paper = {.shares = {0.03F, 0.03F, 0.03F, 0.0F}, .thickness = 230.0F, .index = 1.5F, .antihalation = 1.0F};
+PRESET Film_halation film_halation_silver_paper = {.shares = {0.03F, 0.0F, 0.0F, 0.0F}, .thickness = 230.0F, .index = 1.5F, .antihalation = 1.0F};
+PRESET Film_halation film_halation_scanner = {.shares = {0.0F, 0.0F, 0.0F, 0.0F}, .thickness = 100.0F, .index = 1.5F, .antihalation = 1.0F};
 PRESET
     Film_stock
         film_stock_vision3_500t
@@ -1187,11 +1317,8 @@ PRESET
                              .curve = {.toe = -3.04F, .shoulder = 0.706F, .contrast = 0.539F, .toe_width = 0.282F, .shoulder_width = 0.399F},
                              .dyes = {1.0F, 0.0F, 0.0F},
                              .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .crystals = {{.mass = 0.832F, .share = 0.248F}, {.mass = 0.0168F, .share = 0.712F}, {.mass = 0.476F, .share = 0.04F}},
-                             .fog = 0.074F,
                              .depth = 21.0F,
                              .scatter = 3.02F,
-                             .halation = 0.42F,
                              .completion = 0.833F,
                              .reciprocity = 0.1F},
                             {.sensitivity =
@@ -1205,11 +1332,8 @@ PRESET
                                 .curve = {.toe = -3.02F, .shoulder = 0.848F, .contrast = 0.448F, .toe_width = 0.26F, .shoulder_width = 0.447F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
                                 .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .crystals = {{.mass = 1.08F, .share = 0.211F}, {.mass = 0.0219F, .share = 0.299F}, {.mass = 0.0109F, .share = 0.49F}},
-                                .fog = 0.1F,
                                 .depth = 14.0F,
                                 .scatter = 3.41F,
-                                .halation = 0.1F,
                                 .completion = 0.833F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -1223,19 +1347,13 @@ PRESET
                                 .curve = {.toe = -3.01F, .shoulder = 0.717F, .contrast = 0.52F, .toe_width = 0.223F, .shoulder_width = 0.365F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
                                 .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .crystals = {{.mass = 1.39F, .share = 0.194F}, {.mass = 0.0282F, .share = 0.465F}, {.mass = 0.447F, .share = 0.341F}},
-                                .fog = 1.45F,
                                 .depth = 7.0F,
                                 .scatter = 5.35F,
-                                .halation = 0.012F,
                                 .completion = 0.833F,
                                 .reciprocity = 0.1F}},
                     .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
                     .support =
-                        {.thickness = 125.0F,
-                            .index = 1.48F,
-                            .antihalation = 1.6F,
-                            .density =
+                        {.density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
                                     .count = 41U,
@@ -1281,7 +1399,9 @@ PRESET
                                             0.093F,
                                             0.086F,
                                             0.0791F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
+                    .grain = film_granularity_vision3_500t,
+                    .halation = film_halation_motion_picture_negative,
+                    .inhibitor_reach = 11.0F,
                     .development = film_development_ecn2,
                     .middle_exposure = -1.59F,
                     .balance = 3200.0F,
@@ -1312,11 +1432,8 @@ PRESET
                              .curve = {.toe = -2.78F, .shoulder = 0.795F, .contrast = 0.562F, .toe_width = 0.263F, .shoulder_width = 0.394F},
                              .dyes = {1.0F, 0.0F, 0.0F},
                              .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .crystals = {{.mass = 0.489F, .share = 0.322F}, {.mass = 0.00989F, .share = 0.212F}, {.mass = 0.00491F, .share = 0.466F}},
-                             .fog = 0.0674F,
                              .depth = 21.0F,
                              .scatter = 4.68F,
-                             .halation = 0.42F,
                              .completion = 0.833F,
                              .reciprocity = 0.1F},
                             {.sensitivity =
@@ -1330,11 +1447,8 @@ PRESET
                                 .curve = {.toe = -2.75F, .shoulder = 0.948F, .contrast = 0.466F, .toe_width = 0.262F, .shoulder_width = 0.408F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
                                 .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .crystals = {{.mass = 0.643F, .share = 0.248F}, {.mass = 0.0445F, .share = 0.262F}, {.mass = 0.0293F, .share = 0.49F}},
-                                .fog = 0.0508F,
                                 .depth = 14.0F,
                                 .scatter = 3.12F,
-                                .halation = 0.1F,
                                 .completion = 0.833F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -1346,65 +1460,23 @@ PRESET
                                 .curve = {.toe = -2.75F, .shoulder = 0.826F, .contrast = 0.539F, .toe_width = 0.219F, .shoulder_width = 0.357F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
                                 .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .crystals = {{.mass = 0.685F, .share = 0.196F}, {.mass = 0.277F, .share = 0.764F}, {.mass = 0.00688F, .share = 0.04F}},
-                                .fog = 0.314F,
                                 .depth = 7.0F,
                                 .scatter = 2.84F,
-                                .halation = 0.012F,
                                 .completion = 0.833F,
                                 .reciprocity = 0.1F}},
                     .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
                     .support =
-                        {.thickness = 125.0F,
-                            .index = 1.48F,
-                            .antihalation = 1.6F,
-                            .density =
+                        {.density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
                                     .count = 41U,
                                     .values =
-                                        {0.52F,
-                                            0.58F,
-                                            0.64F,
-                                            0.71F,
-                                            0.78F,
-                                            0.835F,
-                                            0.89F,
-                                            0.857F,
-                                            0.833F,
-                                            0.818F,
-                                            0.78F,
-                                            0.723F,
-                                            0.67F,
-                                            0.69F,
-                                            0.65F,
-                                            0.56F,
-                                            0.545F,
-                                            0.53F,
-                                            0.526F,
-                                            0.522F,
-                                            0.49F,
-                                            0.39F,
-                                            0.28F,
-                                            0.237F,
-                                            0.23F,
-                                            0.215F,
-                                            0.2F,
-                                            0.203F,
-                                            0.205F,
-                                            0.207F,
-                                            0.21F,
-                                            0.205F,
-                                            0.2F,
-                                            0.193F,
-                                            0.185F,
-                                            0.178F,
-                                            0.17F,
-                                            0.157F,
-                                            0.143F,
-                                            0.13F,
-                                            0.117F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
+                                        {
+                                            0.52F, 0.58F, 0.64F, 0.71F, 0.78F, 0.835F, 0.89F, 0.857F, 0.833F, 0.818F, 0.78F, 0.723F, 0.67F, 0.69F, 0.65F, 0.56F, 0.545F, 0.53F, 0.526F, 0.522F, 0.49F, 0.39F, 0.28F, 0.237F, 0.23F, 0.215F, 0.2F, 0.203F, 0.205F, 0.207F, 0.21F, 0.205F, 0.2F, 0.193F, 0.185F, 0.178F, 0.17F, 0.157F, 0.143F, 0.13F, 0.117F
+                                        }}},
+                    .grain = film_granularity_vision3_250d,
+                    .halation = film_halation_motion_picture_negative,
+                    .inhibitor_reach = 11.0F,
                     .development = film_development_ecn2,
                     .middle_exposure = -1.29F,
                     .balance = 5500.0F,
@@ -1435,11 +1507,8 @@ PRESET
                              .curve = {.toe = -2.65F, .shoulder = 2.04F, .contrast = 0.649F, .toe_width = 0.185F, .shoulder_width = 0.0517F},
                              .dyes = {1.0F, 0.0F, 0.0F},
                              .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                             .crystals = {{.mass = 0.674F, .share = 0.248F}, {.mass = 0.0136F, .share = 0.712F}, {.mass = 0.386F, .share = 0.04F}},
-                             .fog = 0.06F,
                              .depth = 21.0F,
                              .scatter = 4.93F,
-                             .halation = 0.42F,
                              .completion = 0.286F,
                              .reciprocity = 0.12F},
                             {.sensitivity =
@@ -1476,11 +1545,8 @@ PRESET
                                 .curve = {.toe = -2.71F, .shoulder = 2.39F, .contrast = 0.44F, .toe_width = 0.121F, .shoulder_width = 0.86F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
                                 .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                                .crystals = {{.mass = 0.878F, .share = 0.211F}, {.mass = 0.0178F, .share = 0.299F}, {.mass = 0.00882F, .share = 0.49F}},
-                                .fog = 0.081F,
                                 .depth = 14.0F,
                                 .scatter = 3.12F,
-                                .halation = 0.1F,
                                 .completion = 0.286F,
                                 .reciprocity = 0.12F},
                             {.sensitivity =
@@ -1492,65 +1558,23 @@ PRESET
                                 .curve = {.toe = -2.86F, .shoulder = 2.45F, .contrast = 0.628F, .toe_width = 0.13F, .shoulder_width = 0.0316F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
                                 .inhibition = {0.05F, 0.09F, 0.14F, 0.0F},
-                                .crystals = {{.mass = 0.705F, .share = 0.196F}, {.mass = 0.286F, .share = 0.764F}, {.mass = 0.00709F, .share = 0.04F}},
-                                .fog = 0.324F,
                                 .depth = 7.0F,
                                 .scatter = 2.68F,
-                                .halation = 0.012F,
                                 .completion = 0.286F,
                                 .reciprocity = 0.12F}},
                     .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
                     .support =
-                        {.thickness = 125.0F,
-                            .index = 1.48F,
-                            .antihalation = 0.6F,
-                            .density =
+                        {.density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
                                     .count = 41U,
                                     .values =
-                                        {0.72F,
-                                            0.705F,
-                                            0.69F,
-                                            0.68F,
-                                            0.75F,
-                                            0.785F,
-                                            0.82F,
-                                            0.813F,
-                                            0.8F,
-                                            0.78F,
-                                            0.76F,
-                                            0.74F,
-                                            0.76F,
-                                            0.79F,
-                                            0.74F,
-                                            0.66F,
-                                            0.627F,
-                                            0.6F,
-                                            0.58F,
-                                            0.52F,
-                                            0.43F,
-                                            0.32F,
-                                            0.24F,
-                                            0.207F,
-                                            0.197F,
-                                            0.194F,
-                                            0.19F,
-                                            0.195F,
-                                            0.2F,
-                                            0.205F,
-                                            0.21F,
-                                            0.215F,
-                                            0.22F,
-                                            0.217F,
-                                            0.215F,
-                                            0.212F,
-                                            0.21F,
-                                            0.208F,
-                                            0.205F,
-                                            0.203F,
-                                            0.2F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
+                                        {
+                                            0.72F, 0.705F, 0.69F, 0.68F, 0.75F, 0.785F, 0.82F, 0.813F, 0.8F, 0.78F, 0.76F, 0.74F, 0.76F, 0.79F, 0.74F, 0.66F, 0.627F, 0.6F, 0.58F, 0.52F, 0.43F, 0.32F, 0.24F, 0.207F, 0.197F, 0.194F, 0.19F, 0.195F, 0.2F, 0.205F, 0.21F, 0.215F, 0.22F, 0.217F, 0.215F, 0.212F, 0.21F, 0.208F, 0.205F, 0.203F, 0.2F
+                                        }}},
+                    .grain = film_granularity_portra_400,
+                    .halation = film_halation_still_negative,
+                    .inhibitor_reach = 11.0F,
                     .development = film_development_c41,
                     .middle_exposure = -1.44F,
                     .balance = 5500.0F,
@@ -1602,11 +1626,8 @@ PRESET
                          .curve = {.toe = -2.03F, .shoulder = 1.42F, .contrast = 0.729F, .toe_width = 0.2F, .shoulder_width = 0.772F},
                          .dyes = {1.0F, 0.0F, 0.0F},
                          .inhibition = {0.14F, 0.12F, 0.05F, 0.0F},
-                         .crystals = {{.mass = 0.467F, .share = 0.322F}, {.mass = 0.00944F, .share = 0.212F}, {.mass = 0.00469F, .share = 0.466F}},
-                         .fog = 0.0644F,
                          .depth = 21.0F,
                          .scatter = 4.93F,
-                         .halation = 0.42F,
                          .completion = 0.286F,
                          .reciprocity = 0.12F},
                         {.sensitivity =
@@ -1643,11 +1664,8 @@ PRESET
                             .curve = {.toe = -2.07F, .shoulder = 1.63F, .contrast = 0.482F, .toe_width = 0.14F, .shoulder_width = 0.874F},
                             .dyes = {0.0F, 1.0F, 0.0F},
                             .inhibition = {0.12F, 0.14F, 0.09F, 0.0F},
-                            .crystals = {{.mass = 0.47F, .share = 0.248F}, {.mass = 0.0325F, .share = 0.262F}, {.mass = 0.0214F, .share = 0.49F}},
-                            .fog = 0.0371F,
                             .depth = 14.0F,
                             .scatter = 3.6F,
-                            .halation = 0.1F,
                             .completion = 0.286F,
                             .reciprocity = 0.12F},
                         {.sensitivity =
@@ -1658,65 +1676,23 @@ PRESET
                             .curve = {.toe = -2.24F, .shoulder = 2.74F, .contrast = 0.673F, .toe_width = 0.158F, .shoulder_width = 0.974F},
                             .dyes = {0.0F, 0.0F, 1.0F},
                             .inhibition = {0.025F, 0.045F, 0.14F, 0.0F},
-                            .crystals = {{.mass = 0.309F, .share = 0.196F}, {.mass = 0.125F, .share = 0.764F}, {.mass = 0.0031F, .share = 0.04F}},
-                            .fog = 0.142F,
                             .depth = 7.0F,
                             .scatter = 3.12F,
-                            .halation = 0.012F,
                             .completion = 0.286F,
                             .reciprocity = 0.12F}},
                 .dyes = {film_spectrum_negative_cyan, film_spectrum_negative_magenta, film_spectrum_negative_yellow},
                 .support =
-                    {.thickness = 125.0F,
-                        .index = 1.48F,
-                        .antihalation = 0.6F,
-                        .density =
+                    {.density =
                             {.shortest = 0.38F,
                                 .interval = 0.01F,
                                 .count = 41U,
                                 .values =
-                                    {0.76F,
-                                        0.75F,
-                                        0.74F,
-                                        0.732F,
-                                        0.795F,
-                                        0.843F,
-                                        0.87F,
-                                        0.845F,
-                                        0.82F,
-                                        0.78F,
-                                        0.74F,
-                                        0.712F,
-                                        0.693F,
-                                        0.71F,
-                                        0.68F,
-                                        0.63F,
-                                        0.615F,
-                                        0.6F,
-                                        0.595F,
-                                        0.59F,
-                                        0.53F,
-                                        0.4F,
-                                        0.28F,
-                                        0.23F,
-                                        0.211F,
-                                        0.2F,
-                                        0.208F,
-                                        0.217F,
-                                        0.225F,
-                                        0.237F,
-                                        0.249F,
-                                        0.254F,
-                                        0.253F,
-                                        0.251F,
-                                        0.249F,
-                                        0.248F,
-                                        0.246F,
-                                        0.245F,
-                                        0.243F,
-                                        0.242F,
-                                        0.24F}}},
-                .gelatin = {.size_spread = 0.4F, .cloud_density = 0.04F, .inhibitor_reach = 11.0F},
+                                    {
+                                        0.76F, 0.75F, 0.74F, 0.732F, 0.795F, 0.843F, 0.87F, 0.845F, 0.82F, 0.78F, 0.74F, 0.712F, 0.693F, 0.71F, 0.68F, 0.63F, 0.615F, 0.6F, 0.595F, 0.59F, 0.53F, 0.4F, 0.28F, 0.23F, 0.211F, 0.2F, 0.208F, 0.217F, 0.225F, 0.237F, 0.249F, 0.254F, 0.253F, 0.251F, 0.249F, 0.248F, 0.246F, 0.245F, 0.243F, 0.242F, 0.24F
+                                    }}},
+                .grain = film_granularity_ektar_100,
+                .halation = film_halation_still_negative,
+                .inhibitor_reach = 11.0F,
                 .development = film_development_c41,
                 .middle_exposure = -0.84F,
                 .balance = 5500.0F,
@@ -1747,10 +1723,8 @@ PRESET
                              .curve = {.toe = -2.18F, .shoulder = -0.445F, .contrast = 1.78F, .toe_width = 0.169F, .shoulder_width = 0.268F},
                              .dyes = {1.0F, 0.0F, 0.0F},
                              .inhibition = {0.04F, 0.05F, 0.02F, 0.0F},
-                             .crystals = {{.mass = 7.8F, .share = 0.35F}, {.mass = 1.46F, .share = 0.423F}, {.mass = 0.0784F, .share = 0.227F}},
                              .depth = 20.0F,
                              .scatter = 6.69F,
-                             .halation = 0.42F,
                              .completion = 1.66F,
                              .reciprocity = 0.05F},
                             {.sensitivity =
@@ -1764,10 +1738,8 @@ PRESET
                                 .curve = {.toe = -2.15F, .shoulder = -0.823F, .contrast = 2.54F, .toe_width = 0.168F, .shoulder_width = 0.304F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
                                 .inhibition = {0.05F, 0.04F, 0.035F, 0.0F},
-                                .crystals = {{.mass = 8.59F, .share = 0.257F}, {.mass = 2.51F, .share = 0.41F}, {.mass = 0.0863F, .share = 0.333F}},
                                 .depth = 12.0F,
                                 .scatter = 4.16F,
-                                .halation = 0.12F,
                                 .completion = 1.66F,
                                 .reciprocity = 0.05F},
                             {.sensitivity =
@@ -1796,65 +1768,23 @@ PRESET
                                 .curve = {.toe = -2.32F, .shoulder = -0.951F, .contrast = 2.54F, .toe_width = 0.158F, .shoulder_width = 0.331F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
                                 .inhibition = {0.02F, 0.035F, 0.04F, 0.0F},
-                                .crystals = {{.mass = 0.599F, .share = 0.01F}, {.mass = 12.2F, .share = 0.5F}, {.mass = 0.00602F, .share = 0.49F}},
-                                .fog = 0.0029F,
                                 .depth = 6.0F,
                                 .scatter = 3.41F,
-                                .halation = 0.015F,
                                 .completion = 1.66F,
                                 .reciprocity = 0.05F}},
                     .dyes = {film_spectrum_ektachrome_cyan, film_spectrum_ektachrome_magenta, film_spectrum_ektachrome_yellow},
                     .support =
-                        {.thickness = 125.0F,
-                            .index = 1.48F,
-                            .antihalation = 0.9F,
-                            .density =
+                        {.density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
                                     .count = 41U,
                                     .values =
-                                        {0.25F,
-                                            0.225F,
-                                            0.2F,
-                                            0.194F,
-                                            0.188F,
-                                            0.182F,
-                                            0.176F,
-                                            0.17F,
-                                            0.169F,
-                                            0.168F,
-                                            0.167F,
-                                            0.166F,
-                                            0.165F,
-                                            0.164F,
-                                            0.163F,
-                                            0.162F,
-                                            0.161F,
-                                            0.16F,
-                                            0.161F,
-                                            0.162F,
-                                            0.163F,
-                                            0.164F,
-                                            0.165F,
-                                            0.166F,
-                                            0.167F,
-                                            0.168F,
-                                            0.169F,
-                                            0.17F,
-                                            0.169F,
-                                            0.168F,
-                                            0.168F,
-                                            0.167F,
-                                            0.166F,
-                                            0.165F,
-                                            0.165F,
-                                            0.164F,
-                                            0.163F,
-                                            0.162F,
-                                            0.162F,
-                                            0.161F,
-                                            0.16F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 9.0F},
+                                        {
+                                            0.25F, 0.225F, 0.2F, 0.194F, 0.188F, 0.182F, 0.176F, 0.17F, 0.169F, 0.168F, 0.167F, 0.166F, 0.165F, 0.164F, 0.163F, 0.162F, 0.161F, 0.16F, 0.161F, 0.162F, 0.163F, 0.164F, 0.165F, 0.166F, 0.167F, 0.168F, 0.169F, 0.17F, 0.169F, 0.168F, 0.168F, 0.167F, 0.166F, 0.165F, 0.165F, 0.164F, 0.163F, 0.162F, 0.162F, 0.161F, 0.16F
+                                        }}},
+                    .grain = film_granularity_ektachrome_100d,
+                    .halation = film_halation_ektachrome_100d,
+                    .inhibitor_reach = 9.0F,
                     .development = film_development_e6,
                     .middle_exposure = -0.99F,
                     .balance = 5500.0F,
@@ -1905,10 +1835,8 @@ PRESET Film_stock film_stock_kodachrome_64 SOURCE(
                  .curve = {.toe = -1.93F, .shoulder = -0.342F, .contrast = 1.91F, .toe_width = 0.134F, .shoulder_width = 0.237F},
                  .dyes = {1.0F, 0.0F, 0.0F},
                  .inhibition = {0.05F, 0.02F, 0.01F, 0.0F},
-                 .crystals = {{.mass = 5.49F, .share = 0.35F}, {.mass = 1.03F, .share = 0.423F}, {.mass = 0.0552F, .share = 0.227F}},
                  .depth = 14.0F,
                  .scatter = 5.25F,
-                 .halation = 0.42F,
                  .completion = 1.66F,
                  .reciprocity = 0.1F},
                 {.sensitivity =
@@ -1940,10 +1868,8 @@ PRESET Film_stock film_stock_kodachrome_64 SOURCE(
                     .curve = {.toe = -1.93F, .shoulder = -0.467F, .contrast = 2.04F, .toe_width = 0.162F, .shoulder_width = 0.267F},
                     .dyes = {0.0F, 1.0F, 0.0F},
                     .inhibition = {0.02F, 0.05F, 0.02F, 0.0F},
-                    .crystals = {{.mass = 6.05F, .share = 0.257F}, {.mass = 1.77F, .share = 0.41F}, {.mass = 0.0608F, .share = 0.333F}},
                     .depth = 9.0F,
                     .scatter = 4.6F,
-                    .halation = 0.12F,
                     .completion = 1.66F,
                     .reciprocity = 0.1F},
                 {.sensitivity =
@@ -1954,16 +1880,15 @@ PRESET Film_stock film_stock_kodachrome_64 SOURCE(
                     .curve = {.toe = -2.02F, .shoulder = -0.568F, .contrast = 1.89F, .toe_width = 0.179F, .shoulder_width = 0.304F},
                     .dyes = {0.0F, 0.0F, 1.0F},
                     .inhibition = {0.01F, 0.02F, 0.05F, 0.0F},
-                    .crystals = {{.mass = 0.422F, .share = 0.01F}, {.mass = 8.59F, .share = 0.5F}, {.mass = 0.00424F, .share = 0.49F}},
-                    .fog = 0.00204F,
                     .depth = 5.0F,
                     .scatter = 4.0F,
-                    .halation = 0.015F,
                     .completion = 1.66F,
                     .reciprocity = 0.1F}},
         .dyes = {film_spectrum_kodachrome_cyan, film_spectrum_kodachrome_magenta, film_spectrum_kodachrome_yellow},
-        .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 1.6F, .density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.17F, 0.17F}}},
-        .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 7.0F},
+        .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.17F, 0.17F}}},
+        .grain = film_granularity_kodachrome_64,
+        .halation = film_halation_kodachrome_64,
+        .inhibitor_reach = 7.0F,
         .development = film_development_k14,
         .middle_exposure = -0.81F,
         .balance = 5500.0F,
@@ -1992,10 +1917,8 @@ PRESET
                                         .values = {0.417F, 0.547F, 0.692F, 0.816F, 0.912F, 0.972F, 1.0F, 0.946F, 0.832F, 0.615F, 0.417F, 0.305F, 0.227F, 0.168F, 0.171F, 0.253F, 0.208F, 0.14F, 0.112F, 0.117F, 0.131F, 0.148F, 0.176F, 0.209F, 0.228F, 0.244F, 0.263F, 0.287F, 0.316F, 0.347F, 0.384F, 0.429F, 0.472F, 0.501F, 0.518F, 0.525F, 0.507F, 0.471F, 0.437F, 0.407F, 0.38F, 0.363F, 0.356F, 0.351F, 0.346F, 0.339F, 0.319F, 0.286F, 0.251F, 0.214F, 0.166F, 0.0872F, 0.0234F, 0.00123F}},
                                 .curve = {.toe = -0.805F, .shoulder = -0.548F, .contrast = 13.5F, .toe_width = 0.13F, .shoulder_width = 0.216F},
                                 .dyes = {1.0F, 0.0F, 0.0F},
-                                .crystals = {{.mass = 26.1F, .share = 0.35F}, {.mass = 4.89F, .share = 0.423F}, {.mass = 0.262F, .share = 0.227F}},
                                 .depth = 20.0F,
                                 .scatter = 9.0F,
-                                .halation = 0.42F,
                                 .completion = 1.66F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2004,10 +1927,8 @@ PRESET
                                     },
                                 .curve = {.toe = -1.45F, .shoulder = -0.459F, .contrast = 3.69F, .toe_width = 0.24F, .shoulder_width = 0.22F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
-                                .crystals = {{.mass = 28.7F, .share = 0.257F}, {.mass = 8.42F, .share = 0.41F}, {.mass = 0.289F, .share = 0.333F}},
                                 .depth = 12.0F,
                                 .scatter = 7.0F,
-                                .halation = 0.12F,
                                 .completion = 1.66F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2016,17 +1937,16 @@ PRESET
                                     },
                                 .curve = {.toe = -1.02F, .shoulder = -0.817F, .contrast = 13.5F, .toe_width = 0.119F, .shoulder_width = 0.156F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
-                                .crystals = {{.mass = 2.0F, .share = 0.01F}, {.mass = 40.8F, .share = 0.5F}, {.mass = 0.0202F, .share = 0.49F}},
-                                .fog = 0.0097F,
                                 .depth = 6.0F,
                                 .scatter = 6.0F,
-                                .halation = 0.03F,
                                 .completion = 1.66F,
                                 .reciprocity = 0.1F}
                         },
                     .dyes = {film_spectrum_aerochrome_cyan, film_spectrum_aerochrome_magenta, film_spectrum_aerochrome_yellow},
-                    .support = {.thickness = 100.0F, .index = 1.64F, .antihalation = 0.4F, .density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.15F, 0.15F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.3F, .inhibitor_reach = 9.0F},
+                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.15F, 0.15F}}},
+                    .grain = film_granularity_color_infrared,
+                    .halation = film_halation_color_infrared,
+                    .inhibitor_reach = 9.0F,
                     .development = film_development_e6,
                     .middle_exposure = -0.6F,
                     .balance = 5500.0F,
@@ -2057,17 +1977,16 @@ PRESET
                                             }},
                                 .curve = {.toe = -2.71F, .shoulder = 0.49F, .contrast = 0.602F, .toe_width = 0.23F, .shoulder_width = 0.25F},
                                 .dyes = {1.0F, 0.0F, 0.0F},
-                                .crystals = {{.mass = 0.373F, .share = 0.348F}, {.mass = 1.6F, .share = 0.439F}, {.mass = 3.78F, .share = 0.213F}},
-                                .fog = 0.0642F,
                                 .depth = 8.0F,
                                 .scatter = 3.6F,
-                                .halation = 0.3F,
                                 .completion = 0.551F,
                                 .reciprocity = 0.37F}
                         },
                     .dyes = {film_spectrum_even},
-                    .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 0.3F, .density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.32F, 0.32F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.6F, .inhibitor_reach = 8.0F},
+                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.32F, 0.32F}}},
+                    .grain = film_granularity_tri_x_400,
+                    .halation = film_halation_tri_x_400,
+                    .inhibitor_reach = 8.0F,
                     .development = film_development_d76,
                     .middle_exposure = -1.6F,
                     .balance = 5500.0F,
@@ -2097,11 +2016,8 @@ PRESET
                                          }},
                              .curve = {.toe = 1.09F, .shoulder = 1.44F, .contrast = 12.0F, .toe_width = 0.185F, .shoulder_width = 0.204F},
                              .dyes = {1.0F, 0.0F, 0.0F},
-                             .crystals = {{.mass = 0.0246F, .share = 0.164F}, {.mass = 0.428F, .share = 0.552F}, {.mass = 1.18F, .share = 0.284F}},
-                             .fog = 0.012F,
                              .depth = 8.0F,
                              .scatter = 1.97F,
-                             .halation = 0.42F,
                              .completion = 1.08F,
                              .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2135,11 +2051,8 @@ PRESET
                                                 4.74e-5F}},
                                 .curve = {.toe = 0.705F, .shoulder = 1.26F, .contrast = 7.48F, .toe_width = 0.211F, .shoulder_width = 0.199F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
-                                .crystals = {{.mass = 0.0389F, .share = 0.401F}, {.mass = 0.798F, .share = 0.432F}, {.mass = 2.15F, .share = 0.167F}},
-                                .fog = 0.0128F,
                                 .depth = 4.0F,
                                 .scatter = 1.25F,
-                                .halation = 0.1F,
                                 .completion = 1.08F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2149,65 +2062,23 @@ PRESET
                                         .values = {0.185F, 0.134F, 0.11F, 0.123F, 0.175F, 0.278F, 0.361F, 0.552F, 0.907F, 1.0F, 0.27F, 0.0276F, 0.00309F, 0.000259F, 5.11e-5F}},
                                 .curve = {.toe = 0.379F, .shoulder = 0.898F, .contrast = 8.04F, .toe_width = 0.23F, .shoulder_width = 0.0714F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
-                                .crystals = {{.mass = 0.292F, .share = 0.34F}, {.mass = 13.2F, .share = 0.497F}, {.mass = 29.1F, .share = 0.163F}},
-                                .fog = 0.175F,
                                 .depth = 12.0F,
                                 .scatter = 3.12F,
-                                .halation = 0.012F,
                                 .completion = 1.08F,
                                 .reciprocity = 0.1F}},
                     .dyes = {film_spectrum_print_cyan, film_spectrum_print_magenta, film_spectrum_print_yellow},
                     .support =
-                        {.thickness = 120.0F,
-                            .index = 1.64F,
-                            .antihalation = 1.2F,
-                            .density =
+                        {.density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
                                     .count = 41U,
                                     .values =
-                                        {0.25F,
-                                            0.185F,
-                                            0.12F,
-                                            0.105F,
-                                            0.09F,
-                                            0.085F,
-                                            0.08F,
-                                            0.075F,
-                                            0.07F,
-                                            0.065F,
-                                            0.06F,
-                                            0.055F,
-                                            0.05F,
-                                            0.049F,
-                                            0.048F,
-                                            0.047F,
-                                            0.046F,
-                                            0.045F,
-                                            0.044F,
-                                            0.043F,
-                                            0.042F,
-                                            0.041F,
-                                            0.04F,
-                                            0.0395F,
-                                            0.039F,
-                                            0.0385F,
-                                            0.038F,
-                                            0.0375F,
-                                            0.037F,
-                                            0.0365F,
-                                            0.036F,
-                                            0.0355F,
-                                            0.035F,
-                                            0.034F,
-                                            0.033F,
-                                            0.032F,
-                                            0.031F,
-                                            0.03F,
-                                            0.03F,
-                                            0.03F,
-                                            0.03F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.4F, .inhibitor_reach = 6.0F},
+                                        {
+                                            0.25F, 0.185F, 0.12F, 0.105F, 0.09F, 0.085F, 0.08F, 0.075F, 0.07F, 0.065F, 0.06F, 0.055F, 0.05F, 0.049F, 0.048F, 0.047F, 0.046F, 0.045F, 0.044F, 0.043F, 0.042F, 0.041F, 0.04F, 0.0395F, 0.039F, 0.0385F, 0.038F, 0.0375F, 0.037F, 0.0365F, 0.036F, 0.0355F, 0.035F, 0.034F, 0.033F, 0.032F, 0.031F, 0.03F, 0.03F, 0.03F, 0.03F
+                                        }}},
+                    .grain = film_granularity_vision_2383,
+                    .halation = film_halation_vision_2383,
+                    .inhibitor_reach = 6.0F,
                     .development = film_development_ecp2,
                     .middle_image = 1.0F,
                     .balance = 3200.0F,
@@ -2237,11 +2108,8 @@ PRESET
                                          }},
                              .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
                              .dyes = {1.0F, 0.0F, 0.0F},
-                             .crystals = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}},
-                             .fog = 0.04F,
                              .depth = 8.0F,
                              .scatter = 13.0F,
-                             .halation = 0.2F,
                              .completion = 0.551F,
                              .reciprocity = 0.3F},
                             {.sensitivity =
@@ -2254,11 +2122,8 @@ PRESET
                                             }},
                                 .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
-                                .crystals = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}},
-                                .fog = 0.04F,
                                 .depth = 8.0F,
                                 .scatter = 5.0F,
-                                .halation = 0.25F,
                                 .completion = 0.551F,
                                 .reciprocity = 0.3F},
                             {.sensitivity =
@@ -2287,16 +2152,15 @@ PRESET
                                                 6.25e-5F}},
                                 .curve = {.toe = -1.25F, .shoulder = 1.85F, .contrast = 0.65F, .toe_width = 0.25F, .shoulder_width = 0.3F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
-                                .crystals = {{.mass = 0.346F, .share = 0.25F}, {.mass = 0.917F, .share = 0.5F}, {.mass = 2.17F, .share = 0.25F}},
-                                .fog = 0.04F,
                                 .depth = 8.0F,
                                 .scatter = 6.0F,
-                                .halation = 0.05F,
                                 .completion = 0.551F,
                                 .reciprocity = 0.3F}},
                     .dyes = {film_spectrum_even, film_spectrum_even, film_spectrum_even},
-                    .support = {.thickness = 130.0F, .index = 1.48F, .antihalation = 0.3F, .density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.12F, 0.12F}}},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.6F, .inhibitor_reach = 8.0F},
+                    .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.12F, 0.12F}}},
+                    .grain = film_granularity_three_strip,
+                    .halation = film_halation_three_strip,
+                    .inhibitor_reach = 8.0F,
                     .development = film_development_d76,
                     .middle_exposure = 0.0F,
                     .balance = 5500.0F,
@@ -2319,24 +2183,23 @@ PRESET
                     {{.sensitivity = film_spectrum_even,
                          .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
                          .dyes = {1.0F, 0.0F, 0.0F},
-                         .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                          .depth = 8.0F,
                          .scatter = 12.0F},
                         {.sensitivity = film_spectrum_even,
                             .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
                             .dyes = {0.0F, 1.0F, 0.0F},
-                            .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                             .depth = 6.0F,
                             .scatter = 12.0F},
                         {.sensitivity = film_spectrum_even,
                             .curve = {.toe = 0.0F, .shoulder = 1.25F, .contrast = 2.7F, .toe_width = 0.12F, .shoulder_width = 0.15F},
                             .dyes = {0.0F, 0.0F, 1.0F},
-                            .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                             .depth = 4.0F,
                             .scatter = 12.0F}},
                 .dyes = {film_spectrum_transfer_cyan, film_spectrum_transfer_magenta, film_spectrum_transfer_yellow},
-                .support = {.thickness = 125.0F, .index = 1.48F, .antihalation = 1.0F, .density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.05F, 0.05F}}},
-                .gelatin = {.size_spread = 0.0F, .cloud_density = 1.0F, .inhibitor_reach = 0.0F},
+                .support = {.density = {.shortest = 0.3F, .interval = 0.6F, .count = 2U, .values = {0.05F, 0.05F}}},
+                .grain = film_granularity_dye_transfer,
+                .halation = film_halation_dye_transfer,
+                .inhibitor_reach = 0.0F,
                 .development = film_development_tray,
                 .middle_image = 1.0F,
                 .balance = 3200.0F,
@@ -2367,11 +2230,8 @@ PRESET
                              .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
                              .dyes = {1.0F, 0.0F, 0.0F},
                              .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                             .crystals = {{.mass = 3.0F, .share = 0.25F}, {.mass = 1.0F, .share = 0.5F}, {.mass = 0.3F, .share = 0.25F}},
-                             .fog = 0.02F,
                              .depth = 30.0F,
                              .scatter = 18.0F,
-                             .halation = 0.02F,
                              .completion = 1.2F,
                              .reciprocity = 0.25F},
                             {.sensitivity =
@@ -2385,11 +2245,8 @@ PRESET
                                 .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
                                 .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                                .crystals = {{.mass = 3.0F, .share = 0.25F}, {.mass = 1.0F, .share = 0.5F}, {.mass = 0.3F, .share = 0.25F}},
-                                .fog = 0.02F,
                                 .depth = 20.0F,
                                 .scatter = 16.0F,
-                                .halation = 0.02F,
                                 .completion = 1.2F,
                                 .reciprocity = 0.25F},
                             {.sensitivity =
@@ -2403,19 +2260,13 @@ PRESET
                                 .curve = {.toe = -2.55F, .shoulder = -1.15F, .contrast = 0.72F, .toe_width = 0.2F, .shoulder_width = 0.28F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
                                 .inhibition = {0.03F, 0.03F, 0.03F, 0.0F},
-                                .crystals = {{.mass = 4.0F, .share = 0.25F}, {.mass = 1.4F, .share = 0.5F}, {.mass = 0.4F, .share = 0.25F}},
-                                .fog = 0.02F,
                                 .depth = 10.0F,
                                 .scatter = 14.0F,
-                                .halation = 0.02F,
                                 .completion = 1.2F,
                                 .reciprocity = 0.25F}},
                     .dyes = {film_spectrum_instant_cyan, film_spectrum_instant_magenta, film_spectrum_instant_yellow},
                     .support =
-                        {.thickness = 100.0F,
-                            .index = 1.5F,
-                            .reflectance = 0.78F,
-                            .antihalation = 1.0F,
+                        {.reflectance = 0.78F,
                             .density =
                                 {.shortest = 0.38F,
                                     .interval = 0.01F,
@@ -2462,7 +2313,9 @@ PRESET
                                             0.05F,
                                             0.05F,
                                             0.05F}}},
-                    .gelatin = {.size_spread = 0.5F, .cloud_density = 0.02F, .inhibitor_reach = 12.0F},
+                    .grain = film_granularity_instant,
+                    .halation = film_halation_instant,
+                    .inhibitor_reach = 12.0F,
                     .development = {.seconds = 180.0F, .temperature = 294.15F, .activation = 6000.0F, .still = 1.0F, .push_step = 0.3F, .speed_gain = 0.1F},
                     .middle_exposure = -1.78F,
                     .balance = 5500.0F,
@@ -2513,10 +2366,8 @@ PRESET
                                              0.00307F}},
                              .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 11.3F, .toe_width = 0.127F, .shoulder_width = 0.141F},
                              .dyes = {1.0F, 0.0F, 0.0F},
-                             .crystals = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}},
                              .depth = 5.0F,
                              .scatter = 10.0F,
-                             .halation = 0.03F,
                              .completion = 1.08F,
                              .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2546,10 +2397,8 @@ PRESET
                                                 7.08e-5F}},
                                 .curve = {.toe = -1.28F, .shoulder = -1.18F, .contrast = 8.92F, .toe_width = 0.11F, .shoulder_width = 0.114F},
                                 .dyes = {0.0F, 1.0F, 0.0F},
-                                .crystals = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}},
                                 .depth = 9.0F,
                                 .scatter = 10.0F,
-                                .halation = 0.03F,
                                 .completion = 1.08F,
                                 .reciprocity = 0.1F},
                             {.sensitivity =
@@ -2559,15 +2408,15 @@ PRESET
                                         .values = {0.0257F, 0.0592F, 0.0977F, 0.0867F, 0.0981F, 0.145F, 0.194F, 0.282F, 0.513F, 0.94F, 0.457F, 0.0575F, 0.00457F, 0.000646F, 4.05e-5F}},
                                 .curve = {.toe = -1.3F, .shoulder = -1.17F, .contrast = 6.35F, .toe_width = 0.107F, .shoulder_width = 0.106F},
                                 .dyes = {0.0F, 0.0F, 1.0F},
-                                .crystals = {{.mass = 0.02F, .share = 0.25F}, {.mass = 0.02F, .share = 0.5F}, {.mass = 0.02F, .share = 0.25F}},
                                 .depth = 13.0F,
                                 .scatter = 10.0F,
-                                .halation = 0.03F,
                                 .completion = 1.08F,
                                 .reciprocity = 0.1F}},
                     .dyes = {film_spectrum_paper_cyan, film_spectrum_paper_magenta, film_spectrum_paper_yellow},
-                    .support = {.thickness = 230.0F, .index = 1.5F, .reflectance = 0.89F, .antihalation = 1.0F, .density = film_spectrum_clear},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.4F, .inhibitor_reach = 4.0F},
+                    .support = {.reflectance = 0.89F, .density = film_spectrum_clear},
+                    .grain = film_granularity_color_paper,
+                    .halation = film_halation_color_paper,
+                    .inhibitor_reach = 4.0F,
                     .development = film_development_ra4,
                     .middle_image = 0.35F,
                     .balance = 3000.0F,
@@ -2598,16 +2447,16 @@ PRESET
                                             }},
                                 .curve = {.toe = 0.0F, .shoulder = 0.62F, .contrast = 1.62F, .toe_width = 0.12F, .shoulder_width = 0.13F},
                                 .dyes = {1.0F, 0.0F, 0.0F},
-                                .crystals = {{.mass = 0.03F, .share = 0.25F}, {.mass = 0.03F, .share = 0.5F}, {.mass = 0.03F, .share = 0.25F}},
                                 .depth = 8.0F,
                                 .scatter = 9.0F,
-                                .halation = 0.03F,
                                 .completion = 1.0F,
                                 .reciprocity = 0.3F}
                         },
                     .dyes = {film_spectrum_even},
-                    .support = {.thickness = 230.0F, .index = 1.5F, .reflectance = 0.88F, .antihalation = 1.0F, .density = film_spectrum_clear},
-                    .gelatin = {.size_spread = 0.4F, .cloud_density = 0.6F, .inhibitor_reach = 6.0F},
+                    .support = {.reflectance = 0.88F, .density = film_spectrum_clear},
+                    .grain = film_granularity_silver_paper,
+                    .halation = film_halation_silver_paper,
+                    .inhibitor_reach = 6.0F,
                     .development = film_development_tray,
                     .middle_image = 0.35F,
                     .balance = 3000.0F,
@@ -2628,7 +2477,6 @@ PRESET
                 {{.sensitivity = {.shortest = 0.57F, .interval = 0.01F, .count = 12U, .values = {0.0F, 0.00017F, 0.00387F, 0.0439F, 0.249F, 0.707F, 1.0F, 0.707F, 0.249F, 0.0439F, 0.00387F, 0.00017F}},
                      .curve = {.toe = 0.0F, .shoulder = 1.75F, .contrast = 1.75F, .toe_width = 0.3F, .shoulder_width = 0.2F},
                      .dyes = {1.0F, 0.0F, 0.0F},
-                     .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                      .depth = 1.0F},
                     {.sensitivity =
                             {
@@ -2636,7 +2484,6 @@ PRESET
                             },
                         .curve = {.toe = 0.0F, .shoulder = 1.75F, .contrast = 1.75F, .toe_width = 0.3F, .shoulder_width = 0.2F},
                         .dyes = {0.0F, 1.0F, 0.0F},
-                        .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                         .depth = 1.0F},
                     {.sensitivity =
                             {
@@ -2644,11 +2491,12 @@ PRESET
                             },
                         .curve = {.toe = 0.0F, .shoulder = 1.75F, .contrast = 1.75F, .toe_width = 0.3F, .shoulder_width = 0.2F},
                         .dyes = {0.0F, 0.0F, 1.0F},
-                        .crystals = {{.mass = 0.0F, .share = 0.25F}, {.mass = 0.0F, .share = 0.5F}, {.mass = 0.0F, .share = 0.25F}},
                         .depth = 1.0F}},
             .dyes = {film_spectrum_block_cyan, film_spectrum_block_magenta, film_spectrum_block_yellow},
-            .support = {.thickness = 100.0F, .index = 1.5F, .antihalation = 1.0F, .density = film_spectrum_clear},
-            .gelatin = {.size_spread = 0.0F, .cloud_density = 1.0F, .inhibitor_reach = 0.0F},
+            .support = {.density = film_spectrum_clear},
+            .grain = film_granularity_scanner,
+            .halation = film_halation_scanner,
+            .inhibitor_reach = 0.0F,
             .development = film_development_tray,
             .middle_image = 0.745F,
             .balance = 5500.0F,
@@ -2666,12 +2514,8 @@ PRESET
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#if defined(__METAL_VERSION__) || defined(__cplusplus)
 #ifdef __METAL_VERSION__
-static inline auto film_stock(const film_stock_code code, const constant Film_stock* const measured) -> const constant Film_stock* {
-#else
-static inline const Film_stock* _Nullable film_stock(const film_stock_code code, const Film_stock* _Nullable const measured) {
-#endif
+static inline auto film_stock(const film_stock_code code, const constant Film_stock* const unnamed) -> const constant Film_stock* {
     switch (code) {
     case film_stock_code_vision3_500t:
         return &film_stock_vision3_500t;
@@ -2686,6 +2530,7 @@ static inline const Film_stock* _Nullable film_stock(const film_stock_code code,
     case film_stock_code_tri_x_400:
         return &film_stock_tri_x_400;
     case film_stock_code_none:
+        return unnamed != nullptr ? unnamed : &film_stock_vision_2383;
     case film_stock_code_vision_2383:
         return &film_stock_vision_2383;
     case film_stock_code_kodachrome_64:
@@ -2704,8 +2549,6 @@ static inline const Film_stock* _Nullable film_stock(const film_stock_code code,
         return &film_stock_silver_paper;
     case film_stock_code_scanner:
         return &film_stock_scanner;
-    case film_stock_code_measured:
-        return measured;
     }
 }
 #endif

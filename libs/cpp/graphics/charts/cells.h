@@ -2,9 +2,9 @@
 
 #include "frame.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/hatch.h"
-#include "graphics/shading/fields/response.h"
-#include "graphics/shading/fields/sample.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
@@ -67,11 +67,11 @@ typedef struct chart_scaled {
     value_scale scale;
     chart_isolines lines;
     chart_edge edge;
+    shading_color_encoding encoding MEANING("Encoding of the target");
     metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
     field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
     packed_float4 missing MEANING("Straight linear color of a cell without a value");
     packed_float4 hatch_ink MEANING("Straight linear color of the hatch over it");
-    hatch_family hatch;
     packed_float2 tones MEANING("Light at tone 0 and at 1, multiplied into the color. Relief takes ambient light and 1, streaks a little below and above 1");
     float smoothing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a cell over which it runs into its neighbors. 1 reads the picture as a smooth field");
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the area of a cell follows its value");
@@ -80,7 +80,7 @@ typedef struct chart_scaled {
     field_lane weight MEANING("Lane the values are divided by");
     field_lane tone MEANING("Lane of the tones");
     uint32_t weighted PARAMETER(parameter_unit_one, 0U, 1U, "1 divides the values by their weight");
-    shading_color_encoding encoding MEANING("Encoding of the target");
+    hatch_family hatch;
 } chart_scaled;
 
 typedef struct chart_cells {
@@ -132,9 +132,8 @@ typedef struct chart_crowding {
 static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
 static_assert(sizeof(chart_lattice) == 88U && alignof(chart_lattice) == 4U);
 static_assert(sizeof(chart_isolines) == 36U && alignof(chart_isolines) == 4U);
-static_assert(sizeof(chart_scaled) == 520U && alignof(chart_scaled) == 8U);
-static_assert(__builtin_offsetof(chart_scaled, scale) == 188U && __builtin_offsetof(chart_scaled, edge) == 260U && __builtin_offsetof(chart_scaled, ranks) == 296U);
-static_assert(__builtin_offsetof(chart_scaled, hatch) == 360U && __builtin_offsetof(chart_scaled, tones) == 476U && __builtin_offsetof(chart_scaled, encoding) == 512U);
+static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 188U && __builtin_offsetof(chart_scaled, ranks) == 296U);
+static_assert(__builtin_offsetof(chart_scaled, tones) == 360U && __builtin_offsetof(chart_scaled, hatch) == 396U);
 static_assert(sizeof(chart_bin) == 16U && alignof(chart_bin) == 4U);
 static_assert(sizeof(chart_binning) == 288U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, categories) == 280U);
 static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
@@ -165,12 +164,12 @@ static inline packed_float2 chart_lattice_cell(const chart_lattice lattice, cons
 MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells")
 
 static inline uint32_t chart_lattice_index(const chart_lattice lattice, const float across, const float up) {
-    const float columns = lattice.columns;
-    const float rows = lattice.rows;
+    const float columns = (float)lattice.columns;
+    const float rows = (float)lattice.rows;
     const packed_float2 cell = chart_lattice_cell(lattice, columns * value_scale_share(lattice.across, across), rows * value_scale_share(lattice.up, up));
     const bool inside = cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
-    const uint32_t column = inside ? cell.x : 0.0F;
-    const uint32_t row = inside ? cell.y : 0.0F;
+    const uint32_t column = inside ? (uint32_t)cell.x : 0U;
+    const uint32_t row = inside ? (uint32_t)cell.y : 0U;
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
 }
 
@@ -254,7 +253,7 @@ typedef struct chart_scaled_drawing {
     size_t knot_count;
 } chart_scaled_drawing;
 
-static_assert(sizeof(chart_scaled_drawing) == 544U && alignof(chart_scaled_drawing) == 8U);
+static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U);
 
 [[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t
     chart_scaled_plan(const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

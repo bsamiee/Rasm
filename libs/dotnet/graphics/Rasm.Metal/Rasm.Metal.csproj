@@ -47,7 +47,7 @@
         <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Patterns;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions/scene.h" MethodClassName="TransitionTypes" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)imaging/filters/distance_transform.h" MethodClassName="DistanceTypes" Access="Internal" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/columns.h;$(NativeSources)charts/frame.h;$(NativeSources)charts/scaled.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);@(ImagePlan);$(NativeSources)imaging/filters/distance_transform.h"
+        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/cells.h;$(NativeSources)charts/frame.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);@(ImagePlan);$(NativeSources)imaging/filters/distance_transform.h"
             MethodClassName="InternalMetalTypes" Access="Internal" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)scheduling/pace.h" MethodClassName="PaceTypes" Namespace="$(RootNamespace).Commands" />
     </ItemGroup>

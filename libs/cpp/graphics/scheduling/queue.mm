@@ -117,8 +117,8 @@ namespace {
 auto loaded(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure> {
     const auto file = [&] {
         NSError* error = nil;
-        const char* const located = shaders.path != nullptr ? shaders.path : "";
-        NSString* const path = @(located);
+        const auto located = data::outcomes::borrowed(shaders.path).transform([](const char& first) static { return std::string{&first}; }).value_or(std::string{});
+        NSString* const path = @(located.c_str());
         return required<id<MTLLibrary>>([device newLibraryWithURL:[NSURL fileURLWithPath:path] error:&error], error, text(path), Cause::missing);
     };
     const auto held = [&] {
@@ -351,9 +351,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
             return with_encoder(encoder, "the command buffer opened no encoder", [&](auto open) {
                 const auto fence = filled(lending->fence);
                 std::ranges::for_each(fence, [&](id<MTLFence> held) { [open waitForFence:held]; });
-                auto outcome = std::invoke(operation, open);
-                std::ranges::for_each(fence, [&](id<MTLFence> held) { [open updateFence:held]; });
-                return outcome;
+                return std::invoke(operation, open).transform([&] { std::ranges::for_each(fence, [&](id<MTLFence> held) { [open updateFence:held]; }); });
             });
         };
         const auto written = [&](std::span<const Step> run, std::optional<NSUInteger> start, std::optional<NSUInteger> end) {

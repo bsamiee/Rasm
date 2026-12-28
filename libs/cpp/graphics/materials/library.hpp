@@ -112,16 +112,22 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
-inline auto stage_kernel(std::string name, bool varied, bool losing) -> scheduling::Kernel {
+inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
     const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = MTLDataTypeBool}; };
-    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), stated(3U, losing)}};
+    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = 2U, .value = absent}, stated(3U, losing)}};
 }
+
+auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;
+
+auto pictured(std::vector<Node> nodes) -> std::vector<Node>;
+
+auto shows(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
 auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel>;
 
 struct Program {
     Program(const Library& held, Built made, id<NSObject> _Nullable owner)
-        : library{held.shared_from_this()}, backing{owner}, surfaces{std::move(made.nodes), std::move(made.fields), made.formed} {}
+        : library{held.shared_from_this()}, backing{owner}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed} {}
 
     std::shared_ptr<const Library> library;
     id<NSObject> _Nullable backing;
@@ -129,6 +135,7 @@ struct Program {
     std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
     }) | std::views::join | std::ranges::to<std::vector>()};
+    std::vector<std::uint32_t> absent{surfaces.nodes | std::views::transform([this](const Node& node) { return absent_parts(*library, node); }) | std::ranges::to<std::vector>()};
     mutable Kept_spacings spacings{};
 
     auto width() const -> float {

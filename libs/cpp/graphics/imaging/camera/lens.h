@@ -201,7 +201,7 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
 inline auto Lens::axis(const float2 extent) const -> float2 {
     const float2 size = float2(projection.size);
     const bool flat = projection.kind == shading_camera_projection_rectilinear && metal::all(size > 0.0F);
-    return extent * (0.5F + (flat ? image_to_view_axis * (metal::tan(float2(focus.tilt)) - window.center) / window.size : float2(0.0F)));
+    return extent * (0.5F + (flat ? image_to_view_axis * (metal::tan(float2(focus.tilt)) - float2(projection.center)) / size : float2(0.0F)));
 }
 
 inline auto Lens::field(const float2 pixel, const float2 extent) const -> float2 { return field_offset(pixel - axis(extent), extent); }

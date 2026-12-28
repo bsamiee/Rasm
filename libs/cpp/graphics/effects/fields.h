@@ -5,9 +5,8 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/fields/placement.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/site.h"
 #include "graphics/shading/surfaces/location.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

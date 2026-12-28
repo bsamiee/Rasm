@@ -1,5 +1,6 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "region.h"
@@ -48,4 +49,11 @@
         cuts[row] = float(across) + 0.5F;
         return cut_column(region, across, moves[row * width + across]);
     });
+}
+
+[[kernel]] void material_cut_coarsened(device float* cuts [[buffer(0)]], constant Material_region& region [[buffer(2)]], const device float* finer [[buffer(3)]]) {
+    const uint row = grid_index().x;
+    const uint ratio = region.words;
+    const float sum = fold(Steps<material_cut_columns>(ratio), 0.0F, [&](const uint step, const float held) { return held + finer[metal::min(row * ratio + step, region.extent.y - 1U)]; });
+    cuts[row] = sum / float(ratio * ratio);
 }

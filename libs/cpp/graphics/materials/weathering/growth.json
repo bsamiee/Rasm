@@ -114,6 +114,7 @@
             "bleed": 0.0008,
             "stain": 4e-6
         },
+        "condensation_mold": { "base": "mold", "synonyms": ["black mold", "mold in a bathroom", "mold in a cold corner"], "fronts": { "preference": { "seam": 0.0, "pit": 2.2, "shade": 0.5, "reach": 0.15, "clustering": 0.9, "least": 3.0 }, "seed": 20 }, "age": 1.5 },
         "ringed_mold": {
             "base": "mold",
             "fronts": { "sites": { "spacing": 0.05, "delay": 0.3, "speed": 0.095, "speed_spread": 0.55, "raggedness": 0.05, "generations": 2 }, "seed": 14 },
@@ -185,6 +186,16 @@
             "bleed": 0.006,
             "stain": 6e-6
         },
+        "black_crust": {
+            "base": "soot",
+            "synonyms": ["gypsum crust", "sulfated marble", "city grime under a cornice"],
+            "matter": { "fresh": { "color": [0.075, 0.07, 0.062], "roughness": 0.95 }, "aged": { "color": [0.022, 0.021, 0.02], "roughness": 0.92 }, "turning": 25.0, "ior": 1.52 },
+            "fronts": { "preference": { "pit": 1.0, "shade": 1.5, "runoff": -3.0, "least": 2.5 }, "sites": { "spacing": 0.03, "delay": 40.0, "generations": 4 }, "seed": 19 },
+            "crust": { "sites": { "spacing": 0.0026, "delay": 30.0, "speed": 6e-5, "generations": 3 }, "relief": 0.9, "gathering": 3.0, "crystal": 0.0003, "crumble": 0.35 },
+            "age": 80.0,
+            "building": 60.0,
+            "thickness": 0.0012
+        },
         "bleaching": { "matter": { "ior": 1.0 }, "fronts": { "preference": { "facing": [0.0, -1.0, 0.0], "shade": -3.0, "clustering": 0.2, "cluster": 1.0 }, "sites": { "spacing": 1.0, "speed": 10.0 }, "seed": 10 }, "age": 5.0, "building": 4.0, "fading": 0.8 }
     },
     "material_community": {
@@ -200,6 +211,22 @@
                 { "base": "map_lichen", "age": 60.0 },
                 { "base": "lichen", "age": 60.0 },
                 { "base": "shield_lichen", "age": 60.0, "overgrowth": 10.0 }
+            ]
+        },
+        "sandstone_coping": {
+            "synonyms": ["lichens on a church wall", "old wall top"],
+            "covers": [
+                { "name": "map_lichen", "base": "map_lichen", "age": 60.0 },
+                { "name": "lichen", "base": "lichen", "age": 60.0 },
+                { "name": "moss", "base": "moss", "age": 60.0, "overgrowth": 30.0, "fronts": { "preference": { "least": 3.0 } } }
+            ]
+        },
+        "gutter_wall": {
+            "synonyms": ["stain below a broken gutter", "green wall under a downpipe"],
+            "covers": [
+                { "name": "algae", "base": "algae", "age": 60.0, "fronts": { "preference": { "least": 2.0 } } },
+                { "name": "cyanobacteria", "base": "cyanobacteria", "age": 60.0, "overgrowth": 25.0, "fronts": { "preference": { "least": 3.5 } } },
+                { "name": "moss", "base": "moss", "age": 60.0, "overgrowth": 40.0, "fronts": { "preference": { "least": 3.0 } } }
             ]
         },
         "wet_wall": {

@@ -8,7 +8,7 @@
     "material_lava": {
         "ropy": {
             "crust": {
-                "sand": { "color": [0.035, 0.032, 0.032], "dark": [0.012, 0.011, 0.012], "opacity": 0.6, "size": 0.003, "share": 0.3, "relief": -0.5, "raggedness": 0.15, "roughness": 0.7, "halvings": 4, "running": 0.6, "seed": 11 },
+                "spots": { "color": [0.035, 0.032, 0.032], "dark": [0.012, 0.011, 0.012], "opacity": 0.6, "size": 0.003, "share": 0.3, "relief": -0.5, "raggedness": 0.15, "roughness": 0.7, "halvings": 4, "running": 0.6, "seed": 11 },
                 "body": { "color": [0.028, 0.026, 0.027], "roughness": 0.42, "ior": 1.58, "hardness": 0.6 },
                 "porosity": 0.4,
                 "relief": 0.0004,
@@ -72,7 +72,7 @@
         },
         "clinkery": {
             "crust": {
-                "sand": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.008, "share": 0.45, "relief": -0.6, "raggedness": 0.25, "roughness": 0.9, "halvings": 4, "seed": 31 },
+                "spots": { "color": [0.03, 0.027, 0.026], "dark": [0.01, 0.009, 0.009], "opacity": 0.6, "size": 0.008, "share": 0.45, "relief": -0.6, "raggedness": 0.25, "roughness": 0.9, "halvings": 4, "seed": 31 },
                 "body": { "color": [0.034, 0.03, 0.029], "roughness": 0.85, "ior": 1.58, "hardness": 0.6 },
                 "porosity": 0.4,
                 "relief": 0.0035,

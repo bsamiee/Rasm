@@ -21,7 +21,8 @@ typedef struct Delivery_lanes {
     Delivery_lane each[material_plane_lanes];
     uint32_t count;
     uint32_t formed MEANING("1 to give 1 for the coverage of every texel that was formed, on a chart or past it");
-    uint32_t reserved[2];
+    uint32_t missing MEANING("1 to give no number where nothing was formed, in place of what an empty texel holds");
+    uint32_t reserved;
 } Delivery_lanes;
 
 typedef struct Texel_range {
@@ -83,6 +84,13 @@ static inline auto delivered_lane(const float4 value, const Delivery_lane lane, 
                                                                         : int(metal::clamp(delivered_lane(value, lane, 0.0F), -0x1p+31F, 0x1.FFFFFEp+30F));
 }
 
+static inline auto missing_lane(const float) -> float { return NAN; }
+
+template <typename Channel>
+static inline auto missing_lane(const Channel) -> Channel {
+    return 0;
+}
+
 template <typename Channel, typename Row>
 static inline auto delivered(const constant Delivery_lanes& lanes, const Row row) -> metal::vec<Channel, 4> {
     struct Delivered {
@@ -91,12 +99,13 @@ static inline auto delivered(const constant Delivery_lanes& lanes, const Row row
         metal::vec<Channel, 4> channels;
     };
 
+    const bool formed = lanes.missing == 0U || property_value(row, uint(material_property_coverage)).x != 0.0F;
     const Delivered none{~0U, float4(0.0F), metal::vec<Channel, 4>(Channel(0), Channel(0), Channel(0), Channel(1))};
     return fold(Steps<material_plane_lanes>(lanes.count), none, [&](const uint channel, const Delivered held) {
         const Delivery_lane lane = lanes.each[channel];
         const float4 value = lane.property == held.property ? held.value : delivered_value(lanes, row, lane.property);
         const auto here = uint4(0U, 1U, 2U, 3U) == channel;
-        return Delivered{lane.property, value, metal::select(held.channels, metal::vec<Channel, 4>(delivered_lane(value, lane, Channel(0))), here)};
+        return Delivered{lane.property, value, metal::select(held.channels, metal::vec<Channel, 4>(formed ? delivered_lane(value, lane, Channel(0)) : missing_lane(Channel(0))), here)};
     }).channels;
 }
 

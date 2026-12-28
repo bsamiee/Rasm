@@ -7,8 +7,7 @@
 #include "jpeg.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #else
 #include <stddef.h>
 

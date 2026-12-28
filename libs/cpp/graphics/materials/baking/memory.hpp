@@ -8,6 +8,10 @@
 
 namespace graphics::materials {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto surface_share = 0.25;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Memory_plan {

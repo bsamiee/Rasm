@@ -56,8 +56,9 @@ Plane::Plane(const Library& library, const material_plane& stated)
 }
 
 auto Plane::rows() const -> std::uint64_t {
-    return std::ranges::fold_left(
-        channels(), std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
+    return std::ranges::fold_left(channels(), lanes.missing != 0U ? material_property_rows(material_property_coverage) : std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static {
+        return held | material_property_rows(static_cast<material_property>(lane.property));
+    });
 }
 
 auto Plane::kept() const -> std::uint32_t {

@@ -343,6 +343,37 @@ MEANING("Radius in um of the blur of film that stands off the plane in focus") s
     return 0.5F * (lifted < 0.0F ? -lifted : lifted) * gate.marking.defocus;
 }
 
+#ifndef __METAL_VERSION__
+
+MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown")
+
+static inline Film_gate imaging_film_gate_stopped(const Film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
+    Film_gate stopped = gate;
+    stopped.shift.y -= imaging_film_crawled(stop, seconds);
+    stopped.stood += (int32_t)__builtin_lround(imaging_film_stood(stop, seconds) * (double)rate);
+    return stopped;
+}
+
+MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next")
+
+static inline packed_float2 imaging_film_gate_reach(const Film_gate gate) {
+    const Film_gauge gauge = gate.marking.frame.gauge;
+    const imaging_film_gate_motion motion = imaging_film_gate_moved(gate);
+    const float lifted = __builtin_fabsf(motion.lifted);
+    const float cosine = __builtin_cosf(gauge.travel);
+    const float sine = __builtin_sinf(gauge.travel);
+    const float wider = 0.5F * lifted / gate.focal_length;
+    const float blur = imaging_film_gate_blur(gate, lifted);
+    const float along = __builtin_fabsf(cosine) * gauge.picture.y + __builtin_fabsf(sine) * gauge.picture.x;
+    const packed_float2 moved = {
+        __builtin_fabsf(cosine * motion.across + sine * motion.along) + wider * gauge.picture.x + blur, __builtin_fabsf(cosine * motion.along - sine * motion.across) + wider * gauge.picture.y + blur
+    };
+    const packed_float2 whole = {__builtin_inff(), __builtin_inff()};
+    return along * (1.0F + 2.0F * wider) + 2.0F * __builtin_fabsf(motion.along) > gauge.pitch ? whole : moved;
+}
+
+#endif
+
 #pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
@@ -904,21 +935,17 @@ template <typename Marks>
 
 template <typename Marks>
 [[gnu::always_inline]] static inline auto damaged_picture(const float4 color, const float2 at, const Film_damage damage, const thread Marks& marks) -> float4 {
-    constexpr float darkest = 3.2F;
-    constexpr float contrast = 3.0F;
-    const bool negative = damage.marking.frame.stage == film_stage_code_camera;
-    const float3 seen = metal::clamp(-metal::log10(metal::max(unpremultiply(color).rgb, FLT_MIN)), 0.0F, darkest);
+    const Film_frame frame = damage.marking.frame;
+    const float3 held = frame.density(unpremultiply(color).rgb);
     const float3 depths = Film_curve{film_stock(damage.stock, nullptr), {}}.depths();
-    const float4 left = damaged(float4(negative ? (darkest - seen) / contrast : seen, 0.0F), at, damage, depths, marks);
-    const float3 film = left.rgb + left.a;
-    const float3 shown = negative ? metal::clamp(darkest - contrast * film, 0.0F, darkest) : film;
-    return float4(color.rgb * metal::exp10(seen - shown), color.a);
+    const float4 left = damaged(float4(held, 0.0F), at, damage, depths, marks);
+    return frame.shown(color, held, left.rgb + left.a);
 }
 
 // --- [GATE]
 
-template <typename Picture, typename Marks>
-[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const Film_gate gate, const thread Marks& marks, const float share = 1.0F) -> float4 {
+template <typename Picture, typename Marks, typename Strip>
+[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const Film_gate gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
     constexpr uint most = 64U;
     constexpr uint least = 8U;
     const Film_frame frame = gate.marking.frame;
@@ -928,18 +955,20 @@ template <typename Picture, typename Marks>
     const float2 point = frame.gate(at);
     const float2 film = axes * (point * (1.0F + lifted / gate.focal_length)) - share * float2(motion.across, motion.along);
     const Film_picture under = frame.picture(film);
-    const float radius = imaging_film_gate_blur(gate, lifted) / frame.pixel;
+    const float blur = imaging_film_gate_blur(gate, lifted);
+    const float radius = blur / frame.pixel;
     const uint taps = radius > 0.5F ? metal::clamp(uint(metal::ceil(M_PI_F * radius * radius)), least, most) : 1U;
     const float turn = golden_sequence(uint(frame.index), metal::fract(52.9829189F * metal::fract(metal::dot(metal::floor(at), float2(0.06711056F, 0.00583715F)))));
     const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
         return sum + picture(under.texel + (taps > 1U ? radius * fibonacci_point(tap, taps, float2(turn, 0.5F)).disc() : float2(0.0F)));
     }) / float(taps);
+    const float4 passed = strip(float4(seen.rgb * metal::mix(1.0F, under.share, share), seen.a), frame.texel(metal::transpose(axes) * film), blur);
     const float4 change = share * marks(point, Film_layers::of(float3(0.0F), float3(1.0F)));
     const float2 half_opening = 0.5F * gate.opening * float2(frame.gauge.picture);
     const float opened =
         shape_coverage(shape_sample(rounded_box(half_opening, metal::min(gate.corner, metal::min(half_opening.x, half_opening.y))), point).distance, metal::max(gate.edge, frame.pixel));
     const Film_frame lamp = with<&Film_frame::index>(frame, frame.index + gate.stood);
-    const float lit = metal::mix(1.0F, opened * under.share * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
-    return float4(seen.rgb * metal::exp10(-change.rgb - change.a) * lit, seen.a);
+    const float lit = metal::mix(1.0F, opened * metal::exp2(gate.flicker * lamp.drift(0U, gate.flutter)), share);
+    return float4(passed.rgb * metal::exp10(-change.rgb - change.a) * lit, passed.a);
 }
 #endif

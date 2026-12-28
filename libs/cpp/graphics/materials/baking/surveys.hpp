@@ -64,6 +64,9 @@ struct Relief_forming {
     id<MTLTexture> _Nullable relief;
     id<MTLTexture> _Nullable taken;
     id<MTLTexture> _Nullable divided;
+    id<MTLTexture> _Nullable matter;
+    id<MTLTexture> _Nullable bed;
+    id<MTLTexture> _Nullable grains;
 };
 
 // --- [REQUESTS]
@@ -130,6 +133,7 @@ struct Surveys {
     std::vector<Stage_surveys> sites{};
     std::vector<std::vector<Field_reading>> readings{};
     std::map<std::size_t, Relief_forming> forming{};
+    const Surveys* _Nullable storms{};
     bool measured{};
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
@@ -141,6 +145,8 @@ struct Surveys {
     auto forget() -> void;
 
     auto whole(const Relief_survey& survey) const -> bool { return survey.entire || requests_of(survey).whole(); }
+
+    auto pitch() const -> float;
 
     auto window_over(const Relief_survey& survey, const Window& need) const -> Window;
 
@@ -183,6 +189,7 @@ struct Surveys {
     }
 
 private:
+    auto reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void;
     auto measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture>;
     auto measure_curvature(id<MTLTexture> relief, float radius, const Window& over, const Window& need) -> id<MTLTexture>;
 

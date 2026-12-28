@@ -147,6 +147,16 @@ TEST_CASE("Dust on a negative prints white and dust on a print dark", "[gpu][fil
     });
 }
 
+TEST_CASE("A cut through every layer of a black print lets the whole lamp through", "[gpu][film]") {
+    with_image(8, 8, [](const Image& image) static {
+        const Film_marks cut{.shape = film_mark_code_stroke, .size = 1.0e+5F, .width = 400.0F, .depth = 1.0e+4F};
+        const Film_damage damage{.marking = {.frame = frame_of(image, 100.0F, 800.0F), .amount = 1.0F, .marks = 1U}, .stock = film_stock_code_vision_2383};
+        const auto seen = image.pass("imaging_film_damage", {image.solid({0.0F, 0.0F, 0.0F, 1.0F}, 8, 8)}, {image.uniform(Marked<Film_damage, 1>{damage, {cut}})});
+        CHECK_THAT(double(seen[36][1]), Catch::Matchers::WithinAbs(1.0, 1e-2));
+        CHECK_THAT(double(seen[32][1]), Catch::Matchers::WithinAbs(0.0, 1e-6));
+    });
+}
+
 TEST_CASE("A film that slipped by half a frame shows the line between frames and the next frame below it", "[gpu][film]") {
     constexpr std::size_t height = 40;
     with_image(4, height, [](const Image& image) static {

@@ -5,7 +5,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "crown": "ribbed" },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] }, "sand": { "color": [0.247, 0.199, 0.158], "dark": [0.073, 0.059, 0.047] } } }
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] } } }
         ]
     },
     { "name": "terracotta-tiles", "title": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "color": [0.135, 0.064, 0.036] } }, "kiln": { "arris": 55.0 } }] },
@@ -26,7 +26,24 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "cell": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
-            { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.216, 0.188, 0.168], "roughness": 0.82 }, "sand": { "color": [0.34, 0.3, 0.27], "dark": [0.08, 0.07, 0.06], "size": 0.0016, "share": 0.9, "relief": 0.6, "opacity": 0.8 } }
+            {
+                "stage": "material_mix",
+                "base": "clay_buff",
+                "matrix": { "body": { "color": [0.216, 0.188, 0.168], "roughness": 0.82 } },
+                "aggregate": {
+                    "base": "clay_sand_and_grog",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0026, "passing": 1 },
+                                { "opening": 0.0016, "passing": 0.991 },
+                                { "opening": 0.0004, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.72
+                    }
+                }
+            }
         ]
     },
     {
@@ -58,7 +75,7 @@
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
                 "lap": [0, 0.045]
             },
-            { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.17, 0.123, 0.062], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "sand": { "share": 0 }, "grit": { "share": 0 } },
+            { "stage": "material_mix", "base": "clay_buff", "matrix": { "body": { "color": [0.17, 0.123, 0.062], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12 }, "aggregate": { "packing": { "volume": 0.0 } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     },

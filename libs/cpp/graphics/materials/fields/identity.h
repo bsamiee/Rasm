@@ -4,9 +4,8 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/gathering.h"
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
 #include "graphics/shading/random/hash.h"
 #endif
 

@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/patches.h"
-#include "graphics/shading/fields/site.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"

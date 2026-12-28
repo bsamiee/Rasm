@@ -7,7 +7,7 @@
 #include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
-#include "graphics/shading/fields/response.h"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -26,7 +26,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 1.0F) material_lava {
-    material_matrix crust MEANING("Chilled skin, its sand and grit the gas bubbles that broke through");
+    material_matrix crust MEANING("Chilled skin, its spots the gas bubbles that broke through");
     material_rind glass MEANING("Glassy film over that skin, letting go through the years since it went cold, a thickness of 0 for none");
     material_roughness swell MEANING("Rise and fall of the sheet beneath its ropes");
     material_crests folds MEANING("Ropes the oldest skin wrinkled into, directed the way the lava ran, closer on a younger and thinner skin");

@@ -126,6 +126,7 @@
         "ostrich": { "body": "crust", "anatomy": { "heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 1.1, "softness": 0.7, "drift": 0.012, "region": 0.15 }, "grain": "ostrich", "follicles": [{ "name": "ostrich", "base": "ostrich" }], "uptake": 0.6, "matting": 0.4, "diffuse_roughness": 0.4, "seed": 6 },
         "shell_cordovan": { "body": { "base": "crust", "roughness": 0.35 }, "anatomy": "side", "folds": "rolls", "uptake": 0.15, "matting": 0.1, "diffuse_roughness": 0.3, "seed": 11 },
         "suede": { "body": "crust", "buffing": "suede", "diffuse_roughness": 1.0, "seed": 7 },
+        "haircell": { "source": "Plate cut after fine calf, uptake 1 leaving its pores to the creases alone", "body": "crust", "grain": "haircell", "uptake": 1.0, "seed": 1 },
         "nubuck": { "body": "crust", "anatomy": "side", "grain": "calf", "folds": "folded", "follicles": [{ "name": "cattle", "base": "calf" }], "buffing": "nubuck", "uptake": 0.4, "diffuse_roughness": 0.8, "seed": 8 }
     }
 }

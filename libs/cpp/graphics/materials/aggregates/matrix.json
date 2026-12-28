@@ -31,11 +31,8 @@
             "relief": 0.00033,
             "hurst": 0.6,
             "porosity": 0.3,
-            "sand": { "color": [0.574, 0.464, 0.324], "dark": [0.135, 0.123, 0.095], "opacity": 0.85, "size": 0.0035, "share": 0.5, "relief": 0.7, "raggedness": 0.28, "roughness": 0.75, "halvings": 3, "seed": 2 },
             "seed": 1
         },
-        "brushed_lime_mortar": { "base": "lime_mortar", "source": "The same mortar brushed as it stiffened. Depth is an estimate", "skin": { "thickness": 0.0 }, "recess": 0.0008 },
-        "wintered_lime_mortar": { "base": "lime_mortar", "source": "The same mortar after eighty winters took its struck skin and the lime between its sand. Depth is an estimate", "recess": 0.0005 },
         "cement_paste": {
             "source": "docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm. Shares, tones and hardness are estimates",
             "body": { "color": [0.34, 0.3, 0.25], "roughness": 0.86, "ior": 1.52, "hardness": 0.35 },
@@ -47,10 +44,8 @@
             "relief": 0.0002,
             "hurst": 0.7,
             "porosity": 0.18,
-            "sand": { "color": [0.48, 0.427, 0.359], "dark": [0.141, 0.128, 0.111], "opacity": 0.9, "size": 0.003, "share": 0.5, "relief": 0.6, "raggedness": 0.2, "roughness": 0.65, "halvings": 4, "seed": 12 },
             "seed": 11
         },
-        "washed_cement_paste": { "base": "cement_paste", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, here past the skin of a trowelled face", "recess": 0.00045 },
         "mastic": {
             "source": "studies/evidence/masonry/ground.md, Color and albedo: old black road, 0.104, 0.084, 0.067. Sand, porosity and hardness are estimates",
             "body": { "color": [0.104, 0.084, 0.067], "roughness": 0.9, "ior": 1.55, "hardness": 0.12 },
@@ -62,9 +57,61 @@
             "relief": 0.00012,
             "hurst": 0.7,
             "porosity": 0.05,
-            "sand": { "color": [0.242, 0.199, 0.161], "dark": [0.083, 0.067, 0.053], "opacity": 0.85, "size": 0.0024, "share": 0.45, "relief": 0.4, "raggedness": 0.25, "roughness": 0.7, "halvings": 3, "seed": 22 },
             "seed": 21
+        }
+    },
+    "material_mix": {
+        "lime_mortar": {
+            "source": "Sand by the source of its matrix",
+            "matrix": "lime_mortar",
+            "aggregate": {
+                "base": "lime_sand",
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0035, "passing": 1.0 },
+                            { "opening": 0.00022, "passing": 0.0 }
+                        ]
+                    },
+                    "volume": 0.5
+                }
+            }
         },
-        "worn_mastic": { "base": "mastic", "source": "The same mastic after wheels took its film and some of the binder between its sand. Depth is an estimate", "recess": 0.00015 }
+        "brushed_lime_mortar": { "base": "lime_mortar", "source": "The same mortar brushed as it stiffened. Depth is an estimate", "matrix": { "skin": { "thickness": 0.0 } }, "exposure": { "recess": 0.0008 } },
+        "wintered_lime_mortar": { "base": "lime_mortar", "source": "The same mortar after eighty winters took its struck skin and the lime between its sand. Depth is an estimate", "exposure": { "recess": 0.0005 } },
+        "cement_paste": {
+            "source": "Sand by the source of its matrix",
+            "matrix": "cement_paste",
+            "aggregate": {
+                "base": "paste_sand",
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.003, "passing": 1.0 },
+                            { "opening": 0.000094, "passing": 0.0 }
+                        ]
+                    },
+                    "volume": 0.5
+                }
+            }
+        },
+        "washed_cement_paste": { "base": "cement_paste", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, here past the skin of a trowelled face", "exposure": { "recess": 0.00045 } },
+        "mastic": {
+            "source": "Sand by the source of its matrix",
+            "matrix": "mastic",
+            "aggregate": {
+                "base": "mastic_sand",
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0024, "passing": 1.0 },
+                            { "opening": 0.00015, "passing": 0.0 }
+                        ]
+                    },
+                    "volume": 0.45
+                }
+            }
+        },
+        "worn_mastic": { "base": "mastic", "source": "The same mastic after wheels took its film and some of the binder between its sand. Depth is an estimate", "exposure": { "recess": 0.00015 } }
     }
 }

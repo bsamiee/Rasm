@@ -36,25 +36,24 @@ PRESET imaging_shutter imaging_shutter_cine = {.seconds = 1.0F / 48.0F, .opening
 
 // --- [BLADES]
 
-static inline packed_float2 imaging_shutter_blades(const imaging_shutter shutter) {
+MEANING("Shares of the time the blades take to open and to close, and the share of the light they pass over all of it")
+
+static inline packed_float3 imaging_shutter_blades(const imaging_shutter shutter) {
     const float moving = shutter.opening + shutter.closing;
     const float held = moving > 1.0F ? 1.0F / moving : 1.0F;
-    const packed_float2 blades = {held * shutter.opening, held * shutter.closing};
+    const packed_float3 blades = {held * shutter.opening, held * shutter.closing, 1.0F - 0.5F * held * moving};
     return blades;
 }
 
 static inline float imaging_shutter_open(const imaging_shutter shutter, const float passed) {
-    const packed_float2 blades = imaging_shutter_blades(shutter);
+    const packed_float3 blades = imaging_shutter_blades(shutter);
     const float left = 1.0F - passed;
     const float opened = passed < blades.x ? passed / blades.x : 1.0F;
     const float closed = left < blades.y ? left / blades.y : 1.0F;
     return opened < closed ? opened : closed;
 }
 
-static inline float imaging_shutter_light(const imaging_shutter shutter) {
-    const packed_float2 blades = imaging_shutter_blades(shutter);
-    return shutter.seconds * (1.0F - 0.5F * (blades.x + blades.y));
-}
+static inline float imaging_shutter_light(const imaging_shutter shutter) { return shutter.seconds * imaging_shutter_blades(shutter).z; }
 
 // --- [MOMENTS]
 
@@ -63,31 +62,33 @@ static inline float imaging_shutter_delay(const imaging_shutter shutter, const p
 }
 
 static inline float imaging_shutter_moment(const imaging_shutter shutter, const float light, const packed_float2 place) {
-    const packed_float2 blades = imaging_shutter_blades(shutter);
-    const float whole = 1.0F - 0.5F * (blades.x + blades.y);
-    const float before = whole * light;
-    const float after = whole - before;
+    const packed_float3 blades = imaging_shutter_blades(shutter);
+    const float before = blades.z * light;
+    const float after = blades.z - before;
     const float passed = before < 0.5F * blades.x ? __builtin_sqrtf(2.0F * blades.x * before) : after < 0.5F * blades.y ? 1.0F - __builtin_sqrtf(2.0F * blades.y * after) : before + 0.5F * blades.x;
     return imaging_shutter_delay(shutter, place) + shutter.seconds * passed;
 }
 
 static inline float imaging_shutter_share(const imaging_shutter shutter, const float moment, const packed_float2 place) {
-    const packed_float2 blades = imaging_shutter_blades(shutter);
+    const packed_float3 blades = imaging_shutter_blades(shutter);
     const float since = moment - imaging_shutter_delay(shutter, place);
     const float passed = since <= 0.0F ? 0.0F : since < shutter.seconds ? since / shutter.seconds : 1.0F;
     const float left = 1.0F - passed;
-    const float whole = 1.0F - 0.5F * (blades.x + blades.y);
-    const float light = passed < blades.x ? 0.5F * passed * passed / blades.x : left < blades.y ? whole - 0.5F * left * left / blades.y : passed - 0.5F * blades.x;
-    return light / whole;
+    const float light = passed < blades.x ? 0.5F * passed * passed / blades.x : left < blades.y ? blades.z - 0.5F * left * left / blades.y : passed - 0.5F * blades.x;
+    return light / blades.z;
 }
 
-static inline packed_float2 imaging_shutter_span(const imaging_shutter shutter) {
+MEANING("First and last second at which any pixel gathers the light between two shares of it, from the pictured moment")
+
+static inline packed_float2 imaging_shutter_span(const imaging_shutter shutter, const packed_float2 light) {
+    const packed_float2 middle = {0.5F, 0.5F};
     const float across = 0.5F * (__builtin_fabsf(shutter.readout.x) + __builtin_fabsf(shutter.readout.y));
-    const packed_float2 span = {shutter.seconds * (shutter.phase - 0.5F) - across, shutter.seconds * (shutter.phase + 0.5F) + across};
+    const packed_float2 span = {imaging_shutter_moment(shutter, light.x, middle) - across, imaging_shutter_moment(shutter, light.y, middle) + across};
     return span;
 }
 
 static inline float imaging_shutter_reach(const imaging_shutter shutter) {
-    const packed_float2 span = imaging_shutter_span(shutter);
+    const packed_float2 whole = {0.0F, 1.0F};
+    const packed_float2 span = imaging_shutter_span(shutter, whole);
     return -span.x > span.y ? -span.x : span.y;
 }

@@ -2,6 +2,7 @@
     "material_constituent": { "horn": { "color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55 }, "hinge": { "color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5 } },
     "material_scales": { "crocodile_belly": { "rows": { "pitch": [0.019, 0.014], "shuffle": 1.0, "irregularity": 0.2, "division": 1.15, "squareness": 0.75 }, "valley": 0.0013, "depth": 0.0005, "fullness": 1.3, "corner": 0.6, "skin": 0.00018, "tilt": 0.015 } },
     "material_scaled_skin": {
+        "saffiano": { "source": "Plate of crossed lines, its scales squares", "plate": "horn", "hinge": "hinge", "anatomy": { "heading": 0.7854 }, "scales": { "rows": { "pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8 }, "valley": 0.00022, "depth": 8e-5, "fullness": 1.4, "tilt": 0.02 }, "seed": 2 },
         "crocodile_belly": {
             "plate": "horn",
             "hinge": "hinge",

@@ -5,8 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

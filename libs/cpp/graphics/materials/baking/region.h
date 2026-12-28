@@ -28,7 +28,7 @@ typedef struct Material_region {
     metal_grid_origin cut MEANING("Texels across the overlap a cut runs through and along it");
     uint32_t stride;
     uint32_t moved MEANING("1 where a break moved the matter in view, whose place on the domain each surface states");
-    uint32_t words MEANING("Texels along each side of the block a texel of the output covers");
+    uint32_t words MEANING("Texels along each side of the block a coarser texel covers");
     uint32_t word MEANING("First texel of that block a pass adds");
     uint64_t rows;
     uint32_t axis;

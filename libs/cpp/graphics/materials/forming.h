@@ -1,8 +1,8 @@
 #pragma once
 
 #include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/rows.h"
-#include "graphics/shading/fields/sample.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -10,7 +10,6 @@
 #include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/fields/site.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "loss.h"

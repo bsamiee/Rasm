@@ -136,4 +136,44 @@ private struct Sheet {
         #expect(tip?.row == seen?.row)
         #expect(tail == nil)
     }
+
+    @Test(arguments: [(2.0, 0.25, 0), (6, 0.75, 1), (2, 0.75, nil), (4, 0.25, nil)] as [(Double, Double, Int?)]) func aClickNamesTheLineAndAMissingSampleLeavesAGap(
+        across: Double, up: Double, line: Int?
+    ) async throws {
+        let sheet = try Sheet()
+        let lower: [Float] = [0.25, 0.25, 0.25, 0.25, .nan, .nan, 0.25, 0.25, 0.25]
+        let upper = [Float](repeating: .nan, count: 5) + [0.75, 0.75, 0.75, 0.75]
+        let series = SeriesLayer(try [lower, upper].map { samples in SeriesLayer.Line(try ChartColumn(samples, on: sheet.device), width: 4) })
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 8), up: ChartAxis(from: 0, to: 1))
+        let hit = try await sheet.hit([series], at: across, up, on: frame)
+        #expect(hit?.row == line)
+    }
+
+    @Test func aTranslucentLineKeepsOneToneWhereItCrossesItself() async throws {
+        let sheet = try Sheet()
+        let samples = (0..<4_096).map { index in Float(index % 2) }
+        let series = SeriesLayer([SeriesLayer.Line(try ChartColumn(samples, on: sheet.device), width: 2, color: SIMD4(1, 0, 0, 0.5))])
+        let color = try await sheet.color([series], at: 2_048, 0.5, on: ChartFrame(across: ChartAxis(from: 0, to: 4_096), up: ChartAxis(from: 0, to: 1)))
+        #expect(simd_distance(color, SIMD4(0.5, 0, 0, 0.5)) < 0.01)
+    }
+
+    @Test func aBandFillsFromItsLineToItsLevel() async throws {
+        let sheet = try Sheet()
+        let line = SeriesLayer.Line(try ChartColumn([Float](repeating: 0.75, count: 9), on: sheet.device), width: 1)
+        let layer = SeriesLayer([line], bands: [SeriesLayer.Band(upper: 0, level: 0.25, colors: ColorScale(0...1, colors: [Sheet.blue]))])
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 8), up: ChartAxis(from: 0, to: 1))
+        let (inside, beneath) = (try await sheet.color([layer], at: 4, 0.5, on: frame), try await sheet.color([layer], at: 4, 0.1, on: frame))
+        #expect(simd_distance(inside, Sheet.blue) < 0.01)
+        #expect(beneath == .zero)
+    }
+
+    @Test(arguments: [(0.25, true), (0.75, false)]) func aWaveformChangesColorAtItsPlayhead(share: Double, isPlayed: Bool) async throws {
+        let sheet = try Sheet()
+        let samples = (0..<1_024).map { index in index % 2 == 0 ? Float(0.8) : -0.8 }
+        let wave = WaveformLayer(try ChartColumn(samples, on: sheet.device), bar: 4, gap: 0, playhead: 0.5, played: Sheet.red, remaining: Sheet.blue)
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 1_024), up: ChartAxis(from: -1, to: 1))
+        let (loud, silent) = (try await sheet.color([wave], at: share * 1_024, 0.2, on: frame), try await sheet.color([wave], at: share * 1_024, 0.95, on: frame))
+        #expect(simd_distance(loud, isPlayed ? Sheet.red : Sheet.blue) < 0.02)
+        #expect(silent == .zero)
+    }
 }

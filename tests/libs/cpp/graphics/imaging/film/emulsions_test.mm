@@ -35,7 +35,7 @@ constexpr float first_band = 0.4F;
 constexpr float band_step = 0.01F;
 constexpr std::size_t bands = 31U;
 
-auto process_of(film_stock_code stock) -> Film_tables {
+auto process_of(const Film_stock& stock) -> Film_tables {
     Film_stage camera = film_stage_metered;
     camera.stock = stock;
     return {.camera = camera, .print = film_stage_metered, .printing = film_printing_timed, .projection = film_projection_xenon, .working = rec709_gamut};
@@ -108,8 +108,7 @@ constexpr Film_exposure in_reflectance{.light = film_light_code_reflectance, .sh
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A gray card gives every layer the metered exposure under the light its stock is balanced for", "[gpu][film]") {
-    const auto stock = GENERATE(film_stock_code_vision3_500t, film_stock_code_portra_400, film_stock_code_ektachrome_100d, film_stock_code_kodachrome_64);
-    CAPTURE(stock);
+    const auto stock = GENERATE(std::cref(film_stock_vision3_500t), std::cref(film_stock_portra_400), std::cref(film_stock_ektachrome_100d), std::cref(film_stock_kodachrome_64));
     with_image(1U, 1U, [stock](const Image& image) {
         Darkroom darkroom{.image = image};
         const auto table = darkroom.table(process_of(stock));
@@ -122,8 +121,7 @@ TEST_CASE("A gray card gives every layer the metered exposure under the light it
 }
 
 TEST_CASE("A metered gray card on a slide lets through about a tenth of the light", "[gpu][film]") {
-    const auto stock = GENERATE(film_stock_code_ektachrome_100d, film_stock_code_kodachrome_64);
-    CAPTURE(stock);
+    const auto stock = GENERATE(std::cref(film_stock_ektachrome_100d), std::cref(film_stock_kodachrome_64));
     with_image(1U, 1U, [stock](const Image& image) {
         Darkroom darkroom{.image = image};
         const auto table = darkroom.table(process_of(stock));
@@ -148,7 +146,7 @@ TEST_CASE("Two paints that part in daylight match under a lamp with no light whe
             Darkroom darkroom{.image = image};
             return darkroom.exposed(darkroom.table(process), in_reflectance, nil, slices_of(image, paint))[1];
         };
-        const auto daylight = process_of(film_stock_code_portra_400);
+        const auto daylight = process_of(film_stock_portra_400);
         auto diodes = daylight;
         diodes.camera.lamp.spectrum = {.shortest = 0.38F, .interval = 0.005F, .count = film_spectrum_limit, .values = {}};
         std::ranges::for_each(std::views::indices(std::size_t{film_spectrum_limit}), [&](std::size_t at) {
@@ -168,7 +166,7 @@ TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data s
     constexpr NSUInteger side = 512U;
     with_image(side, side, [=](const Image& image) {
         Darkroom darkroom{.image = image};
-        const auto table = darkroom.table(process_of(film_stock_code_tri_x_400));
+        const auto table = darkroom.table(process_of(film_stock_tri_x_400));
         const auto density = darkroom.grained(table, image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
         const auto readings = averaged(density, side, static_cast<std::size_t>(std::lround(aperture / static_cast<double>(pixel))));
         CHECK_THAT(std::sqrt(moments(readings, readings)), Catch::Matchers::WithinRel(static_cast<double>(published), 0.2));
@@ -180,7 +178,7 @@ TEST_CASE("A scan at twice the pitch shows the clumps of the finer one", "[gpu][
     with_image(side, side, [](const Image& image) static {
         const auto scanned = [&](float pixel) {
             Darkroom darkroom{.image = image};
-            return darkroom.grained(darkroom.table(process_of(film_stock_code_tri_x_400)), image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
+            return darkroom.grained(darkroom.table(process_of(film_stock_tri_x_400)), image.solid({1.0F, 0.0F, 0.0F, 0.0F}, side, side), pixel);
         };
         const auto fine = averaged(scanned(4.0F), side, 2U);
         const auto whole = scanned(8.0F);

@@ -36,12 +36,6 @@ typedef enum film_role : uint32_t {
     film_role_picture MEANING("Finished picture, premultiplied with the coverage of the scene")
 } film_role;
 
-typedef struct Film_chemistry {
-    Film_tables process;
-    const Film_stock* _Nullable stocks MEANING("Measured stocks the process names, that of the camera before that of the print");
-    size_t stock_count;
-} Film_chemistry;
-
 typedef struct Film_wear {
     const Film_marks* _Nullable marks MEANING("Marks of the strip and of the gate alike. Each pass draws its own");
     size_t mark_count;
@@ -64,7 +58,7 @@ typedef struct Film_passage {
 } Film_passage;
 
 typedef struct Film_photograph {
-    Film_chemistry chemistry;
+    Film_tables process;
     Film_gauge gauge;
     Film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
@@ -89,7 +83,7 @@ typedef struct Film_photograph {
     imaging_film_plan(const Film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") size_t
-    imaging_film_table_plan(const Film_chemistry* chemistry, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_film_table_plan(const Film_tables* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

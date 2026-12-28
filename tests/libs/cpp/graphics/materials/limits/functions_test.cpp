@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -236,4 +237,35 @@ TEST_CASE("each Blue Wool class pales at the dose the Canadian Conservation Inst
     CAPTURE(lightfastness);
     CHECK(std::abs(functions::fading_dose(lightfastness, 0.0F) / open - 1.0F) < listed);
     CHECK(std::abs(functions::fading_dose(lightfastness, 1.0F) / filtered - 1.0F) < listed);
+}
+
+TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[folding]") {
+    constexpr float texel = 1.0e-5F;
+    constexpr float reach = 0.1F;
+    constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .angle = 0.4F}};
+    const auto at = [&](const float across) { return functions::folded(fold, 0.01F, {across, 0.3F}, texel); };
+    const auto taken = std::ranges::fold_left(std::views::iota(-10000, 10000), 0.0, [&](const double sum, const int step) {
+        const double slope = at((static_cast<float>(step) + 0.5F) * texel).slope[0];
+        return sum + 0.5 * slope * slope * static_cast<double>(texel);
+    });
+    CHECK_THAT(taken, Catch::Matchers::WithinRel(2.0e-4, 0.02));
+    CHECK_THAT(static_cast<double>(at(reach).drawn[0] - at(-reach).drawn[0]), Catch::Matchers::WithinRel(taken, 0.02));
+}
+
+TEST_CASE("a fold pressed through a folded sheet turns from mountain to valley, and one drawn on it or zigzagging keeps its side", "[folding]") {
+    const auto [crossing, side] = GENERATE(table<std::uint32_t, float>({{0U, 1.0F}, {1U, -1.0F}, {2U, 1.0F}}));
+    CAPTURE(crossing);
+    const std::array folds{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .crossing = 2U}, functions::Crease{.from = {0.0F, 0.0F}, .to = {1.0F, 0.0F}, .angle = 0.4F, .crossing = crossing}};
+    const float near = functions::folded(folds, 0.01F, {0.05F, 0.0F}, 1.0e-5F).height;
+    CHECK(near > 1.0e-3F);
+    CHECK_THAT(functions::folded(folds, 0.01F, {-0.05F, 0.0F}, 1.0e-5F).height, Catch::Matchers::WithinRel(side * near, 0.01F));
+}
+
+TEST_CASE("a crease that ends inside the sheet rises along its length and leaves the sheet flat past its end", "[folding]") {
+    constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.1F, 0.0F}, .angle = 0.4F, .taper = 0.03F}};
+    const auto height = [&](const float along) { return functions::folded(fold, 0.01F, {along, 0.0F}, 1.0e-5F).height; };
+    CHECK(height(0.05F) > 1.0e-3F);
+    CHECK(height(0.002F) < 0.25F * height(0.05F));
+    CHECK(height(-0.001F) == 0.0F);
+    CHECK(height(0.101F) == 0.0F);
 }

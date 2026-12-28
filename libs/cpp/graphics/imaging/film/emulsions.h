@@ -50,9 +50,7 @@ typedef struct Film_lamp {
 } Film_lamp;
 
 typedef struct Film_stage {
-    film_stock_code stock MEANING("Stock exposed here, none to leave the stage out. Measured stocks follow the record");
-    film_stock_code crystals MEANING("Stock whose crystals form the image, none for the stage's own");
-    film_stock_code halation MEANING("Stock whose base and backing return light, none for the stage's own");
+    Film_stock stock MEANING("Stock exposed here, one without layers to leave the stage out");
     float crystal_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the crystals against their stock's, as a narrower gauge shows them larger") USUAL(0.5F, 3.0F);
     float halation_size PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Size of the halo against its stock's") USUAL(0.5F, 3.0F);
     Film_lamp lamp MEANING("Light the stock is exposed by");
@@ -91,11 +89,6 @@ typedef struct Film_tables {
 
 // --- [PASSES]
 
-typedef struct Film_format {
-    float pixel PARAMETER(parameter_unit_micrometer, 0.05F, 500.0F, "Width of a pixel on the camera film, the width of the frame over the pixels across it") USUAL(1.0F, 25.0F);
-    film_stage_code stage;
-} Film_format;
-
 typedef struct Film_spread {
     Film_frame frame;
     film_spread_code cause;
@@ -117,16 +110,9 @@ typedef struct Film_parameters {
     metal_table_texture table MEANING("Output of imaging_film_table");
 } Film_parameters;
 
-typedef struct Film_reach {
-    float scatter MEANING("Widest deviation of the light inside the layers");
-    float inhibitor MEANING("Deviation of the by-products of development");
-    float cloud MEANING("Widest deviation of the cloud of one crystal");
-    float support MEANING("Thickness of the base that returns light");
-} Film_reach;
-
-static_assert(sizeof(Film_process) == 52U && sizeof(Film_lamp) == 340U && sizeof(Film_stage) == 428U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 368U);
-static_assert(sizeof(Film_tables) == 1324U && alignof(Film_tables) == 4U);
-static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 52U && sizeof(Film_exposure) == 16U && sizeof(Film_finish) == 4U && sizeof(Film_parameters) == 8U && sizeof(Film_reach) == 16U);
+static_assert(sizeof(Film_process) == 52U && sizeof(Film_lamp) == 340U && sizeof(Film_stage) == 3596U && sizeof(Film_printing) == 28U && sizeof(Film_projection) == 368U);
+static_assert(sizeof(Film_tables) == 7660U && alignof(Film_tables) == 4U);
+static_assert(sizeof(Film_spread) == 52U && sizeof(Film_exposure) == 16U && sizeof(Film_finish) == 4U && sizeof(Film_parameters) == 8U);
 
 // --- [DEFAULTS]
 
@@ -154,7 +140,7 @@ MEANING("Contrast of a layer against the published one after a dose of developme
 
 MEANING("Deviation in um over which by-products of development spread, wider in a bath nothing stirs")
 
-static inline float film_inhibitor_reach(const Film_gelatin gelatin, const Film_process process) { return gelatin.inhibitor_reach * (1.0F + 3.0F * (1.0F - process.agitation)); }
+static inline float film_inhibitor_reach(const float published, const Film_process process) { return published * (1.0F + 3.0F * (1.0F - process.agitation)); }
 
 MEANING("Deviation in um of the cloud one crystal leaves") static inline float film_cloud_radius(const float mass, const float cloud_density) {
     return __builtin_sqrtf(mass / (6.2831853F * cloud_density));
@@ -168,39 +154,7 @@ MEANING("Distance at which a spread of that deviation ends, wider with the halo 
     return 3.0F * halo_width * deviation;
 }
 
-// --- [REACH]
-
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-
-static inline float film_wider(const float first, const float second) { return first > second ? first : second; }
-
-static inline float film_widest_cloud(const Film_layer layer, const float cloud_density, const float dose) {
-    const float mass = film_wider(film_wider(layer.crystals[0].mass, layer.crystals[1].mass), layer.crystals[2].mass);
-    return film_cloud_radius(mass * film_wider(film_vigor(layer.completion, dose), 1.0F), cloud_density);
-}
-
-MEANING("How far light, inhibitor and dye travel in one stage, in um. A measured stock is the one the stage names")
-
-static inline Film_reach film_stage_reach(const Film_stage* _Nonnull const stage, const Film_stock* _Nonnull const stock) {
-    const Film_stock* const grain = stage->crystals == film_stock_code_none ? stock : film_stock(stage->crystals, stock);
-    const Film_stock* const backing = stage->halation == film_stock_code_none ? stock : film_stock(stage->halation, stock);
-    const float dose = film_dose(stock->development, stage->process);
-    const float density = grain->gelatin.cloud_density;
-    const Film_reach reach = {
-        .scatter = film_wider(film_wider(stock->layers[0].scatter, stock->layers[1].scatter), film_wider(stock->layers[2].scatter, stock->layers[3].scatter)),
-        .inhibitor = film_inhibitor_reach(stock->gelatin, stage->process),
-        .cloud = stage->crystal_size
-                 * film_wider(film_wider(film_widest_cloud(grain->layers[0], density, dose), film_widest_cloud(grain->layers[1], density, dose)),
-                     film_wider(film_widest_cloud(grain->layers[2], density, dose), film_widest_cloud(grain->layers[3], density, dose))),
-        .support = stage->halation_size * backing->support.thickness
-    };
-    return reach;
-}
-
-#endif
-
-#else
+#ifdef __METAL_VERSION__
 
 // --- [SPREAD]
 
@@ -259,11 +213,6 @@ struct Film_response {
 };
 
 // --- [SENSITOMETRY]
-
-template <typename Read>
-static inline auto layered(const Read read) -> float3 {
-    return lanes_of<3, float>(read);
-}
 
 template <typename Below>
 static inline auto bisect_exposure(const float4 low, const float4 high, const Below below) -> float4 {
@@ -372,7 +321,7 @@ struct Film_curve {
 
     auto released() const -> metal::float4x4 { return inhibition() + metal::float4x4((1.0F - process.agitation) * stock->development.exhaustion); }
 
-    auto inhibitor_reach() const -> float { return film_inhibitor_reach(stock->gelatin, process); }
+    auto inhibitor_reach() const -> float { return film_inhibitor_reach(stock->inhibitor_reach, process); }
 
     auto compensated(const float4 target) const -> float4 {
         const metal::float4x4 lost = inhibition();
@@ -425,19 +374,19 @@ struct Film_crystals {
     bool unexposed;
 
     [[gnu::always_inline]] static auto of(const Film_curve film) -> Film_crystals {
-        const constant Film_layer* const layers = film.stock->layers;
+        const constant Film_layer_crystals* const layers = film.stock->grain.layers;
         const float4 gain = film.unexposed() ? float4(1.0F) : film.vigor();
-        const auto mass = [&](const int speed) { return gain * lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].crystals[speed].mass; }); };
-        const auto part = [&](const int speed) { return lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].crystals[speed].share; }); };
+        const auto mass = [&](const int speed) { return gain * lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].speeds[speed].mass; }); };
+        const auto part = [&](const int speed) { return lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].speeds[speed].share; }); };
         const float4 whole = part(0) + part(1) + part(2);
         const auto share = [&](const int speed) { return safe_div(part(speed), whole); };
         return {
             {mass(0), mass(1), mass(2)},
             {share(0), share(1), share(2)},
             film.ceiling(),
-            gain * gain * film.term<&Film_layer::fog>(),
-            film.stock->gelatin.size_spread,
-            film.stock->gelatin.cloud_density,
+            gain * gain * lanes_of<film_layer_limit, float>([&](const int layer) { return layers[layer].fog; }),
+            film.stock->grain.size_spread,
+            film.stock->grain.cloud_density,
             film.unexposed()
         };
     }

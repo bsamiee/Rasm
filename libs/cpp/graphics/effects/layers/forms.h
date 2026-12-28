@@ -113,57 +113,6 @@ static inline float effect_layer_face_height(const effect_layer_face face) {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PROFILES]
-
-struct Section_shape {
-    float power;
-    float fillet;
-    float whole;
-    float flare;
-    float fall;
-    float drop;
-
-    explicit Section_shape(const effect_layer_section section)
-        : power(section.edge),
-          fillet(section.fillet),
-          whole(1.0F - section.fillet),
-          flare(safe_div(section.edge, section.fillet * (2.0F * whole + section.edge * section.fillet))),
-          fall(2.0F * metal::powr(whole, 1.0F - section.edge) / (2.0F * whole + section.edge * section.fillet)),
-          drop(fall * metal::powr(whole, section.edge)) {}
-
-    auto feature() const -> float { return fillet > 0.0F ? metal::min(fillet, whole) : 1.0F; }
-
-    auto is_side(const float x) const -> bool { return x > 0.0F && x < 1.0F; }
-
-    auto integral(const float x) const -> float4 {
-        const float place = metal::saturate(x);
-        const float foot = metal::min(place, fillet);
-        const float climbed = metal::max(place - fillet, 0.0F) + metal::max(x - 1.0F, 0.0F);
-        const float left = metal::min(1.0F - place, whole);
-        const float fallen = fall * metal::powr(left, power);
-        const float flared = flare * foot * foot;
-        const float area = (drop * whole - fallen * left) / (power + 1.0F);
-        const float energy = (drop * drop * whole - fallen * fallen * left) / (2.0F * power + 1.0F);
-        const bool curving = place < fillet;
-        const float rate = curving ? 2.0F * flare * foot : power * safe_div(fallen, left);
-        return float4(flared * foot / 3.0F + climbed - area, 0.2F * flared * flared * foot + climbed - 2.0F * area + energy, curving ? flared : 1.0F - fallen, is_side(x) ? rate : 0.0F);
-    }
-
-    auto steepness(const float x) const -> float {
-        const float place = metal::saturate(x);
-        const float foot = metal::min(place, fillet);
-        const float left = metal::min(1.0F - place, whole);
-        const float fallen = fall * metal::powr(left, power);
-        return 4.0F / 3.0F * flare * flare * foot * foot * foot + power * power / (2.0F * power - 1.0F) * (drop * drop / whole - safe_div(fallen * fallen, left));
-    }
-
-    auto bend(const float x) const -> float {
-        const float left = 1.0F - metal::saturate(x);
-        const float crest = power * (1.0F - power) * safe_div(fall * metal::powr(left, power), left * left);
-        return is_side(x) ? (x < fillet ? 2.0F * flare : crest) : 0.0F;
-    }
-};
-
 // --- [FORMS]
 
 struct Layer_form {
@@ -234,8 +183,8 @@ template <typename Read>
 static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at) -> Dual<2> {
     const float width = metal::max(outline.bezel.x, outline.bezel.y * corner);
     const auto sloped = [&] {
-        const Dual<2> inward(-contour.distance / width, -contour.slope / width);
-        return rounded(at.averaged(Profile<Section_shape>{Section_shape(outline.section)}, inward), outline.section.roundness);
+        const Dual<2> outward(1.0F + contour.distance / width, contour.slope / width);
+        return rounded(at.averaged(crowned(outline.section.edge, true, outline.section.fillet), outward), outline.section.roundness);
     };
     return (width > 0.0F && outline.rise != 0.0F ? sloped() - 1.0F : Dual<2>()) * outline.rise;
 }
