@@ -224,6 +224,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         (Accessible description, Seq<InputAction> acts) = view switch {
             View.Opening opening when new OpenedView(layout, opening).IsSubmenu => (new Accessible { Expanded = expanded }, opening.Trigger.Acts
                 + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? InputAction.Left : InputAction.Right))),
+            View.Opening { Trigger: var trigger } when layout.Preorder.Exists(static held => held.View.Behavior.Part.Exists(static part => part is Part.Enter)) => (Accessible.Derived, trigger.Acts),
             View.Opening { Trigger: var trigger }
                 => (trigger.AnchorRole.Map(role => new Accessible { Role = role, Expanded = expanded }).IfNone(Accessible.Derived), trigger.Acts),
             View.Native => (new Accessible { Role = AccessRole.Group }, []),

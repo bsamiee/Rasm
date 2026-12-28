@@ -172,6 +172,7 @@ public closed partial record Part {
         public Func<Key, Key> Entry { get; init; } = static key => key;
         internal bool Reveal { get; init; } = true;
         public bool Toggles { get; init; }
+        public bool Picks { get => field || (Activated.IsSome && Binding.IsNone); init; }
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }

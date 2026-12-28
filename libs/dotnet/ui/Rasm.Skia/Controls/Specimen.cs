@@ -115,7 +115,7 @@ public sealed record Specimen(
             ]),
             .. Section(nameof(Fields), [
                 new TokenField<string>(tokens),
-                new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { EmptyText = nameof(PickerField<>) },
+                new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { Placeholder = nameof(PickerField<>) },
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
                 .. Editors(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind, Content = [Caption(Item.Of(kind).Name)] },
@@ -128,9 +128,10 @@ public sealed record Specimen(
                 }), Item.Of(place).Name)),
                 .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
                 .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
-                    ControlKind.Menu, ControlKind.Radio, ControlKind.Radial),
+                    ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
                 .. Editors(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = kind == ControlKind.Search },
                     ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
+                Show(new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }, nameof(TextField.Collapses)),
                 .. Editors(static held => held.Reading, (bound, kind) => new Readout<double>(bound) {
                     Kind = kind,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),

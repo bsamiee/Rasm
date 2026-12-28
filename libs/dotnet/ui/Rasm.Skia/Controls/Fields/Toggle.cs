@@ -3,7 +3,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -43,12 +42,9 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
         return new Flex(PhysicalAxis.Horizontal, shown.Face) {
             Align = UnitPoint.Center,
             Style = new(shown.Role) { States = states },
-            Behavior = Behavior.None with {
-                Part = Flipped(Value, Kind),
-                Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message)),
-            },
-            Spoken = (Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }).Describing(Value),
-        };
+            Behavior = Behavior.None with { Part = Flipped(Value, Kind) },
+            Spoken = Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken },
+        }.Showing(Value);
     }
 
     internal static Option<Part> Flipped(Bound<bool> value, ControlKind kind)

@@ -256,6 +256,7 @@ internal sealed record FieldControls {
     private View Chosen<T>(Bound<T> bound, Option<ControlKind> kind, Option<Arrangement> arrangement, Option<Func<T, Item<T>>> face,
         Option<Numbers<T>> numeric, Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps, Option<Func<Option<View>>> nested) where T : notnull
         => bound switch {
+            Bound<string> { Settable: false, Domain: Domain<string>.Any or Domain<string>.Text } text => new TextField(text) { Kind = kind.IfNone(ControlKind.Text) },
             { Settable: false } => new Readout<T>(bound) { Kind = kind },
             _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, steps)))
                 .IfNone(() => new Readout<T>(bound)),
@@ -275,7 +276,7 @@ internal sealed record FieldControls {
             Bound<string> text => new TextField(text) { Kind = kind.IfNone(ControlKind.Text) },
             Bound<Seq<string>> texts => new TokenField<string>(texts),
             Bound<NodaTime.LocalDate> or Bound<NodaTime.LocalTime> or Bound<NodaTime.LocalDateTime> or Bound<NodaTime.DateInterval> or Bound<NodaTime.YearMonth>
-                => new DateField<T>(bound) { Kind = kind.IfNone(ControlKind.Bar) },
+                => new DateField<T>(bound) { Kind = kind.IfNone(ControlKind.Text) },
             Bound<Shortcut> chord => new ShortcutField(chord),
             _ => StateShape.Of<T>() switch {
                 StateShape.Choice => Offered(new Chosen<T>.One(bound), bound, kind, arrangement, face),

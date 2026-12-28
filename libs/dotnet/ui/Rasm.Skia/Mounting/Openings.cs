@@ -80,8 +80,8 @@ internal sealed record Openings {
     }
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
-        => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>
-            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
+        => Layers(map).Filter(held => held.Holds(owner) && (map.PartAt(owner).Exists(static held => held.Part is Part.Choose { Picks: true }) || owner.Inits.Exists(prefix =>
+            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks)))));
 
     // --- [TRANSITIONS]
 

@@ -4,8 +4,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -149,7 +147,4 @@ public sealed partial class ColorMode {
 
 internal static class Readout {
     internal static Messages Words { get; } = Messages.Of(typeof(View).Assembly);
-
-    internal static View Dismissed(Bound bound, QuantityFormat format, IO<Unit> clear)
-        => Buttons.Dismiss(new Key.Named("Clear").Under(bound.Key), Words.Write(format.Culture, "Value.Clear", ("field", bound.Name)), clear);
 }

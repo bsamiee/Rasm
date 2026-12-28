@@ -16,7 +16,6 @@ using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.UI;
 using Rhino.UI.Controls;
-using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
@@ -32,13 +31,12 @@ public sealed record ColorPair(ColorSource Display, ColorSource Print);
 public static class Picker {
     public static Field<TState, T> Of<TState, T>(
         Expression<Func<TState, T>> member, Func<Bound<T>, RhinoDoc, IO<T>> pick, Func<T, string>? named = null) where TState : notnull where T : notnull
-        => Row.Of(member).Drawn(bound => new FileField<T>(bound) {
-            Named = Optional(named),
-            Pick = Some<Func<SKRect, IO<Option<T>>>>(_ => new DocumentSource.Modeless()
-                .Use(doc => (StockDialog.Attended >> pick(bound, doc)).OnMainThread)
-                .Map(static chosen => Some(chosen))
-                | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<T>.None))),
-        });
+        => Row.Of(member).Drawn(bound => PickerField.Of(bound, _ => new DocumentSource.Modeless()
+            .Use(doc => (StockDialog.Attended >> pick(bound, doc)).OnMainThread)
+            .Map(static chosen => Some(chosen))
+            | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<T>.None))) with {
+                Face = named is null ? Item.Of : held => new Item<T>(named(held)),
+            });
 
     public static Field<TState, Picked<T>> InViewport<TState, T>(Expression<Func<TState, Picked<T>>> member, Func<RhinoDoc, IO<Picked<T>>> pick) where TState : notnull where T : notnull
         => Of(member, (_, doc) => IO.lift(() => Optional(EtoExtensions.WindowsFromDocument<Window>(doc).FirstOrDefault(static window => window.HasFocus)))
