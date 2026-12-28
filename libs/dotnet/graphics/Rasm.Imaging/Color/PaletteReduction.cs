@@ -18,7 +18,7 @@ public closed record PaletteSource {
     public sealed record Mapped(Picture Lights) : PaletteSource;
 }
 
-public sealed record Palettized(PaletteSource Source, Dither Method, float Strength, uint Period = 0u) : QuantizationScheme;
+public sealed record Palettized(PaletteSource Source, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
 
 [Description("Colors a picture is reduced to")]
 public closed record PaletteColors {

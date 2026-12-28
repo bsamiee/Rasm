@@ -20,11 +20,11 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private bool Refreshed => Amount is not 0f && Method.Pattern.Match(Left: static map => map is not ThresholdMap.Rounding, Right: static _ => false);
+    private bool Refreshed => Amount is not 0f && Method.Pattern is not (DitherPattern.Rounding or DitherPattern.Diffusion);
 
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
-    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Repeat.Map(static pixels => new EffectReach(0, pixels));
+    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Pattern.Repeat.Map(static pixels => new EffectReach(0, pixels));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, new QuantizationScheme.Uniform(
