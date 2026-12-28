@@ -13,7 +13,7 @@ public static class SearchMarks {
         public Seq<Span> Marked(string text, CultureInfo culture) => search.Marked(text, [text], [], culture);
 
         internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture)
-            => (under + search.Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
+            => (under + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
                 { IsEmpty: true } => runs.Filter(static run => run.Text.Length > 0),
                 var marks => Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value)))
                     .Offsets(0, static (at, piece) => at + piece.Text.Length, (piece, at) => marks

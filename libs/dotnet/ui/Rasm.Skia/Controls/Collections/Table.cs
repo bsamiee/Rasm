@@ -100,7 +100,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         Seq<Func<T, Option<string>>> readers = shown.Choose(held => printed.Find(held.Column.Key)).Strict();
         Func<Seq<T>, Seq<T>> sort = Sorter(context, columns, printed);
         Seq<T> sorted = sort(Rows.Current.IfNone([])).Strict();
-        bool Matches(T row) => Find.Terms.IsEmpty || readers.Exists(read => read(row).Exists(text => Find.Matches(text, context.Format.Culture)));
+        bool Matches(T row) => Find.Terms.IsEmpty || Find.Matches(readers.Choose(read => read(row)), context.Format.Culture);
         Seq<T> filtered = sorted.Filter(Matches).Strict();
         bool hierarchical = Children.IsSome || Group.IsSome;
         Seq<OutlineRow<Either<(Key Key, Seq<T> Rows), T>>> rows = !hierarchical

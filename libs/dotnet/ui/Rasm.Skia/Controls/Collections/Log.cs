@@ -37,9 +37,7 @@ file sealed record LogProjection(
             Seq<(EventLevel Level, int Count)> counts = toSeq(request.Entries.CountBy(static entry => entry.Level).OrderBy(static group => group.Key)
                 .Select(static group => (group.Key, group.Value))).Strict();
             Seq<LogEntry> filtered = request.Entries.Filter(entry => request.Levels.ForAll(shown => shown.Contains(entry.Level))
-                && (request.Find.Terms.IsEmpty || request.Find.Matches(entry.Message, request.Culture)
-                    || entry.Source.Exists(source => request.Find.Matches(source, request.Culture))
-                    || entry.Fields.ToSeq().Exists(field => request.Find.Matches(field.Key, request.Culture) || request.Find.Matches(field.Value, request.Culture)))).Strict();
+                && request.Find.Matches(entry.Message.Cons(entry.Source.ToSeq()) + entry.Fields.ToSeq().Bind(static field => Seq(field.Key, field.Value)), request.Culture)).Strict();
             Seq<(LogEntry Entry, int Count)> runs = toSeq((request.Grouped
                 ? toSeq(filtered.AsEnumerable().GroupAdjacent(static entry => (entry.Level, entry.Source, entry.Message, entry.Fields))
                     .Select(static run => (Entry: run.First(), Count: run.Count())))

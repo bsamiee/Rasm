@@ -45,18 +45,16 @@ internal static class EffectGallery {
 
     private static (Seq<Looks.Look.Stack> Looks, Seq<Looks.Look.Single> Presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> Families)
         Searched(Workspace workspace, string text, CultureInfo culture) {
-        Search search = Search.Of(text.Trim());
-        bool Matches(string term) => search.Terms.IsEmpty || search.Matches(term, culture);
-        bool KindMatches(EffectKind kind) => kind.SearchTerms.Exists(Matches);
+        Search search = Search.Of(text);
         Seq<EffectKind> available = Available(workspace.Stack).Strict();
-        Seq<EffectKind> kinds = available.Filter(KindMatches).Strict();
+        Seq<EffectKind> kinds = available.Filter(kind => search.Matches(kind.SearchTerms, culture)).Strict();
         ILookup<EffectFamily, EffectKind> classified = kinds.ToLookup(static kind => kind.Family);
         Seq<(EffectFamily Family, Seq<EffectKind> Members)> families = toSeq(EffectFamily.Items).Filter(classified.Contains)
             .Map(family => (Family: family, Members: toSeq(classified[family]).Strict())).Strict();
-        Seq<Looks.Look.Stack> looks = workspace.Looks.Stacks.Filter(look => Matches(look.DisplayName(culture)) || look.Description(culture).Exists(Matches)).Strict();
+        Seq<Looks.Look.Stack> looks = workspace.Looks.Stacks.Filter(look => search.Matches(look.DisplayName(culture).Cons(look.Description(culture).ToSeq()), culture)).Strict();
         HashSet<EffectKind> offered = toHashSet(available);
         Seq<Looks.Look.Single> presets = toSeq(workspace.Looks.Looks.OfType<Looks.Look.Single>())
-            .Filter(look => offered.Contains(look.Effect.Kind) && (search.Terms.IsEmpty ? look.Place.Writable : Matches(look.Name) || KindMatches(look.Effect.Kind)))
+            .Filter(look => offered.Contains(look.Effect.Kind) && (search.Terms.IsEmpty ? look.Place.Writable : search.Matches(look.Name.Cons(look.Effect.Kind.SearchTerms), culture)))
             .Strict();
         return (looks, presets, families);
     }

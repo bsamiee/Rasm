@@ -144,7 +144,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 Group<TState> group when !group.Folded || !search.Terms.IsEmpty => entry.Members(group, State).Bind(Entry),
                 Group<TState> group => Toolbar<TState>.Shown(group.Children, State).IsEmpty ? [] : Seq(entry),
                 Command<TState> or Field<TState> or Display<TState> when search.Terms.IsEmpty
-                    || (entry.Row.Name.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms + entry.Section.ToSeq()).Exists(term => search.Matches(term, culture))
+                    || search.Matches(entry.Row.Name.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms + entry.Section.ToSeq(), culture)
                     => Seq(entry),
                 Command<TState> command => CommandState.ChoicesFor(command, State)
                     .Map(choices => CommandEntry<TState>.Shown(choices, State, entry.Key, command.Name || entry.Section).Bind(Entry)).IfNone([]),
