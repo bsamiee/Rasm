@@ -18,6 +18,9 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Videos {
+    [Description("Display values, which an effect hands over in the transfer of its display. Native takes them as they stand")]
+    private static readonly metal_pixel_encoding s_codes = new() { encoding = new() { transfer = shading_color_transfer.srgb }, alpha = metal_pixel_alpha.premultiplied };
+
     // --- [PLAYBACK]
 
     [Description("Plays one picture. One that goes on from what its viewer saw last measures the time since then")]
@@ -77,6 +80,7 @@ internal static class Videos {
                 drag_field: coded.Drag.Map(static held => held.Field).IfNone(default(motion_field)),
                 damage_seed: coded.Seed.Parameters(), interval: (float)Interval(coded), time: (float)coded.Time.TotalSeconds,
                 frame: (uint)coded.Number),
+            pixels = s_codes,
         };
 
     private static IO<Option<MPSImage>> Stacked(CommandScope scope, Seq<Picture> pictures, PixelExtent extent)
@@ -97,7 +101,7 @@ internal static class Videos {
                 coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y,
                 width = (uint)save.Size.Map(static size => size.Width).IfNone(0), height = (uint)save.Size.Map(static size => size.Height).IfNone(0),
             }).ToArray()),
-            copy_count = (nuint)history.Saves.Count,
+            copy_count = (nuint)history.Saves.Count, pixels = s_codes,
         }, (imaging_jpeg_role.saved, destination), [(imaging_jpeg_role.picture, source)]);
 
     // --- [DAMAGE]
@@ -116,7 +120,7 @@ internal static class Videos {
 
     private static unsafe imaging_glitch Torn(FieldChain<Picture> chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
         imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);
-        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes) };
+        return stated with { glitch = stated.glitch with { blocks = stated.glitch.blocks with { sites = sites, stream = stream } }, fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes), pixels = s_codes };
     }
 
     private static metal_table_texture Handle(Option<IMTLTexture> texture) => texture.Map(static held => new metal_table_texture { handle = held.GpuResourceId.Impl }).IfNone(default(metal_table_texture));
