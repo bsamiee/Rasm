@@ -407,8 +407,8 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float storey = pressed.x + pressed.y;
 
     const Dual<2> worn = plane_field(held.stock, max(held.surroundings.worn, 0.0F));
-    const auto rubbed = [&](const material_yarns& yarns, const float2 at) {
-        return with<&material_yarn::abrasion>(yarns.yarn, yarns.yarn.abrasion + metal::max(worn.value + metal::dot(worn.slope, at - held.stock.point.xy), 0.0F));
+    const auto rubbed = [&](const material_yarn yarn, const float2 at) {
+        return with<&material_yarn::abrasion>(yarn, yarn.abrasion + metal::max(worn.value + metal::dot(worn.slope, at - held.stock.point.xy), 0.0F));
     };
     const auto round_of = [&](const uint side, const thread Loom_yarn& strand) { return laps[side].round / strand.fineness; };
     const auto dyed_at = [&](const uint side, const material_yarns* const yarns, const float3 own, const float center, const float along, const float span, const float number) {
@@ -584,7 +584,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> along = point[1 - int(side)] + strand.start;
             const Dual<2> aside = point[int(side)] - strand.wound.center;
             const auto path = [&](const Dual<2> distance, const Dual<2> off, const Dual<2> height, const float2 heading) {
-                return yarn_section(rubbed(yarns, straight),
+                return yarn_section(rubbed(yarns.yarn, straight),
                     {.along = distance,
                         .across = off,
                         .heading = safe_normalize(axes * heading),
@@ -644,7 +644,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 const float3 colored = dyed_at(side, strand.yarns, color, strand.wound.center, along.value, metal::length(along.slope * footprint), number);
                 const float gap = pressed[1U - side] * (1.0F - section.crest) + 0.5F * pressed[side] * (1.0F - section.facing);
                 const float open = 1.0F - fiber_horizon(gap, pitch[1U - side]);
-                const Cloth_sample lit = with<&Cloth_sample::open>(shade_yarn_section(rubbed(*strand.yarns, straight), section, colored, footprint), open);
+                const Cloth_sample lit = with<&Cloth_sample::open>(shade_yarn_section(rubbed(strand.yarns->yarn, straight), section, colored, footprint), open);
                 return side == 0U ? Crossed_sample{lit, {}} : Crossed_sample{{}, lit};
             },
             footprint);
@@ -817,7 +817,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 });
                 const auto seen = [&] {
                     const float breadth = shown_cloth(yarns->layer, in_figure.value) * yarns->form()[0].y / means.width[side];
-                    return average_yarn_appearance(rubbed(*yarns, held.stock.point.xy), along, heading, climb, yarns->compression, shown) * (share * breadth);
+                    return average_yarn_appearance(rubbed(yarns->yarn, held.stock.point.xy), along, heading, climb, yarns->compression, shown) * (share * breadth);
                 };
                 return share > 0.0F ? sum + seen() : sum;
             };
