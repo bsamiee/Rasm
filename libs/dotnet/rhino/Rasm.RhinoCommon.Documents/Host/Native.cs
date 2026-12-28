@@ -143,7 +143,7 @@ public static unsafe class Native {
 
     // --- [VALUES]
 
-    internal static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
+    public static rhino_object Address(RhinoDoc doc, Guid id) => new() { document = doc.RuntimeSerialNumber, id = id };
 
     public static rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
