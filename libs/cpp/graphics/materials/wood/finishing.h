@@ -10,7 +10,6 @@
 #include "sawing.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/coatings/dye.h"
-#include "graphics/materials/layouts/matching.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/shading/color/pigment.h"
@@ -44,14 +43,7 @@ typedef struct ROLE(finish, 0.3F) material_tooling {
 
     auto torn(const Surface_state cut) const -> Surface_state;
 
-    auto operator()(const Surface_state blank,
-        const Surface_location face,
-        const uint key,
-        const material_sawing sawing,
-        const material_log wood,
-        const Dual<2> eased = {},
-        const Dual_vector<3, 2> motion = {},
-        const int2 number = int2(0)) const -> Wood_sample;
+    auto operator()(const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased = {}, const Dual_vector<3, 2> motion = {}) const -> Wood_sample;
 #endif
     WEAR
 } material_tooling;
@@ -152,22 +144,13 @@ struct Weathered_wood {
 [[gnu::always_inline]] inline auto material_tooling::torn(const Surface_state cut) const -> Surface_state {
     const auto face = cut.surface;
     return cut.with<&Surface_state::surface>(
-        with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(face, fourth_mean(face.roughness, 1.0F, fuzz), face.anisotropy * (1.0F - fuzz)));
+        with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(face, mixed_roughness(face.roughness, 1.0F, fuzz), face.anisotropy * (1.0F - fuzz)));
 }
 
-[[gnu::always_inline]] inline auto material_tooling::operator()(const Surface_state blank,
-    const Surface_location face,
-    const uint key,
-    const material_sawing sawing,
-    const material_log wood,
-    const Dual<2> eased,
-    const Dual_vector<3, 2> motion,
-    const int2 number) const -> Wood_sample {
-    const Dual<2> shape = marked(Wood_cut{face.coordinates() + motion, key}.location(), key);
-    const bool whole = sawing.match == material_match_continuous;
-    const auto stock = whole ? blank : blank.with<&Surface_state::stock, &Surface_state::element>(face, key);
-    const auto travel = whole ? surface_axes(blank.stock) * metal::transpose(surface_axes(face)) * motion : motion;
-    const Wood_sample sawn = wood.grown(blank.raised(shape), sawing.cut(stock, shape + eased, travel, number));
+[[gnu::always_inline]] inline auto material_tooling::operator()(
+    const Surface_state board, const material_sawing sawing, const material_log wood, const Dual<2> eased, const Dual_vector<3, 2> motion) const -> Wood_sample {
+    const Dual<2> shape = marked(Surface_location::of(board.unit.within.coordinates() + motion), board.element);
+    const Wood_sample sawn = wood.grown(board.raised(shape), sawing.cut(board, shape + eased, motion));
     return sawn.resurfaced(torn(sawn.state).raised(sawn.softness() * -proud));
 }
 
@@ -231,7 +214,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const Band_spectrum black = Pigment::from(float3(color)).absorption;
         const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(own * (1.0F + browning * heated), black, coal); });
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
-            toned.surface, fourth_mean(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
+            toned.surface, mixed_roughness(held.surface.roughness, roughness, coal), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - coal)));
         const float light = crack.presence.value + crack.unseen.value > 0.0F ? slotted(split(), crack, crack.stock.footprint(crack.bend), 1.0F).light : 1.0F;
         const Dual<2> firm = saturate((held.hardness * (1.0F - weakening * coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
         return celled(toned, firm, wood.pore)
@@ -281,7 +264,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
     const Band_spectrum silver = mix(Pigment::from(float3(color)), Pigment::from(float3(mildew)), damp).absorption;
     const Surface_state toned = redyed(held, [&](const Band_spectrum own) { return mix(mix(own, sheltered, brown), silver, metal::max(gray, open)); });
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::haze>(
-        toned.surface, fourth_mean(held.surface.roughness, roughness, gray), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - gray)));
+        toned.surface, mixed_roughness(held.surface.roughness, roughness, gray), float4(held.surface.haze.rgb, held.surface.haze.a * (1.0F - gray)));
     const Dual<2> cracked = saturate(aged.check.share);
     return celled(toned.with<&Surface_state::surface>(face), aged.wood.solid, {aged.wood.pore.share + cracked * (1.0F - aged.wood.pore.share), aged.wood.pore.depth + aged.check.depth * opening});
 }
