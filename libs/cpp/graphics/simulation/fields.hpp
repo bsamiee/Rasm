@@ -49,12 +49,15 @@ public:
         return data::outcomes::borrowed(static_cast<Row*>(static_cast<void*>(copied(stated.data(), stated.size_bytes()).data())), stated.size());
     }
 
+    template <typename Stated>
+    auto list(const Stated& stated) -> Stated {
+        const auto held = rows(data::outcomes::borrowed(stated.first, stated.count));
+        return {.first = held.data(), .count = static_cast<std::uint32_t>(held.size())};
+    }
+
     auto controls(const field_control* _Nullable first, std::size_t count) -> std::span<const field_control> {
         const auto held = rows(data::outcomes::borrowed(first, count));
-        std::ranges::for_each(held, [&](field_control& control) {
-            auto& knots = control.response.knots;
-            knots.first = rows(data::outcomes::borrowed(knots.first, knots.count)).data();
-        });
+        std::ranges::for_each(held, [&](field_control& control) { control.response.knots = list(control.response.knots); });
         return held;
     }
 

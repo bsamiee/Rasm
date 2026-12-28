@@ -102,15 +102,13 @@ auto Fluid::scene(const simulation_fluid_scene& given, double frame) const -> st
     return divided.transform_error([](const scheduling_refusal& refusal) static { return scheduling::refused(refusal).error(); })
         .and_then([&] { return lists->followed(given.follows); })
         .and_then([&](const simulation_fields& follows) {
-            const auto sources = lists->rows(borrowed(given.sources.first, given.sources.count));
-            const auto bodies = lists->rows(borrowed(given.bodies.first, given.bodies.count));
             Scene made{
                 .stated = given, .lists = lists, .drives = drives(given, static_cast<float>(frame), content), .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}
             };
-            made.stated.sources = {.first = sources.data(), .count = static_cast<std::uint32_t>(sources.size())};
-            made.stated.bodies = {.first = bodies.data(), .count = static_cast<std::uint32_t>(bodies.size())};
+            made.stated.sources = lists->list(given.sources);
+            made.stated.bodies = lists->list(given.bodies);
             made.stated.follows = follows;
-            const auto begun = std::ranges::fold_left(sources, frame, [&](double held, const simulation_fluid_source& source) {
+            const auto begun = std::ranges::fold_left(borrowed(given.sources.first, given.sources.count), frame, [&](double held, const simulation_fluid_source& source) {
                 const auto start = static_cast<double>(source.active.x) + frame;
                 return std::isfinite(start) ? std::fmax(held, start) : held;
             });

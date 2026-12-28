@@ -98,8 +98,6 @@ typedef struct SUBJECT(motion) simulation_resolution {
 
 ROWS(simulation_fluid_source);
 
-ROWS(simulation_body);
-
 typedef struct SUBJECT(motion) simulation_fluid_scene {
     simulation_fluid_parameters fluid;
     simulation_fuel fuel MEANING("What burns where the matter holds fuel. At a rate of 0 the flow only carries it, and its weight still lifts or sinks what it fills");
@@ -172,25 +170,23 @@ struct Flow {
         return along_axes([&](const uint axis) { return component(place, axis); });
     }
 
-    auto change(const float3 place, const uint axis) const -> float3 {
-        const float3 along = float3(axis_unit(axis));
-        return ((*this)(place + along) - (*this)(place - along)) / (2.0F * grid.spacing[axis]);
+    auto changes(const float3 place) const -> metal::float3x3 {
+        const auto along = [&](const uint axis) {
+            const float3 step = float3(axis_unit(axis));
+            return ((*this)(place + step) - (*this)(place - step)) / (2.0F * grid.spacing[axis]);
+        };
+        return metal::float3x3(along(0U), along(1U), along(2U));
     }
 
     auto spin(const float3 place) const -> float3 {
-        const float3 x = change(place, 0U);
-        const float3 y = change(place, 1U);
-        const float3 z = change(place, 2U);
-        return {y.z - z.y, z.x - x.z, x.y - y.x};
+        const metal::float3x3 change = changes(place);
+        return {change[1].z - change[2].y, change[2].x - change[0].z, change[0].y - change[1].x};
     }
 
     auto strain(const float3 place) const -> float {
-        const float3 x = change(place, 0U);
-        const float3 y = change(place, 1U);
-        const float3 z = change(place, 2U);
-        const float3 stretched(x.x, y.y, z.z);
-        const float3 sheared(x.y + y.x, y.z + z.y, z.x + x.z);
-        return metal::sqrt(2.0F * metal::length_squared(stretched) + metal::length_squared(sheared));
+        const metal::float3x3 change = changes(place);
+        const metal::float3x3 turned = metal::transpose(change);
+        return metal::sqrt(0.5F * (metal::length_squared(change[0] + turned[0]) + metal::length_squared(change[1] + turned[1]) + metal::length_squared(change[2] + turned[2])));
     }
 
     auto open(const float3 place) const -> float { return metal::is_null_texture(faces) ? 1.0F : faces.sample(grid_linear, grid.coordinate(place)).w; }

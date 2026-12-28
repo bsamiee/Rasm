@@ -328,7 +328,7 @@ auto course_of(const simulation_fluid_step& step) -> std::expected<Course, sched
     const auto length = step.interval / step.steps;
     return data::outcomes::traverse(std::views::indices(steps), [&](std::uint32_t at) { return lowered_at(scene, {.time = step.time + at * length, .interval = length}); })
         .and_then([&](std::vector<Lowered> divided) {
-            return followed(Rows{}, scene.follows, bodies_list, bodies_of(scene), {.time = step.time, .interval = step.interval}).transform_error(refused).transform([&](Rows bodies) {
+            return bodies_at(scene, {.time = step.time, .interval = step.interval}).transform_error(refused).transform([&](Rows bodies) {
                 Course course{.steps = std::move(divided), .bodies = std::move(bodies)};
                 course.pictures = std::ranges::fold_left(course.steps, pictures_in(course.bodies), [](std::vector<field_picture_slot> known, const Lowered& given) static {
                     return pictures_in(given.forces.rows, pictures_in(given.matter.rows, std::move(known)));

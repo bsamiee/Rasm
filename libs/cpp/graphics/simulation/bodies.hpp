@@ -6,16 +6,18 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 
+#include "data/outcomes/borrowed.hpp"
 #include "fields.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/lowering.h"
 #endif
 #ifdef __OBJC__
 #include <Metal/Metal.h>
 
 #include <algorithm>
-#include <expected>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -25,7 +27,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
 #include "domain.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
@@ -70,6 +71,11 @@ struct Walls {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+template <typename Scene>
+auto bodies_at(const Scene& scene, Field_moment moment) -> std::expected<Rows, field_lowered> {
+    return followed(Rows{}, scene.follows, offsetof(Scene, bodies) + 1U, data::outcomes::borrowed(scene.bodies.first, scene.bodies.count), moment);
+}
+
 auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictures& pictures, const Walls& walls) -> void;
 
 auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t;
@@ -89,6 +95,8 @@ inline auto bound_after(std::size_t roles, std::span<const field_picture_slot> p
     });
     return resources;
 }
+
+inline auto refusing(const field_lowered& lowered) -> scheduling::Failure { return scheduling::refused(refusal_of("follows.fields", lowered)).error(); }
 
 inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std::expected<field_picture, scheduling::Failure> {
     return scheduling::required(held, "the scene of this solver keeps no such quantity", scheduling::Cause::missing).transform([&](id<MTLTexture> texture) {
@@ -129,11 +137,9 @@ public:
         const auto lists = std::make_shared<Held_lists>();
         const auto divided = scheduling::valid({{.holds = cell_ > 0.0F, .reason = "is above zero", .control = "cell"}});
         return divided.and_then([&] { return lists->followed(given.follows); }).and_then([&](const simulation_fields& follows) {
-            const auto bodies = lists->rows(data::outcomes::borrowed(given.bodies, given.body_count));
             Scene made{.stated = given, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
             made.stated.follows = follows;
-            made.stated.bodies = bodies.data();
-            made.stated.body_count = bodies.size();
+            made.stated.bodies = lists->list(given.bodies);
             made.needs.named.append_range(Problem::given(given) | std::views::filter([](const Given& row) static { return row.texture != nil; }) | std::views::transform([](const Given& row) static {
                 return Named{.allocation = row.texture, .member = row.member};
             }));
@@ -147,7 +153,7 @@ public:
                 const auto record = Problem::record(made.stated, domain_, cells_, {.time = frame, .interval = frame}, {});
                 return accepted(operation_of<Plan>(record, resources));
             };
-            return bodies_at(made, {}).and_then(stood).and_then(solved).transform([&](std::optional<std::int64_t> memory) {
+            return bodies_at(made.stated, {}).transform_error(refusing).and_then(stood).and_then(solved).transform([&](std::optional<std::int64_t> memory) {
                 made.needs.memory = memory;
                 return std::move(made);
             });
@@ -179,12 +185,6 @@ private:
         return resources;
     }
 
-    static auto bodies_at(const Scene& scene, Field_moment moment) -> std::expected<Rows, scheduling::Failure> {
-        const auto& stated = scene.stated;
-        return followed(Rows{}, stated.follows, offsetof(Stated, bodies) + 1U, data::outcomes::borrowed(stated.bodies, stated.body_count), moment)
-            .transform_error([](const field_lowered& lowered) static { return scheduling::refused(refusal_of("follows.fields", lowered)).error(); });
-    }
-
     auto stood(Step& step, const Scene& scene, const Results& before) const -> std::expected<Results, scheduling::Failure> {
         const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
         const auto placed = [&](Rows rows) {
@@ -193,7 +193,8 @@ private:
             return step.run(operation_of<faces_plan>(standing, resources));
         };
         const bool stays = !step.begins && !scene.moving;
-        return !stays && scene.stated.body_count > 0U ? bodies_at(scene, moment).and_then(placed) : std::expected<Results, scheduling::Failure>{stays ? before : Results{}};
+        return !stays && scene.stated.bodies.count > 0U ? bodies_at(scene.stated, moment).transform_error(refusing).and_then(placed)
+                                                        : std::expected<Results, scheduling::Failure>{stays ? before : Results{}};
     }
 
     auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure> {
