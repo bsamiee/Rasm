@@ -4,6 +4,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Depth;
 
@@ -37,5 +38,14 @@ public closed record Reprojection : ProceduralField {
     public sealed record Flow(Picture Picture, Picture Target, FlowSettings Settings) : Reprojection;
 
     [Description("Picture between two others, its moment the share of the way to the second")]
-    public sealed record Between(Picture Picture, Picture Next, FlowSettings Settings, float Moment, int Tile) : Reprojection;
+    public sealed record Between(Picture Picture, Picture Next, FlowSettings Settings, float Moment) : Reprojection {
+        [Description("Seconds from the first picture to the second")]
+        public float Interval { get; init; } = 1f;
+
+        [Description("Motion of the first picture, as a renderer, a fluid or a drawn stroke gives it, its moment counted from that picture. Held alone it moves both, and without either the settings find it")]
+        public Option<(Picture Vectors, motion_field Field)> Forward { get; init; }
+
+        [Description("Motion of the second picture, its moment counted from that picture")]
+        public Option<(Picture Vectors, motion_field Field)> Backward { get; init; }
+    }
 }
