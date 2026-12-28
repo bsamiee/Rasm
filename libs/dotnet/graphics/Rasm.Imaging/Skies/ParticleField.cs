@@ -205,7 +205,8 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                from layers in toSeq(Range(0, Layers)).Rev().Traverse(layer => {
                    float distance = float.Pow(step, layer);
                    Vector2 way = Way(distance);
-                   return from placed in context.Scattered(input, (places with { Layers = 1, ExpectedCount = None }).Receded(distance), time, draw: (uint)layer)
+                   return from receded in (places with { Layers = 1, ExpectedCount = None }).Receded(distance)
+                          from placed in context.Scattered(input, receded, time, draw: (uint)layer)
                           let population = new PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
                               Softness = Softness, Additivity = Covering ? 0f : 1f, Wind = (Turbulence.Share, Eddy, Evolution * seconds),
                               Lens = Defocus.Map(radius => new PopulationLens(Aperture) {

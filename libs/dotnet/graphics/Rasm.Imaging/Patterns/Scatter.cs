@@ -313,16 +313,19 @@ public sealed record Scatter(
     internal double Strata => (4d - double.ScaleB(4d, -2 * Levels)) / 3d;
 
     [Description("The same elements so many times as far away, smaller and closer together")]
-    internal Scatter Receded(float distance)
-        => this with {
-            Spacing = ShortSideLength.Create((float)Spacing / distance),
-            Size = Size.Map(size => ShortSideLength.Create((float)size / distance)),
-            Separation = Separation.Map(gap => ShortSideLength.Create((float)gap / distance)),
-            Attraction = Attraction / distance,
-            Launch = Launch / distance,
-            Fall = Fall / distance,
-            Wander = Wander / distance,
-        };
+    internal Fin<Scatter> Receded(float distance)
+        => from spacing in ShortSideLength.Validated((float)Spacing / distance)
+           from size in ShortSideLength.Validated((float)Size.Value / distance)
+           from separation in Separation.Traverse(gap => ShortSideLength.Validated((float)gap / distance)).As()
+           select this with {
+               Spacing = spacing,
+               Size = Size with { Value = size },
+               Separation = separation,
+               Attraction = Attraction / distance,
+               Launch = Launch / distance,
+               Fall = Fall / distance,
+               Wander = Wander / distance,
+           };
 
     public EffectNeeds Timed(EffectClock clock) => Moves ? Needs + clock.Needs : Needs;
 
