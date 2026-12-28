@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/primitives.h"
 
 namespace graphics::materials {
 
@@ -36,6 +35,8 @@ struct Texels {
 struct Window {
     Texels first{};
     Texels size{};
+
+    auto operator==(const Window&) const -> bool = default;
 
     auto end() const -> Texels { return first + size; }
 

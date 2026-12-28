@@ -101,9 +101,19 @@ struct Stage_surveys {
 
 // --- [SURVEYS]
 
+struct Wanted_measures {
+    bool sky{};
+    bool shape{};
+
+    auto operator==(const Wanted_measures&) const -> bool = default;
+};
+
 struct Surveys {
     Recorder& recorder;
     const Environment& environment;
+    Wanted_measures wanted{};
+    float span{};
+    bool exposed{};
     std::vector<Relief_survey> held{};
     std::vector<Stage_surveys> sites{};
     std::map<std::size_t, Relief_forming> forming{};
@@ -112,6 +122,8 @@ struct Surveys {
     auto plan(const Program& program) -> void;
 
     auto inherit(std::vector<Relief_survey> earlier, std::size_t unchanged) -> void;
+
+    auto ask(Wanted_measures more) -> void;
 
     auto forget() -> void;
 
@@ -130,6 +142,8 @@ struct Surveys {
     auto planes_of(std::size_t index) const -> std::vector<material_plane>;
 
     auto finish(std::size_t index, const Window& over, const Window& need) -> void;
+
+    auto release(std::size_t index) -> void { forming.erase(index); }
 
     auto at(std::optional<std::size_t> index) const -> std::optional<const Relief_survey&> {
         return index.transform([this](std::size_t place) -> const Relief_survey& { return held[place]; });

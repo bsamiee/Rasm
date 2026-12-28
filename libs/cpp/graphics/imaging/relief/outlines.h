@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -10,6 +11,12 @@ typedef struct Relief_boundary {
     float level PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Coverage at the edge. A side of the mask holds at most 16,384 texels where it repeats and 32,767 elsewhere") USUAL(0.5F, 0.5F);
     uint32_t channel MEANING("Channel of the mask");
 } Relief_boundary;
+
+typedef struct Chart_padding {
+    metal_grid_origin first MEANING("Texel of the sources under the first one of the outputs");
+    uint32_t squared_radius MEANING("Greatest distance to a donor, in texels squared");
+    uint32_t kept MEANING("Bit of each channel that stays as it is, four to a plane");
+} Chart_padding;
 
 typedef struct imaging_continuation {
     metal_grid_origin at MEANING("Texel past a chart, counted from the corner of the raster");
@@ -43,6 +50,7 @@ typedef struct imaging_carried_planes {
 } imaging_carried_planes;
 
 static_assert(sizeof(Relief_boundary) == 8U && alignof(Relief_boundary) == 4U);
+static_assert(sizeof(Chart_padding) == 16U && alignof(Chart_padding) == 4U);
 static_assert(sizeof(imaging_continuation) == 32U && alignof(imaging_continuation) == 4U);
 static_assert(sizeof(imaging_carried_lane) == 20U && sizeof(imaging_carried_planes) == 660U);
 

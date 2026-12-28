@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/bake.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/numerics/dual.h"
@@ -41,7 +40,7 @@ static inline auto seam_weight(const Cut cut, const constant Material_region& re
     const material_texel a = texel_of(own, 1.0F);
     const material_texel b = texel_of(continuation, 1.0F);
     const auto squared = [](const auto difference) { return metal::length_squared(float4(difference)); };
-    const float step = (a.coat_height - b.coat_height) / (region.feather * region.placement.texel);
+    const float step = (a.coat_height - b.coat_height) / (region.feather * region.texel);
     return squared(a.surface.base * a.surface.base.a - b.surface.base * b.surface.base.a) + squared(a.surface.conductor - b.surface.conductor)
            + squared(float4(float2(a.coat_slope) - float2(b.coat_slope), step, a.surface.roughness - b.surface.roughness));
 }

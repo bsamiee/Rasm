@@ -103,6 +103,25 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
 
 // --- [TEXTURES]
 
+auto file_at(const std::string& path) -> NSURL* {
+    NSString* const located = @(path.c_str());
+    return [NSURL fileURLWithPath:located];
+}
+
+auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count, MTLTextureSwizzleChannels channels) -> id<MTLTexture> _Nullable {
+    return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U) swizzle:channels];
+}
+
+auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void {
+    [texture replaceRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:texels.size() / texture.height];
+}
+
+auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
+    [texture getBytes:texels.data() bytesPerRow:texels.size() / texture.height fromRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U];
+}
+
+auto Library::longest_side() const -> std::uint32_t { return [device() supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U; }
+
 auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
     return texture != nil && texture.device == device() && texture.textureType == type && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless
            && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && (texture.usage == MTLTextureUsageUnknown || (texture.usage & usage) == usage);

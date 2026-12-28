@@ -6,7 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "bake.h"
+#include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/site.h"
@@ -256,7 +256,7 @@ template <typename... Type>
     const Bake_pixel texel{region};
     const Surface_state held = before[texel.index];
     const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-    const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
+    const float2 extent = float2(region.extent.x, region.extent.y) * region.texel;
     const Material_host host{held, surfaces, region, {pictures, extent}, texel};
     const Field_site at(whole ? whole_piece(held) : held.site);
     fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {

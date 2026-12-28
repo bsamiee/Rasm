@@ -9,24 +9,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "delivery.h"
 #include "domain.hpp"
-#include "graphics/scheduling/outcome.hpp"
 #include "seams.hpp"
 #include "stages.hpp"
+#include "surveys.hpp"
 #include "windows.hpp"
-
-struct material_window {
-    const material_plane* _Nullable planes;
-    std::size_t plane_count;
-    void* _Nullable rows;
-    std::uint64_t row_mask;
-    metal_grid_origin first;
-    std::uint32_t reduction;
-};
 
 #pragma clang assume_nonnull begin
 
@@ -34,45 +28,44 @@ namespace graphics::materials {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Plane {
+    Plane(const Library& library, const material_plane& stated);
+
+    id<MTLTexture> texture;
+    Delivery_lanes lanes{};
+
+    auto channels() const -> std::span<const Delivery_lane> { return std::span{lanes.each}.first(lanes.count); }
+
+    auto rows() const -> std::uint64_t;
+
+    auto kept() const -> std::uint32_t;
+
+    auto operator==(const Plane& other) const -> bool { return texture == other.texture && std::ranges::equal(std::as_bytes(std::span{&lanes, 1UZ}), std::as_bytes(std::span{&other.lanes, 1UZ})); }
+};
+
 struct Output {
-    std::vector<material_plane> planes{};
-    std::vector<id<MTLTexture>> held{};
+    std::vector<Plane> planes{};
+    Texels base{};
     id<MTLTexture> _Nullable rows{};
     std::uint64_t row_mask{};
-    metal_grid_origin first{};
+    Window window{};
     std::uint32_t reduction{1U};
 
-    explicit Output(std::vector<material_plane> wanted)
-        : planes{std::move(wanted)}, held{retained(planes, nil)} {}
-
-    explicit Output(const material_window& window)
-        : planes{scheduling::viewed(window.planes, window.plane_count) | std::ranges::to<std::vector>()},
-          rows{borrowed(window.rows)},
-          row_mask{window.row_mask},
-          first{window.first},
-          reduction{std::max(1U, window.reduction)} {
-        held.assign_range(retained(planes, rows));
-    }
+    static auto over(const Library& library, const material_window& stated) -> Output;
 
     auto size() const -> MTLSize;
 
-    auto source() const -> Window;
+    auto read() const -> std::uint64_t;
 
-private:
-    static auto retained(std::span<const material_plane> planes, id<MTLTexture> _Nullable rows) -> std::vector<id<MTLTexture>>;
+    auto measures() const -> Wanted_measures;
+
+    auto operator==(const Output&) const -> bool = default;
 };
 
 struct Padded_output {
     Output formed;
-    id<MTLTexture> _Nullable coverage{};
-    std::vector<id<MTLTexture>> exports{};
-    bool pads{};
-};
-
-struct Row_target {
-    id<MTLTexture> texture;
-    std::uint64_t mask;
-    bool whole{};
+    Plane coverage;
+    std::vector<Window> borders{};
 };
 
 struct Delivery {
@@ -83,23 +76,34 @@ struct Delivery {
     Stages& stages;
     Seams& seams;
 
-    auto form(const Output& output, Texels base, const Window& part, std::size_t count) -> void;
+    auto form(const Output& output, const Window& part, std::size_t count) -> void;
 
-    auto write_rows(const Tile& tile, id<MTLBuffer> state, const Row_target& target, metal_grid_origin source, std::uint32_t reduction = 1U) -> void;
+    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> texture, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void;
 
-    auto padded(const Output& output) -> Padded_output;
+    auto measure(const Window& part, id<MTLBuffer> range) -> void;
+
+    auto padded(const Output& output) -> std::optional<Padded_output>;
+
+    auto padding_bytes(const Output& output) const -> double;
 
     auto pad(const Output& output, const Padded_output& padded) -> void;
 
     auto forget() -> void { tiles_.clear(); }
 
 private:
+    auto pads(const Output& output) const -> bool;
+    auto widened(const Output& output) const -> Window;
     auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture>;
-    auto export_plane(const Tile& tile, const material_plane& plane, id<MTLTexture> _Nullable rows, std::uint64_t mask) -> void;
-    auto pad_charts(id<MTLTexture> donors, std::span<const material_plane> planes, std::span<const id<MTLTexture>> exports) -> void;
+    auto export_plane(const Tile& tile, const Plane& plane, id<MTLTexture> rows, std::uint64_t mask) -> void;
 
     std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> tiles_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto unmeasured() -> Texel_range;
+
+auto measured(const Texel_range& range) -> material_measure;
 
 }
 

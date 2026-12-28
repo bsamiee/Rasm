@@ -92,7 +92,7 @@ TEST_CASE("Padding copies every plane from the nearest texel within its reach an
         const std::array steps{step("chart_padding",
             image.extent,
             {{.index = 0U, .texture = first}, {.index = 1U, .texture = second}, {.index = 8U, .texture = plane(1.0F)}, {.index = 9U, .texture = plane(-2.0F)}},
-            {{.index = 0U, .buffer = checked(image.gpu.upload(sites))}, {.index = 1U, .buffer = image.uniform(3U)}})};
+            {{.index = 0U, .buffer = checked(image.gpu.upload(sites))}, {.index = 1U, .buffer = image.uniform(Chart_padding{.squared_radius = 3U})}})};
         const auto copied = image.read(first, steps);
         const auto scaled = checked(image.gpu.read_texture<std::array<float, 4>>(second));
         std::ranges::for_each(std::views::indices(expected.size()), [&](std::size_t at) {

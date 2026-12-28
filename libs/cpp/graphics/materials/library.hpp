@@ -1,6 +1,5 @@
 #pragma once
 
-#import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLTexture.h>
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
@@ -26,7 +25,6 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "materials.h"
-#include "preview.h"
 #include "program.h"
 #include "records.hpp"
 #include "stage.h"
@@ -49,7 +47,7 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
-    auto longest_side() const -> std::uint32_t { return [device() supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U; }
+    auto longest_side() const -> std::uint32_t;
 
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
 
@@ -58,9 +56,11 @@ struct Library : std::enable_shared_from_this<Library> {
     auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
 };
 
-struct Baked_maps {
-    material_maps maps{};
+struct Baked_rows {
+    material_texel texel;
+    std::uint64_t row_mask;
     id<MTLTexture> _Nullable rows;
+    packed_float2 extent;
 };
 
 }
@@ -85,10 +85,7 @@ auto on_device(const material_library& library [[clang::lifetimebound]]) -> std:
 
 inline auto pixel_type(MTLPixelFormat format) -> MTLDataType { return pixel_format_layout(format, MTLBlitOptionNone).sampled; }
 
-inline auto file_at(const std::string& path) -> NSURL* {
-    NSString* const located = @(path.c_str());
-    return [NSURL fileURLWithPath:located];
-}
+auto file_at(const std::string& path) -> NSURL*;
 
 inline constexpr auto borrowed = [](void* _Nullable texture) static->id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)texture; };
 
@@ -102,9 +99,11 @@ inline auto independent(const std::ranges::random_access_range auto& outputs, co
     });
 }
 
-inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count = 1U, MTLTextureSwizzleChannels channels = MTLTextureSwizzleChannelsDefault) -> id<MTLTexture> _Nullable {
-    return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U) swizzle:channels];
-}
+auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t count = 1U, MTLTextureSwizzleChannels channels = MTLTextureSwizzleChannelsDefault) -> id<MTLTexture> _Nullable;
+
+auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void;
+
+auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 // --- [PROGRAMS]
 
@@ -159,6 +158,15 @@ struct Program {
         return planned;
     }()};
 
+    auto width() const -> float {
+        constexpr auto unstated = 1.0F;
+        const auto widest = std::ranges::fold_left(surfaces.nodes, 0.0F, [this](float held, const Node& node) {
+            const auto definition = library->catalog->record(node.stage);
+            return definition ? std::max(held, definition->width) : held;
+        });
+        return widest > 0.0F ? widest : unstated;
+    }
+
     auto measures(std::same_as<const char*> auto... stages) const -> bool {
         return std::ranges::any_of(std::views::concat(surfaces.nodes, surfaces.fields), [=](const Node& node) { return (... || (node.stage == stages)); });
     }
@@ -169,11 +177,8 @@ auto library_of(const material_program& program [[clang::lifetimebound]]) -> con
 auto compile_program(const Library& library, Built made, id _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, scheduling::Failure>;
 
-auto baked(const material_program& program, const material_bake& bake, float footprint = 0.0F) -> std::expected<void, graphics::scheduling::Failure>;
-
-auto encoded(const material_program& program, const material_bake& bake, id<MTLCommandBuffer> commands) -> std::expected<void, graphics::scheduling::Failure>;
-
-auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint64_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
+auto rasterized(const material_program& program, const material_domain& domain, const material_environment& environment, scheduling_pace pace, std::uint64_t wanted)
+    -> std::expected<Baked_rows, graphics::scheduling::Failure>;
 
 }
 

@@ -6,6 +6,7 @@
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,9 +34,14 @@ typedef struct imaging_padding {
     uint32_t channel PARAMETER(parameter_unit_one, 0, 3, "Channel of the mask");
     uint32_t reach PARAMETER(parameter_unit_pixel, 0, relief_side, "Texels past a chart that take the value of the covered one nearest to them. Farther ones keep their own") USUAL(2, 32);
     imaging_padding_numbers numbers MEANING("Numbers the planes hold. Integers name things and are never blended");
+    uint32_t kept MEANING("Channels that stay as they are, as coverage does, a bit each and four to a plane");
+    metal_grid_origin first MEANING("Texel of the planes under the first padded one, where the planes reach past the picture asked for");
+    uint32_t width MEANING("Texels across the mask and the planes, 0 for those of the padded ones");
+    uint32_t height;
 } imaging_padding;
 
-static_assert(sizeof(imaging_padding) == 16U && alignof(imaging_padding) == 4U);
+static_assert(sizeof(imaging_padding) == 36U && alignof(imaging_padding) == 4U);
+static_assert(__builtin_offsetof(imaging_padding, first) == 20U && __builtin_offsetof(imaging_padding, width) == 28U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

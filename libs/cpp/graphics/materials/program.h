@@ -5,7 +5,7 @@
 #include "slots.h"
 #include "texel.h"
 #ifdef __METAL_VERSION__
-#include "bake.h"
+#include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
