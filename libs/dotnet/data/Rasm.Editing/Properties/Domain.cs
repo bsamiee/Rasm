@@ -173,6 +173,8 @@ public closed record Domain<T> where T : notnull {
         return refusal.Match<Fin<T>>(Some: static error => error, None: () => at);
     }
 
+    internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
+
     public Fin<T> Admitted(T value, QuantityFormat format)
         => Admitted(value).MapFail(refusal => Measure.Bind(scale => scale.Extent(format))
             .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(refusal));

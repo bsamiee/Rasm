@@ -85,13 +85,19 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
         Func<Option<T>> fallback) : base(key, StateShape.Titled(attributes, name), shape) {
         _fallback = new(fallback);
         Help = StateShape.Stated<DescriptionAttribute>(attributes).Map(static held => held.Description);
-        Range = StateShape.Stated<RangeAttribute>(attributes).Bind(static held => Try.lift(() => (
-            Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
+        Range = StateShape.Stated<RangeAttribute>(attributes).Bind(static held => Try.lift(() => (End(held.Minimum), End(held.Maximum))).Run().ToOption());
         Excluded = StateShape.Stated<RangeAttribute>(attributes).Map(static held => (held.MinimumIsExclusive, held.MaximumIsExclusive)).IfNone((false, false));
         Usual = StateShape.Stated<UsualAttribute>(attributes).Map(static held => (held.Low, held.High));
         Step = StateShape.Stated<StepAttribute>(attributes).Map(static held => held.Size);
         Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Key);
         Identifies = StateShape.Stated<KeyAttribute>(attributes).IsSome;
+
+        static double End(object stated)
+            => stated switch {
+                int.MinValue or (double and <= float.MinValue) => double.NegativeInfinity,
+                int.MaxValue or (double and >= float.MaxValue) => double.PositiveInfinity,
+                _ => Convert.ToDouble(stated, CultureInfo.InvariantCulture),
+            };
     }
 
     public override bool Settable => Set.IsSome;
