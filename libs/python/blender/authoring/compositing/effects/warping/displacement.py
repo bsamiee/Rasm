@@ -104,7 +104,7 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
 
     @override
     def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Sums the shifts of every wave, then pushes the picture along the front."""
+        """Sums the shifts of every wave, then pushes the picture along the front. Rings rise over half a wavelength from their middle, where the way they push turns."""
         frame = inputs.space
         outward = frame.about(self.center)
         distance, spoke = vector_math("LENGTH", outward), vector_math("NORMALIZE", outward)
@@ -117,9 +117,11 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
             amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
             heading = math("MULTIPLY_ADD", (index / others - 0.5) * several, self.spread, self.direction)
             along, start = combine_xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
+            eased = smoothstep(math("DIVIDE", distance, wavelength * 0.5, clamp=True))
             straight, ring = self.oscillation.levels(vector_math("DOT_PRODUCT", frame.about(), along) / wavelength + start, distance / wavelength + start)
             return Crests(
-                linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying
+                linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)),
+                circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying * eased,
             )
 
         crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key="waves")
