@@ -191,7 +191,7 @@ public closed record CoverageSource {
         };
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
-    internal Option<EffectReach> Reach(EffectContext context)
+    internal Option<EffectReach> ReachOf(EffectContext context)
         => this switch {
             Ramp or Shape or Soil or Light or Color or Distance or Elevation or Facing or Objects or Materials or Subject => new EffectReach(0),
             Clouds => new EffectReach(4, 4),
@@ -367,7 +367,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     [Description("How far finding the place reads around a pixel, none when the whole picture decides it")]
     public Option<EffectReach> Reach(EffectContext context)
-        => Layers.Traverse(layer => layer.Source.Reach(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
+        => Layers.Traverse(layer => layer.Source.ReachOf(context)).As().Map(static reaches => reaches.Fold(new EffectReach(0), static (held, reach) => held | reach));
 
     [Description("Pixels across the widest thing it covers, none where nothing but the picture tells")]
     internal Option<double> Across(EffectContext context)

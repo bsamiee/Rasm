@@ -195,7 +195,7 @@ public closed record Healing : IEffect<Healing> {
     [Description("A look that states a way to fill leaves the place a person chose")]
     public Healing Over(Healing held) => Holes == s_spot ? this with { Holes = held.Holes, Widest = held.Widest } : this;
 
-    public Option<EffectReach> Reach(EffectContext context)
+    Option<EffectReach> IEffect<Healing>.Reach(EffectContext context)
         => from reads in context.Reads.Filter(_ => this is not Recorded)
            from holes in Holes.Reach(context)
            from source in Patches.Reach(context)
