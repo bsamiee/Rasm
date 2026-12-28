@@ -87,7 +87,8 @@ auto starred(const benchmark::State&) -> Work {
                 imaging_diffraction{
                     .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
                     .glass = {.dust = 0.1F, .speck = 0.05F, .seed = specks},
-                    .radius = 3.0F,
+                    .radius = 0.003F,
+                    .scale = 1000.0F,
                     .dispersion = 1.0F,
                     .gamut = rec709_gamut
                 }},
