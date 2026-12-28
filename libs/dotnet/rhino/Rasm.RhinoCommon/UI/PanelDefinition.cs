@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -13,6 +14,7 @@ using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Commands;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.UI;
@@ -46,6 +48,18 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     public CommandDefinition Open
         => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
+
+    public CommandDefinition Editing {
+        get {
+            Seq<Property<TState>> properties = Property.Derived<TState>();
+            HostView.Panel panel = Panel;
+            return new(Presentation.Name, run => run.Mode switch {
+                RunMode.Scripted => panel.Floated(run.Document, None)
+                    >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, _ => properties)),
+                RunMode.Interactive => Show(run.Document, expand: true).Map(unit),
+            }, CommandProperties.Of(Option<TState>.None, properties)) { Presentation = panel.Presentation };
+        }
+    }
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,

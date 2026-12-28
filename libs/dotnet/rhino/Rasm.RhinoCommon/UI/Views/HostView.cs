@@ -58,7 +58,7 @@ public closed record HostView {
                 Help = _ => Help,
             };
 
-        internal IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)
+        public IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)
             => (Prompt.Of(
                     Presentation.Caption,
                     new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))),
