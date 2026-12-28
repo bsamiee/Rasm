@@ -49,7 +49,7 @@ internal static class PrintRows {
             .Map(error => (Path: file.Destination, Error: error));
         Option<Error> error = failure.Map(static held => held.Error);
         Seq<LayerKey> layers = preview.Map(stack => target.IncludedLayers(stack, Some(file.Channels.IfNone([])))).IfNone([]);
-        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Files.Exists(id => id == file.Identity));
+        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Prints.Exists(version => version == new OutputProof.ComparedPrint(file.Identity)));
         return new Item<Seq<PlannedFile.Print>>(file.DisplayName) {
             Picture = from stack in preview
                       from cover in target.Cover(stack, layers)

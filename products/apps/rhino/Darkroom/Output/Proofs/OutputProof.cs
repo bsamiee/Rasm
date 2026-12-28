@@ -3,7 +3,9 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
+using Darkroom.Queue.Frames;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
@@ -11,6 +13,7 @@ using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
@@ -31,32 +34,62 @@ internal closed record OutputProof(FilePath Path) {
         internal Option<Detail> Focus { get; init; }
     }
 
-    internal sealed record Beside(FilePath Path, Seq<FileIdentity> Files) : OutputProof(Path) {
+    internal sealed record Beside(FilePath Path, Seq<ComparedPrint> Prints) : OutputProof(Path) {
         internal const int Most = 4;
 
         internal UnitPoint At { get; init; } = UnitPoint.Center;
         internal bool Enlarged { get; init; }
 
-        internal Seq<PlannedFile.Print> Prints(DeliveryPlan plan)
-            => Files.Choose(id => plan.Files.Find(file => file.Identity == id)).Choose(static file => file is PlannedFile.Print print ? Some(print) : None).Strict();
+        internal Seq<(ComparedPrint Version, PlannedFile.Print Print)> Shown(DeliveryPlan plan)
+            => Prints.Choose(version => plan.Files.Find(file => file.Identity == version.File)
+                .Bind(file => file is PlannedFile.Print print ? Some((version, version.Of(print))) : None)).Strict();
+
+        internal Option<Beside> Toggled(ComparedPrint version)
+            => Prints.Exists(held => held == version)
+                ? Some(this with { Prints = Prints.Filter(held => held != version).Strict() }).Filter(static next => !next.Prints.IsEmpty)
+                : this with { Prints = Prints.Skip(int.Max(0, Prints.Count - Most + 1)).Add(version).Strict() };
 
         internal static IO<Unit> Toggle(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print)
             => Cancel(workspace.Document) >> Workspace.Write(workspace.Document, view => {
-                Option<Beside> open = view.OutputProof.Bind(static proof => proof is Beside held ? Some(held) : None);
-                Seq<FileIdentity> shown = open.Map(static held => held.Files).IfNone(() => view.OutputProof.Bind(proof => proof.Locate(plan))
-                    .Filter(static file => file is PlannedFile.Print).Map(static file => file.Identity).ToSeq());
-                Seq<FileIdentity> next = shown.Exists(id => id == print.Identity) ? shown.Filter(id => id != print.Identity).Strict()
-                    : shown.Skip(int.Max(0, shown.Count - Most + 1)).Add(print.Identity).Strict();
-                return view with {
-                    OutputProof = Conversions.Present<OutputProof>(!next.IsEmpty,
-                        open.Map(held => held with { Files = next }).IfNone(() => new Beside(print.Destination, next))),
-                };
+                Beside open = view.OutputProof.Bind(static proof => proof is Beside held ? Some(held) : None).IfNone(() =>
+                    new Beside(print.Destination, view.OutputProof.Bind(proof => proof.Locate(plan))
+                        .Filter(file => file is PlannedFile.Print && file.Identity != print.Identity).Map(static file => new ComparedPrint(file.Identity)).ToSeq()));
+                return view with { OutputProof = open.Toggled(new ComparedPrint(print.Identity)).Map<OutputProof>(static next => next) };
             });
 
-        internal static IO<Unit> Change(RhinoDoc doc, Func<Beside, Beside> change)
+        internal static IO<Unit> Change(RhinoDoc doc, Func<Beside, Option<Beside>> change)
             => Workspace.Write(doc, view => view with {
-                OutputProof = view.OutputProof.Map(proof => proof is Beside held ? change(held) : proof),
+                OutputProof = view.OutputProof.Bind(proof => proof is Beside held ? change(held).Map<OutputProof>(static next => next) : Some(proof)),
             });
+
+        internal static IO<Unit> AddEarlier(RhinoDoc doc, ComparedPrint version, PlannedFile.Print print)
+            => from pair in KeptFrames.Pair(print.View, print.Moment.To(), Some(print.Source))
+               from kept in IO.lift(pair.Previous.ToFin(Fault.Of(FinishingReason.NoEarlierRender, print.View)))
+               from metadata in KeptFrames.Metadata(kept, KeptSize.Print)
+               from render in IO.lift((from held in metadata
+                                       from size in held.Region.Map(static region => region.Size) | held.Camera.Map(static camera => camera.Pixels)
+                                       from extent in PixelExtent.Validated(size.Width, size.Height).ToOption()
+                                       select new EarlierRender(kept, extent, held.Channels)).ToFin(Fault.Of(FinishingReason.NoEarlierRender, print.View)))
+               from added in Change(doc, held => held.Toggled(version with { Render = Some(render) }))
+               select added;
+    }
+
+    internal sealed record EarlierRender(KeptGeneration Kept, PixelExtent Extent, Option<Seq<RenderChannel>> Channels);
+
+    internal sealed record ComparedPrint(FileIdentity File) {
+        internal Option<EarlierRender> Render { get; init; }
+        internal Option<Guid> Look { get; init; }
+
+        internal PlannedFile.Print Of(PlannedFile.Print print)
+            => Render.Map(earlier => print with {
+                Source = earlier.Kept, Extent = Some(earlier.Extent), Channels = earlier.Channels, Receipt = None,
+                Resolution = print.Resolution with {
+                    PerInch = print.Resolution.PerInch * print.Extent.Map(current => (double)earlier.Extent.Width / current.Width).IfNone(1d),
+                },
+            }).IfNone(print);
+
+        internal Fin<EffectChain> Grade(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print)
+            => Look.Filter(_ => print.Output.UsesGrade).Match(Some: look => workspace.Looks.Resolve(Some(look), plan.Stack), None: () => plan.Grade(print));
     }
 
     internal sealed record PublishedFile(Guid Plan, FileIdentity File, FolderPath Folder, FileReceipt Receipt) {
@@ -131,7 +164,7 @@ internal closed record OutputProof(FilePath Path) {
         Planned planned => plan.Files.Find(file => file.Identity == planned.File),
         Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
         Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
-        Beside beside => beside.Prints(plan).Head.Map(static print => (PlannedFile)print),
+        Beside beside => beside.Shown(plan).Head.Map(static shown => (PlannedFile)shown.Print),
     };
 
     internal static IO<Unit> Open(Workspace workspace, FilePath path) => Inspect(workspace, path);

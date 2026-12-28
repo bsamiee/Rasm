@@ -6,6 +6,7 @@ namespace Darkroom;
 internal sealed partial class FinishingReason : IFaultReason {
     public static readonly FinishingReason Missing = new("not found");
     public static readonly FinishingReason MissingLook = new("render look unavailable");
+    public static readonly FinishingReason NoEarlierRender = new("no earlier render of this view is kept");
     public static readonly FinishingReason LookChannels = new("render channels unavailable");
     public static readonly FinishingReason LookOwner = new("look's object or material is unavailable in this document");
     public static readonly FinishingReason ColorDepth = new("file format has no such color depth");
