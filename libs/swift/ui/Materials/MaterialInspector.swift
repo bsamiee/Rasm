@@ -106,9 +106,11 @@ private struct MaterialPart: View {
     var isEntry = false
 
     var body: some View {
+        let drawing = stage.flatMap { stage in step.drawing(of: controls, in: stage, at: place) }
         DisclosureGroup {
             presets
-            ForEach(controls) { control in
+            drawing.map { drawing in MaterialDrawingRows(drawing: drawing, editing: editing) }
+            ForEach(controls.filter { control in !(drawing?.holds(control) ?? false) }) { control in
                 VStack(alignment: .leading) {
                     MaterialControlRow(control: control, step: step, editing: editing)
                     editing.refusal.flatMap { refusal in refusal.place == control.place ? Text(verbatim: refusal.description).font(.caption).foregroundStyle(.red) : nil }
@@ -132,6 +134,62 @@ private struct MaterialPart: View {
                 ForEach(presets.elements, id: \.key) { name, look in Text(verbatim: look.title).tag(name) }
             }
         case .some, nil: EmptyView()
+        }
+    }
+}
+
+private struct MaterialDrawingRows: View {
+    private static let most = 1024
+    @State private var chosen: Int?
+    let drawing: MaterialDesign.Drawing
+    let editing: MaterialEditing
+
+    private var letter: Int { chosen ?? drawing.raised.min() ?? 1 }
+
+    var body: some View {
+        Picker(LocalizedStringResource("Letter", bundle: .module), selection: Binding(get: { letter }, set: { letter in chosen = letter })) {
+            Text(verbatim: "–").tag(0)
+            ForEach(drawing.letters.enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
+        }
+        Stepper(value: count(drawing.columns) { columns in drawing.sized(columns: columns, rows: drawing.rows) }, in: 1...Self.most) {
+            Text(verbatim: "\(drawing.across.title) \(drawing.columns)")
+        }.help(Text(verbatim: drawing.across.meaning))
+        Stepper(value: count(drawing.rows) { rows in drawing.sized(columns: drawing.columns, rows: rows) }, in: 1...Self.most) { Text("Rows \(drawing.rows)", bundle: .module) }
+        CellEditor(Text(verbatim: drawing.parameter.title), columns: drawing.columns, marks: drawing.squares.map(mark), onEditingChanged: settle) { cells in
+            editing.change(drawing.painted(letter, at: cells), drawing.place)
+        }.help(Text(verbatim: drawing.parameter.meaning))
+        ForEach(drawing.lines) { line in
+            Stepper(value: count(line.numbers.count) { count in drawing.counted(line, count) }, in: 0...Self.most) { Text(verbatim: "\(line.parameter.title) \(line.numbers.count)") }
+                .help(Text(verbatim: line.parameter.meaning))
+            line.numbers.isEmpty ? nil : lane(line)
+        }
+        drawing.cloth.map { cloth in CellEditor(Text("Cloth", bundle: .module), columns: cloth.ends, marks: cloth.isWarpUp.map { isUp in CellEditor.Mark(isFilled: isUp) }, side: 8) }
+    }
+
+    private func mark(_ letter: Int) -> CellEditor.Mark {
+        let name = drawing.letters.indices.contains(letter - 1) ? drawing.letters[letter - 1] ?? "\(letter)" : nil
+        return CellEditor.Mark(name, isFilled: drawing.raised.isEmpty ? letter == self.letter && letter > 0 : drawing.raised.contains(letter))
+    }
+
+    private func lane(_ line: MaterialDesign.Drawing.Line) -> some View {
+        let columns = line.isWarp ? line.numbers.count : line.limit
+        func place(_ cell: Int) -> (index: Int, number: Int) { line.isWarp ? (cell % columns, cell / columns + 1) : (cell / columns, cell % columns + 1) }
+        let marks = (0..<line.numbers.count * line.limit).map { cell -> CellEditor.Mark in
+            let (index, number) = place(cell)
+            return CellEditor.Mark(isFilled: line.numbers[index] == number)
+        }
+        return CellEditor(Text(verbatim: line.parameter.title), columns: columns, marks: marks, onEditingChanged: settle) { cells in
+            let numbers = cells.map(place).reduce(into: line.numbers) { numbers, found in numbers[found.index] = found.number }
+            editing.change(drawing.numbered(line, numbers), drawing.place)
+        }
+    }
+
+    private func count(_ value: Int, _ edit: @escaping (Int) -> MaterialDesign.Edit) -> Binding<Int> { Binding(get: { value }, set: { value in editing.commit(drawing.place, edit(value)) }) }
+
+    private func settle(_ isEditing: Bool) {
+        switch isEditing {
+        case true: ()
+        case false: editing.settle()
         }
     }
 }

@@ -249,7 +249,7 @@ extension MaterialDesign {
         public let entries: [Entry]
         public let before: Int?
         public let second: Int?
-        private let design: MaterialDesign
+        let design: MaterialDesign
         private let index: Int
         private let isField: Bool
 
