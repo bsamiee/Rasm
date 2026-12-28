@@ -124,8 +124,7 @@ public sealed unsafe record RenderSession {
     public RenderFrame Frame { get; }
     public Rectangle DataWindow { get; init; }
     internal Option<CameraView> SourceCamera { get; init; }
-    internal Option<(Size Viewport, Rectangle Crop)> SourceRegion { get; init; }
-    internal double Overscan { get; init; }
+    internal Func<CameraView, Fin<CameraView>> Placed { get; init; } = Fin.Succ;
 
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
@@ -138,17 +137,7 @@ public sealed unsafe record RenderSession {
 
     public IO<CameraView> Reframe(CameraView camera) => Camera.Bind(actual => IO.lift(Reframe(camera, actual)));
 
-    internal Fin<CameraView> Reframe(CameraView camera, CameraView actual) {
-        CameraView model = camera.In(actual.Unit);
-        return from cropped in SourceRegion.Match(
-                   Some: source => model.Sized(source.Viewport).Bind(view => view.Cropped(source.Crop)),
-                   None: Fin<CameraView> () => model)
-               from padded in Overscan > 0d
-                   ? cropped.Sized(DataWindow.Size).Bind(view => view.Overscanned(Overscan)).Map(static view => view.Padded)
-                   : cropped
-               from framed in padded.Sized(actual.Pixels)
-               select framed;
-    }
+    internal Fin<CameraView> Reframe(CameraView camera, CameraView actual) => Placed(camera.In(actual.Unit)).Bind(view => view.Sized(actual.Pixels));
 
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
