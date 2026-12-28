@@ -31,11 +31,15 @@ from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SNAPSHOTS: Final = "snapshots"
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RenderScope(Enum):
-    """Dispatch render scope."""
+    """Part of the open file a queue renders."""
 
     SETS = auto()
     SCENE = auto()
@@ -50,10 +54,10 @@ class FrameChoice(Enum):
     FRAME_RANGE = auto()
 
 
-class Dispatch(bpy.types.PropertyGroup):
-    """Dispatch dialog options."""
+class QueueScope(bpy.types.PropertyGroup):
+    """Scenes, layers or cameras a queue renders, with their frames and tiles."""
 
-    scope: Annotated[str, bpy.props.EnumProperty(name="Render", description="Scope queue renders", items=enum_items(RenderScope))]
+    scope: Annotated[str, bpy.props.EnumProperty(name="Render", description="Part of the file the queue renders", items=enum_items(RenderScope))]
     frames: Annotated[
         str, bpy.props.EnumProperty(name="Frames", description="Render a still of each scene's current frame, or its frame range", items=enum_items(FrameChoice), default=FrameChoice.FRAME_RANGE.name)
     ]
@@ -110,9 +114,6 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
         """Names the scene and layer of the first job, with how many others there are."""
         names = tuple(" ".join(filter(None, (scope.scene, scope.layer))) for scope in self.scopes)
         return f"{names[0]} and {len(names) - 1} more" if len(names) > 1 else "".join(names)
-
-
-PLAN_DECODER: Final = msgspec.json.Decoder(Plan)
 
 
 class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
@@ -174,16 +175,16 @@ def usual_frames(scene: bpy.types.Scene, /) -> FrameChoice:
     return FrameChoice.FRAME_RANGE if any(action.users for action in bpy.data.actions) or len(camera_cuts(scene)) > 1 else FrameChoice.CURRENT_FRAME
 
 
-def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, members: Members, /) -> Outcome[Plan]:
-    """Plans the selected scenes, layer, or cameras from the active Blender context."""
-    still = FrameChoice[dispatch.frames] is FrameChoice.CURRENT_FRAME
+def plan_scenes(context: bpy.types.Context, chosen: QueueScope, members: Members, /) -> Outcome[Plan]:
+    """Plans the sets, scene, layer or selected cameras of a context, as it is now."""
+    still = FrameChoice[chosen.frames] is FrameChoice.CURRENT_FRAME
 
     def job(scene: bpy.types.Scene, *, layer: str | None = None, camera: str | None = None) -> JobScope:
         now = scene.frame_current
-        return JobScope.of(scene, layer=layer, camera=camera, frames=Frames(start=now, end=now, step=1) if still else None, tile=dispatch.tile or None)
+        return JobScope.of(scene, layer=layer, camera=camera, frames=Frames(start=now, end=now, step=1) if still else None, tile=chosen.tile or None)
 
     def reached(scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
-        match RenderScope[dispatch.scope]:
+        match RenderScope[chosen.scope]:
             case RenderScope.SETS:
                 return members.rendered(context).map(lambda rows: tuple(job(held, layer=layer.map(lambda value: value.name).to_optional()) for held, layer in rows))
             case RenderScope.SCENE:
@@ -193,9 +194,8 @@ def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime
             case RenderScope.CAMERAS:
                 return Ok(tuple(job(scene, camera=camera.name) for camera in context.selected_objects if isinstance(camera.data, bpy.types.Camera)))
 
-    return (
-        context_member(context, bpy.types.Scene).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
-    )
+    scopes = context_member(context, bpy.types.Scene).bind(reached).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, context, member=chosen.scope))
+    return scopes.map(lambda held: Plan(moment=datetime.datetime.now(datetime.UTC), scopes=held))
 
 
 def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome[Plan]:
@@ -223,7 +223,7 @@ def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome
 
     def numbered(claims: tuple[tuple[_Claim, ...], ...]) -> Outcome[Plan]:
         shared = grouped((claim.template, claim) for held in claims for claim in held)
-        return accumulated(starmap(_reserve, ((base, tuple(held)) for (base, _), held in shared.items()))).map(lambda found: _with_versions(plan, dict(chain.from_iterable(found))))
+        return accumulated(_reserve(base, held) for (base, _), held in shared.items()).map(lambda found: _with_versions(plan, dict(chain.from_iterable(found))))
 
     return (
         Ok(plan.scopes)
@@ -237,11 +237,11 @@ def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome
 
 
 def _reserve(base: Path, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[int, int], ...]]:
-    ledger = RecordFile(path=base / "snapshots" / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
+    taken = RecordFile(path=base / SNAPSHOTS / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
 
-    def placed(taken: tuple[Mapping[str, int], tuple[int, ...]], claim: _Claim) -> tuple[Mapping[str, int], tuple[int, ...]]:
+    def placed(earlier: tuple[Mapping[str, int], tuple[int, ...]], claim: _Claim) -> tuple[Mapping[str, int], tuple[int, ...]]:
         """Puts a claim after the ones before it that would write the same paths."""
-        ends, offsets = taken
+        ends, offsets = earlier
         offset = max((ends.get(key, 0) for key in claim.keys), default=0)
         return {**ends, **dict.fromkeys(claim.keys, offset + claim.step)}, (*offsets, offset)
 
@@ -253,7 +253,7 @@ def _reserve(base: Path, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[i
         return Ok(VersionReservations(next={**held.next, **{key: first + end for key, end in ends.items()}}))
 
     key, end = next(iter(ends.items()))
-    return ledger.update(reserve, initial=VersionReservations()).map(lambda update: tuple((claim.index, update.after.next[key] - end + offset) for claim, offset in zip(claims, offsets, strict=True)))
+    return taken.update(reserve, initial=VersionReservations()).map(lambda update: tuple((claim.index, update.after.next[key] - end + offset) for claim, offset in zip(claims, offsets, strict=True)))
 
 
 def _with_versions(plan: Plan, versions: Mapping[int, int], /) -> Plan:

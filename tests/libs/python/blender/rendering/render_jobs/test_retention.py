@@ -27,17 +27,19 @@ def test_recording_a_queue_again_preserves_an_unfinished_run_and_resets_a_succee
 
 
 def test_expired_queue_removes_only_its_stored_frames(snapshot_queue: RenderQueue, host: HostCommands, tmp_path: Path) -> None:
-    """Pruning one expired run leaves other snapshots and unrelated output intact."""
+    """Clearing one run leaves other snapshots and unrelated output intact, and pruning leaves an unfinished one until told otherwise."""
     (producer,) = snapshot_queue.jobs
     unrelated = tmp_path / "outside" / "1_unrelated.blend"
     unrelated.with_suffix(".raw").mkdir(parents=True)
     changed = msgspec.structs.replace(snapshot_queue, jobs=(producer, msgspec.structs.replace(producer, file=str(unrelated))))
     local, expired = settled(host.files.record(snapshot_queue)), settled(host.files.record(changed))
 
-    assert host.files.prune(lambda keys: tuple(key for key in keys if key != expired.key)) == Ok(None)
+    assert host.files.clear(expired.key) == Ok(None)
     assert not expired.path.exists()
     assert producer.raw_path.is_dir()
-    assert host.files.prune(lambda keys: tuple(key for key in keys if key != local.key)) == Ok(None)
+    assert host.files.prune(0) == Ok(None)
+    assert local.path.exists()
+    assert host.files.prune(0, unfinished=True) == Ok(None)
     assert not producer.raw_path.exists()
     assert Path(producer.file).is_file()
     assert unrelated.with_suffix(".raw").is_dir()
@@ -50,10 +52,9 @@ def test_expiry_preserves_a_nested_retained_queue(snapshot_queue: RenderQueue, h
     frame = nested.with_suffix(".raw") / "7.exr"
     frame.parent.mkdir(parents=True)
     frame.write_bytes(b"other queue")
-    settled(host.files.record(snapshot_queue))
-    held = settled(host.files.record(msgspec.structs.replace(snapshot_queue, jobs=(msgspec.structs.replace(producer, file=str(nested)),))))
+    settled(host.files.record(msgspec.structs.replace(snapshot_queue, jobs=(msgspec.structs.replace(producer, file=str(nested)),))))
 
-    assert host.files.prune(lambda _keys: (held.key,)) == Ok(None)
+    assert host.files.clear(settled(host.files.record(snapshot_queue)).key) == Ok(None)
     assert frame.read_bytes() == b"other queue"
 
 

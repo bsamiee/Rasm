@@ -1,4 +1,4 @@
-"""Native storage and preferences for render queue dispatch."""
+"""Preferences of a machine for the queues it sends and renders: where they go, how machines share them, notices and power."""
 
 import datetime
 from functools import partial
@@ -7,12 +7,21 @@ import threading
 from typing import Annotated, Final
 
 import bpy
+from expression import Error
 from expression.extra.result import catch
 import numpy
 
+from rasm.addons.layout.buttons import Button
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.settings.attachments import Attachment
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.queues.notices import Listener
+from rasm.render_jobs.queues.notices import Listener, Notice, publish, Test
 from rasm.render_jobs.workers.supervision import RunSettings
 from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Target
 
@@ -25,8 +34,16 @@ DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class QueueMachine(bpy.types.PropertyGroup):
+    """Another machine that renders queues."""
+
+    name: Annotated[str, bpy.props.StringProperty(name="Command", description="Program that runs a shell line on the machine, as in ssh render-01")]
+    use: Annotated[bool, bpy.props.BoolProperty(name="Use", description="Render on this machine too", default=True)]
+    blender: Annotated[str, bpy.props.StringProperty(name="Blender", description="Blender program on the machine, the path of this one when empty")]
+
+
 class QueuePreferences(bpy.types.PropertyGroup):
-    """Queue preferences for targets, notices, power, and progress polling."""
+    """Where queues go, how machines share them, notices and power."""
 
     kind: Annotated[
         str,
@@ -40,12 +57,9 @@ class QueuePreferences(bpy.types.PropertyGroup):
     ]
     here: Annotated[bool, bpy.props.BoolProperty(name="This Machine", description="Render on this machine", default=True)]
     machines: Annotated[
-        str,
-        bpy.props.StringProperty(
-            name="Other Machines", description="Programs that each run a shell line on another machine with the same file paths, separated by semicolons, as in ssh render-01; ssh render-02"
-        ),
+        PropertyCollection[QueueMachine],
+        bpy.props.CollectionProperty(type=QueueMachine, name="Other Machines", description="Machines a queue starts on beside this one, with the same extension installed"),
     ]
-    machine_blender: Annotated[str, bpy.props.StringProperty(name="Their Blender", description="Blender program on the other machines, the path of this one when empty")]
     roots: Annotated[
         str,
         bpy.props.StringProperty(
@@ -62,7 +76,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
     ]
     executable: Annotated[str, bpy.props.StringProperty(name="B-Renderon", description="B-Renderon program, queue file alone when empty", subtype="FILE_PATH")]
     blender: Annotated[str, bpy.props.StringProperty(name="B-Renderon Blender", description="B-Renderon name of rendering Blender", default=Renderon().blender)]
-    folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, extension folder when empty", subtype="DIR_PATH")]
+    folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, the one of the jobs when empty", subtype="DIR_PATH")]
     command: Annotated[str, bpy.props.StringProperty(name="Command", description="Program taking job file path, job file alone when empty", subtype="FILE_PATH")]
     server: Annotated[str, bpy.props.StringProperty(name="Notice Server", description="ntfy server", default=Listener().url)]
     topic: Annotated[str, bpy.props.StringProperty(name="Notice Topic", description="Topic devices subscribe to, no notices when empty")]
@@ -93,7 +107,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
             case JobFile.__name__:
                 return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
-                others = tuple(Machine(command=words, blender=self.machine_blender or None) for command in self.machines.split(";") if (words := tuple(shlex.split(command))))
+                others = tuple(Machine(command=words, blender=row.blender or None) for row in self.machines if row.use and (words := tuple(shlex.split(row.name))))
                 roots = tuple(root for text in self.roots.split(";") if (root := text.strip())) if others else ()
                 return MachinePool(machines=(*((Machine(),) if self.here or not others else ()), *others), roots=roots, settings=self.settings)
 
@@ -104,11 +118,27 @@ class QueuePreferences(bpy.types.PropertyGroup):
         limit = datetime.timedelta(seconds=self.task_timeout) or None
         return RunSettings(scout_frames=self.scout_frames, retries=self.retries, task_timeout=limit, interval=interval, machine_timeout=interval * self.misses)
 
-    @property
-    def listener(self) -> Outcome[Listener]:
-        """Notice server and topic, an `INVALID` fault for a server address outside an `http` or `https` URL naming a host."""
-        return catch(Listener, exception=ValueError)(url=self.server, topic=self.topic or None).map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
+    def post(self, notice: Notice, /) -> Outcome[None]:
+        """Posts a notice to the topic, nothing without one. A topic needs online access, which the system preferences and `--offline-mode` decide."""
+        if self.topic and not bpy.app.online_access:
+            online = Equals(descriptor=Descriptor(root=bpy.types.Preferences, owner="system", prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
+            return Error(Fault.of(BlenderReason.REQUIRED, online.message))
+        listener = catch(Listener, exception=ValueError)(url=self.server, topic=self.topic or None).map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
+        return listener.bind(lambda held: publish(held, notice))
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(icon="INFO", options=frozenset())
+def post_test_notice(call: Call) -> Outcome[Finished]:
+    """Post a test notice to the topic."""
+    return QUEUE_PREFERENCES.read(call.addon).bind(lambda preferences: preferences.post(Test())).map(lambda _: Finished(reports=(("INFO", "Notice posted"),)))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+QUEUE_PREFERENCES: Final = Attachment(key="render_queue", form=QueuePreferences, owner=bpy.types.AddonPreferences, items=(Button(post_test_notice),))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
