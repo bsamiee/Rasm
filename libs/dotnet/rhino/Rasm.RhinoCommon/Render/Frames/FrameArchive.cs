@@ -26,8 +26,7 @@ public sealed class FrameArchive : IRenderedFrame {
     private readonly ExrSource _layers;
     private readonly PixelExtent _extent;
 
-    private FrameArchive(ExrSource layers, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides,
-        HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
+    private FrameArchive(ExrSource layers, PixelExtent extent, Gamut working, CameraView camera, Rectangle window, Seq<RenderGuide> guides, Seq<RenderOwnerId> owners)
         => (_layers, _extent, Working, Camera, Window, Guides, Owners) = (layers, extent, working, camera, window, guides, owners);
 
     public Gamut Working { get; }
@@ -37,11 +36,12 @@ public sealed class FrameArchive : IRenderedFrame {
     public Option<DocumentStamp> Stamp { get; private init; }
     public Option<NodaTime.Duration> Time { get; private init; }
     public Option<CameraView> PreviousCamera { get; private init; }
-    internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owners { get; }
+    public Seq<RenderOwnerId> Owners { get; }
 
     public IO<Size> Size => IO.pure(new Size(_extent.Width, _extent.Height));
     public IO<FrameChannels> Channels => IO.pure(FrameChannels.Of(FrameSource.ChannelsFor(Guides).Map(static channel => channel.Id).Strict(), Some(RenderChannel.Rgba.Id)));
     public Option<CameraView> View => Some(Camera);
+    Option<Seq<RenderOwnerId>> IRenderedFrame.Owners => Some(Owners);
 
     public RenderedView Rendered(RhinoDoc doc) => new(this, doc, Camera) { Window = Some(Window), Time = Time, PreviousCamera = PreviousCamera };
 
@@ -55,27 +55,21 @@ public sealed class FrameArchive : IRenderedFrame {
            from stamp in IO.lift(metadata.Stamp)
            from previous in IO.lift(metadata.PreviousCamera)
            from time in IO.lift(metadata.Time)
-           from owners in IO.lift(metadata.OwnerIds)
-           from ids in owners.Match(Some: static rows => IO.pure(toHashMap(rows.Map(static row => ((row.Channel, row.Id), row.Owners)))),
-               None: () => RenderOwnerId.Capture(document, guides))
+           from stored in IO.lift(metadata.Owners)
+           from owners in RenderOwnerId.Of(stored, document, guides.Map(static guide => guide.Channel.Channel))
            from value in Imaging.Files.ImageFile.Exr.Open(layers, source =>
                from light in IO.lift(source.Planes.Find(static plane => plane.Name == Some(RenderChannel.Rgba.Channel.ToString()))
                    .ToFin(Fault.Of(RhinoReason.Missing, (layers, RenderChannel.Rgba.Channel))))
                from extent in IO.lift(light.DisplayExtent.ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(ExrPlane.DisplayExtent)))))
                from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
-               from result in read(new FrameArchive(source, extent, working, view, window, guides, ids) { Stamp = stamp, Time = time, PreviousCamera = previous })
+               from result in read(new FrameArchive(source, extent, working, view, window, guides, owners) { Stamp = stamp, Time = time, PreviousCamera = previous })
                select result)
            select value;
 
     internal IO<PixelFrame> Plane(RenderChannel.Standard channel, Rectangle region) => _layers.Read(Some(channel.Channel.ToString()), region);
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => from size in Size
-           from area in IO.lift(RenderRegion.Within(size, region))
-           from plane in Plane(new RenderChannel.Standard(channel), area)
-           select new Memory2D<float>(plane.Block.ToArray(), area.Height, 4 * area.Width);
-
-    public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
+        => this.Samples(channel, region);
 
     // --- [KEEPING]
 
@@ -88,11 +82,7 @@ public sealed class FrameArchive : IRenderedFrame {
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from held in frame.Channels
            let guides = toSeq(RenderGuide.Items).Filter(role => held.Holds(role.Channel)).Strict()
-           from owners in frame switch {
-               FrameSource source => IO.pure(source.CapturedOwnerIds),
-               FrameArchive archive => IO.pure(RenderOwnerId.Of(archive.Owners)),
-               _ => RenderOwnerId.Capture(Some(view.Document), guides).Map(RenderOwnerId.Of),
-           }
+           from owners in RenderOwnerId.Of(frame.Owners, Some(view.Document), guides.Map(static guide => guide.Channel.Channel))
            from light in frame.Stream(RenderChannel.Rgba, FramePlanes.Light(frame.Working.IfNone(working)))
            from planes in guides.MapM(role => frame.Stream(role.Channel, new PixelContent.Values()).Map(plane => (Role: role, Plane: plane)))
            from saved in files.IterM(file =>
@@ -103,7 +93,7 @@ public sealed class FrameArchive : IRenderedFrame {
                from fields in IO.lift(Seq(
                    Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),
                    Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
-                   Encoded(nameof(FrameSource.CapturedOwnerIds), Some(owners.Strict())), Encoded(nameof(DocumentStamp), stamp),
+                   Encoded(nameof(RenderOwnerId), Some(owners)), Encoded(nameof(DocumentStamp), stamp),
                    Encoded(nameof(StackRun.PreviousCamera), view.PreviousCamera), Encoded(nameof(StackRun.Time), view.Time))
                    .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
                let layered = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
@@ -112,7 +102,7 @@ public sealed class FrameArchive : IRenderedFrame {
                select unit)
            select saved;
 
-    private static Fin<PixelExtent> Fitted(PixelExtent extent, int longSide)
+    internal static Fin<PixelExtent> Fitted(PixelExtent extent, int longSide)
         => PixelExtent.Validated(int.Min(longSide, extent.Width), int.Min(longSide, extent.Height)).Map(extent.Fitted);
 
     internal static Rectangle Placed(Rectangle window, PixelExtent extent, PixelExtent size)

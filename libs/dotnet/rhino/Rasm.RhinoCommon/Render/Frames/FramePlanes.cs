@@ -8,6 +8,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -61,6 +62,10 @@ public static class FramePlanes {
                         select new PixelFrame(area.Location, part, extent, content, block => pixels.Span.CopyTo(block)),
                }
                select read;
+
+        internal IO<Memory2D<float>> Samples(RenderWindow.StandardChannels channel, Option<Rectangle> region)
+            => frame.Plane(new RenderChannel.Standard(channel), new PixelContent.Values(), region)
+                .Map(static plane => new Memory2D<float>(plane.Block.ToArray(), plane.Size.Height, 4 * plane.Size.Width));
 
         [Description("A channel read a part at a time")]
         public IO<PixelStream> Stream(RenderChannel.Standard channel, PixelContent content)
