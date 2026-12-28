@@ -99,9 +99,9 @@ internal static class SolvedMatter {
         => (from first in use(static () => Interlocked.Exchange(ref s_trying, 1) is 0, static first => when(first, IO.lift(static () => ignore(Interlocked.Exchange(ref s_trying, 0)))).As())
             from missed in IO.lift(() => s_refused.Value.Filter(_ => first).Strict())
             from tried in missed.Head.Traverse(last => missed.Tail.Filter(held => held.Holds(held.Effect, last.Asked))
-                .Fold(last.Again, static (tried, next) => tried | @catch(MetalReason.OutOfMemory.IsCauseOf, _ => next.Again)) >> Returning).As()
+                .Fold(last.Again, static (tried, next) => tried | @catch(static error => error.HasReason(MetalReason.OutOfMemory), _ => next.Again)) >> Returning).As()
             select unit).Bracket()
-            | @catch(MetalReason.OutOfMemory.IsCauseOf, static _ => unitIO);
+            | @catch(static error => error.HasReason(MetalReason.OutOfMemory), static _ => unitIO);
 
     private static IO<Unit> Returning => s_refused.SwapIO(static _ => Seq<Refusal>()).Map(unit) >> s_returns.SwapIO(static returns => returns + 1).Map(unit);
 
@@ -183,7 +183,7 @@ internal static class SolvedMatter {
             => Fin.Fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
 
         IO<Unit> Failed(Error error) {
-            bool cramped = MetalReason.OutOfMemory.IsCauseOf(error);
+            bool cramped = error.HasReason(MetalReason.OutOfMemory);
             return unless(s_refused.Value.Exists(held => held.Effect.Id == effect.Id) || s_states.Value.Find(effect).Exists(static held => held.IsFail), IO.lift(() => Session.Failed(error))).As()
                 >> when(cramped, s_refused.SwapIO(held => new Refusal(effect, asked, error, Again()).Cons(held.Filter(row => !row.Holds(effect, asked))).Take(Refusals).Strict()).Map(unit)).As()
                 >> IO.lift(() => Said(Conversions.Present(!cramped, Fin.Fail<double>(error))));
@@ -208,7 +208,7 @@ internal static class SolvedMatter {
     }
 
     private static string Reason(Error error, QuantityFormat format)
-        => MetalReason.OutOfMemory.IsCauseOf(error) ? Wording.Write(format.Culture, "Solved.NoRoom") : Wording.Refusal(error, format, format.Culture);
+        => error.HasReason(MetalReason.OutOfMemory) ? Wording.Write(format.Culture, "Solved.NoRoom") : Wording.Refusal(error, format, format.Culture);
 
     [Description("Whether another value of a setting asks for another solve, which a row of small pictures would each wait for")]
     internal static bool SolvesAnew(Effect first, Effect second)
