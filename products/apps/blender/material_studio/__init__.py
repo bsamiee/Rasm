@@ -14,7 +14,11 @@ from . import usd
 
 _registration = Registration(
     __name__,
-    (PreferencesPage(), MaterialRegistration(looks=LOOKS, photographs=Photographs(suffixes=photos.SUFFIXES, developed=photos.developed, distinct=photos.distinct)), *usd.declarations),
+    (
+        PreferencesPage(),
+        MaterialRegistration(looks=LOOKS, photographs=Photographs(suffixes=photos.RAW_HEIF_SUFFIXES, developed=photos.cached_photo, distinct=photos.without_companion_files)),
+        *usd.declarations,
+    ),
     log=Telemetry,
 )
 register, unregister = _registration.register, _registration.unregister

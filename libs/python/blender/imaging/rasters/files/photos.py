@@ -1,4 +1,4 @@
-"""Camera raw and HEIC photographs developed into TIFF files the rest of the package reads."""
+"""Develop camera raw and HEIF photographs into TIFF files and select exposures from camera sequences."""
 
 from collections.abc import Callable, Iterable, Iterator
 from itertools import batched, chain, groupby
@@ -28,7 +28,7 @@ _HEIF: Final = frozenset({".heic", ".heif", ".hif"})
 _FILM: Final = frozenset({".mov", ".mp4"})
 """What a phone keeps the seconds around a photograph in."""
 
-SUFFIXES: Final = _HEIF | {".3fr", ".arw", ".cr2", ".cr3", ".dng", ".erf", ".iiq", ".kdc", ".mrw", ".nef", ".nrw", ".orf", ".pef", ".raf", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f"}
+RAW_HEIF_SUFFIXES: Final = _HEIF | {".3fr", ".arw", ".cr2", ".cr3", ".dng", ".erf", ".iiq", ".kdc", ".mrw", ".nef", ".nrw", ".orf", ".pef", ".raf", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f"}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     """Writes a photograph as an upright sixteen-bit TIFF with its color profile and the EXIF fields it states.
 
     Raw files take the camera's white balance and no automatic brightening, in Display P3 with `exposure`
-    in stops. HEIC keeps its own colors, apart from HLG and PQ, which convert to an sRGB display.
+    in stops. HEIF keeps its own colors, apart from HLG and PQ, which convert to an sRGB display.
 
     Returns:
         Target, `UNREADABLE` fault for the photograph, or `UNWRITABLE`.
@@ -73,38 +73,40 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     return emitted(target, (part,))
 
 
-def developed(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
-    """Develops camera raw and HEIC into a folder once, each below the hash of its content, and leaves any other file where it is.
+def cached_photo(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
+    """Caches a TIFF for each raw or HEIF file under its content hash and filename. Other files pass through unchanged.
 
     Returns:
-        The file that `read_display` shows, or the faults of `develop`.
+        The cached or original path, or a fault from hashing or developing the file.
     """
 
     def kept(digest: ContentHash, /) -> Outcome[pathlib.Path]:
         target = folder / digest.hex() / f"{file.name}.tif"
         return Ok(target) if target.is_file() else develop(file, target)
 
-    return file_hash(file).bind(kept) if file.suffix.lower() in SUFFIXES else Ok(file)
+    return file_hash(file).bind(kept) if file.suffix.lower() in RAW_HEIF_SUFFIXES else Ok(file)
 
 
-def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
-    """Leaves out what a camera wrote twice: the raw file or HEIC beside another still of one name, and the seconds of film a phone keeps beside its HEIC."""
+def without_companion_files(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
+    """Omits raw or HEIF files with a same-stem still and MOV or MP4 clips with a same-stem raw or HEIF file. Compares stems across folders and preserves input order."""
     given = tuple(files)
-    photographed = frozenset(file.stem for file in given if file.suffix.lower() in SUFFIXES)
-    stills = frozenset(file.stem for file in given if file.suffix.lower() not in SUFFIXES | _FILM)
-    return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in SUFFIXES else photographed if file.suffix.lower() in _FILM else ()))
+    photographed = frozenset(file.stem for file in given if file.suffix.lower() in RAW_HEIF_SUFFIXES)
+    stills = frozenset(file.stem for file in given if file.suffix.lower() not in RAW_HEIF_SUFFIXES | _FILM)
+    return tuple(file for file in given if file.stem not in (stills if file.suffix.lower() in RAW_HEIF_SUFFIXES else photographed if file.suffix.lower() in _FILM else ()))
 
 
-def metered[T](shots: Iterable[T], bias: Callable[[T], float | None], scene: Callable[[T], object], /) -> tuple[tuple[T, ...], tuple[T, ...]]:
-    """Parts the metered picture of every row of exposures from those a camera took brighter and darker beside it.
+def split_exposure_brackets[T](shots: Iterable[T], bias: Callable[[T], float | None], scene: Callable[[T], object], /) -> tuple[tuple[T, ...], tuple[T, ...]]:
+    """Selects the middle exposure of each bracket by increasing bias, using the higher middle value for an even count.
+
+    Consecutive shots of one scene with known bias form a run. Each bracket in that run has as many shots as there are distinct biases, except for a possible shorter final bracket.
 
     Args:
-        shots: Pictures in the order they were taken.
-        bias: Stops a camera set a picture of such a row apart by, None for any other picture.
-        scene: What all pictures of a row show alike.
+        shots: Photographs in capture order.
+        bias: Exposure bias in stops, or `None` for an unbracketed shot.
+        scene: A key identifying the subject and framing.
 
     Returns:
-        One picture for each row with every other one, and the exposures set aside.
+        Selected shots including all unbracketed shots, then the remaining exposures in bracket and bias order.
     """
     runs = (tuple(run) for _, run in groupby(shots, key=lambda shot: (bias(shot) is None, scene(shot))))
     rows = tuple(sorted(row, key=lambda shot: bias(shot) or 0.0) for run in runs for row in batched(run, len({bias(shot) for shot in run}) if bias(run[0]) is not None else 1, strict=False))
@@ -160,4 +162,4 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUFFIXES", "develop", "developed", "distinct", "metered"]
+__all__ = ["RAW_HEIF_SUFFIXES", "cached_photo", "develop", "split_exposure_brackets", "without_companion_files"]

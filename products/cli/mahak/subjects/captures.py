@@ -27,7 +27,7 @@ from rasm.rasters.analysis.metering import card_white, gray_tint
 from rasm.rasters.files.clips import Clip, Crop, read_crops
 from rasm.rasters.files.exif import Photograph
 from rasm.rasters.files.formats import Format
-from rasm.rasters.files.photos import developed, distinct, metered, SUFFIXES
+from rasm.rasters.files.photos import cached_photo, RAW_HEIF_SUFFIXES, split_exposure_brackets, without_companion_files
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Name, Positive, Unit
 from rasm.records.files import nearest_folder
@@ -85,7 +85,7 @@ class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 # --- [VALUES] ---------------------------------------------------------------------------
 
 MANIFEST: Final = "captures.json"
-STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - SUFFIXES
+STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - RAW_HEIF_SUFFIXES
 UNITS: Final[Mapping[str, float]] = {"": 1.0, "m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
 WORDS: Final[Mapping[str, Capture]] = {
     **{str(route): Capture(provenance=Provenance(route=route)) for route in (Route.PHOTOGRAPH, Route.SCAN, Route.RENDER, Route.APPROXIMATED, Route.PROCEDURAL)},
@@ -160,8 +160,8 @@ def told(text: str, /) -> Outcome[Capture]:
 
 def pictures(files: Iterable[Path], /) -> tuple[Path, ...]:
     """Pictures and clips in the order a person counts them, each once where a camera wrote it twice."""
-    shown = (file for file in files if file.suffix.lower() in STILLS | SUFFIXES | Clip.suffixes and not file.name.startswith("."))
-    return tuple(sorted(distinct(shown), key=lambda file: (counted(file.stem), file.name)))
+    shown = (file for file in files if file.suffix.lower() in STILLS | RAW_HEIF_SUFFIXES | Clip.suffixes and not file.name.startswith("."))
+    return tuple(sorted(without_companion_files(shown), key=lambda file: (counted(file.stem), file.name)))
 
 
 def pictured(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
@@ -182,10 +182,10 @@ def captured(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outc
         return accumulated(kept or (outcome for outcome, _ in found)).map(partial(subject, omitted))
 
     def subject(omitted: tuple[str, ...], read: tuple[tuple[Capture, tuple[Frame, ...], object], ...], /) -> Subject:
-        taken, aside = metered(read, lambda row: row[0].bias, lambda row: (row[0].names, row[0].place, row[0].specimen, row[0].width))
+        taken, aside = split_exposure_brackets(read, lambda row: row[0].bias, lambda row: (row[0].names, row[0].place, row[0].specimen, row[0].width))
         shown = tuple((capture.names, capture.index, capture.time) for capture, *_ in taken)
         origin = Provenance.agreed(*(capture.provenance for capture, *_ in taken))
-        exposures = {"exposures": f"metered, with {', '.join(Path(capture.file).name for capture, *_ in aside)} set aside"} if aside else {}
+        exposures = {"exposures": f"middle exposure of each bracket, with {', '.join(Path(capture.file).name for capture, *_ in aside)} set aside"} if aside else {}
 
         def piece(at: int, capture: Capture, held: tuple[Frame, ...], /) -> tuple[tuple[Frame, Path], ...]:
             file, nth = Path(capture.file), shown[:at].count(shown[at]) if capture.place is None else capture.place
@@ -264,7 +264,7 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         seen = read_crops(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)) if codes else None)
         return seen.map(lambda gray: tuple(copy.replace(frame, gray=gray) for frame in frames))
 
-    return developed(Path(capture.file), cache / "photos").bind(shown)
+    return cached_photo(Path(capture.file), cache / "photos").bind(shown)
 
 
 def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
@@ -275,7 +275,7 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
         return layered(Capture(rate=file.rate), held, Capture(provenance=origin))
     said = next((route for told, route in ((file.exposure_time, Route.PHOTOGRAPH), (file.scanned, Route.SCAN)) if told is not None and camera), Route.PICTURE)
     across, raw = file.scanned or 0.0, Path(Path(held.file).stem).suffix.lower()
-    notes = (across > 0.0, "resolution", f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m"), (raw in SUFFIXES, "developed from", raw)
+    notes = (across > 0.0, "resolution", f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m"), (raw in RAW_HEIF_SUFFIXES, "developed from", raw)
     origin = Provenance(
         route=said,
         producer=camera or file.software,
