@@ -26,6 +26,11 @@ public readonly record struct CornerValues<T>(ReadOnlyMemory<T> Values, ReadOnly
 }
 
 public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Triangles) {
+    private sealed record Corner(int Triangle, Vector3 Position, Vector3 Normal, Vector2 Coordinate) {
+        internal Corner Toward(Corner other, float share)
+            => new(Triangle, Vector3.Lerp(Position, other.Position, share), Vector3.Lerp(Normal, other.Normal, share), Vector2.Lerp(Coordinate, other.Coordinate, share));
+    }
+
     public (double X, double Y, double Z) Origin { get; init; }
     public Matrix4x4 Frame { get; init; } = Matrix4x4.Identity;
     public CornerValues<Vector3> Normals { get; init; }
@@ -65,6 +70,48 @@ public sealed record MeshBody(ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<
             Normals = normals.IsEmpty ? default : new(vertices.Select(static vertex => vertex.Normal).ToArray(), indices),
             Coordinates = coordinates.IsEmpty ? default : new(vertices.Select(static vertex => vertex.Coordinate).ToArray(), indices),
         };
+    }
+
+    [Description("The part behind a plane, which is stated in the coordinates of the positions. It is open where the plane cuts it, the mesh itself where the plane passes it by, and none where all of it lies in front")]
+    public Option<MeshBody> Behind(Plane plane) {
+        float[] heights = [.. MemoryMarshal.ToEnumerable(Positions).Select(point => Plane.DotCoordinate(plane, point))];
+        return (heights.Any(static height => height <= 0f), heights.Any(static height => height > 0f)) switch {
+            (false, _) => None,
+            (true, false) => this,
+            (true, true) => Cut(heights),
+        };
+    }
+
+    private Option<MeshBody> Cut(float[] heights) {
+        (ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> triangles) = (Positions, Triangles);
+        (ReadOnlyMemory<Vector3> normals, ReadOnlyMemory<Vector2> coordinates) = (Normals.Corners, Coordinates.Corners);
+        Corner[] kept = [.. Enumerable.Range(0, triangles.Length / 3).SelectMany(triangle => {
+            Corner[] outline = [.. Enumerable.Range(0, 3).SelectMany(at => Side((3 * triangle) + at, (3 * triangle) + ((at + 1) % 3)))];
+            return Enumerable.Range(1, int.Max(outline.Length - 2, 0)).SelectMany(at => new[] { outline[0], outline[at], outline[at + 1] });
+        })];
+        return kept.Length is 0 ? None : this with {
+            Positions = kept.Select(static corner => corner.Position).ToArray(),
+            Triangles = Enumerable.Range(0, kept.Length).Select(static at => (uint)at).ToArray(),
+            Normals = normals.IsEmpty ? default : new(kept.Select(static corner => corner.Normal).ToArray()),
+            Coordinates = coordinates.IsEmpty ? default : new(kept.Select(static corner => corner.Coordinate).ToArray()),
+            Slots = Named(Slots),
+            Parts = Named(Parts),
+        };
+
+        Corner[] Side(int from, int to) {
+            (float here, float next) = (heights[triangles.Span[from]], heights[triangles.Span[to]]);
+            Corner corner = At(from);
+            return (here <= 0f, next <= 0f) switch {
+                (true, true) => [corner],
+                (false, false) => [],
+                (true, false) => [corner, corner.Toward(At(to), here / (here - next))],
+                (false, true) => [corner.Toward(At(to), here / (here - next))],
+            };
+        }
+
+        Corner At(int corner) => new(corner / 3, positions.Span[(int)triangles.Span[corner]], normals.IsEmpty ? default : normals.Span[corner], coordinates.IsEmpty ? default : coordinates.Span[corner]);
+
+        ReadOnlyMemory<uint> Named(ReadOnlyMemory<uint> names) => names.IsEmpty ? default : kept.Where(static (_, at) => at % 3 is 0).Select(corner => names.Span[corner.Triangle]).ToArray();
     }
 
     [Description("The same mesh with its frame worked into its positions, its normals and the order of its corners")]
