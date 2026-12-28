@@ -14,8 +14,8 @@ from expression.collections import seq
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import Icon, icon_declarations
-from rasm.addons.layout.items import Content, drawing, IconKeywords, LayoutIcon
+from rasm.addons.icons import Icon, icon_declarations, IconKeywords, LayoutIcon
+from rasm.addons.layout.items import Content, drawing
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attachment
@@ -185,7 +185,7 @@ class Property:
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Attached forms, icons and operators the control reads."""
-        return (*self.path.prerequisites, *(self.search.prerequisites if self.search is not None else ()), *icon_declarations(option.of_optional(self.icon)), *self._required)
+        return (*self.path.prerequisites, *(self.search.prerequisites if self.search is not None else ()), *icon_declarations(self.icon), *self._required)
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires what every page reaches."""

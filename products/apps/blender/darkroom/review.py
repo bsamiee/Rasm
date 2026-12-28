@@ -1,7 +1,6 @@
 """Darkroom's Image Editor: its readings, proof, comparisons, history, meter and color charts, and the keys that reach them."""
 
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final
 
 from bl_ui.space_image import IMAGE_HT_header, IMAGE_PT_image_properties
@@ -10,7 +9,6 @@ import bpy
 from expression import Option
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import TurnedIcons
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
@@ -79,7 +77,6 @@ declarations: Final = (
     history,
     hold_original,
     meter,
-    TurnedIcons(turns=MappingProxyType({VERTICAL: FLIP})),
     calibration,
     calibration.panel.placed(EditorRegion.of(IMAGE_PT_image_properties)),
     calibration.node_panel.placed(EditorRegion.of(NODE_PT_active_node_generic)),

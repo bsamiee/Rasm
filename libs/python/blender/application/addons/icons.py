@@ -1,12 +1,13 @@
-"""Blender's icons, packaged SVG icons in the color of the text beside them, and pictures an extension draws in panels and menus."""
+"""Icons a layout draws beside text, packaged SVG files among them, and previews an extension writes pixels into."""
 
 from collections import defaultdict, OrderedDict
-from collections.abc import Callable, Generator, Hashable, Mapping
+from collections.abc import Callable, Generator, Hashable
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from functools import cache, partial
 from itertools import count
 from pathlib import Path
-from typing import Final, Self, TYPE_CHECKING
+from typing import Final, Self, TYPE_CHECKING, TypedDict
 
 import bpy
 import bpy.utils.previews
@@ -17,12 +18,12 @@ from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.registration.declarations import Declaration
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.theme import Checker, Color, Metrics
+from rasm.addons.theme import Checker, CLEAR, Color, label_color, Metrics, WidgetRole
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -34,32 +35,74 @@ _COLORS_PER_ICON: Final = 8
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Icon = rna_enums.IconItems | Path | bpy.types.ID
-type IconValue = Callable[[Color], int]
+type Icon = rna_enums.IconItems | Path | bpy.types.ID | int
+
+
+class IconKeywords(TypedDict, total=False):
+    """Icon argument of a layout function."""
+
+    icon: "rna_enums.IconItems"
+    icon_value: int
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutIcon:
+    """Icon resolved for one extension: Blender's own by name, an SVG file of the extension, a data-block's, or a preview's by its number."""
+
+    source: Icon | None
+    value: Callable[[Color], int] | None = None
+
+    @staticmethod
+    def of(addon: Addon, source: Icon | None, /) -> "Outcome[LayoutIcon]":
+        """Resolves the icon, refusing a name Blender lacks or a file the extension lacks."""
+        match source:
+            case None:
+                return Ok(LayoutIcon(None))
+            case Path():
+                packaged = _PACKAGED.get(addon).to_result_with(lambda: Fault.of(Reason.ABSENT, icon_folder(addon), member=source))
+                return packaged.bind(lambda icons: icons.value(source)).map(partial(LayoutIcon, source))
+            case bpy.types.ID():
+                return Ok(LayoutIcon(source, lambda _color: bpy.types.UILayout.icon(source)))
+            case int():
+                return Ok(LayoutIcon(source, lambda _color: source))
+            case name:
+                found = option.of_optional(_builtin_icon(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.UILayout, member=name))
+                return found.map(lambda value: LayoutIcon(name, lambda _color: value))
+
+    @property
+    def name(self) -> "rna_enums.IconItems":
+        """Built-in icon for a layout function that takes a name alone, `NONE` for any other."""
+        return "NONE" if self.source is None or isinstance(self.source, Path | bpy.types.ID | int) else self.source
+
+    def keywords(self, layout: bpy.types.UILayout, context: bpy.types.Context, widget: WidgetRole | None = None, /, *, selected: bool = False) -> IconKeywords:
+        """Keyword showing the icon, a packaged one in the text color of its widget."""
+        match self.source, self.value:
+            case str(), _:
+                return {"icon": self.name}
+            case _, None:
+                return {}
+            case Path(), tinted:
+                return {"icon_value": tinted(label_color(context, layout.emboss, widget, selected=selected))}
+            case _, value:
+                return {"icon_value": value(CLEAR)}
 
 
 class _PackagedIcons:
     """Preview collection of one extension's SVG files, each in the colors it was last drawn in."""
 
-    __slots__ = ("alpha", "collection", "drawn", "folder", "turns")
+    __slots__ = ("alpha", "collection", "drawn", "folder")
 
     def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
         self.collection, self.folder = collection, folder
         self.alpha: Callable[[Path], NDArray[numpy.float32]] = cache(partial(_rasterized, collection))
         self.drawn: defaultdict[str, OrderedDict[str, int]] = defaultdict(OrderedDict)
-        self.turns: Mapping[Path, Path] = {}
 
-    def holds(self, source: Path, /) -> bool:
-        return source.suffix == ".svg" and not source.is_absolute() and ".." not in source.parts and (self.folder / source).is_file()
-
-    def value(self, source: Path, /) -> Outcome[IconValue]:
-        turned = self.turns.get(source)
-        file = turned or source
-        if not self.holds(file):
+    def value(self, source: Path, /) -> Outcome[Callable[[Color], int]]:
+        file = self.folder / source
+        if source.suffix != ".svg" or source.is_absolute() or ".." in source.parts or not file.is_file():
             return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
         try:
-            coverage = self.alpha(self.folder / file)
-            return Ok(partial(self._tinted, repr((source, turned)), numpy.rot90(coverage) if turned is not None else coverage))
+            return Ok(partial(self._tinted, source.as_posix(), self.alpha(file)))
         except (OSError, RuntimeError, ValueError) as error:
             return Error(Fault.of(BlenderReason.REFUSED, self.folder / source, error))
 
@@ -79,29 +122,6 @@ class _PackagedIcons:
         for oldest in tuple(drawn)[:-_COLORS_PER_ICON]:
             del drawn[oldest], self.collection[oldest]
         return drawn[name]
-
-
-class TurnedIcons(msgspec.Struct, frozen=True, kw_only=True):
-    """Icons that are another packaged SVG turned a quarter clockwise, by the path each is named with."""
-
-    turns: Mapping[Path, Path]
-
-    def declarations(self, addon: Addon) -> Declarations:
-        """Holds the names while the extension stays registered."""
-
-        @contextmanager
-        def turning() -> Generator[Outcome[None]]:
-            icons = _PACKAGED[addon]
-            present = accumulated(Ok(None) if icons.holds(file) else Error(Fault.of(Reason.ABSENT, icons.folder, member=file)) for file in self.turns.values()).map(lambda _: None)
-            prior = icons.turns
-            try:
-                if present.is_ok():
-                    icons.turns = {**prior, **self.turns}
-                yield present
-            finally:
-                icons.turns = prior
-
-        return (_PACKAGED, turning())
 
 
 class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
@@ -196,23 +216,9 @@ class Previews:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def icon_value(addon: Addon, icon: Option[Icon], /) -> Outcome[Option[IconValue]]:
-    """Resolves an icon to the number a layout draws it by in a text color."""
-    stated: Path | bpy.types.ID | str | None = icon.to_optional()
-    match stated:
-        case Path() as source:
-            return _PACKAGED.get(addon).to_result_with(lambda: Fault.of(Reason.ABSENT, icon_folder(addon), member=source)).bind(lambda icons: icons.value(source)).map(Some)
-        case bpy.types.ID() as block:
-            return Ok(Some(lambda _color: bpy.types.UILayout.icon(block)))
-        case str(name):
-            return option.of_optional(_builtin_icon(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.types.UILayout, member=name)).map(lambda item: Some(lambda _color: item.value))
-        case None:
-            return Ok(NOTHING)
-
-
-def icon_declarations(icon: Option[Icon], /) -> tuple[Declaration, ...]:
+def icon_declarations(icon: Icon | None, /) -> tuple[Declaration, ...]:
     """Returns the preview collection a packaged icon draws from, none for one Blender holds."""
-    return (_PACKAGED,) if isinstance(icon.to_optional(), Path) else ()
+    return (_PACKAGED,) if isinstance(icon, Path) else ()
 
 
 def icon_folder(addon: Addon, /) -> Path:
@@ -240,9 +246,11 @@ def _opened(addon: Addon, /) -> Generator[_PackagedIcons]:
         yield _PackagedIcons(collection, icon_folder(addon))
 
 
-def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:
+@cache
+def _builtin_icon(name: str, /) -> int | None:
     prop = rna_definition(bpy.types.UILayout).functions["prop"].parameters["icon"]
-    return prop.enum_items_static.get(name) if isinstance(prop, bpy.types.EnumProperty) else None
+    item = prop.enum_items_static.get(name) if isinstance(prop, bpy.types.EnumProperty) else None
+    return None if item is None else item.value
 
 
 def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /) -> None:
@@ -276,4 +284,4 @@ PREVIEWS: Final = Resource(made=_previews)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PREVIEWS", "Icon", "PreviewKey", "Previews", "TurnedIcons", "icon_value"]
+__all__ = ["PREVIEWS", "Icon", "PreviewKey", "Previews"]

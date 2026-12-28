@@ -11,6 +11,7 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.layout.items import Content, drawing, host_draw, refusal
 from rasm.addons.layout.properties import DataPath, owner_key, Place, ResolvedPath
 from rasm.addons.operators.calls import PopupClass, PopupKind, PopupTarget
@@ -18,6 +19,7 @@ from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.registration.lifetimes import class_name
+from rasm.addons.theme import display_color, Metrics
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, rna_definition, struct_at
 from rasm.records.faults import combined, Outcome
@@ -107,7 +109,7 @@ class Panel(PopupClass, frozen=True, kw_only=True):
 
     `data` finds what the items draw over: a struct, the selected item of a list through `UIList.selected`, or a collection, which draws one panel per item. `absent` draws while it finds nothing.
     `switch` is a checkbox in the header that dims the items while off, and `expanded` a boolean holding the open state in place of the region.
-    `condition` hides the panel and `active` dims it. A panel that a button opens and no place holds registers as a popover.
+    `condition` hides the panel and `active` dims it. `icon` marks the sidebar tab. A panel that a button opens and no place holds registers as a popover.
     """
 
     items: tuple[Content, ...] = ()
@@ -128,7 +130,7 @@ class Panel(PopupClass, frozen=True, kw_only=True):
     options: frozenset[Literal["HIDE_HEADER", "HEADER_LAYOUT_EXPAND", "INSTANCED"]] = frozenset()
     order: int | None = None
     ui_units_x: int | None = None
-    icon: "rna_enums.IconItems | int | None" = None
+    icon: Icon | None = None
 
     # --- [PLACEMENT]
 
@@ -179,17 +181,17 @@ class Panel(PopupClass, frozen=True, kw_only=True):
     @override
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the panel draws, then a class for each place."""
-        content = declared_by((self.data, self.switch, self.expanded, *self.header_items, *self.items, *self.absent, *self.subpanels))
-        return (*content, Interface(lambda: Ok(self._classes(addon)))) if self.at else content
+        content = declared_by((*icon_declarations(self.icon), self.data, self.switch, self.expanded, *self.header_items, *self.items, *self.absent, *self.subpanels))
+        return (*content, Interface(lambda: LayoutIcon.of(addon, self.icon).map(partial(self._classes, addon)))) if self.at else content
 
-    def _classes(self, addon: Addon, /) -> tuple[type[bpy.types.Panel], ...]:
+    def _classes(self, addon: Addon, icon: LayoutIcon, /) -> tuple[type[bpy.types.Panel], ...]:
         parent, *children = (panel.draws(addon) for panel in (self, *self.subpanels))
+        tab = {} if icon.value is None else {"bl_icon": icon.name} if isinstance(icon.source, str) else {"bl_icon_value": icon.value(display_color(Metrics.read().theme.user_interface.wcol_tab.text))}
 
         def placed(place: EditorRegion, name: str) -> tuple[type[bpy.types.Panel], ...]:
             location = {**place.members, "bl_owner_id": addon.package, **({} if self.order is None else {"bl_order": self.order})}
             width = {} if self.ui_units_x is None else {"bl_ui_units_x": self.ui_units_x}
-            icon = {} if self.icon is None else {"bl_icon" if isinstance(self.icon, str) else "bl_icon_value": self.icon}
-            return (parent.registered(name, {**location, **width, **icon}, place.condition), *(child.registered(f"{name}_{child.panel.key}", {**location, "bl_parent_id": name}) for child in children))
+            return (parent.registered(name, {**location, **width, **tab}, place.condition), *(child.registered(f"{name}_{child.panel.key}", {**location, "bl_parent_id": name}) for child in children))
 
         return tuple(cls for place, name in zip(self.at, self.names(addon), strict=True) for cls in placed(place, name))
 
