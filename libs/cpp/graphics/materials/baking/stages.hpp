@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -131,7 +132,7 @@ private:
     auto history_bytes(std::size_t depths, std::size_t losses, std::size_t places) const -> std::array<std::size_t, 3U>;
     auto holds(const Kept_tile& kept, std::size_t begun) const -> bool;
     auto shorten(std::size_t unchanged) -> void;
-    auto inherit(std::vector<float> depths, std::size_t unchanged) -> void;
+    auto inherit(std::span<const float> depths, std::size_t unchanged) -> void;
 };
 
 }
