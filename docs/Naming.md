@@ -40,19 +40,20 @@ Trade terms already have a meaning outside this repository. Coined terms have on
 
 ## [03]-[REPOSITORY_WORDS]
 
-Repository and product words appear in package IDs and in the import path or namespace a package ID gives, and in no other declared name, string, folder or file:
+Repository and product words appear in package IDs, and as the one leading segment of an import path or namespace. No other declared name, string, folder or file holds them, except files and folders a tool names from the package ID:
 
-| [INDEX] | [LANGUAGE] | [PACKAGE_ID]      | [ID_GIVES]                                                             |
-| :-----: | :--------- | :---------------- | :--------------------------------------------------------------------- |
-|  [01]   | C#         | `Rasm.Imaging`    | Project folder and file, assembly, namespaces (`Rasm.Imaging.Files`)   |
-|  [02]   | Python     | `rasm-nodes`      | Import path `rasm.nodes` and the link under `.config/python/`          |
-|  [03]   | Rust       | `rasm-drawing`    | Crate name `rasm_drawing`                                              |
-|  [04]   | TypeScript | `@rasm/records`   | Import paths below it (`@rasm/records/<module>`)                       |
-|  [05]   | CMake      | `rasm-scheduling` | Project, primary target, `rasm-scheduling::` targets, built file names |
-|  [06]   | Swift      | `Rasm`            | Nothing, as modules take their concept (`Materials`)                   |
+| [INDEX] | [LANGUAGE] | [PACKAGE_ID]                                | [IMPORT_PATH_OR_NAMESPACE] |
+| :-----: | :--------- | :------------------------------------------ | :------------------------- |
+|  [01]   | C#         | `Rasm.Imaging`, its project folder and file | `Rasm.Imaging.Files`       |
+|  [02]   | Python     | `rasm-records`, `rasm-blender-<package>`    | `rasm.<package>` for both  |
+|  [03]   | Rust       | `rasm-drawing`                              | `rasm_drawing`             |
+|  [04]   | TypeScript | `@rasm/records`                             | `@rasm/records/<module>`   |
+|  [05]   | CMake      | `rasm-scheduling`, its primary target       | None in C++, C or MSL      |
+|  [06]   | Swift      | `Rasm`                                      | None, modules omit it      |
 
+- Packages that only run in a host have the host's name in their ID (`rasm-rhino-<package>`, `rasm-blender-<package>`)
 - C++ namespaces take `<category>::<package>`, shader functions a host finds by name `<package>_<name>`, and C names their library's field
-- Products take their own name as package ID, which gives their folder, bundle, command and root namespace. Types inside omit it
+- Products take their own name as package ID, folder, bundle, command and leading namespace segment. Types inside omit it
 - Environment variables, macros, metadata keys and log fields name their concept
 
 ## [04]-[CASING]
