@@ -567,11 +567,11 @@ static inline auto dyed_along(const material_dyeing dyeing, const float3 own, co
         const float middle = dye_length(dyeing) * turns.x - dyeing.step * (turns.y - bundle) + metal::dot(fallen, float2(dyeing.slip, dyeing.stray));
         const float width = metal::max3(span, dyeing.bleed, FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
         const auto length = [&](const uint index) { return metal::max(dyeing.stretches.first[index].length, FLT_MIN); };
-        const auto laid = [&](const float3 sum, const uint index, const float share) {
+        const auto dipped = [&](const float3 sum, const uint index, const float share) {
             const material_dye_stretch stretch = dyeing.stretches.first[index];
             return sum + share * metal::mix(own, float3(stretch.color), stretch.share);
         };
-        return sequence_fold(dyeing.stretches.count, dyeing.mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), float3(0.0F), length, laid);
+        return sequence_fold(dyeing.stretches.count, dyeing.mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), float3(0.0F), length, dipped);
     };
     return dyeing.stretches.count > 0U ? stretched() : own;
 }

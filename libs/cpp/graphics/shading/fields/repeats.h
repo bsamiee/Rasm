@@ -90,12 +90,12 @@ static inline float pattern_line_change(const float ahead, const float aside) {
 }
 
 static inline Pattern_fit pattern_joined(const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
-    const float c = lines.cosine;
-    const float s = lines.sine;
-    const packed_float2 own = {c * across.x + s * across.y, c * down.x + s * down.y};
-    const packed_float2 other = {c * across.y - s * across.x, c * down.y - s * down.x};
-    const float apart = pattern_line_change(c * own.x + s * own.y, c * own.y - s * own.x);
-    const float over = pattern_is_crossed(lines) ? pattern_line_change(c * other.y - s * other.x, c * other.x + s * other.y) : 0.0F;
+    const float cosine = lines.cosine;
+    const float sine = lines.sine;
+    const packed_float2 own = {cosine * across.x + sine * across.y, cosine * down.x + sine * down.y};
+    const packed_float2 other = {cosine * across.y - sine * across.x, cosine * down.y - sine * down.x};
+    const float apart = pattern_line_change(cosine * own.x + sine * own.y, cosine * own.y - sine * own.x);
+    const float over = pattern_is_crossed(lines) ? pattern_line_change(cosine * other.y - sine * other.x, cosine * other.x + sine * other.y) : 0.0F;
     const float change = apart > over ? apart : over;
     const Pattern_fit fit = {across, down, across.x * down.y > across.y * down.x ? change : __FLT_MAX__, closes};
     return fit;
@@ -245,7 +245,8 @@ struct Repeating_lattice {
 
     auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
         constexpr int narrow = 1 << 15;
-        const int2 halved(1 << halvings);
+        const int cells = 1 << halvings;
+        const int2 halved(cells, cells);
         const int2 across = steps[0] * halved;
         const int2 down = steps[1] * halved;
         const int2 widest = metal::max3(metal::abs(site), metal::abs(across), metal::abs(down));
