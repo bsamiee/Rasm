@@ -381,7 +381,9 @@ let layouts: [Target] = [
         exclude: ["analysis", "camera", "color", "depth", "film", "filters", "painting", "patterns", "presentation.metal", "print", "procedural", "relief", "video", "warping"], publicHeadersPath: ".",
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
-    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"),
+    .target(
+        name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/lowering.cpp", "fields/paths.cpp", "fields/preparation.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
