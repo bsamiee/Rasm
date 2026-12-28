@@ -115,6 +115,7 @@ struct Interface {
     float ambient = 1.0F;
     Film film = {};
     Seen_bundle light = {};
+    bool split = false;
 
     static constexpr constant float least_contrast = 0x1p-14F;
 
@@ -134,13 +135,14 @@ struct Interface {
     }
 
     auto lit(const thread Passage& passage, const bool dispersed = false) const -> Interface {
-        const bool spectral = dispersed || film.weight * film.layer.thickness > 0.0F;
-        return with<&Interface::light>(*this, spectral ? passage.observer() : Seen_bundle{});
+        const bool alone = passage.lane < wavelength_lanes;
+        const bool spectral = dispersed || (alone && film.weight * film.layer.thickness > 0.0F);
+        return with<&Interface::light, &Interface::split>(*this, spectral ? passage.observer() : Seen_bundle{}, alone);
     }
 
     auto operator()(const float cosine, const float scale = 1.0F) const -> float3 {
         const float index = beneath * scale;
-        return film(cosine, ambient, Phasor(index), light, float3(dielectric_fresnel(cosine, index, ambient)));
+        return film(cosine, ambient, [=](const Wavelengths) { return Phasor(index); }, light, split, float3(dielectric_fresnel(cosine, index, ambient)));
     }
 
     auto entered(const Visible_facets at) const -> float3 { return 1.0F - (1.0F - at.lost) * (*this)(at.cosine); }
@@ -250,7 +252,6 @@ struct Substance {
     float3 depth;
     float4 indices;
     Conductor conductor;
-    Phasor conductor_index;
     Rough_diffuse opaque;
     Sheet interior;
     Sheet cloud;
@@ -288,7 +289,9 @@ struct Substance {
 
     [[gnu::noinline]] auto reflectance(const float cosine) const -> float3 {
         const auto dielectric = [&] { return tint * mixed(transmitting * walled, [&] { return interface(cosine); }, [&] { return wall(cosine).reflected; }); };
-        const auto metallic = [&] { return conductance * interface.film(cosine, interface.ambient, conductor_index, interface.light, conductor(cosine)); };
+        const auto metallic = [&] {
+            return conductance * interface.film(cosine, interface.ambient, [&](const Wavelengths at) { return conductor.refractive_index(at); }, interface.light, interface.split, conductor(cosine));
+        };
         return mixed(conducting, dielectric, metallic);
     }
 
@@ -594,7 +597,6 @@ struct Base {
         const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
         const Medium medium = glass();
         const Sheet cloud = thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness) : Sheet{};
-        const Conductor conductor{surface.conductor.rgb, float3(surface.edge)};
         const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
         const float kept = 1.0F - flash();
         return {
@@ -603,8 +605,7 @@ struct Base {
             .hazed = flash() * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
-            .conductor = conductor,
-            .conductor_index = surface.film_weight * surface.film_thickness * surface.conductor.a > 0.0F ? conductor.refractive_index(interface.light.at) : Phasor(1.0F),
+            .conductor = {surface.conductor.rgb, float3(surface.edge)},
             .opaque = {kept * opaque, surface.diffuse_roughness},
             .interior = {kept * (leaf.reflected + body.reflected * float(!passage.walked)), leaf.transmitted + body.transmitted * float(!passage.walked)},
             .cloud = cloud,
