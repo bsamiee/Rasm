@@ -477,4 +477,4 @@ def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_p
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SURFACE_CHAIN", "control_socket", "displace", "object_value", "place_processes", "rain_on", "update_processes", "vary_by_object"]
+__all__ = ["SURFACE_CHAIN", "control_socket", "displace", "place_processes", "rain_on", "update_processes", "vary_by_object"]
