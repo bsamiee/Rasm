@@ -99,12 +99,7 @@ class DisplayFollowing(msgspec.Struct, frozen=True):
             return accumulated(starmap(matched, shown)).map(lambda moved: Some("Follow Display Device") if moved else NOTHING)
 
         with addon.scheduler.deferred(followed) as defer:
-
-            def notified() -> Outcome[None]:
-                defer()
-                return Ok(None)
-
-            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), notified),)
+            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), lambda: Ok(defer())),)
 
 
 class HdrWindow(Condition, frozen=True, kw_only=True):
