@@ -34,7 +34,7 @@ public static class Soundings {
         [Description("The deck as the air of these levels forms it. They rise, and the first stands on the ground. What is not derived stays as it is")]
         public unsafe CloudDeck Formed(Seq<AirLevel> levels, CloudDerived derived = CloudDerived.All) {
             using PinnedMemory pins = new();
-            effect_cloud_deck stated = deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default);
+            effect_cloud_deck stated = deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: 0u, volume_scale: 0f, paint_look_colors: default, paint_look_glow: default);
             shading_weather_level[] rows = [.. levels.Map(static level => new shading_weather_level {
                 height = (float)level.Height.Meters, temperature = (float)level.Temperature.Kelvins, dew_point = (float)level.DewPoint.Kelvins, wind = Atmospheres.Upright(level.Wind),
             })];

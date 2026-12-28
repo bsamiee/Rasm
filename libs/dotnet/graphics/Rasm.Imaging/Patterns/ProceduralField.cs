@@ -72,7 +72,7 @@ public closed record ProceduralField {
         public Option<Picture> Galaxy { get; init; }
         [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
         [Description("Share of their energy there, in red")] public Option<Picture> Energy { get; init; }
-        public Seq<KernelVolume> Volumes { get; init; }
+        public Seq<VolumeGrid> Volumes { get; init; }
     }
 
     [Description("Share of the light of the strongest sun or moon of a sky that its clouds let through to each surface, and to open water or ground at a height")]

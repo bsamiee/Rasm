@@ -49,6 +49,7 @@ internal static class SolvedMatter {
     private const double EmberRate = 700d;
     private const double EmberLife = 12d;
     private const float CloudWarmth = 10f;
+    private const float CloudWater = 0.001f;
     private const float CloudEdge = 0.1f;
     private const float CloudSpacings = 3f;
     private const int Thermals = 9;
@@ -78,7 +79,7 @@ internal static class SolvedMatter {
         return effect switch {
             Effect<VolumeScene> { State: var scene } => scene.Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? Some(Sparked(scene)) : Filled(scene),
             Effect<Sky> { State: var sky } => Flowing(sky.Clock, sky.Clouds.Choose(deck => deck.Body is CloudVolume body
-                ? Some(((int)body.Grid, FluidQuantity.Temperature, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
+                ? Some(((int)body.Grid, FluidQuantity.Smoke, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
             Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(number => progress =>
                 from scenes in IO.lift(static () => s_scenes.Value)
                 from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Some(progress))
@@ -216,7 +217,7 @@ internal static class SolvedMatter {
         }, interval);
     }
 
-    [Description("Rising air of several thermals, whose warmth stands for the cloud. They lie in a spiral that fills the floor, each a little weaker than the one before it")]
+    [Description("Warm air of several thermals that carries the water of the cloud up. They lie in a spiral that fills the floor, each a little weaker than the one before it")]
     private static SolvedScene.Flow Flow(CloudDeck deck, CloudVolume body, NodaTime.Duration interval) {
         Vector3 size = new((float)body.SizeX.Meters, (float)deck.Depth.Meters, (float)body.SizeZ.Meters);
         float radius = SourceRadius(size);
@@ -226,7 +227,7 @@ internal static class SolvedMatter {
                 (float across, float along) = float.SinCos(deck.Seed + index * float.Pi * (3f - float.Sqrt(5f)));
                 float share = 0.36f * float.Sqrt(index / (float)Thermals);
                 return new FluidSource(SimulationShape.Ball(new Vector3(share * size.X * across, 0f, share * size.Z * along), UnitsNet.Length.FromMeters(radius))) {
-                    Supply = Warmed(AmbientFluid.Air, CloudWarmth * (1f - index / (2f * Thermals))),
+                    Supply = Warmed(AmbientFluid.Air, CloudWarmth * (1f - index / (2f * Thermals)), CloudWater),
                 };
             }).Strict(),
         }, interval);
@@ -323,7 +324,7 @@ internal static class SolvedMatter {
                 bool placed = deck.CenterX != UnitsNet.Length.Zero || deck.CenterZ != UnitsNet.Length.Zero;
                 return deck with {
                     Body = new CloudVolume {
-                        Grid = number, SizeX = side, SizeZ = side, Threshold = CloudEdge * CloudWarmth, Softness = UnitsNet.Length.FromMeters(double.Max(side.Meters.ToDouble(), deck.Depth.Meters.ToDouble()) / Cells), Kind = CloudGrid.Density,
+                        Grid = number, SizeX = side, SizeZ = side, Threshold = CloudEdge * CloudWater, Softness = UnitsNet.Length.FromMeters(double.Max(side.Meters.ToDouble(), deck.Depth.Meters.ToDouble()) / Cells), Kind = CloudGrid.Density,
                     },
                     CenterX = placed ? deck.CenterX : UnitsNet.Length.FromMeters(middle.X),
                     CenterZ = placed ? deck.CenterZ : UnitsNet.Length.FromMeters(-middle.Y),
