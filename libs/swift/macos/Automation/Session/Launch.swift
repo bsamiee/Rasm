@@ -161,7 +161,7 @@ extension ApplicationSession {
         let initial = state
         emit(.state(state: initial))
         let ready = { @Sendable (state: InstanceState) -> Bool in
-            switch state {
+            return switch state {
             case .running(let activity): activity.prompting || activity.status == .responding || activity.windows.contains(where: \.presented)
             case .failed: true
             case .exited(let termination): !termination.reportPending

@@ -211,6 +211,7 @@ extension ApplicationSession {
             let left = try remaining()
             let expiry = ContinuousClock.now.advanced(by: left)
             let stream = messages()
+            let delivery = Deferred<Void, AutomationError>()
             quitSent = true
             demanded.yield(())
             defer { quitSent = false }
@@ -221,8 +222,10 @@ extension ApplicationSession {
                     { () async throws(AutomationError) -> InstanceState in
                         let wait = clock.now.duration(to: expiryForSettlement)
                         switch try await mode.settled(in: stream, within: wait, clock: clock) {
-                        case let state?: state
-                        case nil: await self.state
+                        case let state?: return state
+                        case nil:
+                            try await delivery.value()
+                            return await self.state
                         }
                     },
                     against: { [instance] () async -> Result<InstanceState, AutomationError>? in
@@ -274,6 +277,7 @@ extension ApplicationSession {
                                 }
                             case .failure(let error): AutomationError.event(error)
                             }
+                        delivery.resolve(with: refusal.map(Result.failure) ?? .success(()))
                         return refusal.map(Result.failure)
                     })
             }
