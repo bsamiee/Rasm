@@ -61,6 +61,8 @@ struct ModelBodies: Sendable {
 
     var isOutlined: Bool { scene.objects.contains { object in !object.isHidden && object.mesh.edgeCount > 0 } }
 
+    var edgeCount: Int { scene.objects.lazy.map { object in object.isHidden ? 0 : object.mesh.edgeCount }.reduce(0, +) }
+
     func outline(of index: Int) -> viewport_body {
         let object = scene.objects[index]
         return Self.row(of: object, as: numbering.members[index], showing: nil, cut: object.cutMaterial.flatMap(scene.number) ?? UInt32(viewport_none), from: origin)

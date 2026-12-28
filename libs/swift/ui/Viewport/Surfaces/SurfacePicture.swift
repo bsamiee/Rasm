@@ -14,11 +14,19 @@ public enum SurfaceAppearance: Equatable, Sendable {
     case toned(SurfaceTones)
     case measured(SurfaceMeasure, ColorScale, under: SurfaceShade? = nil)
     case exposed(SurfaceExposure, ColorScale, pace: Int = 1)
+    case lit(ModelLight)
 
     var exposure: SurfaceExposure? {
         switch self {
-        case .plain, .headlit, .toned, .measured: nil
+        case .plain, .headlit, .toned, .measured, .lit: nil
         case .exposed(let exposure, _, _): exposure
+        }
+    }
+
+    var light: ModelLight? {
+        switch self {
+        case .plain, .headlit, .toned, .measured, .exposed: nil
+        case .lit(let light): light
         }
     }
 }
@@ -31,7 +39,15 @@ public enum SurfaceAppearance: Equatable, Sendable {
 
 extension SurfaceTones: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.record, rhs.record) && lhs.table === rhs.table && lhs.tone == rhs.tone } }
 
-extension viewport_relief: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension viewport_relief: NativeRecord {}
+
+@MemberwiseInit(.public) public struct SurfaceLit: Sendable {
+    @Init(label: "_") public var radiance: any MTLTexture
+    public var depths: any MTLTexture
+    public var identities: (any MTLTexture)? = nil
+    public var camera: Camera
+    public var tolerance: Float = 0.004
+}
 
 @MemberwiseInit(.public) public struct SurfacePicture: Sendable {
     public enum Points: Sendable {
@@ -60,6 +76,7 @@ extension viewport_relief: Equatable { public static func == (lhs: Self, rhs: Se
     public var tint: (any MTLTexture)? = nil
     public var color: (any MTLTexture)? = nil
     public var light: (any MTLTexture)? = nil
+    public var lit: SurfaceLit? = nil
     public var camera: Camera
     public var pixel: Float = 1
     public var colors: [SIMD4<Float>] = []
@@ -75,6 +92,20 @@ struct SurfaceRole: RawRepresentable, Hashable, Sendable {
     init(rawValue: UInt32) { self.rawValue = rawValue }
 
     init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
+}
+
+private enum Shading {
+    case occluded(viewport_occlusion)
+    case shadowed(SurfaceShadow)
+    case relieved(viewport_relief)
+
+    func plan(of surface: SurfacePicture, over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        switch self {
+        case .occluded(let occlusion): try surface.occluded(occlusion, over: scene, writing: [.picture: picture])
+        case .shadowed(let shadow): try surface.shadowed(by: shadow, over: scene, into: picture)
+        case .relieved(let relief): try surface.relieved(relief, over: scene, into: picture)
+        }
+    }
 }
 
 // --- [TONES] ---------------------------------------------------------------------------
@@ -96,13 +127,29 @@ extension viewport_relief {
 
 extension SurfacePicture {
     public func encode(
-        _ appearance: SurfaceAppearance = .plain, relief: viewport_relief? = nil, marks: [SurfaceMarks] = [], into picture: any MTLTexture, graph: inout PassGraph
+        _ appearance: SurfaceAppearance = .plain, occlusion: viewport_occlusion? = nil, shadow: SurfaceShadow? = nil, relief: viewport_relief? = nil, reflection: SurfaceReflection? = nil,
+        marks: [SurfaceMarks] = [], into picture: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) {
-        let toned = try relief == nil ? picture : plane(.rgba16Float, "Viewport.Toned", graph: &graph)
-        let colored = try colored(as: appearance, into: toned, graph: &graph)
-        let relieved = try relief.map { relief throws(RenderingError) in Pass.plan(try self.relieved(relief, over: toned, into: picture)) }
+        let steps = [occlusion.map(Shading.occluded), shadow.map(Shading.shadowed), relief.map(Shading.relieved)].compactMap(\.self)
+        let planes = try steps.map { _ throws(RenderingError) in try plane(.rgba16Float, "Viewport.Toned", graph: &graph) } + [picture]
+        let colored = try colored(as: appearance, into: planes[0], graph: &graph)
+        let shaded = try zip(steps, zip(planes, planes.dropFirst())).map { step, pair throws(RenderingError) in Pass.plan(try step.plan(of: self, over: pair.0, into: pair.1)) }
+        let mirrored = try reflection.map { reflection throws(RenderingError) in
+            let light = try plane(.rgba16Float, "Viewport.Mirrored", graph: &graph)
+            return try [Pass.plan(self.mirrored(reflection, over: picture, into: light))] + ImagePresentation().passes(light, into: picture, load: .load)
+        }
         let marked = try marks.map { marks throws(RenderingError) in try self.marked(marks, over: picture, graph: &graph) }
-        try graph.encode(colored + [relieved].compactMap(\.self) + marked.flatMap(\.self), label: "Viewport.Tones")
+        try graph.encode(colored + shaded + (mirrored ?? []) + marked.flatMap(\.self), label: "Viewport.Tones")
+    }
+
+    public func lit(by light: SurfaceLit, gain: Float = 1, surroundings: Float = 0, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        let record = viewport_lighting(
+            camera: try camera.view(of: picture), light: try light.camera.measured(from: camera.origin).view(of: light.radiance), gain: gain, tolerance: light.tolerance, surroundings: surroundings)
+        let inputs = reading([
+            SurfaceRole(viewport_lit_role.light): light.radiance, SurfaceRole(viewport_lit_role.light_depths): light.depths, SurfaceRole(viewport_lit_role.light_identities): light.identities,
+            SurfaceRole(viewport_lit_role.tint): tint, SurfaceRole(viewport_lit_role.scene): scene
+        ])
+        return Pass.Plan(viewport_lit_plan, record, reading: inputs, writing: [SurfaceRole(viewport_lit_role.picture): .texture(picture)], library: Self.library)
     }
 
     private func colored(as appearance: SurfaceAppearance, into picture: any MTLTexture, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
@@ -120,6 +167,10 @@ extension SurfacePicture {
             case let light?: return [try scale.pass(light, covering: .y, into: picture)]
             case nil: throw .unmet(.requiredInput)
             }
+        case .lit(let light):
+            let beneath = try self.lit == nil ? picture : plane(.rgba16Float, "Viewport.Unlit", graph: &graph)
+            let lit = try self.lit.map { lit throws(RenderingError) in Pass.plan(try self.lit(by: lit, gain: light.gain, surroundings: light.surroundings, over: beneath, into: picture)) }
+            return try colored(as: .headlit(shade: light.shade), into: beneath, graph: &graph) + [lit].compactMap(\.self)
         }
     }
 

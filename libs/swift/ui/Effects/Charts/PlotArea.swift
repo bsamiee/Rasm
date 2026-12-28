@@ -125,4 +125,4 @@ extension ChartFrame {
     }
 }
 
-extension ChartLayer { fileprivate func equals(_ other: any ChartLayer) -> Bool { other as? Self == self } }
+extension ChartLayer { package func equals(_ other: any ChartLayer) -> Bool { other as? Self == self } }

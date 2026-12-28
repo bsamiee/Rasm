@@ -24,7 +24,7 @@ internal import simd
             let target = try device.output(.rgba32, width, height)
             var record = viewport_shadow.contact
             (record.reach, record.contact.thickness, record.contact.steps, record.contact.soft) = (0.5, 0.2, 16, depths)
-            _ = try await Renderer.shared(for: device).run([.plan(surface.shadowed(record, toward: SIMD3(-1, 0, -0.2), into: target))])
+            _ = try await Renderer.shared(for: device).run([.plan(surface.shadowed(by: SurfaceShadow(toward: SIMD3(-1, 0, -0.2), record: record), into: target))])
             return try target.raster(.rgba32)[9, 2].x
         }
         let near = try await shadow(fadingOver: SIMD2(0.15, 0.6))
@@ -63,7 +63,7 @@ internal import simd
         let cloud = try SplatCloud([splat], harmonics: [red], degree: .constant, from: site, on: device)
         let target = try device.output(.rgba32, side, side)
         _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
-            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(cloud, into: target, graph: &graph)
+            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(ModelCloud(cloud), into: target, graph: &graph)
             try graph.encode(passes)
         }.completion()
         let shown = try target.raster(.rgba32)
@@ -82,7 +82,7 @@ internal import simd
         let cloud = try SplatCloud([splat], harmonics: [SplatCloud.Harmonic(.zero)], degree: .constant, on: device)
         let target = try device.output(.rgba32, side, side)
         _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
-            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(cloud, into: target, graph: &graph)
+            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(ModelCloud(cloud), into: target, graph: &graph)
             try graph.encode(passes)
         }.completion()
         let place = try #require(camera.place(of: distance * way))

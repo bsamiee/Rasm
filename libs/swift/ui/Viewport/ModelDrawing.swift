@@ -1,4 +1,5 @@
 public import Effects
+internal import EffectsLayout
 internal import IdentifiedCollections
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
@@ -6,6 +7,7 @@ public import Rendering
 internal import ShadingLayout
 internal import Synchronization
 internal import ViewportLayout
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,8 +28,11 @@ final class RetainedModel: Sendable {
     }
 
     let memory = SurfaceMemory()
-    let rays = ModelRays()
+    let rays: ModelRays
+    let light: LitModel
     private let state = Mutex(State())
+
+    init(beside shared: SharedModel) { (rays, light) = (ModelRays(shared.rays), LitModel(shared.light)) }
 
     func bodies(of scene: ModelScene, from pose: CameraPose, on device: any MTLDevice) throws(RenderingError) -> ModelBodies {
         try state.withLock { held throws(RenderingError) in
@@ -80,6 +85,11 @@ final class RetainedModel: Sendable {
     }
 
     func hold(_ surfaces: Surfaces, in planes: SurfacePlanes) { state.withLock { held in held.drawn = (planes, surfaces) } }
+}
+
+final class SharedModel: Sendable {
+    let rays = SharedRays()
+    let light = SharedLight()
 }
 
 final class ModelTurns: Sendable {
@@ -168,13 +178,13 @@ struct ModelDrawing {
 
     // --- [LAYERS]
 
-    func layers(_ layers: [SurfaceLayers], of bodies: ModelBodies, behind depth: any MTLTexture, through planes: LayerPlanes, over picture: any MTLTexture) -> [Pass] {
+    func layers(_ layers: [SurfaceLayers], of bodies: ModelBodies, behind depth: any MTLTexture, before nearest: (any MTLTexture)?, through planes: LayerPlanes, over picture: any MTLTexture) -> [Pass] {
         let gathered: [MTLColorWriteMask] = [[], .all, .all, .all, .all, .all]
         let resolved: [MTLColorWriteMask] = [.all, [], [], [], [], []]
         return zip(layers, draws.layers).compactMap { layer, draw in
             draw.map { draw -> Pass in
                 let record = Pass.Argument.value(layer.record(focusing: layer.focus.flatMap(bodies.parts) ?? 0..<UInt32.max, colors: UInt32(bodies.scene.materials.count)))
-                let read = fragmentInputs.merging([.buffer(2): record, .buffer(3): .buffer(bodies.colors), .texture(0): .texture(depth)]) { _, own in own }
+                let read = fragmentInputs.merging([.buffer(2): record, .buffer(3): .buffer(bodies.colors), .texture(0): .texture(depth), .texture(1): .texture(nearest)]) { _, own in own }
                 return .render(descriptor: planes.descriptor(over: picture), label: "Viewport.Layers") {
                     command("viewport_surface_vertex", "viewport_layers_gather", draw, vertexBindings: vertexInputs, fragmentBindings: read, writing: gathered)
                     fullscreen("viewport_layers_resolve", with: [.buffer(2): record], writing: resolved)
@@ -185,11 +195,17 @@ struct ModelDrawing {
 }
 
 struct ModelPicture {
+    private struct Shown {
+        let picture: any MTLTexture
+        let nearest: (any MTLTexture)?
+    }
+
     let style: ModelStyle
     let bodies: ModelBodies
     let buffer: any MTLBuffer
     let shares: ModelShares
     let rays: SurfaceRays?
+    let light: LitModel.Shown?
     let retained: RetainedModel
     let session: ComputeEffectSession
 
@@ -219,25 +235,57 @@ struct ModelPicture {
             points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, tint: held.planes.colors, camera: camera, pixel: pixel,
             colors: scene.materials.map(\.color), cuts: style.section.planes)
         picture.number = { material in scene.number(of: material) }
-        let isRefining = try lit(&picture, as: surfaces, face: face, graph: &graph)
+        picture.lit = light?.lit(numbered: bodies.numbering)
+        let isRefining = try studied(&picture, as: surfaces, face: face, graph: &graph)
         picture = try picture.textured(style.textures, graph: &graph)
-        try picture.encode(rays == nil && style.surface.exposure != nil ? .plain : style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
+        try picture.encode(
+            rays == nil && style.surface.exposure != nil ? .plain : style.surface, occlusion: style.occlusion, shadow: style.shadow, relief: style.relief, reflection: style.reflection,
+            marks: style.marks, into: held.picture, graph: &graph)
         let isInking =
             try style.lines.map { lines throws(RenderingError) in
                 let ink = try session.instance(face).resources(of: ModelInk.self, for: device.registryID, in: graph) { _ in ModelInk() }
                 let drawing = ModelInk.Drawing(surfaces: surfaces, lines: lines, size: SIMD2(width, height), pixel: pixel)
                 return try ink.encode(lines, of: bodies, over: picture, cut: style.section, as: drawing, into: held.picture, graph: &graph)
             } ?? false
+        let clouded = try self.clouded(picture, by: scene.clouds.filter { cloud in !cloud.isHidden }[...], over: Shown(picture: held.picture, nearest: nil), graph: &graph)
+        let charts = scene.charts.enumerated().sorted { one, other in simd_distance(one.element.middle, pose.eye) > simd_distance(other.element.middle, pose.eye) }
+        let shown = try hung(picture, with: charts[...], over: clouded, face: face, graph: &graph)
         switch style.layers.isEmpty {
         case true: ()
         case false:
             let planes = try session.resources(of: LayerPlanes.self, for: (width, height), in: graph) { _ throws(RenderingError) in try LayerPlanes(width: width, height: height, on: device) }
-            try graph.encode(drawing.layers(style.layers, of: bodies, behind: held.planes.depth, through: planes, over: held.picture), label: "Viewport.Layers")
+            try graph.encode(drawing.layers(style.layers, of: bodies, behind: held.planes.depth, before: shown.nearest, through: planes, over: shown.picture), label: "Viewport.Layers")
         }
-        return (held.picture, camera, isRefining || isInking)
+        return (shown.picture, camera, isRefining || isInking)
     }
 
-    private func lit(_ picture: inout SurfacePicture, as surfaces: RetainedModel.Surfaces, face: Int, graph: inout PassGraph) throws(RenderingError) -> Bool {
+    private func plane(_ format: MTLPixelFormat, like picture: any MTLTexture, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let usage: MTLTextureUsage = format == .rgba16Float ? [.shaderRead, .shaderWrite, .renderTarget] : [.shaderRead, .shaderWrite]
+        return try graph.texture(SurfacePlanes.descriptor(format, width: picture.width, height: picture.height, usage: usage), label: "Viewport.Shown")
+    }
+
+    private func clouded(_ surface: SurfacePicture, by clouds: ArraySlice<ModelCloud>, over shown: Shown, graph: inout PassGraph) throws(RenderingError) -> Shown {
+        switch clouds.first {
+        case nil: return shown
+        case let cloud?:
+            let next = Shown(picture: try plane(.rgba16Float, like: shown.picture, graph: &graph), nearest: try plane(.r32Float, like: shown.picture, graph: &graph))
+            let written = next.nearest.map { nearest in [effect_sprites_role.nearest: nearest] } ?? [:]
+            try graph.encode(surface.splatted(cloud, cut: style.section, over: shown.picture, into: next.picture, writing: written, graph: &graph), label: "Viewport.Splats")
+            return try clouded(surface, by: clouds.dropFirst(), over: next, graph: &graph)
+        }
+    }
+
+    private func hung(_ surface: SurfacePicture, with charts: ArraySlice<(offset: Int, element: ModelChart)>, over shown: Shown, face: Int, graph: inout PassGraph) throws(RenderingError) -> Shown {
+        switch charts.first {
+        case nil: return shown
+        case let chart?:
+            let next = Shown(picture: try plane(.rgba16Float, like: shown.picture, graph: &graph), nearest: shown.nearest)
+            try surface.hung(chart.element, before: shown.nearest, over: shown.picture, into: next.picture, session: session.instance(face).instance(chart.offset), graph: &graph)
+            return try hung(surface, with: charts.dropFirst(), over: next, face: face, graph: &graph)
+        }
+    }
+
+    private func studied(_ picture: inout SurfacePicture, as surfaces: RetainedModel.Surfaces, face: Int, graph: inout PassGraph) throws(RenderingError) -> Bool {
         switch (style.surface, rays) {
         case (.exposed(let exposure, _, let pace), let rays?):
             let (width, height) = (picture.points.texture.width, picture.points.texture.height)
@@ -247,7 +295,7 @@ struct ModelPicture {
             let isRefining = try held.encode(.init(surfaces: surfaces, exposure: exposure, isFaceted: style.isFaceted), of: picture, through: rays, pace: pace, graph: &graph)
             picture.light = held.values
             return isRefining
-        case (.exposed, nil), (.plain, _), (.headlit, _), (.toned, _), (.measured, _): return false
+        case (.exposed, nil), (.plain, _), (.headlit, _), (.toned, _), (.measured, _), (.lit, _): return false
         }
     }
 
@@ -301,13 +349,18 @@ extension ModelScene {
     @discardableResult public func encode(_ style: ModelStyle, from pose: CameraPose, into textures: EffectTextures, in frame: EffectFrame, graph: inout PassGraph) throws(RenderingError) -> Bool {
         let (target, session) = (textures.destination, try textures.session.turn(in: &graph))
         let (width, height, pixel) = (target.width, target.height, Float(frame.context.pixelLength))
-        let retained = try session.resources(of: RetainedModel.self, for: session.device.registryID, in: graph) { _ in RetainedModel() }
+        let shared = try textures.session.resources(of: SharedModel.self, for: session.device.registryID, in: graph) { _ in SharedModel() }
+        let retained = try session.resources(of: RetainedModel.self, for: session.device.registryID, in: graph) { _ in RetainedModel(beside: shared) }
         let bodies = try retained.bodies(of: self, from: pose, on: session.device)
         let buffer = try retained.write(bodies, on: session.device, graph: &graph)
         bodies.numbering.reside(in: &graph)
         let layers = style.layers.map(\.subject)
         let rays = try style.surface.exposure == nil ? nil : retained.rays.rays(of: bodies, among: layers, on: session.device, graph: &graph)
-        let view = ModelPicture(style: style, bodies: bodies, buffer: buffer, shares: retained.shares(of: bodies, among: layers), rays: rays, retained: retained, session: session)
+        let shares = retained.shares(of: bodies, among: layers)
+        let light = try style.surface.light.map { light throws(RenderingError) in
+            try retained.light.shown(for: LitModel.Subject(bodies, shown: shares.surfaces, by: light, from: pose, width: width, height: height))
+        }
+        let view = ModelPicture(style: style, bodies: bodies, buffer: buffer, shares: shares, rays: rays, light: light?.light, retained: retained, session: session)
         let drawn =
             switch try pose.lens.isRound {
             case false: try view.drawn(from: pose, width: width, height: height, pixel: pixel, graph: &graph)
@@ -315,7 +368,8 @@ extension ModelScene {
             }
         let mapping = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: frame.context.destination))
         try graph.encode(ImagePresentation(blend: .disabled).passes(drawn.picture, into: target, color: mapping), label: "Viewport.Picture")
-        drawn.isRefining ? session.requestFrame() : ()
-        return drawn.isRefining
+        let isRefining = drawn.isRefining || light?.isRefining ?? false
+        isRefining ? session.requestFrame() : ()
+        return isRefining
     }
 }

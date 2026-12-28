@@ -2,6 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 #include "graphics/shading/camera.h"
@@ -15,7 +17,8 @@
 
 enum : uint32_t {
     viewport_surface_roles MEANING("Roles every operation on a surface starts with, those of viewport_surface_role. Its kernels bind them in that order after the pictures they write, and their own "
-                                   "after them. Their camera has a rectilinear or parallel lens without distortion, and a plan refuses any other. Terrain takes every lens") = 4U
+                                   "after them. Their camera has a rectilinear or parallel lens without distortion, and a plan refuses any other. Terrain takes every lens") = 4U,
+    viewport_section_most_planes = 8U
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,6 +44,12 @@ typedef struct viewport_plane {
 #endif
 } viewport_plane;
 
+typedef struct viewport_cut {
+    viewport_plane planes MEANING("Planes whose normal points to the side taken away")[viewport_section_most_planes];
+    uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_section_most_planes, "Planes used, 0 to take nothing away");
+    uint32_t notched MEANING("1 takes away only what lies beyond every plane, as a cutaway does. 0 takes away what lies beyond any of them, as a section box does");
+} viewport_cut;
+
 typedef struct viewport_identity {
     uint32_t object MEANING("Number the caller gives an object, or a part it wants told apart");
     uint32_t material PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives a material");
@@ -48,6 +57,7 @@ typedef struct viewport_identity {
 } viewport_identity;
 
 static_assert(sizeof(viewport_plane) == 36U && alignof(viewport_plane) == 4U);
+static_assert(sizeof(viewport_cut) == 296U && alignof(viewport_cut) == 4U && __builtin_offsetof(viewport_cut, count) == 288U);
 static_assert(sizeof(viewport_identity) == 12U && alignof(viewport_identity) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,6 +74,15 @@ static inline viewport_identity viewport_identity_unpacked(const simd_uint2 pack
 
 #ifdef __METAL_VERSION__
 namespace viewport {
+
+static inline auto kept(constant viewport_cut& cut, const float3 point) -> bool {
+    const Steps<viewport_section_most_planes> planes(cut.count);
+    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) {
+        const viewport_plane plane = cut.planes[index];
+        return held + uint(metal::dot(plane.normal(), point - float3(plane.origin)) > 0.0F);
+    });
+    return planes.count == 0U || passed < (cut.notched != 0U ? planes.count : 1U);
+}
 
 // --- [CAMERA]
 

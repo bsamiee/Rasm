@@ -39,6 +39,7 @@ final class ModelNumbering: Equatable, Sendable {
         let rows: Range<Int>
         let rank: UInt32
         let material: UInt32
+        let slots: [UInt32]
         let materials: UInt64
         let cuts: [UInt32]
     }
@@ -75,7 +76,7 @@ final class ModelNumbering: Equatable, Sendable {
         members = objects.enumerated().map { index, object in
             let address = materials.map { materials in materials.gpuAddress + UInt64(starts[index] * MemoryLayout<UInt32>.stride) } ?? 0
             return Member(
-                firstPart: UInt32(firstParts[index]), rows: firstRows[index]..<firstRows[index + 1], rank: ranks[index], material: slots[index][0], materials: lists[index].isEmpty ? 0 : address,
+                firstPart: UInt32(firstParts[index]), rows: firstRows[index]..<firstRows[index + 1], rank: ranks[index], material: slots[index][0], slots: slots[index], materials: lists[index].isEmpty ? 0 : address,
                 cuts: object.mesh.parts.map { part in naming == .slots ? UInt32(part.slot) : number(object.material(cutting: part)) })
         }
         owners = objects.enumerated().flatMap { index, object in repeatElement(index, count: object.mesh.parts.count) }

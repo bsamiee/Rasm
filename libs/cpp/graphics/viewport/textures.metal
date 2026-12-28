@@ -112,3 +112,36 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
     const float4 kept = raised ? float4(surface.normal, 1.0F) : lower;
     output.write(surface.coverage > 0.0F ? (chosen ? laid() : kept) : float4(0.0F), pixel);
 }
+
+[[kernel]] void viewport_boarded(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const viewport::Surface_textures given,
+    const metal::texture2d<float> picture [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> nearest [[texture(7)]],
+    const constant viewport_board& settings [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const viewport_board board = settings;
+    const viewport::View view = viewport::View::from(board.camera);
+    const float2 here = shading::sample_position(pixel);
+    const float2 size(board.size);
+    const auto point = [&](const float2 at) {
+        const Ray ray = view.ray(at);
+        return ray.origin + board.plane.hit(ray) * ray.direction;
+    };
+    const float4 behind = read_or(scene, pixel, float4(0.0F));
+    const float3 middle = point(here);
+    const float2 at = board.plane.place(middle);
+    const metal::float2x2 steps(board.plane.place(point(here + float2(1.0F, 0.0F))) - at, board.plane.place(point(here + float2(0.0F, 1.0F))) - at);
+    const float2 inside = metal::saturate(metal::min(at, size - at) / metal::max(metal::abs(steps[0]) + metal::abs(steps[1]), FLT_MIN) + 0.5F);
+    const auto shown = [&] {
+        const float2 texels = float2(texture_extent(picture)) / size * float2(1.0F, -1.0F);
+        const float surface = metal::is_null_texture(nearest) ? view.distance(given.surfaces(board.camera).placed(view)(int2(pixel))) : nearest.read(pixel).r;
+        const float seen = view.distance(middle) * (1.0F - board.bias) <= surface ? 1.0F : board.hidden;
+        const float side = metal::dot(board.plane.normal(), view.ray(here).direction) < 0.0F ? 1.0F : board.back;
+        const float share = board.opacity * seen * side * inside.x * inside.y;
+        const float4 color = anisotropic(picture, (at - float2(0.0F, size.y)) * texels, metal::float2x2(steps[0] * texels, steps[1] * texels), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+        return source_over(behind, share * color);
+    };
+    const bool met = present(middle) && view.distance(middle) > 0.0F && metal::all(inside > 0.0F);
+    output.write(met ? shown() : behind, pixel);
+}

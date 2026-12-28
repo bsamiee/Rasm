@@ -1,9 +1,29 @@
 internal import Imaging
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
 public import Rendering
 internal import ShadingLayout
 public import ViewportLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct SurfaceShadow: Equatable, Sendable {
+    public var toward: SIMD3<Double>
+    public var up: SIMD3<Double>? = nil
+    public var record: viewport_shadow = .contact
+}
+
+@MemberwiseInit(.public) public struct SurfaceReflection: Equatable, Sendable {
+    public var plane: ModelPlane? = nil
+    public var record: viewport_reflection = .ground
+}
+
+extension viewport_occlusion: NativeRecord {}
+
+extension viewport_shadow: NativeRecord {}
+
+extension viewport_reflection: NativeRecord {}
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
@@ -59,20 +79,18 @@ extension SurfacePicture {
         }
     }
 
-    public func shadowed(
-        _ shadow: viewport_shadow = .contact, toward sun: SIMD3<Double>, up: SIMD3<Double>? = nil, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture
-    ) throws(RenderingError) -> Pass.Plan {
-        var record = shadow
-        (record.camera, record.sun, record.up) = (try camera.view(of: picture), try direction(sun), try up.map(direction) ?? shadow.up)
+    public func shadowed(by shadow: SurfaceShadow, over scene: (any MTLTexture)? = nil, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        var record = shadow.record
+        (record.camera, record.sun, record.up) = (try camera.view(of: picture), try direction(shadow.toward), try shadow.up.map(direction) ?? record.up)
         return Pass.Plan(
             viewport_shadow_plan, record, reading: reading([SurfaceRole(viewport_shadow_role.scene): scene]), writing: [SurfaceRole(viewport_shadow_role.picture): .texture(picture)],
             library: Self.library)
     }
 
-    public func mirrored(_ reflection: viewport_reflection = .ground, on plane: ModelPlane? = nil, over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
-        var record = reflection
+    public func mirrored(_ reflection: SurfaceReflection = SurfaceReflection(), over scene: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        var record = reflection.record
         record.camera = try camera.view(of: picture)
-        (record.plane, record.tolerance, record.alignment) = plane.map { plane in (plane.record(in: camera), reflection.tolerance, reflection.alignment) } ?? (reflection.plane, .infinity, 0)
+        (record.plane, record.tolerance, record.alignment) = reflection.plane.map { plane in (plane.record(from: camera.origin), record.tolerance, record.alignment) } ?? (record.plane, .infinity, 0)
         return Pass.Plan(
             viewport_reflection_plan, record, reading: reading([SurfaceRole(viewport_reflection_role.scene): scene]), writing: [SurfaceRole(viewport_reflection_role.picture): .texture(picture)],
             library: Self.library)
