@@ -28,8 +28,9 @@ from rasm.mahak.grades.record import appended, recorded, standing
 from rasm.mahak.judging.judges import Client
 from rasm.mahak.judging.panels import consulted, Panel, workload
 from rasm.mahak.judging.responses import Judgment, Usage
-from rasm.mahak.rendering.drawings import Drawing, mapped
-from rasm.mahak.rendering.shaders import designed, Shaders, shaders
+from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.shaders import Shaders, shaders
+from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
@@ -77,8 +78,8 @@ class Settings:
     views: Annotated[tuple[View, ...], Parameter(consume_multiple=True, group=DRAWING, show_default=False, help="Views to draw, among those of the medium. All of them when omitted.")] = tuple(View)
     lights: Annotated[tuple[Light, ...], Parameter(consume_multiple=True, group=DRAWING, show_default=False, help="Lights to draw, among those of each view. All of them when omitted.")] = tuple(Light)
     pixels: Annotated[PositiveInt | None, Parameter(group=DRAWING, help="Columns of a drawn still, in place of those of its view.")] = None
-    source: Annotated[Path | None, Parameter(group=DRAWING, help="Include root of the material library, which forms preset chains and designs.")] = None
-    revision: Annotated[str, Parameter(group=DRAWING, help="Revision of the material library, or the files as they stand.")] = ""
+    source: Annotated[Path | None, Parameter(group=DRAWING, help="Include root of the native library, which forms preset chains and designs of materials and prints.")] = None
+    revision: Annotated[str, Parameter(group=DRAWING, help="Revision of the native library, or the files as they stand.")] = ""
 
     def catalog(self, cache: Path, /) -> Catalog:
         """Where its words are looked up, photographs a camera wrote in its own format developed into a cache."""
@@ -236,12 +237,8 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             match item.source:
                 case Captures() as captures:
                     return acquired(side, captures)
-                case Maps() as maps:
-                    return mapped(maps)
-                case Design() as design if source is not None:
-                    return designed(design, source, item.name)
-                case Design():
-                    return Error(Fault.of(Reason.UNMET, item.name, member="--source, the material library that forms it"))
+                case Design() | Maps():
+                    return surfaced(item, source)
 
         def held(sources: tuple[Evidence | Drawing, ...], /) -> Prepared:
             captured = {side: own for side, own in zip(items, sources, strict=True) if isinstance(own, Evidence)}

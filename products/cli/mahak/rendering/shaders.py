@@ -22,11 +22,14 @@ from rasm.mahak.subjects.captures import Provenance, Route
 from rasm.mahak.subjects.designs import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HERE: Final = Path(__file__).parent
+FOLDERS: Final = ("data", "graphics")
 EMULATION: Final = Path("graphics/emulation")
+SYSTEMS: Final = ("darwin", "linux", "windows")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -44,6 +47,11 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.folder / "graphics/materials"
 
     @cached_property
+    def lister(self) -> Path:
+        """Script that lists the records of a package."""
+        return next(self.folder.rglob("listing.sh"))
+
+    @cached_property
     def units(self) -> Mapping[Path, frozenset[str]]:
         """Source files containing the pointwise stages of this snapshot."""
         return {file: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN)\((\w+)\)", file.read_text())) for file in sorted(self.materials.rglob("*.metal"))}
@@ -51,7 +59,28 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        return self.run("bash", self.materials / "listing.sh", "/dev/stdout", ".", self.materials / "program.h")
+        return self.run("bash", self.lister, "/dev/stdout", ".", self.materials / "texel.h")
+
+    @cached_property
+    def kernels(self) -> Mapping[str, Path]:
+        """Shader source of every kernel by the name a host finds it by."""
+        named = re.compile(r'(?:INSTANTIATE|host_name)\("(\w+)"|kernel[^\]]*\]\]\s*(?:void|auto)\s+(\w+)')
+        return {hit[1] or hit[2]: file for file in sorted(self.folder.rglob("*.metal")) for hit in named.finditer(file.read_text())}
+
+    def sources(self, host: Path, /) -> Mapping[str, bytes]:
+        """Reads all of the library a host unit compiles with, by path under the include root: what it includes, the unit behind each header, the shader of each kernel a plan names and the tools that lower those."""
+        emulation = self.folder / EMULATION
+
+        def reached(file: Path, /) -> Iterator[Path]:
+            text, unit = file.read_text(encoding="utf-8"), file.with_suffix(".cpp")
+            for name in re.findall(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]', text, re.MULTILINE):
+                yield from (path for path in (file.parent / name, self.folder / name, emulation / name) if path.is_file())
+            yield from (self.kernels[name] for name in re.findall(r'"(\w+)"', text) if file.suffix not in {".h", ".metal"} and name in self.kernels)
+            yield from (path for path in (unit, *(file.with_name(f"{system}.cpp") for system in SYSTEMS)) if path.is_file())
+
+        tools = (file for file in emulation.iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
+        files = (file for file in chain(tools, reachable((host.resolve(),), lambda file: map(Path.resolve, reached(file)))) if file.is_relative_to(self.folder))
+        return {str(file.relative_to(self.folder)): file.read_bytes() for file in sorted(files)}
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
         """Runs one tool on the source, with the toolchain of its checkout where a development shell supplies one, and returns what it printed or why it refused."""
@@ -73,9 +102,10 @@ def shaders(source: Path, revision: str = "", /) -> Generator[Shaders]:
     with tempfile.TemporaryDirectory() as scratch:
         match revision:
             case "":
-                shutil.copytree(source / "graphics", Path(scratch, "graphics"))
+                for folder in FOLDERS:
+                    shutil.copytree(source / folder, Path(scratch, folder))
             case _:
-                with tarfile.open(fileobj=io.BytesIO(git("archive", revision, "graphics", check=True))) as archive:
+                with tarfile.open(fileobj=io.BytesIO(git("archive", revision, *FOLDERS, check=True))) as archive:
                     archive.extractall(scratch, filter="data")
         described = git("describe", "--always", "--exclude=*", *((revision,) if revision else ("--dirty",)), check=False)
         yield Shaders(revision=described.decode().strip(), folder=Path(scratch).resolve(), source=source)
@@ -118,7 +148,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)
 
-        return source.run("bash", source.materials / "listing.sh", own / "presets.h", ".", *units, own / "design.h").bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
+        return source.run("bash", source.lister, own / "presets.h", ".", *units, own / "design.h").bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
 
 
 def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Mapping[str, object]], str]:

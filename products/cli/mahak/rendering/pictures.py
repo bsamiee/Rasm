@@ -1,4 +1,4 @@
-"""Pictures of a subject at any width and in any light, for whoever is making it."""
+"""Pictures of a subject at any width, in any light and as a study views it, for whoever is making it."""
 
 from collections.abc import AsyncGenerator
 from contextlib import nullcontext
@@ -17,31 +17,34 @@ import msgspec
 
 from rasm.cli.folders import Folders
 from rasm.mahak.rendering import shaders, workers
-from rasm.mahak.rendering.drawings import Drawing, mapped
-from rasm.mahak.subjects.captures import Captures, Evidence
+from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.surfaces import surfaced
+from rasm.mahak.subjects.captures import Evidence
 from rasm.mahak.subjects.catalog import Catalog, Subject
 from rasm.mahak.subjects.designs import Design
-from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.tasks import gathered
-from rasm.mahak.views.frames import Frame, Side
+from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Form
+from rasm.mahak.views.shots import Form, View
 from rasm.mahak.views.windows import placed
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
+from rasm.records.mappings import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One picture taken square on: what it shows, the file that holds it and what makes its surface void.
+    """One picture: what it shows, the file that holds it and what makes its surface void.
 
-    `width` is the meters it spans, `thickness` those light from behind crosses in the surface and `backdrop` those
-    from there to a ruled grid. `revision` is the one of the shader source, empty for maps.
+    `view` is the one of a study it is taken by, none for one taken square on at a stated width. `width` is the meters
+    it spans, `thickness` those light from behind crosses in the surface and `backdrop` those from there to a ruled
+    grid. `revision` is the one of the shader source, empty for maps.
     """
 
     subject: str
+    view: View | None = None
     width: float
     light: Light
     thickness: float | None = None
@@ -63,17 +66,18 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
     drawing: Drawing
 
     def file(self, frame: Frame, seed: int, /) -> str:
-        """Names a picture by its subject, width, light and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
+        """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
         subject = re.sub(r"[^\w+.]+", "-", self.subject).strip("-")[:120]
         content = content_hash(Picture, self.drawing.name, frame.columns, frame.lighting, seed).hex()[:6]
-        return f"{'-'.join(filter(None, (subject, frame.setting, frame.light, self.revision, content)))}.png"
+        place = f"place{frame.place}" if frame.place else ""
+        return f"{'-'.join(filter(None, (subject, frame.view, frame.setting, frame.light, place, self.revision, content)))}.png"
 
     async def drawn(self, renderer: workers.Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[Picture], ...]:
-        """Draws the frames a folder has no picture of, one window for each width, and answers for all of them."""
+        """Draws the frames a folder has no picture of, windows of each view and width, and answers for all of them."""
         files = {frame.match: folder / self.file(frame, seed) for frame in frames}
         lacking = tuple(frame for frame in frames if not files[frame.match].is_file())
-        widths = dict.fromkeys(frame.width for frame in lacking)
-        windows = tuple(window for across in widths for window in placed((frame for frame in lacking if frame.width == across), seed, bounds=self.drawing.bounds))
+        alike = grouped(((frame.view, frame.width), frame) for frame in lacking)
+        windows = tuple(window for group in alike.values() for window in placed(group, seed, bounds=self.drawing.bounds))
         nothing = Evidence(frames=(), identity=self.drawing.name, provenance=self.drawing.provenance)
         evidence = await renderer.drawn(self.drawing, windows) if windows else Ok(nothing)
 
@@ -88,11 +92,16 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
                 return (refused,)
 
     def _picture(self, frame: Frame, file: Path, held: Evidence, /) -> Outcome[Picture]:
-        match frame, self.drawing.bounds:
-            case Frame(width=float(width), light=Light() as light), _ if file.is_file():
-                return Ok(Picture(subject=self.subject, width=width, light=light, thickness=frame.thickness, backdrop=frame.backdrop, revision=self.revision, file=file, faults=held.faults))
-            case Frame(width=float(width)), (across, down) if width > min(across, down):
+        whole = frame.view.shot.whole if frame.view is not None else 0
+        match frame.light, frame.width or (whole * self.drawing.bounds[0] if self.drawing.bounds is not None else 0.0), self.drawing.bounds:
+            case Light() as light, float(width), _ if width and file.is_file():
+                return Ok(
+                    Picture(subject=self.subject, view=frame.view, width=width, light=light, thickness=frame.thickness, backdrop=frame.backdrop, revision=self.revision, file=file, faults=held.faults)
+                )
+            case _, float(width), (across, down) if not whole and width > min(across, down):
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{width:g}", member=f"a width up to {min(across, down):g} m"))
+            case _, float(width), None if not width:
+                return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
             case _:
                 return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {file.name}"))
 
@@ -103,7 +112,8 @@ class Sheet(msgspec.Struct, frozen=True, kw_only=True):
 async def draw(
     *subjects: str,
     width: Annotated[tuple[PositiveFloat, ...], Parameter(consume_multiple=True)] = (),
-    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = (Light.OVERCAST,),
+    view: Annotated[tuple[View, ...], Parameter(consume_multiple=True)] = (),
+    light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = (),
     thickness: PositiveFloat | None = None,
     backdrop: PositiveFloat | None = None,
     pixels: PositiveInt = 2048,
@@ -117,7 +127,7 @@ async def draw(
     blender: Path | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[Picture]]:
-    """Draw subjects square on at any width and light, and keep each picture that is already there.
+    """Draw subjects square on at any width, or as a study views them, and keep each picture that is already there.
 
     Without subjects it draws the request the current folder holds and prints the path of each finished window, which is
     how another machine draws.
@@ -125,14 +135,15 @@ async def draw(
     Args:
         subjects: Preset chains, design JSON, rows of comparison lists, folders of maps or titles of the library.
         width: Meters a picture spans.
-        light: Lights every width is drawn in.
+        view: Stills of a study, each at its own width, camera and lights. `sheet hand loupe microscope tilted` shows a print whole, at 10 cm, 1 cm and 1 mm, and leaning into the light.
+        light: Lights to draw in, overcast for a width and all of its own for a view when omitted.
         thickness: Meters light from behind crosses in a slab. Without them the surface is a thin sheet.
         backdrop: Meters from the surface to a ruled grid behind it, in light from behind.
         pixels: Columns and rows of a picture.
         output: Folder the pictures go to.
         library: Folders holding references by title.
-        source: Include root of the material library, which forms preset chains and designs.
-        revision: Revision of the material library, or the files as they stand.
+        source: Include root of the native library, which forms preset chains and designs of materials and prints.
+        revision: Revision of the native library, or the files as they stand.
         seed: Seed of the place on the surface, which every light and revision shares.
         worker: Words that run a shell line on another machine that has Mahak installed, such as `ssh studio`.
         parallel: Workers drawing side by side.
@@ -142,17 +153,21 @@ async def draw(
     Yields:
         Every picture asked for as its subject is done, or the faults that left it undrawn.
     """
-    match subjects, width:
+    match subjects, (*width, *view):
         case (), _:
             answered = await to_thread.run_sync(workers.draw, Path(), blender)
             for faults in (answered.error,) if isinstance(answered, Error) else ():
                 yield Error(faults)
             return
         case _, ():
-            yield Error(Fault.of(Reason.UNMET, "draw", member="--width"))
+            yield Error(Fault.of(Reason.UNMET, "draw", member="--width or --view"))
             return
         case _:
-            frames = tuple(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light)))
+            stills = (frame for frame in requested(Side.CANDIDATE, dict.fromkeys(view), thickness=thickness) if frame.light in (light or Light) and not frame.moving)
+            frames = (
+                *(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light or (Light.OVERCAST,)))),
+                *(msgspec.structs.replace(frame, columns=pixels, rows=pixels, resolution=pixels) for frame in stills),
+            )
     catalog = Catalog(cache=folders.cache, library=tuple(folder.expanduser() for folder in library), presets=source is not None)
 
     def ready() -> tuple[Outcome[Sheet], ...]:
@@ -198,13 +213,6 @@ def framed(across: float, light: Light, /, *, pixels: int, thickness: float | No
 
 
 def prepared(source: shaders.Shaders | None, subject: Subject, /) -> Outcome[Sheet]:
-    """Forms a design from the shader source, or measures the maps of a set."""
-    match subject.source:
-        case Design() as design if source is not None:
-            return shaders.designed(design, source, subject.name).map(lambda drawing: Sheet(subject=subject.name, revision=source.revision, drawing=drawing))
-        case Maps() as maps:
-            return mapped(maps).map(lambda drawing: Sheet(subject=subject.name, revision="", drawing=drawing))
-        case Design():
-            return Error(Fault.of(Reason.UNMET, subject.name, member="--source, which forms it"))
-        case Captures():
-            return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
+    """Resolves a subject into the surface it is drawn from."""
+    revision = source.revision if source is not None and isinstance(subject.source, Design) else ""
+    return surfaced(subject, source).map(lambda drawing: Sheet(subject=subject.name, revision=revision, drawing=drawing))

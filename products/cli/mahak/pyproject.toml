@@ -47,7 +47,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../.config/python/rasm-mahak"]
-exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!py.typed"]
+exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!print.cpp", "!print.sh", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/mahak" }
 

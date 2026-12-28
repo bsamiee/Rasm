@@ -146,7 +146,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
         match self._placed(place), Document.chain(word) if self.presets else None:
             case Error((Fault(reason=Reason.ABSENT),)), Document() as document:
                 called = frozenset(str(stage["chain"]).replace("_", " ") for stage in document.stages if "chain" in stage)
-                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder), medium=Medium.MATERIAL, families=called)),)
+                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder, library=self.library), medium=document.medium, families=called)),)
             case Error() as refused, _:
                 return (refused,)
             case Ok(path), _ if path.is_file() and path.suffix.lower() not in PICTURES:
@@ -265,7 +265,7 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
     document = msgspec.convert({name: getattr(row, name) for name in Document.__struct_fields__}, Document)
     match row.stages, row.candidate:
         case (_, *_), "":
-            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=Design(document=document, folder=catalog.folder), medium=row.medium or Medium.MATERIAL))
+            subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=Design(document=document, folder=catalog.folder, library=catalog.library), medium=row.medium or document.medium))
         case (), str(candidate) if candidate:
             subject = msgspec.structs.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
         case _:
