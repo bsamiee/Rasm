@@ -19,9 +19,11 @@ static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
     return metal::rint(at * grid) / grid;
 }
 
+static inline auto exceed(device uint& maximum) -> void { metal::atomic_store_explicit(reinterpret_cast<device metal::atomic_uint*>(&maximum), uint(vector_none), metal::memory_order_relaxed); }
+
 static inline auto increment_count(device uint& total, device uint& maximum) -> uint {
     const uint slot = metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&total), 1U, metal::memory_order_relaxed);
-    slot == vector_none - 1U ? metal::atomic_store_explicit(reinterpret_cast<device metal::atomic_uint*>(&maximum), uint(vector_none), metal::memory_order_relaxed) : void();
+    slot == vector_none - 1U ? exceed(maximum) : void();
     return slot;
 }
 
@@ -173,7 +175,8 @@ struct Outline_arc_writer {
     };
     const auto stroked = [&] {
         const Outline_source source = Outline_source::of(curves, spans, placed_spans, shapes[at], placements[at]);
-        stroke_pieces(source, strokes[shapes[at].stroke], dashes, contours[spans[index].contour], index, outline.projection, outline.region, listed);
+        const bool whole = stroke_pieces(source, strokes[shapes[at].stroke], dashes, contours[spans[index].contour], index, outline.projection, outline.region, listed);
+        whole ? void() : exceed(totals.most);
     };
     metal::all(placements[at].outline.extent > 0U) ? (shapes[at].stroke != vector_none ? stroked() : listed(float2(0.0F), 0U)) : void();
 }

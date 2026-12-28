@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
+enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_curve_pieces = 1U << 20U, vector_dash_limit = 1U << 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -235,7 +235,7 @@ static inline vector_storage vector_arranged(const vector_view view,
         before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
         before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
         before.dash_count > stroke.dash_count ? before.dash_count : stroke.dash_count,
-        before.spans + (measured ? shape.curve_count : 0U)
+        vector_accumulated(before.spans, measured ? shape.curve_count : 0U)
     };
     placements[index] = placement;
     return after;
