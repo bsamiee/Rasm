@@ -192,9 +192,11 @@
             const float weight = metal::abs(seen.w - 0.5F * sync) < sync ? metal::saturate(0.5F + slope * (middle - seen.x)) : 0.0F;
             return held + weight * float2(seen.w, 1.0F);
         });
-        const float offset = (start + safe_div(weighed.x, weighed.y, 0.5F * sync) - 0.5F * sync) / period;
-        pulses.write(float4(offset - metal::rint(offset), deepest.x, porch, deepest.z), uint2(0U, line));
-        pulses.write(float4(mean(video::burst_span).yz, 0.0F, 1.0F), uint2(1U, line));
+        const float edge = safe_div(weighed.x, weighed.y, 0.5F * sync) - 0.5F * sync;
+        const float offset = (start + edge) / period;
+        const float2 burst = edge + metal::mix(float2(video::burst_span.x), float2(video::burst_span.y), float2(0.35F, 0.65F));
+        pulses.write(float4(offset - metal::rint(offset), mean(edge + float2(0.25F, 0.75F) * sync).x, porch, deepest.z), uint2(0U, line));
+        pulses.write(float4(mean(burst).yz, 0.0F, 1.0F), uint2(1U, line));
     };
     own == 0U ? publish() : void();
 }

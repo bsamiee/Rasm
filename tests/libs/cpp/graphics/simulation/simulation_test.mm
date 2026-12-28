@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <ranges>
@@ -38,8 +39,7 @@ using test::metal::checked;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto kelvin_lift = 9.81F / 293.0F;
-constexpr combustion_fuel gas{
+constexpr simulation_fuel gas{
     .heat = 5e7F,
     .heat_capacity = 1200.0F,
     .oxygen = 4.0F,
@@ -51,7 +51,7 @@ constexpr combustion_fuel gas{
     .soot_burning = 0.0F,
     .gas_absorption = 0.0F
 };
-constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F};
+constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -115,13 +115,34 @@ struct Fluid {
     std::reference_wrapper<const Library> library;
     std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
 
-    Fluid(const Library& owner, const simulation_domain& domain, const simulation_resolution& resolution, const simulation_scene& scene)
+    Fluid(const Library& owner, const simulation_domain& domain, const simulation_resolution& resolution, const simulation_fluid_scene& scene)
         : library{owner},
           held{made<simulation_fluid, simulation_fluid_destroy>([&](auto value, auto error) { return simulation_fluid_create(owner.held.get(), &domain, &resolution, &scene, value, error); })} {}
 
-    auto at(double time, simulation_field field) const -> std::vector<std::array<float, 4>> {
+    auto advance(double time) const -> void {
         done([&](void** error) { return simulation_fluid_advance(held.get(), time, scheduling_pace_shared, error); });
-        return library.get().read((__bridge id<MTLTexture>)simulation_fluid_field_read(held.get(), field));
+    }
+
+    auto edit(const simulation_fluid_scene& scene) const -> void {
+        done([&](void** error) { return simulation_fluid_edit(held.get(), &scene, error); });
+    }
+
+    auto volume(simulation_quantity quantity) const -> field_volume {
+        field_volume volume{};
+        done([&](void** error) { return simulation_fluid_field_read(held.get(), quantity, &volume, error); });
+        return volume;
+    }
+
+    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return library.get().read((__bridge id<MTLTexture>)volume(quantity).volume.texture); }
+
+    auto values(simulation_quantity quantity) const -> std::vector<float> {
+        const auto held_volume = volume(quantity);
+        return stored(quantity) | std::views::transform([&](const auto& lanes) { return held_volume.offset + held_volume.scale * lanes[held_volume.first]; }) | std::ranges::to<std::vector>();
+    }
+
+    auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
+        advance(time);
+        return stored(quantity);
     }
 };
 
@@ -143,33 +164,32 @@ struct Plume {
     static constexpr packed_float3 burner{.x = 0.32F, .y = 0.08F, .z = 0.32F};
     static constexpr packed_float3 body{.x = 0.32F, .y = 0.4F, .z = 0.32F};
 
-    std::array<fluid_source, 1> sources{};
-    std::array<fluid_obstacle, 1> bodies{};
+    std::array<simulation_fluid_source, 1> sources{};
+    std::array<simulation_body, 1> bodies{};
     simulation_domain domain{
         .size = {.x = side, .y = side, .z = side},
         .lower = {simulation_side_open, simulation_side_closed, simulation_side_open},
         .upper = {simulation_side_open, simulation_side_open, simulation_side_open}
     };
     simulation_resolution resolution{.cell = cell, .refinement = 1U, .frame = 1.0F / 60.0F, .courant = 2.0F, .steps = 8U, .cycles = 4U, .solver = simulation_solver_automatic, .history = 1ULL << 30U};
-    simulation_scene scene{};
+    simulation_fluid_scene scene{};
 
     Plume(simulation_solver solver, bool blocked) {
         sources[0].shape = ball(burner, 0.06F);
-        sources[0].quantity = {300.0F, 0.0F, 1e-3F, 0.0F};
-        sources[0].rate = 50.0F;
+        sources[0].matter = {.temperature = 593.0F, .smoke = 1e-3F, .color = {1.0F, 1.0F, 1.0F}};
+        sources[0].rates = {.temperature = 50.0F, .smoke = 50.0F};
         sources[0].active = {0.0F, 100.0F};
         bodies[0].shape = ball(body, 0.09F);
         bodies[0].velocity = {.x = 0.3F, .y = 0.0F, .z = 0.0F};
         resolution.solver = solver;
-        scene.fluid.lift = {kelvin_lift, 0.0F, 0.0F, 0.0F};
-        scene.fluid.up = {.x = 0.0F, .y = 1.0F, .z = 0.0F};
-        scene.fluid.density = air.density;
+        scene.fluid.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F};
+        scene.fluid.buoyancy = 1.0F;
         scene.fluid.sharpness = 1.0F;
         scene.air = air;
         scene.sources = sources.data();
         scene.source_count = sources.size();
-        scene.obstacles = bodies.data();
-        scene.obstacle_count = blocked ? bodies.size() : 0U;
+        scene.bodies = bodies.data();
+        scene.body_count = blocked ? bodies.size() : 0U;
     }
 
     static auto near(std::array<std::size_t, 3> at, packed_float3 center, float radius) -> bool {
@@ -181,7 +201,7 @@ struct Plume {
 TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell as out of it", "[simulation]") {
     const auto [solver, blocked] = GENERATE(table<simulation_solver, bool>({{simulation_solver_transform, false}, {simulation_solver_multigrid, false}, {simulation_solver_automatic, true}}));
     const Plume plume{solver, blocked};
-    const auto velocity = Fluid{*this, plume.domain, plume.resolution, plume.scene}.at(0.4, simulation_field_velocity);
+    const auto velocity = Fluid{*this, plume.domain, plume.resolution, plume.scene}.at(0.4, simulation_quantity_velocity);
     const auto flow = [&](std::array<std::size_t, 3> at, std::size_t axis) { return velocity[at[0] + Plume::cells * (at[1] + Plume::cells * at[2])][axis]; };
     const auto fastest = std::ranges::max(velocity | std::views::transform([](const auto& held) static { return std::max({std::abs(held[0]), std::abs(held[1]), std::abs(held[2])}); }));
     const auto cells = std::views::indices(Plume::cells * Plume::cells * Plume::cells)
@@ -199,34 +219,143 @@ TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell
 TEST_CASE_METHOD(Library, "an earlier time replays the same matter it showed at first", "[simulation]") {
     const Plume plume{simulation_solver_automatic, GENERATE(false, true)};
     const Fluid fluid{*this, plume.domain, plume.resolution, plume.scene};
-    const auto first = fluid.at(0.2, simulation_field_quantity);
-    const auto later = fluid.at(0.4, simulation_field_quantity);
+    const auto first = fluid.at(0.2, simulation_quantity_smoke);
+    const auto later = fluid.at(0.4, simulation_quantity_smoke);
     CHECK(later != first);
-    CHECK(fluid.at(0.2, simulation_field_quantity) == first);
-    CHECK(fluid.at(0.4, simulation_field_quantity) == later);
+    CHECK(fluid.at(0.2, simulation_quantity_smoke) == first);
+    CHECK(fluid.at(0.4, simulation_quantity_smoke) == later);
 }
 
 TEST_CASE_METHOD(Library, "a sealed box of mixed fuel burns to the heat it holds", "[simulation]") {
     constexpr auto preheat = 800.0F;
     constexpr auto share = 0.05F;
-    fluid_source filled{};
+    simulation_fluid_source filled{};
     filled.shape = {.kind = simulation_shape_kind_solid, .center = {.x = 0.1F, .y = 0.1F, .z = 0.1F}, .extent = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
-    filled.quantity = {preheat, share, 0.0F, 0.0F};
-    filled.rate = 1e4F;
+    filled.matter = {.temperature = air.temperature + preheat, .fuel = share};
+    filled.rates = {.temperature = 1e4F, .fuel = 1e4F};
     filled.active = {0.0F, 1.0F / 120.0F};
-    simulation_scene scene{};
-    scene.fluid.up = {.x = 0.0F, .y = 1.0F, .z = 0.0F};
-    scene.fluid.density = air.density;
+    simulation_fluid_scene scene{};
     scene.air = air;
     scene.sources = &filled;
     scene.source_count = 1U;
     scene.fuel = &gas;
     const simulation_domain sealed{.size = {.x = 0.2F, .y = 0.2F, .z = 0.2F}, .lower = {}, .upper = {}};
     const simulation_resolution resolution{.cell = 0.025F, .refinement = 1U, .frame = 1.0F / 60.0F, .courant = 2.0F, .steps = 1U, .cycles = 1U, .solver = simulation_solver_transform};
-    const auto burned = Fluid{*this, sealed, resolution, scene}.at(0.5, simulation_field_quantity);
-    const auto [coolest, hottest] = std::ranges::minmax(burned | std::views::transform([](const auto& held) static { return held[0]; }));
-    CHECK_THAT(hottest, WithinRel(preheat + gas.heat / gas.heat_capacity * share, 0.02F));
+    const Fluid fluid{*this, sealed, resolution, scene};
+    fluid.advance(0.5);
+    const auto [coolest, hottest] = std::ranges::minmax(fluid.values(simulation_quantity_temperature));
+    CHECK_THAT(hottest, WithinRel(air.temperature + preheat + gas.heat / gas.heat_capacity * share, 0.02F));
     CHECK_THAT(coolest, WithinRel(hottest, 0.02F));
+}
+
+struct Chamber {
+    static constexpr auto frame = 1.0F / 60.0F;
+    static constexpr auto forever = 100.0F;
+
+    std::size_t cells;
+    float side;
+    std::array<simulation_fluid_source, 2> sources{};
+    simulation_domain domain;
+    simulation_resolution resolution;
+    simulation_fluid_scene scene{};
+
+    Chamber(std::size_t count, float cell, simulation_side border, float length)
+        : cells{count},
+          side{static_cast<float>(count) * cell},
+          domain{.size = {.x = side, .y = side, .z = side}, .lower = {border, border, border}, .upper = {border, border, border}},
+          resolution{.cell = cell, .refinement = 1U, .frame = length, .courant = 1.0F, .steps = 16U, .cycles = 6U, .solver = simulation_solver_automatic} {
+        scene.air = air;
+        scene.fluid.sharpness = 1.0F;
+        scene.sources = sources.data();
+        scene.source_count = sources.size();
+    }
+
+    auto middle() const -> packed_float3 { return {.x = 0.5F * side, .y = 0.5F * side, .z = 0.5F * side}; }
+
+    auto whole() const -> simulation_shape { return {.kind = simulation_shape_kind_solid, .center = middle(), .extent = {.x = side, .y = side, .z = side}}; }
+
+    auto central() const -> std::size_t { return cells / 2U * (1U + cells * (1U + cells)); }
+};
+
+TEST_CASE_METHOD(Library, "gas heated evenly in the open keeps its heat and thins its smoke by what it grew", "[simulation]") {
+    constexpr auto smoke = 1e-3F;
+    constexpr auto hot = 1800.0F;
+    Chamber chamber{16U, 0.02F, simulation_side_open, Chamber::frame};
+    chamber.sources[0].shape = chamber.whole();
+    chamber.sources[0].matter = {.smoke = smoke, .color = {1.0F, 1.0F, 1.0F}};
+    chamber.sources[0].rates = {.smoke = 1e6F};
+    chamber.sources[0].active = {0.0F, 0.1F * Chamber::frame};
+    chamber.sources[1].shape = chamber.whole();
+    chamber.sources[1].supply = simulation_supply_added;
+    chamber.sources[1].matter = {.temperature = hot - air.temperature};
+    chamber.sources[1].rates = {.temperature = 1.0F};
+    chamber.sources[1].active = {0.0F, 1.0F};
+    const Fluid fluid{*this, chamber.domain, chamber.resolution, chamber.scene};
+    fluid.advance(1.0);
+    CHECK_THAT(fluid.values(simulation_quantity_temperature)[chamber.central()], WithinRel(hot, 0.01F));
+    CHECK_THAT(fluid.values(simulation_quantity_smoke)[chamber.central()], WithinRel(smoke * air.temperature / hot, 0.03F));
+}
+
+TEST_CASE_METHOD(Library, "a warm ball let go rises as its weight moves it and the air around it", "[simulation]") {
+    constexpr auto warm = 600.0F;
+    constexpr auto gravity = 9.81F;
+    constexpr auto instant = 1e-2F;
+    constexpr auto radius = 5.0F;
+    Chamber chamber{40U, 0.01F, simulation_side_closed, instant};
+    chamber.sources[0].shape = ball(chamber.middle(), radius * chamber.resolution.cell);
+    chamber.sources[0].matter = {.temperature = warm};
+    chamber.sources[0].rates = {.temperature = 1e6F};
+    chamber.sources[0].active = {0.0F, instant};
+    const Fluid fluid{*this, chamber.domain, chamber.resolution, chamber.scene};
+    fluid.advance(instant);
+    chamber.scene.source_count = 0U;
+    chamber.scene.fluid.gravity = {.x = 0.0F, .y = -gravity, .z = 0.0F};
+    chamber.scene.fluid.buoyancy = 1.0F;
+    fluid.edit(chamber.scene);
+    fluid.advance(2.0 * static_cast<double>(instant));
+    const auto velocity = fluid.stored(simulation_quantity_velocity);
+    const auto half = 0.5F * static_cast<float>(chamber.cells);
+    const auto rising = std::views::indices(velocity.size()) | std::views::filter([&](std::size_t cell) {
+        const std::array place{cell % chamber.cells, cell / chamber.cells % chamber.cells, cell / (chamber.cells * chamber.cells)};
+        return std::hypot(static_cast<float>(place[0]) + 0.5F - half, static_cast<float>(place[1]) - half, static_cast<float>(place[2]) + 0.5F - half) < radius - 1.5F;
+    }) | std::views::transform([&](std::size_t cell) {
+        return velocity[cell][1];
+    }) | std::ranges::to<std::vector>();
+    const auto lightness = air.temperature / warm;
+    const auto expected = gravity * (1.0F - lightness) / (lightness + 0.5F);
+    CHECK_THAT(std::ranges::fold_left(rising, 0.0F, std::plus{}) / static_cast<float>(rising.size()) / instant, WithinRel(expected, 0.1F));
+}
+
+TEST_CASE_METHOD(Library, "a heater warms the smoke around it and takes none of it away", "[simulation]") {
+    Chamber chamber{16U, 0.02F, simulation_side_closed, Chamber::frame};
+    chamber.sources[0].shape = chamber.whole();
+    chamber.sources[0].matter = {.smoke = 1e-3F, .color = {1.0F, 1.0F, 1.0F}};
+    chamber.sources[0].rates = {.smoke = 1e6F};
+    chamber.sources[0].active = {0.0F, Chamber::frame};
+    chamber.sources[1].shape = ball(chamber.middle(), 0.05F);
+    chamber.sources[1].matter = {.temperature = 900.0F};
+    chamber.sources[1].rates = {.temperature = 60.0F};
+    chamber.sources[1].active = {Chamber::frame, Chamber::forever};
+    chamber.scene.fluid.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F};
+    chamber.scene.fluid.buoyancy = 1.0F;
+    const Fluid fluid{*this, chamber.domain, chamber.resolution, chamber.scene};
+    const auto mass = [&] { return std::ranges::fold_left(fluid.values(simulation_quantity_smoke), 0.0, std::plus{}); };
+    fluid.advance(static_cast<double>(Chamber::frame));
+    const auto before = mass();
+    fluid.advance(0.25);
+    REQUIRE(std::ranges::max(fluid.values(simulation_quantity_temperature)) > 800.0F);
+    CHECK_THAT(mass(), WithinRel(before, 0.002));
+}
+
+TEST_CASE_METHOD(Library, "a field read before an advance stays whole until it ends", "[simulation]") {
+    const Plume plume{simulation_solver_automatic, true};
+    const Fluid fluid{*this, plume.domain, plume.resolution, plume.scene};
+    fluid.advance(0.2);
+    const auto quantity = GENERATE(simulation_quantity_velocity, simulation_quantity_smoke);
+    const auto texture = (__bridge id<MTLTexture>)fluid.volume(quantity).volume.texture;
+    const auto shown = read(texture);
+    fluid.advance(0.2 + static_cast<double>(plume.resolution.frame));
+    CHECK(read(texture) == shown);
 }
 
 // --- [WAVES] ---------------------------------------------------------------------------
@@ -279,7 +408,7 @@ TEST_CASE_METHOD(Library, "sand falls at the speed its drag balances", "[simulat
         const auto free = (step.material.density) * step.birth.diameter * step.birth.diameter * 9.81F / (18.0F * step.air_viscosity);
         return std::midpoint(speed, free / (1.0F + 0.15F * std::pow(reynolds, 0.687F)));
     });
-    fluid_source hopper{};
+    simulation_fluid_source hopper{};
     hopper.shape = ball({.x = 1.0F, .y = 19.0F, .z = 1.0F}, 0.2F);
     const auto particles = made<simulation_particles, simulation_particles_destroy>([&](auto value, auto error) { return simulation_particles_create(held.get(), grains, value, error); });
     std::ranges::for_each(std::views::indices(200U), [&](std::uint32_t at) {
@@ -304,7 +433,7 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
             .interval = 0.1F,
             .seed = 1U,
         };
-        fluid_source spark{};
+        simulation_fluid_source spark{};
         spark.shape = ball({.x = 5.0F, .y = 5.0F, .z = 5.0F}, 0.01F);
         spark.velocity = {.x = speed, .y = 0.0F, .z = 0.0F};
         const auto grain = made<simulation_particles, simulation_particles_destroy>([&](auto value, auto error) { return simulation_particles_create(held.get(), 1U, value, error); });

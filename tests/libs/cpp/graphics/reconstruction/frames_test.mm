@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "graphics/reconstruction/frames.h"
+#include "graphics/shading/kernel.h"
 #include "metal/compute_harness.hpp"
 
 namespace {

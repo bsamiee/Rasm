@@ -32,7 +32,7 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state substrate) const -> Surface_state {
-    const float elapsed = failure.sites.speed > 0.0F && (failure.sites.spacing > 0.0F || edge_delay > 0.0F) ? age : 0.0F;
+    const float elapsed = failure.active() || metal::min(failure.sites.speed, edge_delay) > 0.0F ? age : 0.0F;
     const float primer_age = paint.primer.film.thickness > 0.0F ? elapsed * primer : elapsed;
     const float bare_metal_age = metal::min(primer_age, elapsed * bare);
     const Surface_state bare_surface = substrate >> metal;

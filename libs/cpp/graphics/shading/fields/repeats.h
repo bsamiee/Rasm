@@ -72,10 +72,13 @@ static inline bool pattern_is_crossed(const Pattern_turned lines) { return lines
 
 static inline Pattern_reach pattern_reached(const Pattern_turned lines, const float width, const float height, const float along, const float up) {
     const float square = lines.along.x * lines.along.x + lines.along.y * lines.along.y;
-    const float slack = along - (width * lines.along.x + height * lines.along.y) / square;
+    const float met = width * lines.along.x + height * lines.along.y;
+    const bool passes = along * along > 0.0F;
+    const float scale = passes ? along * square / met : 1.0F;
+    const float slack = passes ? 0.0F : -met / square;
     const bool crossed = pattern_is_crossed(lines);
-    const float x = crossed ? along * lines.along.x + up * lines.up.x : width + slack * lines.along.x;
-    const float y = crossed ? along * lines.along.y + up * lines.up.y : height + slack * lines.along.y;
+    const float x = crossed ? along * lines.along.x + up * lines.up.x : width * scale + slack * lines.along.x;
+    const float y = crossed ? along * lines.along.y + up * lines.up.y : height * scale + slack * lines.along.y;
     const Pattern_reach reached = {along, up, x / (width + height), y / (width + height)};
     return reached;
 }
@@ -214,8 +217,9 @@ struct Repeating_lattice {
 
     auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
         const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
-        const int2 across = steps[0] * (1 << halvings);
-        const int2 down = steps[1] * (1 << halvings);
+        const int2 halved(1 << halvings);
+        const int2 across = steps[0] * halved;
+        const int2 down = steps[1] * halved;
         const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
         const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
         const long area = crossed(first, second);
@@ -226,6 +230,8 @@ struct Repeating_lattice {
         };
         return area != 0 ? site - across * turns(crossed(site, second)) - down * turns(crossed(first, site)) : site;
     }
+
+    auto rows() const -> int;
 
     auto homed(const float2 own) const -> float2 { return own - stated * (period * metal::floor(safe_div(laid * own, period) + 0x1p-14F)); }
 };
@@ -241,6 +247,14 @@ struct Repeating_lines {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto shared_step(const uint2 steps) -> uint {
+    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
+}
+
+MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do")
+
+inline auto Repeating_lattice::rows() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y))))); }
 
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
@@ -263,14 +277,17 @@ static inline auto repeating(const metal::float2x2 cell, const Pattern_period pe
     };
 }
 
+static inline auto repeating(const Pattern_steps steps, const Pattern_period period) -> Repeating_lattice {
+    return repeating(metal::float2x2(float2(steps.along), float2(steps.up)), period, steps.angle);
+}
+
 static inline auto repeating_lines(const float spacing, const Pattern_period period, const float angle, const uint unit = 1U) -> Repeating_lines {
     const float2 turn = bearing(angle);
     const Pattern_steps steps{float2(spacing * float(unit), 0.0F), float2(0.0F), angle};
     const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);
     const metal::float2x2 reach(float2(fit.across.x, fit.across.y), float2(fit.down.x, fit.down.y));
     const uint2 taken(uint(metal::abs(fit.across.along)), uint(metal::abs(fit.down.along)));
-    const uint shared = fold(Steps<40U>(), taken, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
-    return {metal::transpose(rotation(turn)) * reach, int(shared * unit)};
+    return {metal::transpose(rotation(turn)) * reach, int(shared_step(taken) * unit)};
 }
 
 #endif

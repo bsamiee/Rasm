@@ -128,7 +128,7 @@ struct Signal_laws {
     auto toned(const float3 hue, const float3 purity, const float3 light) const -> float3 {
         constexpr float3 weights(0.3F, 0.59F, 0.11F);
         const float2 range = channel_range(hue);
-        const float3 saturated = chroma(purity) * channel_fraction(hue, float3(range.x), float3(range.y));
+        const float3 saturated = chroma(purity) * linearstep(float3(range.x), float3(range.y), hue);
         const float luminosity = metal::dot(light, weights);
         const float3 shifted = saturated + (luminosity - metal::dot(saturated, weights));
         const float2 reach = channel_range(shifted);

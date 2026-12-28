@@ -1,75 +1,19 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
-#include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto composited(const Site at, const float4 overlay) -> float4 { return at.shown(source_over(at.linear(at.color), overlay)); }
 
 static inline auto falloff(const float fraction, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, fraction), power); }
-
-// --- [MERGING]
-
-template <typename Material>
-[[gnu::always_inline]] static inline auto merged(const Site at, const shader_control_merge record, const Material material) -> Shape_join<float4> {
-    const device shader_merge_region* const regions = at.items<shader_merge_region>();
-    const float2 point = at.position - at.bounds.xy;
-    const Shape_join<float4> none{6.0F * M_LN2_F * record.radius, float4(0.0F), metal::max(record.rim, at.pixel) + 3.0F * record.radius};
-    return regions_joined(point, [=](const uint index) { return regions[index].region; }, record.regions, none, material);
-}
-
-template <typename Material>
-[[gnu::always_inline]] static inline auto merged_control(const Site at, const shader_control_merge record, const Material material) -> float4 {
-    const Shape_join<float4> shape = merged(at, record, material);
-    const float4 base = at.linear(at.color);
-    const auto lit = [&] {
-        const Shape_contour outline = shape.contour();
-        const float4 ink = shape.mixed();
-        const Glass_form form = beveled({outline.distance, safe_normalize(outline.slope)}, metal::max(record.radius, 4.0F * at.pixel), record.relief, at.pixel);
-        const auto lamps = reinterpret_cast<const device shader_finish_light*>(at.items<shader_merge_region>() + record.regions);
-        const Illumination light{record.room, lamps};
-        const float3 normal = form.surface.normal;
-        const float3 toward = record.room.lamps > 0U ? lamps[0].direction.xyz : float3(0.0F, 0.0F, 1.0F);
-        const float diffuse = metal::saturate(metal::dot(normal, toward)) / toward.z;
-        const float4 body = float4(ink.rgb * diffuse, ink.a) * form.coverage;
-        const float4 rim = premultiply(record.rim_color, outline_coverage(form.distance, record.rim, at.pixel) * light.edge(form.slope));
-        const float3 gloss = record.relief > 0.0F ? form.coverage * ink.a * light.reflected(normal, record.index, form.slope_variance) : float3(0.0F);
-        return lit_matter(at.encoding, source_over(source_over(base, body), rim), gloss);
-    };
-    return shape.weight > 0.0F ? lit() : at.color;
-}
-
-struct Control_merge {
-    shader_control_merge record;
-
-    auto operator()(const Site at) const -> float4 {
-        return merged_control(at, record, [regions = at.items<shader_merge_region>()](const uint index, const Shape_contour) { return premultiply(regions[index].fill); });
-    }
-};
-
-struct Content_merge {
-    shader_control_merge record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const Site site = at;
-        const float2 local = site.position - site.bounds.xy;
-        const auto material = [&](const uint index, const Shape_contour contour) {
-            const float4 rectangle = site.items<shader_merge_region>()[index].region.rectangle;
-            const float2 anchor = metal::clamp(contour.distance > 0.0F ? local - contour.slope * (contour.distance + site.pixel) : local, rectangle.xy, rectangle.xy + rectangle.zw);
-            return site.linear(at.clamped(site.bounds.xy + local + metal::clamp(anchor - local, -record.reach, record.reach)));
-        };
-        return site.contains(site.position) ? merged_control(site, record, material) : float4(0.0F);
-    }
-};
 
 // --- [ATTENTION]
 
@@ -97,7 +41,7 @@ struct Spotlight {
             return region_outside(point, regions[index]) < metal::max(held, 1e-4F) ? metal::min(held, region_contour(point, regions[index]).distance) : held;
         });
         const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
-        const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
+        const float3 resting = metal::mix(current.rgb, float3(luminance(current.rgb)), record.desaturation * outside);
         const float rim = record.rim > 0.0F && distance > 0.0F ? falloff(distance / record.rim, record.falloff) : 0.0F;
         const float4 dimmed = source_over(float4(resting, current.a), premultiply(record.dim, outside));
         return at.shown(source_over(dimmed, premultiply(record.rim_color, rim)));
@@ -123,22 +67,6 @@ struct Layer_spotlight {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         return held.shaded(at);
-    }
-};
-
-struct Selection_ants {
-    shader_selection_ants record;
-
-    auto edge(const float2 at, const float sampled, const float pixel) const -> float4 {
-        const float distance = record.range > 0.0F ? (2.0F * sampled - 1.0F) * record.range : sampled;
-        const float dash = metal::max(pixel, record.dash);
-        const float second = shading::strip_coverage(((at.x + at.y) * M_SQRT1_2_F - record.phase) / (2.0F * dash), M_SQRT1_2_F * pixel / dash, 0.5F);
-        return outline_coverage(distance, record.width, pixel) * metal::mix(premultiply(record.first), premultiply(record.second), second);
-    }
-
-    auto operator()(const Site at) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return composited(at, edge(at.position, float(at.image.sample(linear, at.uv()).r), at.pixel));
     }
 };
 
@@ -244,35 +172,15 @@ struct Scan_reveal {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("control_merge", Control_merge);
-INSTANTIATE_NAMED_EFFECT("image_control_merge", Control_merge);
-INSTANTIATE_NAMED_VIEW("content_merge", Content_merge);
-INSTANTIATE_NAMED_EFFECT("image_content_merge", Content_merge);
 INSTANTIATE_NAMED_VIEW("pointer_light", Pointer_light);
 INSTANTIATE_NAMED_EFFECT("image_pointer_light", Pointer_light);
 INSTANTIATE_NAMED_VIEW("spotlight", Layer_spotlight);
 INSTANTIATE_NAMED_EFFECT("image_spotlight", Layer_spotlight);
 INSTANTIATE_NAMED_VIEW("spotlight_color", Color_spotlight);
 INSTANTIATE_NAMED_EFFECT("image_spotlight_color", Color_spotlight);
-INSTANTIATE_NAMED_VIEW("selection_ants", Selection_ants);
 INSTANTIATE_NAMED_VIEW("voice_orb", Voice_orb);
 INSTANTIATE_NAMED_EFFECT("image_voice_orb", Voice_orb);
 INSTANTIATE_NAMED_VIEW("hold_fill", Hold_fill);
 INSTANTIATE_NAMED_EFFECT("image_hold_fill", Hold_fill);
 INSTANTIATE_NAMED_VIEW("scan_reveal", Scan_reveal);
 INSTANTIATE_NAMED_EFFECT("image_scan_reveal", Scan_reveal);
-
-[[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float> distance [[texture(1)]],
-    const metal::texture2d<float> source [[texture(2)]],
-    constant shader_effect_frame& frame [[buffer(0)]],
-    constant Selection_ants& ants [[buffer(1)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const Selection_ants selection = ants;
-    const float2 center = float2(pixel) + 0.5F;
-    const float2 uv = center / float2(output.get_width(), output.get_height());
-    const float4 backdrop = metal::is_null_texture(source) ? float4(0.0F) : display_decoded_premultiplied(source.sample(linear, uv), frame.encoding);
-    const float4 edge = selection.edge(center * frame.pixel, distance.sample(linear, uv).r, frame.pixel);
-    output.write(display_encoded_premultiplied(source_over(backdrop, edge), frame.encoding), pixel);
-}

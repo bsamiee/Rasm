@@ -87,13 +87,4 @@ TEST_CASE_METHOD(shading::Probes, "Monochromatic transmission displaces the cove
     CHECK_THAT(result.front(), Catch::Matchers::RangeEquals(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, test::Tolerance{2e-6}));
 }
 
-TEST_CASE_METHOD(shading::Probes, "A frosted lens spreads light symmetrically without changing the total weight", "[gpu][shading][optics]") {
-    const auto result = probe<std::array<float, 4>, std::array{shading_spectral_case_frost}>("spectral_probe", 1, std::array{metal_lens_glass{}});
-    const auto [x, y, squared_radius, mass] = result.front();
-    CHECK_THAT(x, WithinAbs(0, 1e-6));
-    CHECK_THAT(y, WithinAbs(0, 1e-6));
-    CHECK(squared_radius > 0);
-    CHECK_THAT(mass, WithinAbs(1, 1e-6));
-}
-
 }

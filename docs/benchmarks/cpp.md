@@ -16,14 +16,14 @@ Manifest feature `benchmark` installs the runner and its dependencies. The overl
 
 Measurement requirements constrain the alternatives.
 
-| [INDEX] | [PACKAGE]                          | [REASON]                                  |
-| :-----: | :--------------------------------- | :---------------------------------------- |
-|  [01]   | `nanobench`                        | Epoch timing cannot take GPU sample durations                   |
-|  [02]   | Catch2 `BENCHMARK`                 | No GPU clock input or native JSON samples                 |
-|  [03]   | `--benchmark_perf_counters`        | Linux performance events require `libpfm`  |
-|  [04]   | `MemoryManager`, `ProfilerManager` | Extra passes inside the timed process     |
-|  [05]   | `tools/compare.py`                 | Runs each build in one block |
-|  [06]   | `heaptrack`, Valgrind              | No arm64 macOS build                      |
+| [INDEX] | [PACKAGE]                          | [REASON]                                      |
+| :-----: | :--------------------------------- | :-------------------------------------------- |
+|  [01]   | `nanobench`                        | Epoch timing cannot take GPU sample durations |
+|  [02]   | Catch2 `BENCHMARK`                 | No GPU clock input or native JSON samples     |
+|  [03]   | `--benchmark_perf_counters`        | Linux performance events require `libpfm`     |
+|  [04]   | `MemoryManager`, `ProfilerManager` | Extra passes inside the timed process         |
+|  [05]   | `tools/compare.py`                 | Runs each build in one block                  |
+|  [06]   | `heaptrack`, Valgrind              | No arm64 macOS build                          |
 
 ## [02]-[LAYOUT]
 
@@ -42,6 +42,8 @@ tests/
 - `tests/CMakeLists.txt` lists each suite under the systems of its library
 - `add_benchmark`, `add_metal_benchmark` and `add_rhino_benchmark` compile every source and header of the folder into one executable
 - `add_metal_benchmark(<target> LIBRARIES <packages>...)` compiles the kernels of the packages it links into the shader library beside the executable
+- Implementations of one operation are variants of one case in one executable. Link both packages
+- Builds of the same shaders under different flags take one `add_metal_benchmark` call each with `OPTIONS <flags>...`
 - Rename a benchmark project in the commit renaming its package, as the merge base holds no suite of the new name to compare with
 - Cases take `<package>/<operation>[/<variant>]` in `snake_case`, and `ArgName` names each parameter (`handles/find/shuffled/count:16384`)
 - Functions a `.mm` file alone defines are measured through their declared caller
@@ -76,11 +78,11 @@ Rhino cases reaching documents, render windows, or geometry a running Rhino inst
 
 Each round starts one process for time and a second under `context.counting_environment` for counts, as counting slows measured code:
 
-| [INDEX] | [PROCESS] | [METRICS]                                                                                                |
-| :-----: | :-------- | :------------------------------------------------------------------------------------------------------- |
-|  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`              |
-|  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*` |
-|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                              |
+| [INDEX] | [PROCESS] | [METRICS]                                                                                                  |
+| :-----: | :-------- | :--------------------------------------------------------------------------------------------------------- |
+|  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`                |
+|  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*`   |
+|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                                |
 |  [04]   | Pipelines | `pipeline_archive_bytes`, `threads_per_threadgroup`, `threadgroup_bytes`, `render_imageblock_sample_bytes` |
 
 - `alloc_count`, `live_bytes`, and `gpu_allocated_bytes` tolerate no growth over the merge base

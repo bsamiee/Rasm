@@ -211,10 +211,7 @@ static inline auto clamped_window(const metal::texture2d<T, metal::access::read>
     return {{nw, n, ne, w, center, e, sw, s, se}};
 }
 
-static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at, const bool available) -> float3 {
-    const float3 normal = available ? normals.read(at).xyz : float3(0.0F);
-    return present(normal) ? safe_normalize(normal, 1e-6F) : float3(0.0F);
-}
+static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at) -> float3 { return safe_normalize(read_or(normals, at, float4(0.0F)).xyz, 1e-6F); }
 
 static inline auto same_chart(const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) {
     const bool mapped = !metal::is_null_texture(charts);
@@ -352,10 +349,10 @@ static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sa
     return cubic_bspline_taps([&](const float2 at, const float weight) { return image.sample(linear, at) * weight; }, grid, smooth && size > 1U);
 }
 
-static inline auto cubic_bspline_level(const float variance) -> float {
-    constexpr float box = 1.0F / 12.0F;
+static inline auto cubic_bspline_level(const float variance, const float halving = 0.25F) -> float {
     constexpr float spline = 1.0F / 3.0F;
-    return 0.5F * metal::log2(metal::max((variance + box) / (spline + box), 1.0F));
+    const float held = halving / 3.0F;
+    return 0.5F * metal::log2(metal::max((variance + held) / (spline + held), 1.0F));
 }
 
 template <typename Texture, typename Weights = Cubic_bspline>

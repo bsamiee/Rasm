@@ -1,6 +1,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
 
@@ -225,5 +226,21 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     const auto found = [&](const float2 at) __attribute__((always_inline)) { return cells(placed(at).tiled(int2(period))); };
     const auto here = found(point);
     output[index] = {here.identity(), found(point + float2(3 * period, -2 * period)).identity(), packed_float2(point + here.first.from)};
+}
+
+// --- [BOOLEAN_MODEL]
+
+[[kernel]] void boolean_probe(device float* output [[buffer(0)]],
+    const device packed_float2* points [[buffer(1)]],
+    constant float& share [[buffer(2)]],
+    constant float& pixel [[buffer(3)]],
+    constant uint& staggered [[buffer(4)]],
+    uint index [[thread_position_in_grid]]) {
+    constexpr uint visits = 64U;
+    const Boolean_model law{.share = share, .size = 1.0F, .least = 0.5F, .ratio = 1.0F, .levels = staggered != 0U ? 1U : 16U, .staggered = staggered != 0U, .scatter = 0.25F};
+    const auto beside = [](const Dual<2> held, const Dual<2> drawn) { return held + (1.0F - held) * drawn; };
+    const auto painted = [&](const Dual<2> held, const Boolean_element<2> disc) { return beside(held, coverage(length(disc.local) - 1.0F)); };
+    const auto merged = [&](const Dual<2> held, const Dual<2> drawn, const Boolean_level level) { return beside(held, drawn * level.seen + level.covered()); };
+    output[index] = boolean_fold<2, visits>(law, float2(points[index]), metal::float2x2(pixel), 0x9E3779B9U, Dual<2>(0.0F), painted, merged).value;
 }
 #endif

@@ -1,6 +1,7 @@
 public import Color
 public import CoreGraphics
 public import EffectsLayout
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,5 +52,20 @@ extension effect_layer_line {
     public static let neon = effect_layer_line_neon
     public static let shimmer = effect_layer_line_shimmer
 
+    public static func ants(dash: CGFloat) -> Self {
+        var line = effect_layer_line_ants
+        line.wave.turns.z = Float(1 / (2 * max(dash, .ulpOfOne)))
+        return line
+    }
+
     public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
+}
+
+extension [LayerStyle] {
+    public static func ants(_ first: Color = .white, _ second: Color = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
+        [
+            .stroke(RegionLine(thickness: thickness), color: first),
+            .stroke(RegionLine(.ants(dash: dash), thickness: thickness, cyclesPerSecond: pointsPerSecond / (2 * Double(max(dash, .ulpOfOne)))), color: second)
+        ]
+    }
 }

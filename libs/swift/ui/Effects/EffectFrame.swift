@@ -26,6 +26,18 @@ extension EffectFrame {
 
     public init(covering texture: any MTLTexture, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(size: context.size(of: texture), context: context, budget: budget) }
 
+    public func points(_ length: EffectLength) -> Double {
+        let points = length.points + length.share * Double(min(bounds.width, bounds.height))
+        return points.isFinite ? points : 0
+    }
+
+    public func reads(passes: Int = 1) -> Int {
+        let pixels = Double(max(1, bounds.width * bounds.height / (context.pixelLength * context.pixelLength)))
+        let share = Double(budget.readsPerFrame) / (pixels * Double(max(1, passes)))
+        let range = EffectBudget.readsPerPixel
+        return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
+    }
+
     internal func with(context: EffectContext) -> Self { Self(bounds: bounds, context: context, budget: budget) }
 }
 

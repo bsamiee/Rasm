@@ -25,7 +25,7 @@ typedef struct material_motif {
     uint32_t kind WORD("Kind of piece it is on, every kind where none is stated");
     uint32_t lot WORD("Lot of pieces it is on, every lot where none is stated");
     material_motif_frame frame;
-    plane_symmetry symmetry MEANING("Turns and mirrors its drawn part is repeated by about the middle, the part lying clockwise from the mirror line");
+    shading_symmetry symmetry MEANING("Turns and mirrors its drawn part is repeated by about the middle, the part lying clockwise from the mirror line");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of its edge from the drawing, by another hand on each tile") USUAL(0.0F, 0.0006F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Longest distance between those departures") USUAL(0.005F, 0.05F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of that edge, 1 for the long bends of a brush and 0.4 for a chiseled or crumbled one") USUAL(0.4F, 1.0F);
@@ -81,7 +81,7 @@ struct Motif_trace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto unfolded(const Surface_location at, const plane_symmetry symmetry) -> Surface_location {
+static inline auto unfolded(const Surface_location at, const shading_symmetry symmetry) -> Surface_location {
     const auto folded = [&] {
         const float sector = symmetry.mirrored != 0U ? 0.5F * M_PI_F / float(metal::max(symmetry.turns, 1U)) : 0.0F;
         const Pattern_copy own = repeating(symmetry, metal::float2x2(0.0F)).nearest(bearing(symmetry.axis - sector), at.point.xy);

@@ -3,7 +3,7 @@
         "sandstone": {
             "units": {
                 "tolerance": { "shift": [0.004, 0.004], "size": [0.006, 0.006], "tilt": [0.03, 0.03], "turn": 0.02, "thickness": 0.006, "wander": 0.0045, "reach": 0.14, "raggedness": 0.55, "drift": 0.006, "span": 1.2 },
-                "edge": { "breaks": { "share": 0.35, "size": 0.06, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.018, "depth": 0.009, "fullness": 1.8, "corner": 0.012 },
+                "edge": { "chips": { "share": 0.35, "size": 0.06, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.018, "depth": 0.009, "fullness": 1.8, "corner": 0.012 },
                 "size": [0.474, 0.314],
                 "joint": [0.026, 0.026],
                 "depth": 0.05,
@@ -15,7 +15,7 @@
                 "seed": 1
             },
             "stone": {
-                "bed": { "body": { "color": [0.37, 0.195, 0.07], "roughness": 0.88, "ior": 1.54 }, "swell": { "amplitude": 0.0085, "reach": 0.2, "hurst": 0.8, "ductility": 0.35 }, "grain": 0.0025, "relief": 0.0003, "persistence": 0.65, "speckle": 0.1, "mottle": 0.32, "patch": 0.16, "porosity": 0.6, "seed": 2 }
+                "fines": { "body": { "color": [0.37, 0.195, 0.07], "roughness": 0.88, "ior": 1.54 }, "pitch": 0.0025, "relief": 0.0003, "persistence": 0.65, "speckle": 0.1, "mottle": 0.32, "patch": 0.16, "porosity": 0.2, "marbling": 0.707, "seed": 2 }, "terrain": { "swell": { "amplitude": 0.0085, "reach": 0.2, "hurst": 0.8, "ductility": 0.35 } }
             },
             "rind": { "tint": [1.32, 1.75, 2.9], "thickness": 0.0009, "loss": { "share": 0.76, "size": [0.09, 0.09], "raggedness": 0.72, "seed": 3 } },
             "pointing": {
@@ -43,7 +43,7 @@
             "units": {
                 "cell": "running",
                 "tolerance": { "shift": [0.007, 0.005], "size": [0.016, 0.009], "tilt": [0.05, 0.055], "turn": 0.035, "thickness": 0.01, "wander": 0.0055, "reach": 0.07, "raggedness": 0.6, "drift": 0.01, "span": 0.9 },
-                "edge": { "breaks": { "share": 0.6, "size": 0.06, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.02, "depth": 0.013, "fullness": 1.6, "corner": 0.012 },
+                "edge": { "chips": { "share": 0.6, "size": 0.06, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 3 }, "width": 0.02, "depth": 0.013, "fullness": 1.6, "corner": 0.012 },
                 "size": [0.22, 0.066],
                 "joint": [0.03, 0.026],
                 "depth": 0.05,
@@ -52,7 +52,7 @@
                 "turns": 2,
                 "seed": 5
             },
-            "stone": { "bed": { "body": { "color": [0.46, 0.385, 0.29], "roughness": 0.88, "ior": 1.54 }, "swell": { "amplitude": 0.0095, "reach": 0.11, "hurst": 0.8, "ductility": 0.15 }, "grain": 0.003, "relief": 0.0002, "persistence": 0.55, "speckle": 0.04, "mottle": 0.1, "patch": 0.1, "porosity": 0.4, "seed": 6 } },
+            "stone": { "fines": { "body": { "color": [0.46, 0.385, 0.29], "roughness": 0.88, "ior": 1.54 }, "pitch": 0.003, "relief": 0.0002, "persistence": 0.55, "speckle": 0.04, "mottle": 0.1, "patch": 0.1, "porosity": 0.15, "marbling": 0.707, "seed": 6 }, "terrain": { "swell": { "amplitude": 0.0095, "reach": 0.11, "hurst": 0.8, "ductility": 0.15 } } },
             "rind": { "tint": [0.42, 0.46, 0.52], "thickness": 0.0005, "loss": { "share": 0.74, "size": [0.1, 0.1], "raggedness": 0.74, "seed": 7 } },
             "pointing": {
                 "mortar": {
@@ -82,7 +82,7 @@
             "units": {
                 "cell": "rubble",
                 "tolerance": { "shift": [0.003, 0.003], "size": [0.004, 0.004], "tilt": [0.028, 0.028], "turn": 0.008, "thickness": 0.0075, "wander": 0.002, "reach": 0.08, "raggedness": 0.55, "drift": 0.006, "span": 1.5 },
-                "edge": { "breaks": { "share": 0.25, "size": 0.05, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.035, "depth": 0.014, "fullness": 1.3, "corner": 0.006 },
+                "edge": { "chips": { "share": 0.25, "size": 0.05, "slope": 0.3, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "width": 0.035, "depth": 0.014, "fullness": 1.3, "corner": 0.006 },
                 "size": [0.416, 0.273],
                 "joint": [0.014, 0.012],
                 "depth": 0.05,
@@ -92,7 +92,7 @@
                 "seed": 9
             },
             "stone": {
-                "bed": { "body": { "color": [0.225, 0.215, 0.2], "roughness": 0.88, "ior": 1.54 }, "swell": { "amplitude": 0.0095, "reach": 0.18, "hurst": 0.8, "ductility": 0.1 }, "grain": 0.003, "relief": 0.00045, "persistence": 0.6, "speckle": 0.14, "mottle": 0.08, "patch": 0.2, "porosity": 0.15, "seed": 10 },
+                "fines": { "body": { "color": [0.225, 0.215, 0.2], "roughness": 0.88, "ior": 1.54 }, "pitch": 0.003, "relief": 0.00045, "persistence": 0.6, "speckle": 0.14, "mottle": 0.08, "patch": 0.2, "porosity": 0.02, "marbling": 0.707, "seed": 10 }, "terrain": { "swell": { "amplitude": 0.0095, "reach": 0.18, "hurst": 0.8, "ductility": 0.1 } },
                 "stones": {
                     "aggregate": {
                         "packing": {
@@ -148,7 +148,7 @@
         "paving": {
             "cell": "running",
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0008, 0.0008], "turn": 0.0004, "thickness": 0.0002 },
-            "edge": { "breaks": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
+            "edge": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
             "size": [0.463, 0.368],
             "joint": [0.002, 0.002],
             "depth": 0.004,

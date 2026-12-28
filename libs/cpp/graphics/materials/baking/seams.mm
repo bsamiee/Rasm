@@ -3,6 +3,8 @@
 #include <optional>
 #include <ranges>
 
+#include "graphics/shading/kernel.h"
+
 namespace graphics::materials {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

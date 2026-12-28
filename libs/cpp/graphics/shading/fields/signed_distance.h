@@ -554,7 +554,7 @@ static inline auto shape_repeat(const metal_field_instruction_parameters instruc
     const auto frame = transform(instruction.frame);
     const float4 mirror = instruction.first;
     const float4 counts = instruction.second;
-    const plane_symmetry symmetry{uint(counts.x), uint(counts.y), mirror.x, packed_float2(mirror.yz)};
+    const shading_symmetry symmetry{uint(counts.x), uint(counts.y), mirror.x, packed_float2(mirror.yz), uint(shading_reversing_flags_none)};
     const Pattern_copy own = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], float2(primal(x), primal(y)));
     const Number across = x - own.origin.x;
     const Number up = y - own.origin.y;

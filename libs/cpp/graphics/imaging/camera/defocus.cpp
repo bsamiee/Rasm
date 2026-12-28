@@ -6,12 +6,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <ranges>
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/chain.h"
 #include "lens.h"
 
 namespace graphics::imaging {
@@ -20,8 +22,11 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::halved;
+using scheduling::Handle;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -53,6 +58,7 @@ struct Scene {
     Defocus_level level;
     Blurred finest;
     Resource glass;
+    bool even;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,15 +70,19 @@ auto widest_reach(const Defocus& defocus) -> float {
     return lens_reach(defocus.lens.pupil) * std::max({scale.x, scale.y, scale.z, scale.w});
 }
 
-auto even(const Plan& plan) -> bool { return !plan.holds(defocus_role_radius) && !plan.holds(defocus_role_depth); }
+auto is_even(const Defocus_shot& shot, const Plan& plan) -> bool { return shot.fields == nullptr && !plan.holds(defocus_role_radius) && !plan.holds(defocus_role_depth); }
 
-auto finest_level(const Defocus& defocus, const Plan& plan, const scheduling_request& request) -> Defocus_level {
+auto has_front(const Defocus_shot& shot, bool even) -> bool { return even ? shot.defocus.radius < 0.0F : shot.fields != nullptr || shot.defocus.strength.x > 0.0F; }
+
+auto finest_level(const Defocus_shot& shot, const Plan& plan, const scheduling_request& request) -> Defocus_level {
+    const auto& defocus = shot.defocus;
+    const bool even = is_even(shot, plan);
     const auto height = static_cast<float>(request.height);
     const auto spread = widest_reach(defocus);
-    const auto stated = height * (even(plan) ? std::min(std::abs(defocus.radius), defocus.limit) : defocus.limit);
+    const auto stated = height * (even ? std::min(std::abs(defocus.radius), defocus.limit) : defocus.limit);
     const auto halvings = std::log2(static_cast<float>(std::min(request.width, request.height)));
     const auto last = std::clamp(std::ceil(std::log2(stated * spread / defocus.detail)), 0.0F, std::floor(halvings));
-    const bool hides = !even(plan) && defocus.strength.x > 0.0F && !plan.holds(defocus_role_behind);
+    const bool hides = !even && has_front(shot, even) && !plan.holds(defocus_role_behind);
     return {
         .texels = 1.0F,
         .limit = std::min(stated, std::exp2(last) * defocus.detail / spread),
@@ -94,9 +104,9 @@ auto at_level(const Scene& scene, const scheduling_resource& image, float level,
     return held;
 }
 
-auto gathers(const Scene& scene, float level, bool is_even) -> bool {
+auto gathers(const Scene& scene, float level) -> bool {
     const auto reach = std::abs(scene.defocus.radius) * static_cast<float>(scene.finest.image.extent[1]) * widest_reach(scene.defocus);
-    return !is_even || defocus_passed(defocus_octave(reach, scene.defocus.detail, scene.level.last), level, 0.0F) < 1.0F;
+    return !scene.even || defocus_passed(defocus_octave(reach, scene.defocus.detail, scene.level.last), level, 0.0F) < 1.0F;
 }
 
 auto reads(const Scene& scene) -> float {
@@ -120,9 +130,9 @@ auto reduced(Plan& plan, const Scene& scene, float side) -> std::vector<Blurred>
     });
 }
 
-auto gathered(Plan& plan, const Scene& scene, float side, bool is_even) -> Gathered {
+auto gathered(Plan& plan, const Scene& scene, float side) -> Gathered {
     const auto levels = reduced(plan, scene, side);
-    const auto resolves = [&](std::size_t level) { return gathers(scene, static_cast<float>(level), is_even); };
+    const auto resolves = [&](std::size_t level) { return gathers(scene, static_cast<float>(level)); };
     return std::ranges::fold_left(
         std::views::indices(levels.size()) | std::views::drop(1U) | std::views::reverse | std::views::filter(resolves), Gathered{}, [&](const Gathered& held, std::size_t index) {
             const auto& level = levels[index];
@@ -158,49 +168,66 @@ auto prepared_opening(Plan& plan, const Defocus& defocus, Resource picture) -> R
                                        : plan.prepared(defocus_role_opening, content, [&](Plan& made) { return drawn(made, Resource::none); });
 }
 
+// --- [RADIUS]
+
+auto chain_length(const Defocus_shot& shot, std::uint32_t field_chain_header::* length) -> std::uint32_t {
+    return std::ranges::fold_left(listed(static_cast<const field_chain_header*>(shot.fields), 1UZ) | std::views::transform(length), 0U, std::plus{});
+}
+
+auto measured_radius(Plan& plan, const Defocus_shot& shot, const scheduling_request& request) -> Resource {
+    const auto depth = plan.supplied(defocus_role_depth, plane(scheduling_format_any, request.width, request.height));
+    const auto pictures = chain_length(shot, &field_chain_header::pictures);
+    const auto handle = [&](std::uint32_t index) {
+        return Handle{.record = 2U, .offset = sizeof(std::uint64_t) * index, .texture = plan.supplied(defocus_role_followed + index, plane(scheduling_format_any, 0U, 0U))};
+    };
+    const Reads reads{
+        .resources = {depth},
+        .records = {Record{shot.defocus}, Record{listed(static_cast<const std::byte*>(shot.fields), chain_length(shot, &field_chain_header::bytes))}, Record{std::vector<std::uint64_t>(pictures)}},
+        .handles = std::views::indices(pictures) | std::views::transform(handle) | std::ranges::to<std::vector>()
+    };
+    return plan.run({.function = "imaging_defocus_radius"}, as_role(defocus_role_radius, plane(scheduling_format_r16_float, request.width, request.height)), reads);
+}
+
 // --- [REFUSALS]
 
-auto accepted(const Defocus& defocus, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto accepted(const Defocus_shot& shot, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double least = std::numeric_limits<float>::min();
     constexpr double most = std::numeric_limits<float>::max();
     constexpr double longest = std::numeric_limits<std::uint16_t>::max();
+    constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - defocus_role_followed;
+    const auto& defocus = shot.defocus;
     const auto& focus = defocus.lens.focus;
     const Plan plan{request, defocus_role_picture};
     const bool measured = plan.holds(defocus_role_depth) && !plan.holds(defocus_role_radius);
     return within("width", request.width, 1.0, longest)
         .and_then([&] { return within("height", request.height, 1.0, longest); })
         .and_then([&] { return within("scene", plan.holds(defocus_role_scene) ? 1.0 : 0.0, plan.wants(defocus_role_picture) ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return within("detail", defocus.detail, 4.0, defocus_reach_limit); })
-        .and_then([&] { return within("limit", defocus.limit, 0.0, 1.0); })
-        .and_then([&] { return within("lens.pupil", widest_reach(defocus), least, most); })
-        .and_then([&] { return measured ? within("lens.focus.distance", focus.distance, std::nextafter(double{focus.focal_length}, most), most) : std::expected<void, scheduling_refusal>{}; })
-        .and_then([&] { return measured ? within("lens.focus", lens_spread(focus), least, most) : std::expected<void, scheduling_refusal>{}; });
+        .and_then([&] { return within("fields", chain_length(shot, &field_chain_header::pictures), 0.0, most_pictures); })
+        .and_then([&] { return within("defocus.detail", defocus.detail, 4.0, defocus_reach_limit); })
+        .and_then([&] { return within("defocus.limit", defocus.limit, 0.0, 1.0); })
+        .and_then([&] { return within("defocus.lens.pupil", widest_reach(defocus), least, most); })
+        .and_then([&] { return measured ? within("defocus.lens.focus.distance", focus.distance, std::nextafter(double{focus.focal_length}, most), most) : std::expected<void, scheduling_refusal>{}; })
+        .and_then([&] { return measured ? within("defocus.lens.focus", lens_spread(focus), least, most) : std::expected<void, scheduling_refusal>{}; });
 }
 
 // --- [PICTURE]
 
-auto defocused(const Defocus& defocus, const scheduling_request& request) -> Plan {
+auto defocused(const Defocus_shot& shot, const scheduling_request& request) -> Plan {
     Plan plan{request, defocus_role_picture};
-    const auto image = plane(scheduling_format_rgba16_float, request.width, request.height);
+    const auto& defocus = shot.defocus;
     const auto supplied = [&](defocus_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-    const auto measured = [&] {
-        return plan.run({.function = "imaging_defocus_radius"},
-            as_role(defocus_role_radius, plane(scheduling_format_r16_float, request.width, request.height)),
-            {.resources = {supplied(defocus_role_depth), supplied(defocus_role_strength)}, .records = {Record{defocus}}});
-    };
+    const bool even = is_even(shot, plan);
     const auto light = supplied(defocus_role_scene);
-    const auto radius = plan.holds(defocus_role_depth) || plan.holds(defocus_role_radius) ? measured() : Resource::none;
+    const auto radius = even ? Resource::none : measured_radius(plan, shot, request);
     const Scene scene{
         .defocus = defocus,
-        .level = finest_level(defocus, plan, request),
-        .finest = {.image = image, .light = light, .radius = radius},
-        .glass = prepared_opening(plan, defocus, plan.supplied(defocus_role_aperture, plane(scheduling_format_any, 0U, 0U)))
+        .level = finest_level(shot, plan, request),
+        .finest = {.image = plane(scheduling_format_rgba16_float, request.width, request.height), .light = light, .radius = radius},
+        .glass = prepared_opening(plan, defocus, plan.supplied(defocus_role_aperture, plane(scheduling_format_any, 0U, 0U))),
+        .even = even
     };
-    const bool is_even = even(plan);
-    const bool fronts = is_even ? defocus.radius < 0.0F : defocus.strength.x > 0.0F;
-    const bool backs = !is_even || defocus.radius >= 0.0F;
-    const auto front = fronts ? gathered(plan, scene, -1.0F, is_even).own : Light{};
-    const auto back = backs ? gathered(plan, scene, 1.0F, is_even) : Gathered{};
+    const auto front = has_front(shot, even) ? gathered(plan, scene, -1.0F).own : Light{};
+    const auto back = !even || defocus.radius >= 0.0F ? gathered(plan, scene, 1.0F) : Gathered{};
     plan.update({.function = "imaging_defocus_resolve", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all, .weight = reads(scene)},
         plan.result(defocus_role_picture, plane(scheduling_format_any, request.width, request.height)),
         {.resources =
@@ -226,7 +253,6 @@ auto defocused(const Defocus& defocus, const scheduling_request& request) -> Pla
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_defocus_plan(const Defocus* defocus, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::accepted(*defocus, *request).transform([&] { return graphics::imaging::defocused(*defocus, *request); }); }, storage, size, refusal);
+extern "C" auto imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*shot, *request).transform([&] { return graphics::imaging::defocused(*shot, *request); }); }, storage, size, refusal);
 }

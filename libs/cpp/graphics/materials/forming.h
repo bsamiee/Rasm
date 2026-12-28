@@ -193,7 +193,7 @@ template <typename Stage>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage, uint Surfaces = Stage::surfaces, uint Loss = material_loss_none>
+template <typename Stage, uint Surfaces = Stage::surfaces, bool Loses = false>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
@@ -208,9 +208,9 @@ template <typename Stage, uint Surfaces = Stage::surfaces, uint Loss = material_
         const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             if constexpr (Surfaces == 2U) {
-                return formed_after<Loss>(own, held, past, second[index]);
+                return formed_after<Loses>(own, held, past, second[index]);
             } else {
-                return formed_after<Loss>(own, held, past);
+                return formed_after<Loses>(own, held, past);
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
@@ -258,20 +258,14 @@ template <typename... Type>
 
 #define MATERIAL_STAGE(stage) INSTANTIATE(#stage, kernel, material_formed, stage)
 
-#define MATERIAL_WEAR(stage) \
-    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_worn); \
-    INSTANTIATE(#stage "_worn", kernel, material_lost, stage)
-
-#define MATERIAL_BREAK(stage) \
-    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_broken); \
-    INSTANTIATE(#stage "_broken", kernel, material_lost, stage)
+#define MATERIAL_LOSS(stage) \
+    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, true); \
+    INSTANTIATE(#stage "_lost", kernel, material_lost, stage)
 
 #else
 
 #define MATERIAL_STAGE(stage) typedef stage material_formed_##stage
 
-#define MATERIAL_WEAR(stage) typedef stage material_worn_##stage
-
-#define MATERIAL_BREAK(stage) typedef stage material_broken_##stage
+#define MATERIAL_LOSS(stage) typedef stage material_lost_##stage
 
 #endif

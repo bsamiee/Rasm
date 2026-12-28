@@ -39,9 +39,6 @@
 
 namespace graphics::scheduling {
 
-using data::outcomes::each;
-using data::outcomes::Overloaded;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Cause : std::uint32_t {
@@ -52,7 +49,8 @@ enum class Cause : std::uint32_t {
     out_of_memory = scheduling_status_out_of_memory,
     timed_out = scheduling_status_timed_out,
     diverged = scheduling_status_diverged,
-    cancelled = scheduling_status_cancelled
+    cancelled = scheduling_status_cancelled,
+    interrupted = scheduling_status_interrupted
 };
 
 #ifdef __OBJC__
@@ -221,7 +219,8 @@ inline auto error_of(const Failure& refusal) -> NSError* {
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
     std::ranges::for_each(refusal.details, [&](const Detail& detail) {
-        details[@(detail.key)] = detail.value.visit<id>(Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
+        NSString* const key = @(detail.key);
+        details[key] = detail.value.visit<id>(data::outcomes::Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
     });
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
 }

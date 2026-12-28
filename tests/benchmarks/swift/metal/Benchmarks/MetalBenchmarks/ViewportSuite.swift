@@ -291,7 +291,7 @@ private func registerSurfaces() {
             let normals = try resolution.textures(on: surfaces.device, worldNormalTexture)
             let scalars = try resolution.textures(on: surfaces.device, scalarR16Texture)
             let angles = try resolution.output(.r32)
-            let labels = try SelectionAnts.Distance.signed.mask(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+            let labels = try DistancePicture.signed.mask(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
             let sphere = try naturalTexture(device: surfaces.device, width: 256, height: 256, frame: 0)
             let ramp = try makeRampTexture(device: surfaces.device)
             let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)

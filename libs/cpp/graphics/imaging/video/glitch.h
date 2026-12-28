@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -85,8 +86,7 @@ template <typename Read, typename Tap, typename Drag>
         const auto draw = [&](const float index, const uint lane) { return unit_draws(as_type<uint>(int(index)), branch(field, stream), lane).x; };
         return draw(cell - float(place - cell < draw(cell, 0U)), 1U);
     };
-    const auto sawtooth = [](const float at, const float length) { return at + 0.5F * length - 0.5F; };
-    const auto swept = [&] { return tear * periodic_box_average(line / band + frame.x, 1.0F / band, 0.0F, -1.0F, sawtooth); };
+    const auto swept = [&] { return tear * (wave_form(1.0F, 0.0F, 0.0F).averaged(line / band + frame.x, Blur::of(float2(1.0F / band, 0.0F), 0.0F)).level - 0.5F); };
     const auto drifted = [&] { return drift * gradient_noise(lattice_at(line, 1.0F / band), branch(field, 0U)); };
     const auto apart = [&] { return ragged * (2.0F * drawn(strip, 2U) - 1.0F); };
     const float slid = (tear != 0.0F ? swept() : 0.0F) + (drift != 0.0F ? drifted() : 0.0F) + (ragged != 0.0F && drawn(band, 1U) < torn ? apart() : 0.0F);

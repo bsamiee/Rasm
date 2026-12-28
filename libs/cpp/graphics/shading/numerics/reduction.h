@@ -100,6 +100,19 @@ template <uint Most, typename Read, typename Write>
     });
 }
 
+// --- [WIDE_SUMS]
+
+static inline auto add_wide(device uint (&words)[2], const long amount) -> uint {
+    const auto added = [](device uint& word, const uint part) {
+        return part != 0U ? metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&word), part, metal::memory_order_relaxed) : 0U;
+    };
+    const uint low = uint(amount);
+    const uint carried = uint(added(words[0], low) > UINT_MAX - low);
+    return added(words[1], uint(amount >> 32) + carried);
+}
+
+static inline auto wide_sum(const device uint (&words)[2]) -> long { return as_type<long>(uint2(words[0], words[1])); }
+
 // --- [HISTOGRAMS]
 
 template <uint Bins, typename Observe>

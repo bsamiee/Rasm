@@ -139,8 +139,9 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const float carried = 1.0F - leveling;
-    const Dual<2> distance = held.coat * leveling - second.coat - thickness;
-    const Surface_state laid = second.raised(held.coat * carried + thickness);
+    const Dual<2> left = thickness - held.surroundings.worn;
+    const Dual<2> distance = held.coat * leveling - second.coat - left;
+    const Surface_state laid = second.raised(held.coat * carried + left);
     const auto closed = with<&metal_surface_properties::opacity>(laid.surface, 1.0F);
     return covered(held, laid.with<&Surface_state::surface>(closed), area * coverage(distance, blend) * laid.surface.opacity, carried);
 }

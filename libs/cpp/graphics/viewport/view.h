@@ -150,7 +150,7 @@ struct Surfaces {
         const auto place = placed(view);
         const float4 center = place(int2(pixel));
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
-        const float3 stored = sampled_normal(normals, pixel, !metal::is_null_texture(normals));
+        const float3 stored = sampled_normal(normals, pixel);
         return {
             center.xyz,
             metal::any(stored != 0.0F) ? stored : shading::facing_normal(place, pixel, center.xyz, stored, eye),

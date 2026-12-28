@@ -173,7 +173,7 @@ namespace video {
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto recorded(const Raster_clock clock, const Video_tape tape, const Line_group group, const uint line, const float driving, const Read signal) -> float4 {
-    const float decay = metal::exp(-1.0F / (tape.emphasis_time * clock.rate));
+    const float decay = metal::exp(-1.0F / metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON));
     const float quick = decay / (1.0F + tape.emphasis * (1.0F - decay));
     const auto lift = [=](const float after) { return float4(after > 0.5F ? (quick - decay) * metal::powr(quick, after - 1.0F) : 1.0F); };
     const Filter filter{0, tape.emphasis > 0.0F ? int(metal::min(-settling / metal::log(quick), float(video_reach_limit))) : 0, lift};
@@ -196,7 +196,7 @@ template <typename Read>
 template <typename Read>
 [[gnu::always_inline]] static inline auto played(const Raster_clock clock, const Video_tape tape, const Line_group group, const uint line, const float driving, const Read track) -> float4 {
     const Low_pass pass = clock.pass(tape.band);
-    const float lag = tape.emphasis_time * clock.rate;
+    const float lag = metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON);
     const float lifted = tape.emphasis * (1.0F - metal::exp(-1.0F / lag));
     const auto response = [=](const float after) {
         const float4 direct = pass(after);

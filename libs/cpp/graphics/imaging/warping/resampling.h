@@ -19,14 +19,14 @@ enum { warp_constant_content, warp_constant_placed, warp_constant_delayed };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Warp_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Warp_content : uint32_t {
     warp_content_averaged MEANING("Premultiplied color, mattes and heights"),
     warp_content_exact MEANING("Depth and identities, taken from the nearest texel"),
     warp_content_normal MEANING("Unit vectors right, up and toward the viewer"),
     warp_content_motion MEANING("Ways the picture moves. The result holds them in its own pixels, right and down")
 } Warp_content;
 
-typedef enum Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
+typedef enum __attribute__((enum_extensibility(closed))) Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
 
 typedef struct Warp_sampling {
     metal_varying_parameters share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");

@@ -45,7 +45,7 @@ auto light(const Level& level, auto place) -> double {
 
 TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a texel it stands", "[gpu][filters]") {
     const auto width = GENERATE(256UZ, 330UZ);
-    const auto lamp = GENERATE(range(144UZ, 177UZ, 3UZ));
+    const auto lamp = GENERATE(0UZ, 1UZ, 5UZ, range(144UZ, 177UZ, 3UZ));
     CAPTURE(width, lamp);
     constexpr auto height = 64UZ;
     with_image(width, height, [&](const Image& image) {
@@ -55,8 +55,8 @@ TEST_CASE("Every halving keeps the light of a lamp and its place, wherever in a 
             const auto level = halved(image, finer);
             const auto texel = static_cast<double>(width) / static_cast<double>(level.width);
             const auto whole = light(level, [](double) static { return 1.0; });
-            CHECK_THAT(whole * texel * static_cast<double>(height) / static_cast<double>(level.height), Catch::Matchers::WithinRel(1.0, 0.02));
-            CHECK_THAT(light(level, std::identity{}) / whole * texel, Catch::Matchers::WithinAbs(static_cast<double>(lamp) + 0.5, 0.25));
+            CHECK_THAT(whole * texel * static_cast<double>(height) / static_cast<double>(level.height), Catch::Matchers::WithinRel(1.0, 0.005));
+            CHECK_THAT(light(level, std::identity{}) / whole, Catch::Matchers::WithinAbs((static_cast<double>(lamp) + 0.5) / texel, lamp < 144UZ ? 1.0 : 0.15));
             return level;
         });
     });

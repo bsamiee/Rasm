@@ -17,12 +17,23 @@
 #include <vector>
 
 #include "outcome.hpp"
+#include "status.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Memory {
+    id<MTLDevice> device;
+    scheduling_memory host;
+
+    Memory(id<MTLDevice> gpu, scheduling_memory caller = {})
+        : device{gpu}, host{caller} {}
+
+    auto room(std::uint64_t bytes) const -> std::uint64_t;
+};
 
 struct Shape {
     MTLPixelFormat format;
@@ -47,7 +58,7 @@ struct Transients {
     id<MTLHeap> heap;
     std::vector<id<MTLResource>> resources;
 
-    static auto open(id<MTLDevice> device, std::span<const Transient> requests) -> std::expected<Transients, Failure>;
+    static auto open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure>;
 
     auto texture(std::size_t index) const -> id<MTLTexture> { return static_cast<id<MTLTexture>>(resources[index]); }
 
@@ -56,14 +67,15 @@ struct Transients {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto texture(id<MTLDevice> device, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLTexture>, Failure>;
+auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLTexture>, Failure>;
 
-auto buffer(id<MTLDevice> device, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
+auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options = MTLResourceStorageModePrivate) -> std::expected<id<MTLBuffer>, Failure>;
 
-auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
+auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
 
 struct Storing {
     id<MTLDevice> device;
+    scheduling_memory host{};
     std::expected<void, Failure> outcome{};
 
     template <std::invocable Make>
@@ -75,17 +87,17 @@ struct Storing {
     }
 
     auto image(const Shape& shape) -> id<MTLTexture> {
-        return kept([&] { return texture(device, shape); });
+        return kept([&] { return texture({device, host}, shape); });
     }
 
     template <typename Item>
     auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {
-        return kept([&] { return buffer(device, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
+        return kept([&] { return buffer({device, host}, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
     }
 
     template <std::ranges::contiguous_range Items>
     auto copy(const Items& items) -> id<MTLBuffer> {
-        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer(device, std::as_bytes(std::span{items})); });
+        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer({device, host}, std::as_bytes(std::span{items})); });
     }
 };
 

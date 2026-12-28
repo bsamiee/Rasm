@@ -9,7 +9,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/blades.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/materials/structure/sections.h"
+#include "graphics/materials/structure/section.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

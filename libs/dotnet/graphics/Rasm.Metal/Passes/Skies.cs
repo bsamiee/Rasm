@@ -21,7 +21,7 @@ internal static class Skies {
                 Block = (extent.Width, extent.Height),
                 Collective = Some(new ThreadgroupShape(new MTLSize((nint)InternalMetalTypes.sky_profile_threads, 1, 1))),
                 WorkUnits = InternalMetalTypes.sky_profile_threads * (4L + 2L + 4L * 5L),
-            }, [profile.Input]));
+            }, profile.Input.Cons(profile.Matte.ToSeq())));
 
     internal static Fin<Work> Encode(ProceduralField.SkyKey sky, PixelExtent frame)
         => from retention in Fault.Unless(sky.ReachRetention is >= 0f and <= 1f, ImagingReason.Range, sky.ReachRetention)
@@ -30,7 +30,7 @@ internal static class Skies {
            let stride = (int)InternalMetalTypes.sky_coarse_stride
            from coarseExtent in PixelExtent.Validated((extent.Width - 1) / stride + 1, (extent.Height - 1) / stride + 1)
            let source = extent == frame ? sky.Input : new PixelPass.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
-           let key = new PixelPass.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent)
+           let key = new PixelPass.Kernel(Unary("sky_key", 5L), source.Cons(sky.Profile.Cons(sky.Matte.ToSeq())), extent)
            let coarse = new PixelPass.Kernel(
                Unary("sky_coarse", (long)int.Min(extent.Width, stride + 2) * int.Min(extent.Height, stride + 2)), [key], coarseExtent)
            from row in PixelExtent.Validated(coarseExtent.Width, 1)
@@ -39,8 +39,8 @@ internal static class Skies {
                new PixelKernel<Sky_sweep>(new Sky_sweep { axis = scan.Axis, retention = sky.ReachRetention }) {
                    Block = Some(scan.Line), Taps = 3L * scan.Line.Width * scan.Line.Height,
                }).Strict()
-           let empty = new PixelPass.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)))
-           let reached = (scans + scans).Fold(empty, (PixelPass prior, PixelKernel<Sky_sweep> scan) => new PixelPass.Kernel(scan, [coarse, prior], coarseExtent))
+           let marked = new PixelPass.Point(coarse, new ColorTransform.Affine(new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 1f)))
+           let reached = (scans + scans).Fold(marked, (PixelPass prior, PixelKernel<Sky_sweep> scan) => new PixelPass.Kernel(scan, [coarse, prior], coarseExtent))
            let matte = new PixelPass.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent)
            select (Work)Kernel(Unary("sky_refine", 9L), [sky.Input, matte]);
 }

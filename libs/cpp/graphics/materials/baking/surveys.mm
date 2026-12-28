@@ -140,13 +140,13 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
     const auto process = [](const material_weathering& exposure) static {
         const material_wash wash{
             .property = material_property_deposit,
-            .slope = {.drift = exposure.weather.drift, .radius = exposure.weather.scale},
+            .slope = {.drift = exposure.weather.storm.drift, .radius = exposure.weather.ground.scale},
             .path = {.distance = exposure.run, .decay = exposure.reach > 0.0F ? exposure.reach : exposure.run, .carried = transport_code_highest}
         };
         return Relief_requests{
             .search = exposure.sky,
             .opens = true,
-            .weathering = exposure.weather.mobility > 0.0F ? std::optional{exposure.weather} : std::nullopt,
+            .weathering = exposure.weather.storm.storms > 0.0F ? std::optional{exposure.weather} : std::nullopt,
             .wash = exposure.run > 0.0F ? std::optional{wash} : std::nullopt,
             .finest = exposure.finest
         };

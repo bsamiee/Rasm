@@ -14,8 +14,8 @@
 
 // --- [HANDLING]
 
-MATERIAL_WEAR(material_abrasion);
-MATERIAL_STAGE(material_scratches);
+MATERIAL_LOSS(material_abrasion);
+MATERIAL_WEAR(material_scratches);
 MATERIAL_JOIN(material_stripping);
 MATERIAL_STAGE(material_fingerprints);
 MATERIAL_STAGE(material_dust);
@@ -24,9 +24,10 @@ MATERIAL_STAGE(material_dust);
 
 MATERIAL_STAGE(material_weathering);
 MATERIAL_STAGE(material_fading);
-MATERIAL_STAGE(material_rising_damp);
+MATERIAL_LOSS(material_rising_damp);
 MATERIAL_STAGE(material_frost);
 MATERIAL_STAGE(material_growth);
+MATERIAL_STAGE(material_community);
 MATERIAL_STAGE(material_leaks);
 MATERIAL_STAGE(material_liquid);
 MATERIAL_STAGE(material_condensation);

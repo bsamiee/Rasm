@@ -79,10 +79,9 @@ private let finishes = [
 // --- [OUTLINES]
 
 private let extent = CGSize(width: Resolution.fullHD.width, height: Resolution.fullHD.height)
-private let rim = InterfaceEffect.MergeRim(color: .white, width: 1.5)
+private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
 private let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
-private let selection = InterfaceEffect.SelectionOutline(distance: marker, range: 8)
-private let distances: KeyValuePairs<String, SelectionAnts.Distance> = ["signed": .signed, "normalized": .normalized(range: selection.range)]
+private let distances: KeyValuePairs<String, (picture: DistancePicture, range: CGFloat)> = ["signed": (.signed, 0), "normalized": (.normalized(range: 8), 8)]
 
 private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
     SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
@@ -90,19 +89,29 @@ private func region(_ origin: CGFloat, _ share: CGFloat) -> SurfaceRegion {
 
 private let strokePositions: KeyValuePairs<String, shader_stroke_position> = ["inside": .inside, "center": .center, "outside": .outside]
 
-private let joints = [
+private let carried: LayerStyle = {
+    var style = LayerStyle.fill(.white)
+    style.ink = .content(pull: 64)
+    return style
+}()
+
+private let joints: [EffectCase] = {
+    let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
+    return [
+        EffectCase(
+            LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), ["variant": "joined"],
+            answer: changes(light: 0.7...1.3, detail: 0.6...1.05, touched: 0.05...0.4, balance: 0.3...1.4)),
+        EffectCase(
+            LayerBody(outline: joined, surface: nil, styles: [carried, rim]), ["variant": "carried"], answer: changes(light: 0.05...1.1, detail: 0.05...1.2, touched: 0.0005...0.98, balance: nil))
+    ]
+}()
+
+private let ants = distances.map { name, stated in
     EffectCase(
-        InterfaceEffect.ControlMerge(regions: [.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: rim),
-        answer: changes(light: 0.7...1.3, detail: 0.6...1.05, touched: 0.05...0.4, balance: 0.3...1.4)),
-    EffectCase(
-        InterfaceEffect.MergedContent(regions: [region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: rim), answer: changes(light: 0.05...1.1, detail: 0.05...1.2, touched: 0.0005...0.98, balance: nil)
-    ),
-    EffectCase(
-        selection,
-        reading: { surfaces throws(RenderingError) in
-            try SelectionAnts.Distance.normalized(range: selection.range).mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0)
-        }, answer: changes(light: 0.98...1.02, detail: 0.98...1.05, touched: 0.0003...0.01, balance: 0.97...1.03))
-]
+        LayerBody(outline: .shape(marker, range: stated.range), surface: nil, styles: .ants()), ["variant": "ants", "distance": name],
+        reading: { surfaces throws(RenderingError) in try stated.picture.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) },
+        answer: changes(light: 0.98...1.02, detail: 0.98...1.05, touched: 0.0003...0.01, balance: 0.97...1.03))
+}
 
 private let outlined = strokePositions.map { name, position in
     let outline = AlphaOutline(position: position)
@@ -121,21 +130,4 @@ private let gauges = [Float(0.35), 1.6].map { value in
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerLayers() {
-    registerEffects(glasses + ribs + bodies + lights + foils + finishes + joints + outlined + gauges)
-
-    distances.forEach { name, encoding in
-        registerMetalWorkload("SelectionAnts.encode", tags: ["distance": name]) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let distances = try resolution.textures(on: surfaces.device, encoding.mask)
-            let ants = SelectionAnts()
-            return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                try ants.encode(distance: distances[cycling: step], into: surfaces.output, graph: &graph, encoding: encoding, over: surfaces.natural[cycling: step])
-            } answer: { step, picture in
-                let outline = 2 * Float.pi * Float(resolution.height) * (step.isMultiple(of: 2) ? 0.3 : 0.36) / Float(resolution.width * resolution.height)
-                let touched = picture.share(differingFrom: try Picture(surfaces.natural[cycling: step]))
-                return [Claim("width of the marked outline", touched / outline, in: 0.5...4)]
-            }
-        }
-    }
-}
+internal func registerLayers() { registerEffects(glasses + ribs + bodies + lights + foils + finishes + joints + ants + outlined + gauges) }

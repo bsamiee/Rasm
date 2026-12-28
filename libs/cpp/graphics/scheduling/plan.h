@@ -18,7 +18,9 @@ typedef struct scheduling_plan scheduling_plan;
 // --- [RESOURCES]
 
 typedef enum scheduling_format : uint32_t {
-    scheduling_format_any MEANING("A buffer, or a texture whose format the caller chooses. Every other value is that of MTLPixelFormat, those without a name here included"),
+    scheduling_format_any MEANING(
+        "A buffer, a texture whose format the caller chooses, or a previous one its reader takes in any format. Every other value is that of MTLPixelFormat, those without a name "
+        "here included"),
     scheduling_format_r8_unorm = 10,
     scheduling_format_r16_unorm = 20,
     scheduling_format_r16_uint = 23,

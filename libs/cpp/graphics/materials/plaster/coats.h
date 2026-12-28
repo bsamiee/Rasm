@@ -2,7 +2,7 @@
 
 #include "graphics/materials/aggregates/fibers.h"
 #include "graphics/materials/aggregates/matrix.h"
-#include "graphics/materials/ground/granular.h"
+#include "graphics/materials/ground/bed.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/application.h"
 #include "graphics/materials/structure/detachment.h"

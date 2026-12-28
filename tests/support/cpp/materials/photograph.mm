@@ -38,29 +38,28 @@ struct Extent {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto opened(const std::filesystem::path& folder, std::string_view map) -> std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> {
+template <typename Reference>
+auto owned(Reference created) -> std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>> {
+    return std::unique_ptr<std::remove_pointer_t<Reference>, std::constant_wrapper<CFRelease>>{created};
+}
+
+auto opened(const std::filesystem::path& folder, std::string_view map) {
     const auto holds = [map](const std::filesystem::directory_entry& entry) { return entry.path().stem() == map; };
     const auto file = std::ranges::find_if(std::filesystem::directory_iterator{folder}, holds);
-    const auto decoded = [&] {
-        const std::unique_ptr<std::remove_pointer_t<CGImageSourceRef>, std::constant_wrapper<CFRelease>> source{CGImageSourceCreateWithURL(
-            (__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(file->path().native())], nullptr)};
-        return std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, nullptr) : nullptr};
-    };
-    return file == std::filesystem::directory_iterator{} ? std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>>{} : decoded();
+    const auto source =
+        owned(file == std::filesystem::directory_iterator{} ? nullptr : CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:metal::ns_string(file->path().native())], nullptr));
+    return owned(source ? CGImageSourceCreateImageAtIndex(source.get(), 0U, nullptr) : nullptr);
 }
 
 auto sampled(CGImageRef image, bool encoded, float size, Extent extent) -> std::vector<std::array<float, 4>> {
-    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> linear{CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB)};
-    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> gray{CGColorSpaceCreateWithName(kCGColorSpaceLinearGray)};
-    const std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, std::constant_wrapper<CFRelease>> curve{CGColorSpaceCreateWithName(kCGColorSpaceSRGB)};
+    const auto linear = owned(CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB));
+    const auto gray = owned(CGColorSpaceCreateWithName(kCGColorSpaceLinearGray));
+    const auto curve = owned(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
     const bool single = CGColorSpaceGetModel(CGImageGetColorSpace(image)) == kCGColorSpaceModelMonochrome;
-    const std::unique_ptr<std::remove_pointer_t<CGImageRef>, std::constant_wrapper<CFRelease>> read{
-        encoded ? (single ? CGImageRetain(image) : CGImageCreateCopyWithColorSpace(image, curve.get())) : CGImageCreateCopyWithColorSpace(image, single ? gray.get() : linear.get())
-    };
+    const auto read = owned(encoded && single ? CGImageRetain(image) : CGImageCreateCopyWithColorSpace(image, encoded ? curve.get() : single ? gray.get() : linear.get()));
     std::vector<std::array<float, 4>> pixels(extent.side * extent.side);
     const CGBitmapInfo layout = static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipLast) | static_cast<CGBitmapInfo>(kCGBitmapFloatComponents) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Host);
-    const std::unique_ptr<std::remove_pointer_t<CGContextRef>, std::constant_wrapper<CFRelease>> context{CGBitmapContextCreate(
-        pixels.data(), extent.side, extent.side, 32U, extent.side * sizeof(pixels.front()), linear.get(), layout)};
+    const auto context = owned(CGBitmapContextCreate(pixels.data(), extent.side, extent.side, 32U, extent.side * sizeof(pixels.front()), linear.get(), layout));
     const double width = double(size) / std::exp2(extent.texel);
     const double height = width * double(CGImageGetHeight(image)) / double(CGImageGetWidth(image));
     CGContextSetInterpolationQuality(context.get(), kCGInterpolationHigh);
@@ -77,7 +76,7 @@ auto range_of(CGImageRef image) -> float {
 
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 auto photographed(const std::filesystem::path& folder) -> std::expected<Photographed, std::string> {
     @autoreleasepool {
@@ -112,76 +111,6 @@ auto photographed(const std::filesystem::path& folder) -> std::expected<Photogra
         return color ? std::expected<Photographed, std::string>{Photographed{.windows = windows(), .metric = height && relief ? 1.0F : 0.0F}}
                      : std::unexpected{std::format("{} holds no base color", folder.string())};
     }
-}
-
-// --- [REFERENCES] ----------------------------------------------------------------------
-
-namespace {
-
-constexpr std::size_t statistic_count = sizeof(Appearance) / sizeof(float);
-
-static_assert(std::is_trivially_copyable_v<Appearance> && sizeof(Appearance) % sizeof(float) == 0U);
-
-auto text_of(NSString* value) -> std::string { return {value.UTF8String, [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]}; }
-
-auto statistics_of(NSArray<id<NSObject>>* row) -> Appearance {
-    const auto value = [row](std::size_t at) { return [row[at] isKindOfClass:NSNumber.class] ? static_cast<NSNumber*>(row[at]).floatValue : unmeasured; };
-    std::array<float, statistic_count> values{};
-    std::ranges::transform(std::views::indices(statistic_count), values.begin(), value);
-    return std::bit_cast<Appearance>(values);
-}
-
-}
-
-auto Reference_library::reference(const std::string& preset) const -> std::optional<Appearance> {
-    const auto found = []<typename Held>(const std::map<std::string, Held>& listed, const std::string& name) static -> std::optional<const Held&> {
-        const auto at = listed.find(name);
-        return at != listed.end() ? std::optional<const Held&>{at->second} : std::nullopt;
-    };
-    return found(pairings, preset).and_then([&](const Pairing& pairing) {
-        const auto shine = pairing.shine.and_then([&](const std::string& name) { return found(surfaces, name); });
-        return found(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
-    });
-}
-
-auto read_references(const std::filesystem::path& file) -> std::expected<Reference_library, std::string> {
-    @autoreleasepool {
-        NSData* const bytes = [NSData dataWithContentsOfFile:metal::ns_string(file.native())];
-        NSDictionary<NSString*, NSDictionary*>* const document = bytes != nil ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
-        Reference_library found{};
-        bool complete = document != nil;
-        [document[@"surfaces"] enumerateKeysAndObjectsUsingBlock:[&](NSString* name, NSArray* row, BOOL*) {
-            complete = complete && row.count == statistic_count;
-            const auto told = [&] { return complete ? std::optional{std::pair{text_of(name), statistics_of(row)}} : std::nullopt; };
-            found.surfaces.insert_range(told());
-        }];
-        [document[@"pairings"] enumerateKeysAndObjectsUsingBlock:[&](NSString* preset, NSArray<NSString*>* names, BOOL*) {
-            found.pairings.emplace(text_of(preset), Pairing{.look = text_of(names[0]), .shine = names.count > 1U ? std::optional{text_of(names[1])} : std::nullopt});
-        }];
-        return complete ? std::expected<Reference_library, std::string>{std::move(found)} : std::unexpected{std::format("{} holds no statistics of this version", file.string())};
-    }
-}
-
-auto write_references(const std::filesystem::path& file, const Reference_library& references) -> std::expected<void, std::string> {
-    const auto number = [](float value) static { return std::isfinite(value) ? std::format("{:.4g}", value) : std::string{"null"}; };
-    const auto row = [&](const Appearance& surface) {
-        return std::bit_cast<std::array<float, statistic_count>>(surface) | std::views::transform(number) | std::views::join_with(',') | std::ranges::to<std::string>();
-    };
-    const auto surfaces = references.surfaces
-                          | std::views::transform([&](const auto& held) { return std::format("    \"{}\": [{}]", held.first, row(held.second)); })
-                          | std::views::join_with(std::string_view{",\n"})
-                          | std::ranges::to<std::string>();
-    const auto pairings =
-        references.pairings
-        | std::views::transform([](const auto& held) static {
-              return std::format(
-                  R"(    "{}": ["{}"{}])", held.first, held.second.look, held.second.shine.transform([](const std::string& shine) static { return std::format(", \"{}\"", shine); }).value_or(""));
-          })
-        | std::views::join_with(std::string_view{",\n"})
-        | std::ranges::to<std::string>();
-    const auto text = std::format("{{\n  \"pairings\": {{\n{}\n  }},\n  \"surfaces\": {{\n{}\n  }}\n}}\n", pairings, surfaces);
-    const bool written = [metal::ns_string(text) writeToFile:metal::ns_string(file.native()) atomically:NO encoding:NSUTF8StringEncoding error:nil];
-    return written ? std::expected<void, std::string>{} : std::unexpected{std::format("{} could not be written", file.string())};
 }
 
 }

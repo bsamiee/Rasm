@@ -75,7 +75,7 @@ extern "C" {
     const wave_step* step,
     METAL_OBJECT(MTLTexture) _Nullable forcing,
     METAL_OBJECT(MTLTexture) _Nullable depth,
-    const fluid_obstacle* _Nullable obstacles,
+    const simulation_body* _Nullable obstacles,
     size_t obstacle_count,
     scheduling_pace pace,
     void* _Nullable* _Nullable error);

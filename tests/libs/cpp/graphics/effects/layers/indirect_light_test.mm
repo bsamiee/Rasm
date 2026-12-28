@@ -52,7 +52,7 @@ TEST_CASE("A wall one pixel thick lets no light past", "[gpu][light]") {
         const auto light = stage.picture(effect_indirect_light_plan,
             plain_light,
             effect_indirect_light_role_light,
-            {{.role = effect_indirect_light_role_scene, .texture = stage.plane(disc(40, 64, 6))}, {.role = effect_indirect_light_role_walls, .texture = stage.plane(wall)}});
+            {{.role = effect_indirect_light_role_scene, .object = stage.plane(disc(40, 64, 6))}, {.role = effect_indirect_light_role_walls, .object = stage.plane(wall)}});
         const auto brightest = [&](std::uint32_t first, std::uint32_t last) {
             return std::ranges::max(std::views::indices(side * side) | std::views::filter([&](std::uint32_t at) {
                 return at % side >= first && at % side < last;
@@ -69,7 +69,7 @@ TEST_CASE("A lamp lights a place by the angle it covers there, and holds steady 
         CAPTURE(shift);
         const test::metal::Operation_stage stage{side, side};
         const auto light = stage.picture(
-            effect_indirect_light_plan, plain_light, effect_indirect_light_role_light, {{.role = effect_indirect_light_role_scene, .texture = stage.plane(disc(64.5F + shift, 24.5F, 4))}});
+            effect_indirect_light_plan, plain_light, effect_indirect_light_role_light, {{.role = effect_indirect_light_role_scene, .object = stage.plane(disc(64.5F + shift, 24.5F, 4))}});
         const auto covered = std::asin(4.0 / std::hypot(double{shift}, 40.0)) * std::numbers::inv_pi;
         CHECK_THAT(light[(64U * side) + 64U][0], WithinRel(covered, 0.08));
     }

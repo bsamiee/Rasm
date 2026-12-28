@@ -1,6 +1,6 @@
 def number: if . == null then error("a limit is missing") else tostring end;
 
-def units: [inputs | input_filename as $unit | capture("^MATERIAL_(?:FIELD_STAGE|STAGE|JOIN|WEAR|BREAK)\\((?<name>\\w+)\\)") + {unit: $unit}];
+def units: [inputs | input_filename as $unit | capture("^MATERIAL_(?:FIELD_STAGE|STAGE|JOIN|LOSS)\\((?<name>\\w+)\\)") + {unit: $unit}];
 
 def cases: "#include <catch2/catch_test_macros.hpp>", "#include \"limits.hpp\"", "",
     (units[].name

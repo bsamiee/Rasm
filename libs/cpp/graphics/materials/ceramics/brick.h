@@ -236,7 +236,7 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
         const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * setback.x + abs(normal[1]) * setback.y; };
         const bool shaped = held.edge.value > material_texel_unformed().edge_distance;
         const Surface_corner corner = shaped ? held.corner : unit_box(within, 0.5F * pitch, inset, uint2(piece, kiln.seed));
-        const Dual<2> edge = shaped ? held.edge + inset(unit_normal(held.stock, held.edge)) : corner.distance();
+        const Dual<2> edge = shaped ? held.edge + inset(border_normal(held.stock, held.edge)) : corner.distance();
         return kiln.fired(held.with<&Surface_state::edge, &Surface_state::corner, &Surface_state::element>(edge, corner, piece).raised(warp.raised(within, 0.5F * pitch)), exposure);
     };
     const auto formed = [&] {

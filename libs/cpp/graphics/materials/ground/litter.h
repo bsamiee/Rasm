@@ -180,7 +180,7 @@ inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along
     const Surface_location own = flat_location(run, lying.across);
     const Leaf_place blade = outline.laid(own);
     const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - steepest * radius) : blade.margin;
-    const Dual<2> edge = outline.stalk * leaf.veins.midrib > 0.0F ? min(bladed, blade.stalk - 0.5F * leaf.veins.midrib) : bladed;
+    const Dual<2> edge = outline.stalk * leaf.veins.midrib > 0.0F ? min(bladed, blade.stalk(leaf.veins.midrib)) : bladed;
     const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
     const bool whole = blade.outward.value < 1.0F - outline.notch && leaf.damage.grazing + leaf.damage.skeleton <= 0.0F && rotting.knots.count == 0U;
     return {own, edge * piece.size, (lying.rise + climbed * (lift * dryness * draw.w * outline.length)) * piece.size, bow, fallen || lying.over, whole};

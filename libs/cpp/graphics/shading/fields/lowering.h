@@ -20,7 +20,7 @@ extern "C" {
 
 // --- [KINDS]
 
-typedef enum field_member_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_member_kind : uint32_t {
     field_member_kind_field MEANING("Number of an earlier field, a uint32_t counted from 1"),
     field_member_kind_picture MEANING("A field_picture_slot"),
     field_member_kind_rows MEANING("A list as ROWS declares it, copied beside the record"),
@@ -107,7 +107,7 @@ typedef struct field_storage {
     size_t picture_capacity;
 } field_storage;
 
-typedef enum field_refusal : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_t {
     field_refusal_none,
     field_refusal_type MEANING("The type of a field is in no list"),
     field_refusal_order MEANING("A field reads itself, one after it or one that is not there, or a control names a row that is not there"),

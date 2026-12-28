@@ -4,6 +4,7 @@
 #include "compounds.h"
 #include "foams.h"
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/loss.h"
 #include "graphics/materials/organic/hide.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/weathering/handling.h"
@@ -45,7 +46,7 @@ typedef struct ROLE(substance, 0.1F) material_molded {
 inline auto material_molded::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state formed = held >> body >> granules >> foam >> grain >> etching >> erosion >> bosses >> tread >> molding >> printing >> dents >> light;
     const Surface_state scuffed =
-        fold(Steps<material_scuff_kinds>(), formed, [&](const uint index, const Surface_state so) { return scuffs[index].strokes.density > 0.0F ? so >> scuffs[index] : so; });
+        fold(Steps<material_scuff_kinds>(), formed, [&](const uint index, const Surface_state so) { return scuffs[index].strokes.density > 0.0F ? worn_by(so, scuffs[index]) : so; });
     return fold(Steps<material_bloom_kinds>(), scuffed, [&](const uint index, const Surface_state so) { return so >> clouds[index]; });
 }
 

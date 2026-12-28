@@ -82,7 +82,7 @@ typedef struct ROLE(finish, 3.0F) material_ties {
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tie's place");
     float sleeve PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the hole behind the shelf over that at the bottom of the cone, 0 for none") USUAL(0.4F, 0.8F);
     float sleeve_depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of that hole behind the shelf") USUAL(0.0F, 0.05F);
-    material_breaks breaks MEANING("Chips the cone tore from its mouth");
+    material_chipping chips MEANING("Chips the cone tore from its mouth");
     material_constituent plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated, its relief negative for a recessed plug");
     float plugged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the holes it closes");
     uint32_t seed MEANING("Draw of the ties");
@@ -330,12 +330,12 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const float bore = bottom * sleeve;
         const Dual<2> bored_out = cone * depth + (bore * sleeve_depth > 0.0F ? coverage(distance - bore) * sleeve_depth : Dual<2>());
         const uint key = tie.key;
-        const Unit_damage torn = breaks.lost(radius - distance, 1.0F - mouth, held.site, key);
+        const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, key);
         const Dual<2> rise = -max(bored_out, torn.loss);
         const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug.relief)) : Dual<2>();
         const float lost = halo > 0.0F ? tone * metal::exp(-metal::max(distance.value - radius, 0.0F) / halo) * lognormal(unevenness, tie.standard) : 0.0F;
         const auto exposed = recolored(held.surface, held.surface.base.rgb * (1.0F + lost * (1.0F - mouth.value)));
-        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.wear.value)).raised(mix(rise, plug.relief, filled));
+        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.share.value)).raised(mix(rise, plug.relief, filled));
         return filled.value > 0.0F ? open.replaced(plug.stated() ? plug.surface() : held.surface, filled, 2U + uint(material_particle_kinds)) : open;
     };
     return laid() ? bored() : held;

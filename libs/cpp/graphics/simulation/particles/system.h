@@ -89,7 +89,7 @@ extern "C" {
 
 [[gnu::nothrow]] scheduling_status simulation_particles_advance(simulation_particles* particles,
     const particle_step* step,
-    const fluid_source* source,
+    const simulation_fluid_source* source,
     float births,
     const simulation_fluid* _Nullable air,
     scheduling_pace pace,

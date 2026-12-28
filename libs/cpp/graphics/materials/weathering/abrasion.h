@@ -83,7 +83,7 @@ static_assert(sizeof(material_abrasive) == 68U + sizeof(material_lay) && alignof
 #include "graphics/shading/surfaces/properties.h"
 
 struct Abrasion_contact {
-    Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool, 0 taken as marble");
+    Dual<2> hardness MEANING("Mohs over 10 of the matter under the tool");
     Dual<2> body MEANING("The same for the whole face, which a tool wider than its grains feels") = hardness.without_unresolved_variance();
     Worked_relief relief MEANING("Face the first tool meets, its height over the plane that tool rests on"){};
     Dual<2> edge MEANING("Meters to the border of this grain, negative inside, the lowest number where none is in reach") = -FLT_MAX;
@@ -192,7 +192,7 @@ inline auto material_abrasive::yielded(const Dual<2> matter) const -> Dual<2> {
     constexpr float sharp = 0.8F;
     constexpr float indenting = 3.0F;
     constexpr float blunting = 2.5F;
-    const Dual<2> held = matter.value > 0.0F ? max(matter, softest) : Dual<2>(calcite);
+    const Dual<2> held = max(matter, softest);
     const float varied = 1.0F + 0.5F * selectivity * (selectivity + 1.0F) * held.variance / (held.value * held.value);
     const auto cutting = [&] { return powr(min(powr(held / metal::max(hardness, softest), -indenting) * sharp, 1.0F), blunting); };
     return powr(held / calcite, -selectivity) * varied * (grit > 0.0F ? cutting() : Dual<2>(1.0F));
@@ -278,7 +278,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
         .effaced = 0.8F,
         .seed = path.key
     };
-    return grooves.relief<material_strand_tooled, true>(path.guide);
+    return grooves.relief(path.guide);
 }
 
 [[gnu::always_inline]] inline auto Abrasion::operator()(const Abrasion_contact& contact) const -> Abraded {
@@ -344,7 +344,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
 }
 
 [[gnu::always_inline]] inline auto Abrasion::finished(const Surface_state held, const Abraded& worked) const -> Surface_state {
-    const float solid = 1.0F - held.pores.value;
+    const float solid = 1.0F - held.pores.value * safe_div(held.pore_depth.value, held.pore_depth.value + worked.scratch);
     const bool scored = worked.scratch * solid > 0.0F && passes.first[worked.scratcher].grit * passes.first[worked.scratcher].scratches > 0.0F;
     const auto cut = [&] {
         const material_abrasive pass = passes.first[worked.scratcher];

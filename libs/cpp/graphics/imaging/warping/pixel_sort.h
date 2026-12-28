@@ -24,7 +24,7 @@ enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_sort_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uint32_t {
     imaging_sort_role_scene MEANING("Picture whose pixels move"),
     imaging_sort_role_mask MEANING("Where pixels may move, in red. Everywhere where absent"),
     imaging_sort_role_share MEANING("Share of its way each pixel goes, in red"),
@@ -34,7 +34,7 @@ typedef enum imaging_sort_role : uint32_t {
     imaging_sort_role_picture
 } imaging_sort_role;
 
-typedef enum Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
+typedef enum __attribute__((enum_extensibility(closed))) Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
 
 typedef struct Spans_parameters {
     Sort_metric metric;

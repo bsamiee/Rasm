@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Paper_limit { paper_limit_folds = 6U, paper_limit_creases = 48U } Paper_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Paper_limit { paper_limit_folds = 6U, paper_limit_creases = 48U } Paper_limit;
 
 // --- [STOCK]
 

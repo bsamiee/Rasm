@@ -46,7 +46,7 @@ typedef enum shading_hash_case : uint32_t {
     shading_hash_case_four_axes
 } shading_hash_case;
 
-typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral, shading_spectral_case_frost } shading_spectral_case;
+typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
 
 typedef enum shading_film_case : uint32_t { shading_film_case_drawn, shading_film_case_opaque } shading_film_case;
 
@@ -443,8 +443,6 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
             return bent(colored);
         case shading_spectral_case_neutral:
             return bent(neutral);
-        case shading_spectral_case_frost:
-            return optical_frost([](const float2 p) { return float4(p, metal::dot(p, p), 1.0F); }, float2(0.0F), 1.0F);
         }
     }());
 }
@@ -461,6 +459,13 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 [[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_mix_input held = mixes[index];
     output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
+}
+
+[[kernel]] void rain_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* coats [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    constexpr float porosity = 0.3F;
+    constexpr float water = 1.333F;
+    const metal_surface_properties lacquered = with<&metal_surface_properties::coat>(dielectric_surface(float3(0.2F), 0.5F), float4(coats[index]));
+    output[index] = packed_float4(wetted(lacquered, porosity, 1.0F, water).coat);
 }
 
 [[kernel]] void film_probe(device packed_float4* output [[buffer(0)]], const device shading_film_input* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {

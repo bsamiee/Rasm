@@ -4,6 +4,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -41,10 +42,10 @@ internal static class Restoration {
         => (from runs in target.Scope.Scratch(target.Extent, 8, target.Source.FeatureChannelFormat)
             let record = Parameters.Of(new Extremum { radius = (float)line.Radius, across = line.Across, down = line.Down })
             from swept in target.Scope.Dispatch(
-                record.Called("extremum_runs", line.Down is 0 ? target.Extent.Width : target.Extent.Height) with {
+                record.Called("imaging_extremum_runs", line.Down is 0 ? target.Extent.Width : target.Extent.Height) with {
                     Block = line.Down is 0 ? (target.Extent.Width, 1) : (1, target.Extent.Height),
                 }, runs, [target.Source])
-            from joined in target.Dispatch(record.Called("extremum", 4L), [target.Source, runs])
+            from joined in target.Dispatch(record.Called("imaging_extremum", 4L), [target.Source, runs])
             select joined).Bracket();
 
     // --- [NOISE]
@@ -60,34 +61,34 @@ internal static class Restoration {
                         && filter.SmoothShare is > 0f and < 1f && filter.Profile.ForAll(static noise => noise.Shot > 0f && noise.Read >= 0f), ImagingReason.Range, filter))
                 from profile in filter.Profile.IsSome ? IO.pure(target.Source) : Measured()
                 from noisy in target.Scratch
-                from stabilized in target.Scope.Dispatch(record.Called("noise_stabilized"), noisy, [target.Source, profile])
+                from stabilized in target.Scope.Dispatch(record.Called("imaging_noise_stabilized"), noisy, [target.Source, profile])
                 from quiet in Level(noisy, target.Extent, filter.Levels)
-                from restored in target.Dispatch(record.Called("noise_restored"), [quiet, profile, target.Source])
+                from restored in target.Dispatch(record.Called("imaging_noise_restored"), [quiet, profile, target.Source])
                 select restored).Bracket();
 
         IO<MPSImage> Measured()
             => from profile in target.Scope.Scratch(Statistics.Texel)
-               from measured in target.Scope.Dispatch(cells.Called(PixelKernel.DefaultEntry<Noise_measurement>(), 576L) with { Collective = Some(new ThreadgroupShape(s_cells)) }, profile, [target.Source])
+               from measured in target.Scope.Dispatch(cells.Called("imaging_noise_measurement", 576L) with { Collective = Some(new ThreadgroupShape(s_cells)) }, profile, [target.Source])
                select (MPSImage)profile;
 
         IO<MPSImage> Level(MPSImage noisy, PixelExtent extent, int levels)
             => from deviations in target.Scope.Scratch(Statistics.Bounds, 1)
-               from measured in target.Scope.Dispatch(cells.Called("noise_deviations", 576L) with { Collective = Some(new ThreadgroupShape(s_cells)), Block = (2, 1) }, deviations, [noisy])
+               from measured in target.Scope.Dispatch(cells.Called("imaging_noise_deviations", 576L) with { Collective = Some(new ThreadgroupShape(s_cells)), Block = (2, 1) }, deviations, [noisy])
                from filtered in target.Scope.Scratch(extent)
-               from smoothed in target.Scope.Dispatch(record.Called("noise_filtered", 49L), filtered, [noisy, deviations])
+               from smoothed in target.Scope.Dispatch(record.Called("imaging_noise_filtered", 49L), filtered, [noisy, deviations])
                from half in IO.lift(PixelExtent.Validated((extent.Width - 1) / 2 + 1, (extent.Height - 1) / 2 + 1))
                from merged in levels is 1 || half == extent ? IO.pure<MPSImage>(filtered)
                    : from below in Halved(noisy, half)
                      from replaced in Halved(filtered, half)
                      from quieter in Level(below, half, levels - 1)
                      from joined in target.Scope.Scratch(extent)
-                     from added in target.Scope.Dispatch("noise_merged", joined, [filtered, quieter, replaced], 3L)
+                     from added in target.Scope.Dispatch("imaging_noise_merged", joined, [filtered, quieter, replaced], 3L)
                      select (MPSImage)joined
                select merged;
 
         IO<MPSImage> Halved(MPSImage finer, PixelExtent extent)
             => from coarse in target.Scope.Scratch(extent)
-               from halved in target.Scope.Dispatch("noise_halved", coarse, [finer])
+               from halved in target.Scope.Dispatch("imaging_noise_halved", coarse, [finer])
                select (MPSImage)coarse;
     }
 
@@ -107,43 +108,81 @@ internal static class Restoration {
                                             select (Previous: (MPSImage)still, Next: (MPSImage)still),
             }
             from found in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
-            from marked in target.Scope.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
+            from marked in target.Scope.Dispatch(Parameters.Of(filter.Parameters(new Light_weights { rgb = filter.Working.Luminance })).Called("imaging_defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
             from grown in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
             from widened in Extreme(new Target(target.Scope, found, grown, target.Extent), new ImageFilter.Extremum(filter.Growth, ExtremumShape.Square))
-            from repaired in filter.Bounds is DefectBounds.Small ? Filled(target, grown)
-                : target.Scope.Dispatch("defects_repaired", target.Destination, [target.Source, bounds.Previous, bounds.Next, grown], 4L)
+            from repaired in Filled(target, filter.Bounds is DefectBounds.Frames { Previous: var before, Next: var after } && filter.Filling.Donors.IsEmpty
+                ? filter.Filling with { Donors = [new RepairDonor(before, Recorded: true), new RepairDonor(after, Recorded: true)] } : filter.Filling, grown)
             select repaired).Bracket();
 
-    internal static IO<Unit> Filled(Target target, MPSImage holes) {
-        int levels = BitOperations.Log2((uint)int.Max(target.Extent.Width, target.Extent.Height));
-        return (from surround in target.Scope.Scratch(target.Extent)
-                from parted in target.Scope.Dispatch("hole_surround", surround, [target.Source, holes], 2L)
-                from pyramid in Resampling.Pyramid(target.Extent, (MPSImage)surround, levels, levels, Reduced)
-                from spread in toSeq(Range(0, levels)).Rev().FoldM(pyramid[^1].Image, (coarse, level) => Joined(pyramid[level], coarse))
-                from filled in target.Scope.Dispatch("holes_filled", target.Destination, [target.Source, spread, holes], 3L)
+    internal static IO<Unit> Filled(Target target, HoleFilling filling, MPSImage holes) {
+        int levels = BitOperations.Log2((uint)int.Max(target.Extent.Width, target.Extent.Height) * 2u - 1u);
+        return from valid in IO.lift(Fault.Unless(
+                   filling.Donors.Count <= (int)InternalMetalTypes.repair_most_donors && filling.Black is > 0f and < float.PositiveInfinity
+                       && filling.Donors.ForAll(static donor => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(donor.Offset))
+                           && donor.Motion.ForAll(static motion => motion.Field.span is not 0f && float.IsFinite(motion.Seconds))),
+                   ImagingReason.Range, filling))
+               from filled in filling.Donors.IsEmpty ? Round(target, filling, holes, None, None) : Donated()
+               select filled;
+
+        IO<Unit> Donated()
+            => (from given in target.Scratch
+                from open in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
+                from donated in Round(target with { Destination = given }, filling, holes, None, Some<MPSImage>(open))
+                from filled in Round(target with { Source = given }, filling with { Donors = [] }, open, Some<MPSImage>(open), None)
                 select filled).Bracket();
+
+        IO<Unit> Round(Target held, HoleFilling round, MPSImage marks, Option<MPSImage> before, Option<MPSImage> evidence)
+            => (from pictures in round.Donors.MapM(donor => held.Scope.Image(donor.Picture)).As()
+                from motions in round.Donors.MapM(donor => donor.Motion.Traverse(motion => held.Scope.Image(motion.Vectors)).As()).As()
+                let record = Parameters.Of(Settings(round))
+                let donors = Slots(pictures.Map(Some)) + Slots(motions)
+                from known in held.Scratch
+                from parted in held.Scope.DispatchSlots(record.Called("imaging_repair_differences", 2L + 4L * round.Donors.Count), known, [Some(held.Source), Some(marks), .. donors])
+                from pyramid in Resampling.Pyramid(held.Extent, (MPSImage)known, levels, levels, Reduced)
+                from spread in toSeq(Range(0, levels)).Rev().FoldM(pyramid[^1].Image, (coarse, level) => Joined(pyramid[level], coarse))
+                from repaired in held.Scope.DispatchSlots(record.Called("imaging_repaired", 4L + 4L * round.Donors.Count), held.Destination,
+                    [evidence, Some(held.Source), Some(marks), .. donors, Some(spread), before])
+                select repaired).Bracket();
+
+        static Seq<Option<MPSImage>> Slots(Seq<Option<MPSImage>> held) => toSeq(Range(0, (int)InternalMetalTypes.repair_most_donors)).Map(slot => held.At(slot).Flatten());
+
+        static Imaging_repair Settings(HoleFilling round) {
+            Imaging_repair settings = new() {
+                stage = round.Stage.Map(light: Repair_stage.light, photons: Repair_stage.photons, density: Repair_stage.density), black = round.Black,
+                sampling = round.Sampling.Code, donors = (uint)round.Donors.Count,
+            };
+            return round.Donors.Fold((Settings: settings, Slot: 0), static (state, donor) => {
+                Imaging_repair held = state.Settings;
+                held.donor[state.Slot] = new Repair_donor {
+                    motion = donor.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), seconds = donor.Motion.Map(static motion => motion.Seconds).IfNone(1f),
+                    offset = donor.Offset, evidence = donor.Recorded ? Repair_evidence.recorded : Repair_evidence.copied,
+                };
+                return (held, state.Slot + 1);
+            }).Settings;
+        }
 
         IO<MPSImage> Reduced(MPSImage finer, PixelExtent extent, int level)
             => from coarse in target.Scope.Scratch(extent)
-               from reduced in target.Scope.Dispatch("interpolation_reduced", coarse, [finer], 25L)
+               from reduced in target.Scope.Dispatch("imaging_spread_reduced", coarse, [finer], 25L)
                select (MPSImage)coarse;
 
         IO<MPSImage> Joined((PixelExtent Extent, MPSImage Image) fine, MPSImage coarse)
             => from output in target.Scope.Scratch(fine.Extent)
-               from joined in target.Scope.Dispatch("interpolation_joined", output, [fine.Image, coarse], 18L)
+               from joined in target.Scope.Dispatch("imaging_spread_joined", output, [fine.Image, coarse], 18L)
                select (MPSImage)output;
     }
 
     internal static IO<Unit> Defringed(Target target, ImageFilter.FringeRemoval filter)
         => IO.lift(Fault.Unless(filter.Radius is > 0f and < float.PositiveInfinity && filter.Contrast is > 0f and < float.PositiveInfinity && filter.Amount is >= 0f and <= 1f
                 && float.IsFinite(filter.Hue) && filter.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, filter))
-            .Bind(_ => target.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("fringes_removed", 17L), [target.Source]));
+            .Bind(_ => target.Dispatch(Parameters.Of(filter.Parameters(new Light_weights { rgb = filter.Working.Luminance })).Called("imaging_fringes_removed", 17L), [target.Source]));
 
     internal static IO<Unit> Steadied(Target target, ImageFilter.FlickerRemoval filter)
         => from valid in IO.lift(Fault.Unless(filter.Amount is >= 0f and <= 1f && filter.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, filter))
            from levels in target.Scope.Image(filter.Levels)
            from steady in target.Scope.Image(filter.Steady)
-           from steadied in target.Dispatch(Parameters.Of(filter.Parameters()).Called("flicker_removed", 8L), [target.Source, levels, steady])
+           from steadied in target.Dispatch(Parameters.Of(filter.Parameters()).Called("imaging_flicker_removed", 8L), [target.Source, levels, steady])
            select steadied;
 
     // --- [MATTES]
@@ -159,11 +198,11 @@ internal static class Restoration {
                     from extent in IO.lift(PixelExtent.Validated(int.Max(1, target.Extent.Width >> sweep.Level), int.Max(1, target.Extent.Height >> sweep.Level)))
                     from front in target.Scope.Scratch(extent)
                     from back in target.Scope.Scratch(extent)
-                    from estimated in target.Scope.Dispatch(KernelPrograms.Kernel(filter.Parameters(sweep.Refined.Flag), 14L), front,
+                    from estimated in target.Scope.Dispatch(Parameters.Of(filter.Parameters(sweep.Refined.Flag)).Called("imaging_foreground_estimate", 14L), front,
                         [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
                     from freed in IO.lift(() => sweep.Refined ? (Freed(held.Front), Freed(held.Back)) : (unit, unit))
                     select (Front: (MPSImage)front, Back: (MPSImage)back))
-                from matted in target.Scope.Dispatch("foreground_matted", target.Destination, [solved.Front, matte])
+                from matted in target.Scope.Dispatch("imaging_foreground_matted", target.Destination, [solved.Front, matte])
                 select matted).Bracket();
 
         static Unit Freed(MPSImage image) => image is MPSTemporaryImage owned ? owned.Free() : unit;

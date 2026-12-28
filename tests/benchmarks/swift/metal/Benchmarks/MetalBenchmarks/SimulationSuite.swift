@@ -83,7 +83,7 @@ internal func registerSimulation() {
     liquidGrids.forEach { row in
         registerMetalWorkload("LiquidParticles.encode", tags: ["particles": "\(row.particles)", "cellSize": "\(row.cellSize)"]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
-            let containers = try resolution.textures(on: surfaces.device, SelectionAnts.Distance.signed.mask)
+            let containers = try resolution.textures(on: surfaces.device, DistancePicture.signed.mask)
             let session = ComputeEffectSession(device: surfaces.device)
             let side = Float(min(surfaces.output.width, surfaces.output.height))
             let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)

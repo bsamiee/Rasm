@@ -15,7 +15,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Plans">
-        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/filters/distance_plan.h;$(NativeSources)imaging/relighting.h;$(NativeSources)reconstruction/frames.h" />
+        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/filters/distance_plan.h;$(NativeSources)imaging/relighting.h;$(NativeSources)imaging/film/photograph.h;$(NativeSources)reconstruction/frames.h" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">

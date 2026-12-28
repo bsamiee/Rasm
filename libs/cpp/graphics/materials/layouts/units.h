@@ -1,11 +1,10 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/chipping.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
@@ -62,20 +61,8 @@ typedef struct material_tolerance {
 #endif
 } material_tolerance;
 
-typedef struct material_breaks {
-    float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of an edge that broke away") USUAL(0.0F, 0.5F);
-    float size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Diameter of the largest break") USUAL(0.004F, 0.04F);
-    float slope PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a break over its radius") USUAL(0.2F, 0.6F);
-    float jag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a broken face over the depth of its break") USUAL(0.1F, 0.4F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving keeps on a broken face") USUAL(0.5F, 0.6F);
-    uint32_t halvings PARAMETER(parameter_unit_one, 0, 6, "Halvings from the largest break to the smallest, each size taking an equal share");
-#ifdef __METAL_VERSION__
-    auto lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> struct Unit_damage;
-#endif
-} material_breaks;
-
 typedef struct material_edge_section {
-    material_breaks breaks;
+    material_chipping chips;
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the edge at which the face starts to fall") USUAL(0.0F, 0.01F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Fall of the face at the edge") USUAL(0.0F, 0.01F);
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of the section: 1 chamfered, 2 eased, more squarer, less coved");
@@ -140,17 +127,6 @@ typedef struct ROLE(finish, 1.0F) material_units {
 constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Unit_damage {
-    Dual<2> loss;
-    Dual<2> wear;
-
-    [[gnu::always_inline]] auto opened(const Surface_state held) const -> Surface_state {
-        const Dual<2> broken = mix(held.unit.broken.field(), 1.0F, wear);
-        const auto unit = with<&Surface_unit::broken, &Surface_unit::break_depth>(held.unit, broken, max(held.unit.break_depth.field(), loss));
-        return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value)).raised(-loss);
-    }
-};
 
 struct Unit_module {
     float2 pitch;
@@ -268,13 +244,6 @@ struct Arch_ring {
 
 // --- [OUTLINES]
 
-static inline auto unit_normal(const Surface_location at, const Dual<2> edge) -> Dual_vector<2, 2> {
-    const float2 transverse(-edge.slope.y, edge.slope.x);
-    const float2 along = at.dx.xy * transverse.x + at.dy.xy * transverse.y;
-    const float scale = safe_div(wedge(at.dx.xy, at.dy.xy), metal::length_squared(along));
-    return varying_direction(planar_normal(at, edge), Dual<2>(0.0F, edge.curvature * (transverse * scale)));
-}
-
 inline auto Surface_corner::rounded(const float mean) const -> Surface_corner { return with<&Surface_corner::radius>(*this, metal::max(radius, metal::min(draw * mean, limit))); }
 
 inline auto Surface_corner::distance() const -> Dual<2> { return Outline_corner{across.field(), along.field(), tangent.field()}.rounded(radius); }
@@ -298,6 +267,12 @@ static inline auto unit_box(const Surface_location at, const float2 half_extent,
 // --- [FACE_PROFILES]
 
 static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
+
+[[gnu::always_inline]] static inline auto broken_off(const Surface_state held, const Chipped chip) -> Surface_state {
+    const Dual<2> broken = mix(held.unit.broken.field(), 1.0F, chip.share);
+    const auto unit = with<&Surface_unit::broken, &Surface_unit::break_depth>(held.unit, broken, max(held.unit.break_depth.field(), chip.loss));
+    return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value)).raised(-chip.loss);
+}
 
 static inline auto power_cap(const Dual<2> across, const float exponent, const bool symmetric) -> Dual<2> {
     const Dual<2> width = sqrt(max(across.slope_energy().without_unresolved_variance(), 0.0F));
@@ -332,28 +307,6 @@ inline auto material_edge_section::fall(const Dual<2> across) const -> Dual<2> {
         return swept([&](const Dual<2> at) { return -depth * rounded(saturate(1.0F + at / width), profile); }, across);
     };
     return depth > 0.0F && width > 0.0F ? bevel() : unit_coverage(-across) * -depth;
-}
-
-inline auto material_breaks::lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> Unit_damage {
-    constexpr float least = 0.5F;
-    const float reach = metal::sqrt(1.0F + farthest_deviation * jag);
-    const auto chipped = [&] {
-        const Dual_vector<2, 2> normal = unit_normal(stock, outline);
-        const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
-        const auto bitten = [&](const Unit_damage held, const Boolean_element<2> bite) {
-            const Dual<2> middle = outline + (least - dot(normal, bite.local)) * bite.radius;
-            const Dual<2> attached = unit_coverage(-middle);
-            const Dual<2> cut = (1.0F - length_squared(bite.local) + jagged) * (slope * bite.radius);
-            return Unit_damage{max(held.loss, cut * attached), max(held.wear, coverage(-cut) * attached)};
-        };
-        const auto deeper = [](const Unit_damage held, const Unit_damage drawn, const Boolean_level level) {
-            return Unit_damage{max(held.loss, drawn.loss * level.seen), max(held.wear, drawn.wear * level.seen)};
-        };
-        const Boolean_model law{.share = share, .size = size, .least = least, .levels = halvings + 1U, .stray = reach - 1.0F};
-        const Unit_damage damage = boolean_fold<2>(law, stock, branch(key, 2U), Unit_damage{}, bitten, deeper);
-        return Unit_damage{damage.loss * face, damage.wear * face};
-    };
-    return share * size * slope * face.value > 0.0F && outline.value > -0.5F * size * (least + reach) - metal::length(outline.slope) ? chipped() : Unit_damage{};
 }
 
 inline auto material_crown::raised(const Surface_location within, const float2 half_extent) const -> Dual<2> {
@@ -1200,7 +1153,7 @@ template <typename Distort>
             const Dual<2> aperture = ring.aperture(radial);
             const Dual<2> band = ring.band(radial);
             const Dual<2> trim = -min(band, aperture);
-            const Dual<2> clip = trim + 0.5F * length(unit_normal(at, trim) * joint);
+            const Dual<2> clip = trim + 0.5F * length(border_normal(at, trim) * joint);
             return Arch_cut{ring, aperture, clip, band.value < margin};
         };
         const Arch_cut opening = arched ? cut_through() : Arch_cut{};
@@ -1224,31 +1177,31 @@ template <typename Distort>
         const Surface_unit own = with<&Surface_unit::opening>(unit.laid, opening.aperture);
         const Surface_unit beside_own = with<&Surface_unit::neighbor, &Surface_unit::neighbor_center, &Surface_unit::neighbor_half_extent, &Surface_unit::neighbor_along>(
             own, neighbor.laid.own, neighbor.laid.center, neighbor.laid.half_extent, neighbor.laid.along);
-        const auto breaks = with<&material_breaks::share>(edge.breaks, metal::min(edge.breaks.share / metal::max(pair.first.distortion.soundness, FLT_MIN), 0.9F));
-        const Unit_damage damage = breaks.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
-        return damage.opened(
-            held.with<&Surface_state::stock,
-                    &Surface_state::period,
-                    &Surface_state::edge,
-                    &Surface_state::bed,
-                    &Surface_state::gap,
-                    &Surface_state::gap_depth,
-                    &Surface_state::element,
-                    &Surface_state::part,
-                    &Surface_state::wear,
-                    &Surface_state::corner,
-                    &Surface_state::unit>(unit.stock,
-                    float2(0.0F),
-                    outline,
-                    held.height + rise,
-                    gap,
-                    depth,
-                    own.own.element,
-                    own.own.kind,
-                    0.0F,
-                    with<&Surface_corner::visibility>(pair.first.corner, seen),
-                    joined ? beside_own : own)
-                .raised(rise + edge.fall(outline)));
+        const auto chips = with<&material_chipping::share>(edge.chips, metal::min(edge.chips.share / metal::max(pair.first.distortion.soundness, FLT_MIN), 0.9F));
+        const Chipped chip = chips.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, own.own.element);
+        return broken_off(held.with<&Surface_state::stock,
+                                  &Surface_state::period,
+                                  &Surface_state::edge,
+                                  &Surface_state::bed,
+                                  &Surface_state::gap,
+                                  &Surface_state::gap_depth,
+                                  &Surface_state::element,
+                                  &Surface_state::part,
+                                  &Surface_state::wear,
+                                  &Surface_state::corner,
+                                  &Surface_state::unit>(unit.stock,
+                                  float2(0.0F),
+                                  outline,
+                                  held.height + rise,
+                                  gap,
+                                  depth,
+                                  own.own.element,
+                                  own.own.kind,
+                                  0.0F,
+                                  with<&Surface_corner::visibility>(pair.first.corner, seen),
+                                  joined ? beside_own : own)
+                              .raised(rise + edge.fall(outline)),
+            chip);
     };
     return metal::all(size > 0.0F) ? divided() : undivided();
 }

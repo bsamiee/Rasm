@@ -44,12 +44,12 @@ typedef struct material_unit_choice {
 
 MATERIAL_ROWS(material_unit_choice);
 
-typedef enum material_unit_state : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_unit_state : uint32_t {
     material_unit_state_set_out MEANING("As drawn, every side straight and every joint as wide as the row makes it"),
     material_unit_state_laid MEANING("As fired and placed, with shrinkage, tolerance and turn")
 } material_unit_state;
 
-typedef enum material_landing : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_landing : uint32_t {
     material_landing_joint MEANING("The middle of a joint"),
     material_landing_middle MEANING("The middle of a unit"),
     material_landing_wider MEANING("Whichever of the two leaves the wider cut at the ends")

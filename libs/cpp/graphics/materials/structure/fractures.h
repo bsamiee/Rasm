@@ -168,7 +168,7 @@ struct Fracture_ground {
     Fracture_ground(const Surface_location at)
         : stock(at) {}
 
-    Fracture_ground(const thread Surface_state& held)
+    Fracture_ground(const Surface_state& held)
         : stock(held.stock), pieces(held.pieces), worn(held.surroundings.worn.value) {}
 };
 

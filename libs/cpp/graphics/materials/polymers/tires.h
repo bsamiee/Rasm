@@ -6,7 +6,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/sections.h"
+#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/guides.h"
 #endif
 

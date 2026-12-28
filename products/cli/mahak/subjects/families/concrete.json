@@ -6,10 +6,12 @@
             {
                 "stage": "material_plaster",
                 "base": "gypsum_skim",
-                "undercoat": {
-                    "mix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 },
-                    "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 },
-                    "struck": 0.0016
+                "coats": {
+                    "undercoat": {
+                        "mix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 },
+                        "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 },
+                        "struck": 0.0016
+                    }
                 }
             }
         ]
@@ -141,7 +143,7 @@
             }
         ]
     },
-    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_concrete", "base": "walled" }] },
+    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_wall", "base": "walled" }] },
     {
         "name": "polyhaven-concrete-layers-02",
         "title": "Concrete Layers 02_Poly Haven",
@@ -150,7 +152,7 @@
                 "stage": "material_concrete",
                 "base": "board_marked",
                 "paste": { "cement": { "color": [0.2194, 0.2078, 0.1876] }, "shade": [0.1552, 0.147, 0.1327], "stretch": 0.4 },
-                "form": { "panels": { "size": [3.5975, 0.2475], "edge": { "breaks": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "raggedness": 0.65, "halvings": 3 } } } },
+                "form": { "panels": { "size": [3.5975, 0.2475], "edge": { "chips": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "raggedness": 0.65, "halvings": 3 } } } },
                 "dressing": { "air": { "volume": 0.012 }, "share": 0.08, "patch": 0.12, "depth": 0.004, "relief": 0.004, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": { "recess": 0.001 }, "fray": 0.3 }
             }
         ]
@@ -165,7 +167,7 @@
                 "base": "spalled",
                 "paste": { "cement": { "color": [0.556, 0.456, 0.377] }, "shade": [0.485, 0.398, 0.325] },
                 "form": {
-                    "panels": { "edge": { "breaks": { "size": 0.033, "slope": 0.32, "jag": 0.45 } }, "tolerance": { "thickness": 0.001, "wander": 0.00065 } },
+                    "panels": { "edge": { "chips": { "size": 0.033, "slope": 0.32, "jag": 0.45 } }, "tolerance": { "thickness": 0.001, "wander": 0.00065 } },
                     "fin": { "color": [0.364, 0.294, 0.234] },
                     "tooling": { "feed": { "depth": 0.00023 }, "scratches": { "depth": -0.00074 }, "erosion": 0.001 },
                     "folds": { "length": 0.19, "width": 0.025, "depth": -0.0036, "density": 0.46 },
@@ -198,13 +200,7 @@
                 "stage": "material_concrete",
                 "base": "board_marked",
                 "paste": { "cement": { "color": [0.371, 0.3466, 0.3138] }, "shade": [0.28, 0.2616, 0.2368], "laitance": 0.3 },
-                "form": {
-                    "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "breaks": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3 } } },
-                    "joint": { "recess": 0.014 },
-                    "fin": { "color": [0.12, 0.11, 0.1] },
-                    "transfer": 0.0,
-                    "thirst": 0.0
-                },
+                "form": { "panels": { "size": [3.595, 0.495], "joint": [0.005, 0.005], "depth": 0.02, "edge": { "chips": { "share": 0.25, "size": 0.02, "slope": 0.4, "jag": 0.3, "raggedness": 0.6, "halvings": 3 } } }, "joint": { "recess": 0.014 }, "fin": { "color": [0.12, 0.11, 0.1] }, "transfer": 0.0, "thirst": 0.0 },
                 "dressing": { "air": { "volume": 0.03 }, "share": 0.3, "patch": 0.3, "depth": 0.0015, "relief": 0.0015, "pitch": 0.02, "persistence": 0.65, "aggregate": "concrete", "exposure": { "recess": 0.0004 }, "fray": 0.3 }
             },
             { "stage": "material_spots", "base": "ironstone", "color": [0.44, 0.33, 0.22], "dark": [0.33, 0.24, 0.16], "opacity": 0.55, "size": 0.02, "share": 0.12, "relief": 0.0, "raggedness": 0.35, "grading": 0.6, "halvings": 3 }

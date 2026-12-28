@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/ground/granular.h"
+#include "graphics/materials/ground/bed.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
@@ -16,7 +16,7 @@
 
 typedef struct ROLE(substance, 2.0F) material_rubble {
     material_units units;
-    material_granular stone MEANING("Rock the units were broken from: its groundmass with the split face as swell, and mineral grains the face cuts through");
+    material_bed stone MEANING("Rock the units were broken from: its groundmass, the split face as the swell of its terrain, and mineral grains the face cuts through");
     material_rind rind MEANING("Weathered skin of a stone, spalled off in places");
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between stones") USUAL(0.05F, 0.35F);
     material_pointing pointing MEANING("Mortar between the stones and how a hand left it");

@@ -4,9 +4,8 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
-#include <simd/packed.h>       // IWYU pragma: export
-#include <simd/vector_types.h> // IWYU pragma: export
+#if __STDC_HOSTED__ && __has_include(<math.h>)
+#include "vectors.h" // IWYU pragma: export
 #endif
 #endif
 
@@ -26,8 +25,9 @@ extern "C" {
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
+#define DEVICE_POINTER(type) const device type*
 #else
-#if !__STDC_HOSTED__ || !__has_include(<simd/packed.h>)
+#if !__STDC_HOSTED__ || !__has_include(<math.h>)
 typedef struct packed_float2 {
     float x;
     float y;
@@ -77,6 +77,8 @@ typedef struct metal_table_texture {
 typedef struct metal_table_texture_3d {
     uint64_t handle;
 } metal_table_texture_3d;
+
+#define DEVICE_POINTER(type) uint64_t
 #endif
 
 typedef packed_float4 metal_packed_quaternion;
@@ -100,16 +102,6 @@ typedef struct metal_step_header {
     uint32_t reserved[3];
 } metal_step_header;
 
-typedef struct metal_grid_origin {
-    uint32_t x;
-    uint32_t y;
-} metal_grid_origin;
-
-typedef struct metal_step_window {
-    uint32_t start;
-    uint32_t end;
-} metal_step_window;
-
 static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
 static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
 static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
@@ -119,8 +111,6 @@ static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float
 static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
 static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
 static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
-static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
-static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -187,6 +177,15 @@ static inline auto periodic_box_average(const float phase, const float span, con
     };
     return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
 }
+
+template <typename T>
+static inline auto linearstep(const T low, const T high, const T value) -> T {
+#pragma METAL fp math_mode(safe)
+    const T start = 0.5F * low;
+    return metal::saturate(safe_div(0.5F * value - start, 0.5F * high - start));
+}
+
+static inline auto modulated(const float level, const float depth) -> float { return metal::max(metal::fma(depth, 2.0F * level - 1.0F, 1.0F), 0.0F); }
 
 template <typename T>
 static inline auto smootherstep(const T t) -> T {
@@ -342,3 +341,5 @@ static inline auto payload_after(const device uchar* const record) -> const devi
 #include "numerics/iteration.h"
 #include "numerics/special_functions.h"
 #endif
+
+#include "kernel.h" // IWYU pragma: export

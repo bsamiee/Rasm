@@ -4,6 +4,7 @@ internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ public import SwiftUI
                 pipelines: [.compute("field_reaction_diffusion_seed"), .compute("field_reaction_diffusion"), .compute("field_reaction_diffusion_display")]
             ) { textures, frame, graph throws(RenderingError) in
                 let output = textures.destination
-                let field = try field(over: output, session: textures.session, in: frame, into: &graph)
+                let field = try field(over: output, startingFrom: nil, session: textures.session, in: frame, into: &graph)
                 let inks = inks(in: frame.context).map { ink in EffectDraw.stored(ink, in: frame.context, for: output.pixelFormat) * Float(opacity.unit) }
                 try EffectLibrary.encode([Self.display(field, in: inks, into: output)], into: &graph)
             }
@@ -45,7 +46,7 @@ public import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let field = try field(over: source, session: textures.session, in: frame, into: &graph)
+        let field = try field(over: source, startingFrom: source, session: textures.session, in: frame, into: &graph)
         let space = frame.context.destination.stored(in: source.pixelFormat).linear
         let inks = inks(in: frame.context).map { ink in
             let light = EffectContext.convertLinearDisplayP3(ink, to: space)
@@ -57,21 +58,30 @@ public import SwiftUI
     }
 
     public func field(
-        width: Int, height: Int, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
+        width: Int, height: Int, startingFrom picture: (any MTLTexture)? = nil, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph,
+        pixelFormat: MTLPixelFormat = .rg32Float
     ) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require([.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat), .pixelFormat(pixelFormat))
-        try RenderingError.require(!spots.readsPicture && !spots.needsLight, .requiredInput)
+        try RenderingError.require(!spots.readsPicture && (!spots.needsLight || picture != nil), .requiredInput)
         try RenderingError.require(feedRate.follows?.readsPicture != true && killRate.follows?.readsPicture != true, .requiredInput)
+        let encoding = frame.context.destination.stored(in: picture?.pixelFormat ?? pixelFormat).displayEncoding
         let (levels, last, _) = try session.evolve(
             Self.self, for: (width, height, pixelFormat, spots), clock: clock, in: frame, into: &graph,
-            make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
-            }, step: { levels, step, graph throws(RenderingError) in try EffectLibrary.encode(passes(of: step, between: levels), into: &graph, label: Self.label) })
+            make: { allocator throws(RenderingError) in
+                try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label) }
+            },
+            step: { levels, step, graph throws(RenderingError) in
+                try EffectLibrary.encode(passes(of: step, between: levels, startingFrom: picture, encoded: encoding), into: &graph, label: Self.label)
+            })
         return levels[last.index % levels.count]
     }
 
-    private func field(over output: any MTLTexture, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    private func field(
+        over output: any MTLTexture, startingFrom picture: (any MTLTexture)?, session: ComputeEffectSession, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> any MTLTexture {
         let scale = min(1, Double(max(1, cells)) / Double(min(output.width, output.height)))
-        return try field(width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), session: session, in: frame, into: &graph)
+        return try field(
+            width: max(1, Int(Double(output.width) * scale)), height: max(1, Int(Double(output.height) * scale)), startingFrom: picture, session: session, in: frame, into: &graph)
     }
 
     private func inks(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)] }
@@ -80,9 +90,11 @@ public import SwiftUI
         EffectLibrary.pass("field_reaction_diffusion_display", textures: [output, field], buffers: inks.map { .value($0) })
     }
 
-    private func passes(of step: SimulationStep, between levels: [any MTLTexture]) throws(RenderingError) -> [Pass] {
+    private func passes(
+        of step: SimulationStep, between levels: [any MTLTexture], startingFrom picture: (any MTLTexture)?, encoded encoding: metal_display_encoding
+    ) throws(RenderingError) -> [Pass] {
         switch step.index {
-        case 0: return [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [levels[0]], buffers: [.value(spots.record(at: step.time))])]
+        case 0: return [EffectLibrary.pass("field_reaction_diffusion_seed", textures: [levels[0], picture], buffers: [.value(spots.record(at: step.time)), .value(encoding)])]
         default:
             let feed = Varying(min(max(feedRate.value, 0), 1), follows: feedRate.follows, least: feedRate.least).record(at: step.time)
             let kill = Varying(min(max(killRate.value, 0), 1), follows: killRate.follows, least: killRate.least).record(at: step.time)

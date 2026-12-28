@@ -6,6 +6,7 @@ from enum import IntEnum
 from functools import cache
 import math
 from pathlib import Path
+import sys
 from typing import Any, Final, Self
 from weakref import finalize
 
@@ -240,7 +241,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False, weakref=True):
         Returns:
             Shapes in the order of `bodies`, or a fault naming the mesh refused.
         """
-        path = library or SHIPPED.with_name("libmeshes.dylib")
+        path = library or SHIPPED.with_name({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so").format("meshes"))
         try:
             native = _library(path)
         except OSError as error:

@@ -54,7 +54,10 @@ typedef struct ROLE(wear, 1.5F) material_rising_damp {
     float patchiness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the salt between places") USUAL(0.0F, 1.2F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place with more salt or less") USUAL(0.02F, 0.3F);
     uint32_t seed MEANING("Draw of the years, the line and its patches");
-    STAGE
+#ifdef __METAL_VERSION__
+    auto risen(const Surface_state held) const -> struct Risen_damp;
+#endif
+    WEAR
 } material_rising_damp;
 
 static_assert(sizeof(material_rising_damp) == 196U && __builtin_offsetof(material_rising_damp, years) == 128U);
@@ -91,9 +94,71 @@ static inline float material_capillary_height(const material_capillary_rise wall
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Risen_damp {
+    const material_rising_damp& damp;
+    bool wet MEANING("False where no year reached");
+    float swing MEANING("Share the squared height gains by midwinter");
+    float drying MEANING("Times a year the air takes all the water the wall holds");
+    Dual<2> above MEANING("Meters over the foot");
+    Unit_fields draws;
+    Dual<2> supply MEANING("Meters of solid salt a year leaves on each meter of line and face");
+
+    auto beneath(const float height, const float2 own = 0.0F) const -> Dual<2> {
+        constexpr float alike = 0.95F;
+        const Dual<2> stray = draws[0] * alike + draws[1] * own.x + draws[2] * own.y;
+        return max(1.0F + stray * damp.unevenness, 0.0F) * height - above;
+    }
+
+    auto reached(const Dual<2>& depth, const float edge) const -> Dual<2> { return smootherstep(saturate(depth * (1.0F / edge) + 1.0F)); }
+
+    auto saturated(const float elapsed) const -> float { return metal::min(damp.salinity / damp.solubility * (1.0F + 0.5F * drying * elapsed), 1.0F); }
+
+    auto deposited(const Dual<2>& depth, const float height, const float strong, const float edge) const -> Dual<2> {
+        const float band = height * (1.0F - metal::sqrt((1.0F - swing) / (1.0F + swing))) + strong + damp.fringe;
+        return reached(depth, edge) * exp(max(depth, 0.0F) * (-1.0F / band)) * (height / (band + 0.5F * edge));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_rising_damp::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_rising_damp::risen(const Surface_state held) const -> Risen_damp {
+    constexpr float crystal_density = 2200.0F;
+    constexpr float wettest_year = 5.2F;
+    constexpr float highest_place = 4.0F;
+    const Surface_location at = held.site;
+    const auto& around = held.surroundings;
+    const float2 gravity = around.facing.xy;
+    const float standing = around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(at.point.xy, gravity);
+    const float swing = material_capillary_swing(wall);
+    const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
+    const bool wet = highest > 0.0F && standing < highest + fringe && held.pores.value > 0.0F;
+    const auto gathered = [&] { return uneven(at.point, patch, brownian, patchiness, at.footprint(), branch(seed, 3U)); };
+    return {
+        .damp = *this,
+        .wet = wet,
+        .swing = swing,
+        .drying = material_capillary_drying(wall, 0.0F),
+        .above = {standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy))},
+        .draws = wet && unevenness > 0.0F ? unit_fields(at, reach, brownian, branch(seed, 1U)) : Unit_fields{},
+        .supply = wet ? min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * gathered() * wall.evaporation * salinity / crystal_density) : Dual<2>()
+    };
+}
+
+[[gnu::always_inline]] inline auto material_rising_damp::lost(const Surface_state held) const -> Dual<2> {
+    constexpr float softest = 0.05F;
+    const Risen_damp found = risen(held);
+    const auto burst = [&] {
+        const float usual = material_capillary_height(wall, years, 0.0F, found.swing);
+        const Dual<2> dried = found.deposited(found.beneath(usual), usual, usual * found.saturated(years), fringe + usual * wall.variety) * found.supply;
+        const Dual<2> broken = dried * (years * (1.0F - deliquescence) * (1.0F - bloom) * bursting) * (material_texel_unformed().hardness / max(held.hardness, softest));
+        return saturating_growth(broken, 0.5F * wall.thickness);
+    };
+    return found.wet ? burst() : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_rising_damp::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     struct Tide_marks {
         float wettest;
         float aged;
@@ -105,39 +170,19 @@ static inline float material_capillary_height(const material_capillary_rise wall
 
     constexpr float crystal_density = 2200.0F;
     constexpr float surface_dry = 0.3F;
-    constexpr float softest = 0.05F;
-    constexpr float2 alike(0.95F, 0.31225F);
-    constexpr float wettest_year = 5.2F;
-    constexpr float highest_place = 4.0F;
-    const Surface_location at = held.site;
-    const auto& around = held.surroundings;
-    const float2 gravity = around.facing.xy;
-    const float standing = around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(at.point.xy, gravity);
-    const Dual<2> above(standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy)));
-    const float swing = material_capillary_swing(wall);
+    constexpr float unlike = 0.31225F;
+    const Risen_damp found = risen(held);
     const auto soaked = [&]() __attribute__((always_inline)) {
-        const Unit_fields draws = unevenness > 0.0F ? unit_fields(at, reach, brownian, branch(seed, 1U)) : Unit_fields{};
-        const auto year_draws = [&](const uint year) { return unit_draws(seed, year, 2U).xy; };
-        const auto beneath = [&](const float height, const float2 own) {
-            const Dual<2> stray = draws[0] * alike.x + draws[1] * own.x + draws[2] * own.y;
-            return max(1.0F + stray * unevenness, 0.0F) * height - above;
-        };
-        const auto heading = [&](const uint year) { return alike.y * bearing(math_tau * year_draws(year).y); };
-        const auto reached = [&](const Dual<2>& depth, const float edge) { return smootherstep(saturate(depth * (1.0F / edge) + 1.0F)); };
-
-        const float drying = material_capillary_drying(wall, 0.0F);
-        const auto saturated = [&](const float elapsed) { return metal::min(salinity / solubility * (1.0F + 0.5F * drying * elapsed), 1.0F); };
-        const float fall = 1.0F - metal::sqrt((1.0F - swing) / (1.0F + swing));
         const float fading = 1.0F / metal::max(lifetime, FLT_EPSILON);
-        const auto deposited = [&](const Dual<2>& depth, const float height, const float strong, const float edge) {
-            const float band = height * fall + strong + fringe;
-            return reached(depth, edge) * exp(max(depth, 0.0F) * (-1.0F / band)) * (height / (band + 0.5F * edge));
-        };
+        const auto year_draws = [&](const uint year) { return unit_draws(seed, year, 2U).xy; };
+        const auto beneath = [&](const float height, const uint year) { return found.beneath(height, unlike * bearing(math_tau * year_draws(year).y)); };
         const auto marked = [&](const float rank, const uint year, const float elapsed, const Tide_marks& before) __attribute__((always_inline)) {
-            const float height = material_capillary_height(wall, elapsed, normal_quantile(rank), swing);
-            const float strong = height * saturated(elapsed);
-            const Dual<2> depth = beneath(height, heading(year));
-            return Tide_marks{rank, before.aged, before.kept * (1.0F - reached(depth - strong, fringe)), before.kept * deposited(depth, height, strong, fringe), before.dried, before.bloomed};
+            const float height = material_capillary_height(wall, elapsed, normal_quantile(rank), found.swing);
+            const float strong = height * found.saturated(elapsed);
+            const Dual<2> depth = beneath(height, year);
+            return Tide_marks{
+                rank, before.aged, before.kept * (1.0F - found.reached(depth - strong, fringe)), before.kept * found.deposited(depth, height, strong, fringe), before.dried, before.bloomed
+            };
         };
         const auto passed = [&](const uint index, const Tide_marks before) __attribute__((always_inline)) {
             const float ago = float(index);
@@ -146,34 +191,25 @@ static inline float material_capillary_height(const material_capillary_rise wall
             const float span = alone ? metal::min(elapsed, 1.0F) : elapsed;
             const uint year = alone ? uint(years) - index : 0U;
             const float rank = metal::min(metal::powr(year_draws(year).x, 1.0F / metal::max(span, 1.0F)), 1.0F - FLT_EPSILON);
-            const Tide_marks found = rank > before.wettest ? marked(rank, year, elapsed, before) : before;
+            const Tide_marks line = rank > before.wettest ? marked(rank, year, elapsed, before) : before;
             const float left = metal::exp(-ago * fading) * span * shading::survival_integral(span * fading);
-            return Tide_marks{found.wettest, found.aged + found.mark.value * left * (ago + 0.5F * span), found.kept, found.mark, found.dried + found.mark * span, found.bloomed + found.mark * left};
+            return Tide_marks{line.wettest, line.aged + line.mark.value * left * (ago + 0.5F * span), line.kept, line.mark, line.dried + line.mark * span, line.bloomed + line.mark * left};
         };
 
         const uint now = uint(years);
-        const float lag = metal::precise::atan2(math_tau, drying);
-        const float height = material_capillary_height(wall, years, normal_quantile(year_draws(now).x), swing * metal::cos(math_tau * metal::fract(years) - lag));
-        const Dual<2> depth = beneath(height, heading(now));
-        const Dual<2> wet = reached(depth, fringe) * (1.0F - (1.0F - surface_dry) * saturate(above / max(depth + above, fringe)));
-        const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - reached(depth - height * saturated(years), fringe)}, passed);
-        const float usual = material_capillary_height(wall, years, 0.0F, swing);
-        const Dual<2> cycled = deposited(beneath(usual, 0.0F), usual, usual * saturated(years), fringe + usual * wall.variety) * years;
+        const float lag = metal::precise::atan2(math_tau, found.drying);
+        const float height = material_capillary_height(wall, years, normal_quantile(year_draws(now).x), found.swing * metal::cos(math_tau * metal::fract(years) - lag));
+        const Dual<2> depth = beneath(height, now);
+        const Dual<2> wet = found.reached(depth, fringe) * (1.0F - (1.0F - surface_dry) * saturate(found.above / max(depth + found.above, fringe)));
+        const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - found.reached(depth - height * found.saturated(years), fringe)}, passed);
 
-        const float gathered = uneven(at.point, patch, brownian, patchiness, at.footprint(), branch(seed, 3U));
-        const Dual<2> supplied = min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * gathered * wall.evaporation * salinity / crystal_density);
-        const float crystallized = 1.0F - deliquescence;
-        const Dual<2> bloomed = marks.bloomed * supplied * (crystallized * safe_div(bloom, 1.0F - salt.porosity));
-        const Dual<2> broken = cycled * supplied * (crystallized * (1.0F - bloom) * bursting) * (material_texel_unformed().hardness / max(held.hardness, softest));
-        const Dual<2> burst = saturating_growth(broken, 0.5F * wall.thickness);
-        const Dual<2> brine = marks.dried * supplied * (2.0F * deliquescence * crystal_density / (solubility * wall.water_content * wall.thickness));
-
-        const Dual<2> crumbs = saturating_growth(burst, clinging);
+        const Dual<2> bloomed = marks.bloomed * found.supply * ((1.0F - deliquescence) * safe_div(bloom, 1.0F - salt.porosity));
+        const Dual<2> brine = marks.dried * found.supply * (2.0F * deliquescence * crystal_density / (solubility * wall.water_content * wall.thickness));
+        const Dual<2> crumbs = saturating_growth(taken, clinging);
         const Deposit film{saturating_growth(bloomed, clinging), safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
         const Dual<2> clung = crumbs + film.depth;
-        const Dual<2> loose = around.loose + clung;
-        const float3 grains = held.surface.base.rgb * crumbs.value + float3(salt.fresh.color) * film.depth.value;
-        const float3 matter = safe_div(around.matter * around.loose.value + grains, float3(loose.value), around.matter);
+        const Dual<2> loose = held.surroundings.loose + clung;
+        const float3 grains = held.surroundings.matter * held.surroundings.loose.value + held.surface.base.rgb * crumbs.value + float3(salt.fresh.color) * film.depth.value;
         const float hidden = film.hiding(salt);
         const float powdered = shading::removed_share(crumbs.value * salt.scattering);
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
@@ -181,23 +217,20 @@ static inline float material_capillary_height(const material_capillary_rise wall
         return held.with<&Surface_state::surface,
             &Surface_state::constituent,
             &Surface_state::surroundings,
-            &Surface_state::height,
             &Surface_state::coat,
             &Surface_state::moisture,
             &Surface_state::hardness,
             &Surface_state::deposit,
             &Surface_state::age>(hidden > FLT_EPSILON ? shade_deposit(face, salt, film) : face,
             hidden > 0.5F ? held.constituent + 1U : held.constituent,
-            with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter),
-            held.height - burst,
-            held.coat - burst + clung,
+            with<&Surface_surroundings::loose, &Surface_surroundings::matter>(held.surroundings, loose, safe_div(grains, float3(loose.value), held.surroundings.matter)),
+            held.coat + clung,
             max(max(held.moisture.field(), wet), min(brine, 1.0F)),
-            held.hardness * (1.0F - wet * soaking) * (1.0F - saturated_share(burst * (1.0F / finest_relief)) * softening),
-            held.deposit + (1.0F - held.deposit) * hidden,
-            metal::min(held.age, safe_div(years * clinging, burst.value, INFINITY)));
+            held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
+            held.deposit + (1.0F - held.deposit) * shading::removed_share(clung.value * salt.scattering),
+            metal::min(held.age, safe_div(years * clinging, taken.value, INFINITY)));
     };
-    const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
-    return highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F ? soaked() : held;
+    return found.wet ? soaked() : held;
 }
 
 #endif

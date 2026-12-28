@@ -20,6 +20,14 @@
             "run": { "length": 0.35, "width": 0.008, "spreading": 0.03, "fall": 1.5708, "filling": 10.0 },
             "age": 12.0,
             "thickness": 2e-5
+        },
+        "gutter": {
+            "matter": { "fresh": { "color": [0.2, 0.18, 0.14], "roughness": 0.8 }, "aged": { "color": [0.075, 0.07, 0.055], "roughness": 0.85 }, "turning": 10.0, "scattering": 30000.0, "porosity": 0.5, "ior": 1.5 },
+            "sources": { "sites": { "spacing": 0.35, "delay": 6.0, "speed": 0.01, "speed_spread": 1.0, "generations": 2 }, "wander": 0.004, "seed": 15 },
+            "run": { "length": 1.4, "width": 0.045, "spreading": 0.035, "fall": 1.5708, "filling": 8.0 },
+            "age": 40.0,
+            "thickness": 1.5e-5,
+            "film": 0.0003
         }
     }
 }

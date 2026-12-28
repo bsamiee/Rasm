@@ -91,7 +91,7 @@ typedef struct effect_lightning {
     metal_display_encoding destination MEANING("How the result is stored");
 } effect_lightning;
 
-typedef enum effect_lightning_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_lightning_role : uint32_t {
     effect_lightning_role_scene MEANING("Picture behind the bolt, none for its light alone"),
     effect_lightning_role_depth MEANING("Depth of the scene, which hides what lies behind it"),
     effect_lightning_role_picture MEANING("The bolt over that picture")

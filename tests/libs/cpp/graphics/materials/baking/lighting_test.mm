@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-#include "materials/bakery.hpp"
+#include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
 
 extern "C" {
@@ -57,7 +57,7 @@ struct Bench {
     static constexpr NSUInteger side = 48;
 
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
-    test::material::Bakery bakery = checked(test::material::Bakery::open());
+    test::material::Library library = checked(test::material::Library::open());
 
     auto studio(material_lighting lighting) const -> std::unique_ptr<material_studio, std::constant_wrapper<material_studio_destroy>> {
         lighting.turn = {0, 0, 0, 1};
@@ -65,7 +65,7 @@ struct Bench {
         lighting.size = 1;
         lighting.side = 128;
         lighting.filtered_side = 64;
-        return made<material_studio, material_studio_destroy>([&](auto value, auto error) { return material_studio_create(&bakery.library(), &lighting, value, error); });
+        return made<material_studio, material_studio_destroy>([&](auto value, auto error) { return material_studio_create(&library.handle(), &lighting, value, error); });
     }
 
     auto texture(NSUInteger width) const -> id<MTLTexture> {
@@ -75,7 +75,7 @@ struct Bench {
     auto lit(const material_shape& shape, const material_studio& studio, const material_shot& shot) const -> std::vector<std::array<float, 4>> {
         const auto gathered = texture(side);
         const material_body body{.shapes = &shape, .shape_count = 1U};
-        const auto scene = made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&bakery.library(), &body, value, error); });
+        const auto scene = made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), &body, value, error); });
         const material_picture picture{.radiance = (__bridge void*)gathered, .normals = nullptr, .diffuse = nullptr, .specular = nullptr, .depths = nullptr, .motions = nullptr, .roughness = nullptr};
         const auto given = test::material::answer([&](const material_error** error) { return material_scene_light(scene.get(), &studio, &shot, &picture, scheduling_pace_shared, error); });
         INFO(given.message);
@@ -213,9 +213,9 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
 
 TEST_CASE("A preview shows every view of a formed material, and refuses a picture of another size", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto& stage = bench.bakery.stages().front();
+    const auto& stage = bench.library.stages().front();
     REQUIRE(stage.preset_count > 0);
-    const auto program = checked(bench.bakery.program(std::array{test::material::formed(stage, stage.presets[0])}));
+    const auto program = checked(bench.library.program(std::array{test::material::node_of(stage, stage.presets[0])}));
     const material_sheet_layer layer{.program = program.get(), .center = {}, .turn = {}};
     auto sheet = material_sheet_quick;
     sheet.texels = 256;

@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_distribution_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) metal_distribution_code : uint32_t {
     metal_distribution_code_fixed,
     metal_distribution_code_uniform,
     metal_distribution_code_normal,

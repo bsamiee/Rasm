@@ -1,6 +1,5 @@
 #include "lightning.h"
 
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,6 +24,7 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/vectors.h"
 
 namespace graphics::effects {
 

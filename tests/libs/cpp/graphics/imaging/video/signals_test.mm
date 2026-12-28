@@ -64,6 +64,7 @@ TEST_CASE("A deck whose heads disagree bends the top of the picture and leaves t
     with_image(64U, 48U, [](const Image& image) {
         const auto picture = image.plane(64U, 48U, [](NSUInteger x, NSUInteger) static { return x < 32U ? std::array{0.0F, 0.0F, 0.0F, 1.0F} : std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         auto path = through(video_standard_ntsc_progressive, video_wiring_component);
+        path.receiver.flywheel = 30.0F;
         path.links[0].tape = {.band = video_tape_vhs.band, .transport = {.head_step = 1.2e-5F}, .deviation = video_tape_vhs.deviation};
         const auto read = shown(image, picture, path);
         CHECK(std::abs(edge_of(read, 0U) - edge_of(read, 200U)) > 0.02);

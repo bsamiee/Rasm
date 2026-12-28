@@ -210,6 +210,7 @@ static inline auto scattering_ratio(const float grain, const float before, const
     constexpr float clearest = 1.0F / 256.0F;
     const float filled = open * metal::saturate(moisture);
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
+    const float covered = metal::max(surface.coat.a, bridged);
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
     const auto soaked = [&](const float4 dry) { return float4(reflectance_scaled(dry.rgb, float3(1.0F), float3(remaining)), dry.a); };
     return with<&metal_surface_properties::base,
@@ -223,7 +224,7 @@ static inline auto scattering_ratio(const float grain, const float before, const
         soaked(surface.subsurface),
         float4(surface.subsurface_radius.xyz / remaining, surface.subsurface_radius.w),
         surface.diffuse_roughness * (1.0F - filled),
-        float4(metal::mix(surface.coat.rgb, 1.0F, bridged), metal::max(surface.coat.a, bridged)),
+        float4(metal::mix(float3(1.0F), surface.coat.rgb, safe_div(surface.coat.a, covered, 1.0F)), covered),
         metal::mix(surface.coat_ior, liquid, bridged),
         surface.coat_roughness * (1.0F - bridged));
 }

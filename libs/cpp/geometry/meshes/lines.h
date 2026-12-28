@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum mesh_edge_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) mesh_edge_kind : uint32_t {
     mesh_edge_kind_convex MEANING("Arris, where the faces turn away from each other"),
     mesh_edge_kind_concave MEANING("Inner corner, where the faces turn toward each other"),
     mesh_edge_kind_boundary MEANING("Free edge of an open surface"),

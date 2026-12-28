@@ -17,14 +17,14 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Display_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Display_role : uint32_t {
     display_role_picture MEANING("Linear light sent to the display, as the set draws it or the panel is given it"),
     display_role_tile MEANING("Picture of one tile of the mask with its mip levels, the share of each color it passes, in place of the openings of the record"),
     display_role_wall MEANING("Picture of the wall a projector shines on, seen as the view sees it"),
     display_role_seen MEANING("Light of the display and its room in the view, premultiplied")
 } Display_role;
 
-typedef enum Display_pair : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Display_pair : uint32_t {
     display_pair_light MEANING("Beam of a tube or state of the cells of a panel, which the next frame starts from"),
     display_pair_dose MEANING("Years of white light each place of the face has given")
 } Display_pair;

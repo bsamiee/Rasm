@@ -99,6 +99,16 @@ TEST_CASE_METHOD(shading::Probes, "Whiting covers as distemper and clears in oil
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "Standing water covers a bare body clear and leaves a lacquer its color", "[gpu][shading][pigment]") {
+    const std::array coats{std::array{0.6F, 0.02F, 0.01F, 1.0F}, std::array{0.6F, 0.02F, 0.01F, 0.5F}, std::array{0.6F, 0.02F, 0.01F, 0.0F}};
+    const std::array soaked{std::array{0.6F, 0.02F, 0.01F, 1.0F}, std::array{0.8F, 0.51F, 0.505F, 1.0F}, std::array{1.0F, 1.0F, 1.0F, 1.0F}};
+    const auto result = probe<std::array<float, 4>>("rain_probe", coats.size(), coats);
+    std::ranges::for_each(std::views::zip(soaked, result), [](const auto& entry) static {
+        const auto& [want, actual] = entry;
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(want, test::Tolerance{1e-5}));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "A mix leaves from and arrives at its two colors, outside the gamut too", "[gpu][shading][pigment]") {
     constexpr packed_float4 gold{1.02F, 0.7F, 0.3F, 1.0F};
     constexpr packed_float4 chrome{0.7F, 0.21F, -0.03F, 1.0F};

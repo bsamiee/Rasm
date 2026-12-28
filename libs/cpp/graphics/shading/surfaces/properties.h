@@ -79,7 +79,7 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline packed_float3 surface_color(const simd_float4 base, const simd_float4 conductor, const float conductor_weight) {
+static inline packed_float3 surface_color(const packed_float4 base, const packed_float4 conductor, const float conductor_weight) {
     const float body = (1.0F - conductor.w) * base.w;
     const float metal = conductor.w * conductor_weight;
     const packed_float3 color = {body * base.x + metal * conductor.x, body * base.y + metal * conductor.y, body * base.z + metal * conductor.z};
@@ -91,7 +91,9 @@ static inline packed_float3 surface_color(const simd_float4 base, const simd_flo
 constexpr constant float least_lobe_distance = 0x1p-16F;
 constexpr constant float half_height_variance = 8.0F * M_LN2_F;
 
-static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 { return float3(surface_color(surface.base, surface.conductor, surface.conductor_weight)); }
+static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 {
+    return float3(surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight));
+}
 
 static inline auto normal_reflectance(const float index) -> float {
     const float amplitude = (index - 1.0F) / (index + 1.0F);

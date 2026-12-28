@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
@@ -234,7 +235,7 @@ inline auto material_ice::operator()(const Surface_state held) const -> Surface_
     const Embedded_body within = loose ? crystal.seen_through(columns, frozen, bubbles) : bubbles;
     const Surface_state floating = within.seen_in(afloat(frozen, float3(below), backing), uint(material_solid_constituent_inclusion));
     const Surface_state thawed = loose ? crystal.loosened(columns, floating) : floating;
-    const Surface_state skated = cuts.strokes.active() ? thawed >> cuts : thawed;
+    const Surface_state skated = cuts.strokes.active() ? worn_by(thawed, cuts) : thawed;
     const Surface_state finished = refrozen(skated, glaze, body.matrix) >> frost;
     return pierced(finished);
 }

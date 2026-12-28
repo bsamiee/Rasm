@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -19,7 +20,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_sensor_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_role : uint32_t {
     imaging_sensor_role_scene MEANING("Linear light on the sensor, 0.18 where the exposure was metered. For a bolometer, kelvin in red"),
     imaging_sensor_role_infrared MEANING("Infrared light on the sensor, in red"),
     imaging_sensor_role_lamp MEANING("The part of the scene a flashing lamp lights, which alone flickers"),
@@ -28,7 +29,7 @@ typedef enum imaging_sensor_role : uint32_t {
     imaging_sensor_role_picture MEANING("The finished picture")
 } imaging_sensor_role;
 
-typedef enum imaging_sensor_filter : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_filter : uint32_t {
     imaging_sensor_filter_bayer,
     imaging_sensor_filter_quad_bayer MEANING("Bayer with four sensels to each color, as in telephones"),
     imaging_sensor_filter_x_trans MEANING("Six by six, with every color in each row and column"),
@@ -36,7 +37,7 @@ typedef enum imaging_sensor_filter : uint32_t {
     imaging_sensor_filter_none MEANING("Every sensel records alike, by the green response")
 } imaging_sensor_filter;
 
-typedef enum imaging_sensor_quantity : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sensor_quantity : uint32_t {
     imaging_sensor_quantity_light,
     imaging_sensor_quantity_heat MEANING("Glow of the scene between 8 and 14 um, as a bolometer takes it. Efficiency is then the share of the well filled at 300 K")
 } imaging_sensor_quantity;

@@ -1,13 +1,5 @@
 #include "paths.h"
 
-#include <simd/common.h>
-#include <simd/geometry.h>
-#include <simd/logic.h>
-#include <simd/matrix.h>
-#include <simd/matrix_types.h>
-#include <simd/types.h>
-#include <simd/vector_make.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,6 +8,8 @@
 #include <ranges>
 #include <span>
 #include <tuple>
+
+#include "graphics/shading/vectors.h"
 
 namespace {
 

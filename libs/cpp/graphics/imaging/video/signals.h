@@ -21,9 +21,9 @@ enum {
     video_settling_lines = 64
 };
 
-typedef enum Video_color_system : uint32_t { video_color_system_ntsc, video_color_system_pal, video_color_system_secam } Video_color_system;
+typedef enum __attribute__((enum_extensibility(closed))) Video_color_system : uint32_t { video_color_system_ntsc, video_color_system_pal, video_color_system_secam } Video_color_system;
 
-typedef enum Video_wiring : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Video_wiring : uint32_t {
     video_wiring_composite MEANING("One wire for luma, sync and the color carrier"),
     video_wiring_separate MEANING("One for luma and sync, one for the color carrier"),
     video_wiring_component MEANING("One for luma and sync, one for each color difference")
@@ -31,7 +31,7 @@ typedef enum Video_wiring : uint32_t {
 
 // --- [STANDARD]
 
-typedef enum Video_scan_mode : uint32_t { video_scan_mode_progressive = 1U, video_scan_mode_top_first, video_scan_mode_bottom_first } Video_scan_mode;
+typedef enum __attribute__((enum_extensibility(closed))) Video_scan_mode : uint32_t { video_scan_mode_progressive = 1U, video_scan_mode_top_first, video_scan_mode_bottom_first } Video_scan_mode;
 
 typedef struct Video_raster {
     float line PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Time from one line to the next, the width of every signal texture");

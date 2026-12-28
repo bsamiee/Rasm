@@ -26,10 +26,10 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [16]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
 |  [17]   | `tests/libs/cpp/<category>/<package>/`             | Suites of one package                                                            |
 |  [18]   | `tests/benchmarks/cpp/<category>/<package>/`       | Benchmarks of one package                                                        |
-|  [19]   | `tests/support/cpp/sources.cmake`                  | Executable from the sources and headers of a folder                              |
+|  [19]   | `tests/support/cpp/sources.cmake`                  | Executable from the units and headers of a folder                                |
 |  [20]   | `tests/support/cpp/testing/`                       | Catch2 support, suites, case discovery, and fuzzers                              |
 |  [21]   | `tests/support/cpp/metal/`                         | Metal support, suites, benchmarks, and executables                               |
-|  [22]   | `tests/support/cpp/package/`                       | Installation, relocation, and consumption of a package                           |
+|  [22]   | `tests/support/cpp/package/`                       | Outside project that installs, moves and reads a package                         |
 |  [23]   | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library       |
 |  [24]   | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                       |
 |  [25]   | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                           |
@@ -167,12 +167,12 @@ target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})
 
 Functions a manifest calls:
 
-| [INDEX] | [CALL]                                  | [EFFECT]                                                                        |
-| :-----: | :-------------------------------------- | :------------------------------------------------------------------------------ |
-|  [01]   | `target_interface(<target>)`            | Publishes headers, kernels and Clang module of the folder, with the C standard  |
-|  [02]   | `target_exports(<target> <prefix>…)`    | Limits a shared library to C functions opening with a prefix, on every system   |
-|  [03]   | `target_frameworks(<target> <scope> …)` | Links Apple frameworks by path in the tree and by name once installed           |
-|  [04]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`              |
+| [INDEX] | [CALL]                                  | [EFFECT]                                                                       |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------------------------- |
+|  [01]   | `target_interface(<target>)`            | Publishes headers, kernels and Clang module of the folder, with the C standard |
+|  [02]   | `target_exports(<target> <prefix>…)`    | Limits a shared library to C functions opening with a prefix, on every system  |
+|  [03]   | `target_frameworks(<target> <scope> …)` | Links Apple frameworks by path in the tree and by name once installed          |
+|  [04]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`             |
 
 ### [03.1]-[PUBLISHED_FILES]
 
@@ -311,7 +311,7 @@ Clang tooling:
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
 - Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hpp`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
-- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
+- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads the definitions of vcpkg, Catch2 and each list file of the tree declaring a function or macro, and formats their keyword arguments
 
@@ -355,6 +355,7 @@ Executables are classified by the words their targets and the targets they link 
 - Hosted executables name a `.metal` source, Metal, MetalFX, AppKit, UIKit, app frameworks, a GPU API, or a `hostPackages` package
 - Benchmark executables name `benchmark::benchmark` or `benchmark::benchmark_main`
 - Suites hold hosted or portable executables alone, as one hosted executable moves its whole suite to `test-host`
+- `project()` decides nothing here, so a package can name Metal in its description and keep portable suites
 
 | [INDEX] | [TARGET]    | [PROJECT]                     | [RUNS]                                                                       |
 | :-----: | :---------- | :---------------------------- | :--------------------------------------------------------------------------- |
@@ -388,17 +389,40 @@ Run workspace tasks through Nx from the flake shell, which states the tools and 
 
 ## [06]-[TESTING]
 
-Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tests)`, in the root group of their member:
-- `add_suite(<target> LIBRARIES <libraries>...)` compiles every `*_test.cpp` and `*_fuzzer.cpp` of the folder
-- `add_metal_suite(<target> LIBRARIES <packages>... [TIMEOUT <seconds>] [OPTIONS <flags>...])` compiles every `*_test.mm`
-- Metal suites compile the folder's `.metal` files and the kernels of each linked package into their shader library
-- Linked packages with a shader library of their own give its path as `LIBRARY_SHADERS`
-- `discover_cases(<target> [SPEC <tests>] [<CTest property> <value>...])` registers matching cases, with a limit of 60 seconds
-- `discover_metal_cases` adds the GPU lock, and turns on API and shader validation for cases without the tag `[native]`
-- Registered cases that assert nothing fail
-- Test registration runs each Catch2 case as its own CTest process in the suite's source folder, and `SKIP_IS_FAILURE` fails a skipped case
+Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tests)`, in the root group of their member. Manifests state what a suite links:
+
+| [INDEX] | [CALL]                                                                  | [REGISTERS]                                   |
+| :-----: | :---------------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `add_suite(<target> LIBRARIES <libraries>...)`                          | Cases that run on every system, and fuzz runs |
+|  [02]   | `add_metal_suite(<target> LIBRARIES <packages>... [TIMEOUT <seconds>])` | Cases that run shaders on the GPU             |
+|  [03]   | `add_rhino_suite(<target> LIBRARIES <packages>...)`                     | Cases that need the Rhino application         |
+|  [04]   | `test_package(<target> [CLIENT <source>])`                              | Outside project reading the installed package |
+
+- Nx reads the body of the function a manifest calls and none of its arguments, so the name of the function decides `test` or `test-host`
+- Link a library that needs Metal or Rhino through the function of that host. `add_suite` leaves its cases in `test`, on systems lacking the host
+
+### [06.1]-[CASES]
+
+Suites compile every `.cpp`, `.mm` and header of their folder and its subfolders, so a new case or file needs no manifest edit:
+- `client.*` stays out, as the outside program of a package
+- Include a header of the suite as `<category>/<package>/<path>`, and shared support as `<folder>/<file>.hpp`
+- CTest names a case `<target>::<case name>` and labels it with its tags
+- Run one case with `nx test <project> -- -R '<case name>'` and the cases of a tag with `-L '<tag>'`
+- Each case runs in a process of its own, in the suite's source folder, for up to 60 seconds
+- Cases that assert nothing fail, as does a skipped case
 - Rhino suites run their cases in one process. Cases on `test::Headless_document` take its `tags`, which give each a process of its own
-- Tag any other case `[isolated]` where it can crash the host
+- Tag any other Rhino case `[isolated]` where it can crash the host
+- `rhino_sdk_cpp::Runtime` runs suites against the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
+- Rhino suites build without Rhino, as `rhino_sdk_cpp::OpenImageIO` links a stub of the library RhCore reads its symbols from
+
+### [06.2]-[SHADERS]
+
+Metal suites build and run on Apple silicon, one case on the GPU at a time:
+- `.metal` files of the folder and the kernels of each linked package enter one shader library, which `Compute_harness::open()` loads
+- Linked libraries with a shader library of their own give its path in a definition named for them (`rasm-simulation` in `SIMULATION_SHADERS`)
+- `OPTIONS <flags>...` compiles the shaders of a suite with other flags, and `LISTING <function>` writes a listing beside them
+- Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
+- Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
 - `libs/cpp/graphics/materials/listing.cmake` declares the listing inputs for the library, its specimen and the portable stage and document suites
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
@@ -406,19 +430,28 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` under `project(<member>-tes
 - Explicit `SOURCES` use the include roots of all `INCLUDE_TARGETS`. Otherwise each provider's `kernels` set compiles with its own include roots
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Other shader libraries skip the listing scan
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
-- Fixtures open the shader library at the path their target supplies. `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
-- Metal support and Metal suites build and run on Apple silicon
-- Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
-- `fuzz_suite(<target> <source> LIBRARIES <libraries>... [OPTIONS <flags>...])` registers the fuzz run and each seed of `<source stem>_seed_corpus`
-- Suites in the same folder compile that source and replay its seeds
-- `asan` and `xcode-asan` set `fuzzer-no-link` in `TOOLCHAIN_SANITIZERS` to register fuzzers. Crash inputs go to `.artifacts/crashes/`
-- `test_package(<target> CLIENT <source> [FRAMEWORKS …] [HOST <targets>...] [RUNTIME <targets>...])` installs, relocates and consumes a package
-- Running clients load every library the package installs
-- Package tests check the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
-- `rhino_sdk_cpp::Runtime` runs suites against the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
-- Suites build without Rhino and need it to run, as `rhino_sdk_cpp::OpenImageIO` links a stub of the library RhCore reads its symbols from
+- `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
-- Use `docs/benchmarks/cpp.md` for C++ benchmarks
+
+### [06.3]-[FUZZERS]
+
+`add_suite` registers each `<name>_fuzzer.cpp` over the inputs in `<name>_fuzzer_seed_corpus/` beside it:
+- `asan` and `xcode-asan` register fuzzers, as their `TOOLCHAIN_SANITIZERS` hold `fuzzer-no-link`
+- Replay the inputs in a case of the suite for every other preset, through `testing/corpus.hpp`
+- Each input runs first, then a search of 100,000 runs or 60 seconds from a fixed seed
+- Crash inputs go to `.artifacts/crashes/`. Add one to the seed corpus with its fix
+- `fuzz_suite(<target> <source> LIBRARIES <libraries>... [OPTIONS <flags>...])` registers a fuzzer that links other libraries or takes libFuzzer flags
+- Fuzzers link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
+
+### [06.4]-[INSTALLED_PACKAGES]
+
+`test_package` installs a package with the packages it depends on, moves the result and reads it from a project that knows nothing of this workspace:
+- `find_package` finds the target, and one file per language includes every installed header
+- Shared libraries export the functions their installed C headers declare and no other
+- `CLIENT` names a program the project builds against the package and runs, a `.c` one as C and as C++
+- On macOS the client loads each library the package installs, and no image from outside the package and the system
+- `FRAMEWORKS` and `NEEDED` name frameworks the client links
+- `RUNTIME` names targets whose link options reach a host application, which can then supply images
 
 ## [07]-[PUBLISHING]
 
@@ -490,9 +523,10 @@ Upgrade:
 
 Add a suite or benchmark:
 1. Write `CMakeLists.txt` in `tests/libs/cpp/<category>/<package>/` or `tests/benchmarks/cpp/<category>/<package>/`
-2. Call the function for its kind (`add_suite`, `add_metal_suite`, `add_rhino_suite`, `add_benchmark`), naming the libraries it links
-3. Add its folder to `tests/CMakeLists.txt`, under the systems it builds on
-4. Use `nx test <project>` for a portable suite, `nx test-host <project>` for a hosted suite and `nx bench <project>` for a benchmark
+2. Call the function for its host (`add_suite`, `add_metal_suite`, `add_rhino_suite`, or `add_benchmark` and its variants), naming the libraries it links
+3. Call `test_package` in the suite of a package with a `VERSION`
+4. Add its folder to `tests/CMakeLists.txt`, under the systems it builds on
+5. Use `nx test <project>` for a portable suite, `nx test-host <project>` for a hosted suite and `nx bench <project>` for a benchmark
 
 ## [09]-[TRAPS]
 

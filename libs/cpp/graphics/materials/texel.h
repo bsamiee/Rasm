@@ -312,7 +312,7 @@ enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel));
 static_assert(material_texel_rows <= sizeof(uint64_t) * 8U);
 static_assert(material_property_constituent - material_property_element == 12U && material_property_part - material_property_element == 14U);
-static_assert(material_property_color == sizeof(material_texel) / sizeof(float) && material_property_joined_direction - material_property_color == 40U);
+static_assert(material_property_color == sizeof(material_texel) / sizeof(float));
 static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __builtin_offsetof(material_survey, varying) == sizeof(material_texel));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -373,22 +373,32 @@ static constexpr auto material_stored_rows(Properties... properties) -> uint64_t
     return (... | (uint64_t{1} << material_row(properties)));
 }
 
-static constexpr uint64_t material_derived_rows[]{
-    material_stored_rows(COLOR_SOURCES),
-    material_stored_rows(GEOMETRY_NORMAL_SOURCES),
-    material_stored_rows(GEOMETRY_COAT_NORMAL_SOURCES),
-    material_stored_rows(RESOLVED_ROUGHNESS_SOURCES),
-    material_stored_rows(COAT_RESOLVED_ROUGHNESS_SOURCES),
-    material_stored_rows(HAZE_RESOLVED_ROUGHNESS_SOURCES),
-    material_stored_rows(DIRECTION_SOURCES),
-    material_stored_rows(COAT_DIRECTION_SOURCES),
-    material_stored_rows(HAZE_DIRECTION_SOURCES),
-    material_stored_rows(JOINED_ROUGHNESS_SOURCES),
-    material_stored_rows(JOINED_DIRECTION_SOURCES)
-};
-
 static constexpr auto material_property_rows(material_property property) -> uint64_t {
-    return property < material_property_color ? material_stored_rows(property) : material_derived_rows[material_row(property) - material_row(material_property_color)];
+    switch (uint32_t{property}) {
+    case material_property_color:
+        return material_stored_rows(COLOR_SOURCES);
+    case material_property_geometry_normal:
+        return material_stored_rows(GEOMETRY_NORMAL_SOURCES);
+    case material_property_geometry_coat_normal:
+        return material_stored_rows(GEOMETRY_COAT_NORMAL_SOURCES);
+    case material_property_resolved_roughness:
+        return material_stored_rows(RESOLVED_ROUGHNESS_SOURCES);
+    case material_property_coat_resolved_roughness:
+        return material_stored_rows(COAT_RESOLVED_ROUGHNESS_SOURCES);
+    case material_property_haze_resolved_roughness:
+        return material_stored_rows(HAZE_RESOLVED_ROUGHNESS_SOURCES);
+    case material_property_direction:
+        return material_stored_rows(DIRECTION_SOURCES);
+    case material_property_coat_direction:
+        return material_stored_rows(COAT_DIRECTION_SOURCES);
+    case material_property_haze_direction:
+        return material_stored_rows(HAZE_DIRECTION_SOURCES);
+    case material_property_joined_roughness:
+        return material_stored_rows(JOINED_ROUGHNESS_SOURCES);
+    case material_property_joined_direction:
+        return material_stored_rows(JOINED_DIRECTION_SOURCES);
+    }
+    return material_stored_rows(property);
 }
 #endif
 
@@ -448,7 +458,8 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     };
     switch (property) {
     case material_property_color:
-        return float4(float3(surface_color(held(material_property_base), held(material_property_conductor), held(material_property_conductor_weight).x)), held(material_property_geometry_opacity).x);
+        return float4(float3(surface_color(packed_float4(held(material_property_base)), packed_float4(held(material_property_conductor)), held(material_property_conductor_weight).x)),
+            held(material_property_geometry_opacity).x);
     case material_property_geometry_normal:
         return normal(material_property_slope);
     case material_property_geometry_coat_normal:
@@ -504,7 +515,7 @@ template <typename Step>
         const float3 base = spread(float2(next.slope) - float2(mean.slope));
         const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
         const float density = average(mean.glint_density, next.glint_density);
-        const auto glints = [](const thread material_texel& at) { return at.glint_density * at.glint_roughness * at.glint_roughness; };
+        const auto glinting = [](const float crowd, const float roughness) { return crowd * roughness * roughness; };
         const auto porous = carried(mean.pores, next.pores);
         const auto& front = visible > largest ? next : mean;
         return {
@@ -560,7 +571,7 @@ template <typename Step>
             .joint_width = average(mean.joint_width, next.joint_width),
             .joint_depth = average(mean.joint_depth, next.joint_depth),
             .glint_density = density,
-            .glint_roughness = metal::sqrt(safe_div(average(glints(mean), glints(next)), density)),
+            .glint_roughness = metal::sqrt(safe_div(average(glinting(mean.glint_density, mean.glint_roughness), glinting(next.glint_density, next.glint_roughness)), density)),
             .spread_slope = average(float2(mean.spread_slope), float2(next.spread_slope)),
             .slope_covariance = average(float2(mean.slope_covariance), float2(next.slope_covariance)) + base.yz,
             .coat_slope_covariance = average(float2(mean.coat_slope_covariance), float2(next.coat_slope_covariance)) + coat.yz,

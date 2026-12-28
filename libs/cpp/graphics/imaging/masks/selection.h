@@ -4,7 +4,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/perceptual.h"
@@ -98,39 +99,6 @@ static_assert(sizeof(Selection) == sizeof(metal_step_header) && alignof(Selectio
 #ifdef __METAL_VERSION__
 
 // --- [MEASURES]
-
-inline auto hexcone_hue(const float3 rgb) -> float {
-    const uint3 order = channel_order(rgb);
-    const uint peak = order.x;
-    const float low = rgb[order.z], high = rgb[peak];
-    const float3 value = channel_fraction(rgb, float3(low), float3(high));
-    return high > low ? metal::fract((1.0F + 2.0F * float(peak) + (value.gbr - value.brg)[peak]) / 6.0F) : 0.0F;
-}
-
-static inline auto colorfulness(const float3 chroma) -> float {
-    const float3 magnitude = metal::abs(chroma);
-    return magnitude.r + magnitude.g + magnitude.b;
-}
-
-struct Relative_colorfulness {
-    static constexpr constant float knee = 0.15F;
-    static constexpr constant float low_gain = 5.0F;
-    static constexpr constant float chroma_floor = 0.07F;
-    static constexpr constant float least_divisor = 1e-6F;
-
-    static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
-
-    static auto of(const float3 rgb, const float luma) -> float {
-        const float distance = colorfulness(rgb - luma);
-        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
-        return metal::mix(distance * low_gain, bright, brightness(luma));
-    }
-};
-
-template <typename T>
-static inline auto light_stops(const T light) -> T {
-    return metal::log2(metal::max(light, 1e-6F));
-}
 
 inline auto Selection_key::measured(const float4 stored) const -> float2 {
     constexpr float least_chroma = 1e-4F;

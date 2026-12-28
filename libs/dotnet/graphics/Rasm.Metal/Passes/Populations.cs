@@ -109,7 +109,7 @@ public static class Populations {
                    from neighbors in IO.lift(clearance + widest > 0d ? Visits(population, level => contact * population.Elements.Largest(level), clearance + widest) : 0L)
                    from held in renderer.Emitted(
                        new population_emission {
-                           population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact,
+                           population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = (uint)tiles,
                        }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1,
                        visits, neighbors)
                    select held;

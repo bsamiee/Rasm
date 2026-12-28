@@ -125,7 +125,8 @@ internal static class Filtering {
                 from after in estimate.Colored
                 let denoised = residual.Estimate is PixelPass.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
-                from restored in target.Scope.Dispatch(denoised ? "denoise_residual" : "apply_residual",
+                from restored in target.Scope.Dispatch(
+                    Parameters.NoArguments.Called("imaging_residual_restored") with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),

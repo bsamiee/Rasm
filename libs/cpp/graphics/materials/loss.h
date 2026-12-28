@@ -140,12 +140,20 @@ struct Stage_history {
     }
 };
 
-template <uint Loss, typename Stage, typename Past, typename... Second>
+template <typename Event, typename Past>
+[[gnu::always_inline]] static inline auto finished_after(const Event& event, const Surface_state held, const Past past, const thread Dual<2>* const) -> Surface_state {
+    return event(held, past().taken());
+}
+
+template <typename Event, typename Past>
+[[gnu::always_inline]] static inline auto finished_after(const Event& event, const Surface_state held, const Past past, const thread Surface_loss* const) -> Surface_state {
+    return event(held, past().found());
+}
+
+template <bool Loses, typename Stage, typename Past, typename... Second>
 [[gnu::always_inline]] static inline auto formed_after(const Stage& stage, const Surface_state held, const Past past, const Second... second) -> Surface_state {
-    if constexpr (Loss == material_loss_worn) {
-        return stage(held, past().taken());
-    } else if constexpr (Loss == material_loss_broken) {
-        return stage(held, past().found());
+    if constexpr (Loses) {
+        return finished_after(stage, held, past, static_cast<const thread decltype(stage.lost(held))*>(nullptr));
     } else {
         return stage(held, second...);
     }
