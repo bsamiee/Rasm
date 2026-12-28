@@ -17,21 +17,11 @@ namespace test::material {
 using metal::Compute_error;
 using metal::Compute_failure;
 
-namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::string_view stall_note = "/tmp/metal-command-stalled";
-
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
     const auto end = [&] -> std::expected<void, Compute_error> {
-        const auto line = std::format("{}\n", given.message);
-        metal::report(line);
-        [metal::ns_string(line) writeToFile:metal::ns_string(stall_note) atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        metal::report(std::format("{}\n", given.message));
         std::_Exit(EXIT_FAILURE);
     };
     return given.status == scheduling_status_timed_out ? end()
@@ -43,9 +33,7 @@ auto accepted(const Answer& given) -> std::expected<void, Compute_error> {
 // --- [LIBRARY]
 
 auto Library::open(std::span<const std::filesystem::path> beside) -> std::expected<Library, Compute_error> {
-    const auto idle = metal::require(
-        !std::filesystem::exists(stall_note), Compute_failure::command, std::format("a command that never ended is noted in {} and may still hold the GPU, so restart this Mac first", stall_note));
-    return idle.and_then(metal::default_device).and_then([&](id<MTLDevice> device) {
+    return metal::default_device().and_then([&](id<MTLDevice> device) {
         std::vector<std::filesystem::path> paths{MATERIAL_SHADERS};
         paths.append_range(beside);
         const auto shaders =
