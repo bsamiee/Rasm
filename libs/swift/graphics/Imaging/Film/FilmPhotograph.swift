@@ -135,7 +135,7 @@ public import ShadingLayout
     }
 
     public func passes(from picture: (any MTLTexture)? = nil, on frame: imaging_film_frame, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [.plan(try plan(on: frame, reading: [.picture: picture.map { picture in .texture(picture) }], writing: [.shown: .texture(target)]))]
+        [.plan(try plan(on: frame, reading: picture.map { picture in [.picture: .texture(picture)] } ?? [:], writing: [.shown: .texture(target)]))]
     }
 
     public func plan(
