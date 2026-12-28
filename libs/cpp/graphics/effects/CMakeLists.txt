@@ -2,7 +2,7 @@ project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect layo
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-imaging-shaders rasm-reconstruction rasm-shading rasm-viewport)
+set(package_dependencies rasm-imaging rasm-reconstruction rasm-shading rasm-viewport)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

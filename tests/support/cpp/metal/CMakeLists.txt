@@ -10,7 +10,7 @@ include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 add_library(rasm-test-metal-compute STATIC compute.mm)
 target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
-target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders)
+target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging)
 target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGraphics)
 
 # --- [BENCHMARKS]
