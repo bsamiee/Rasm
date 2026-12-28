@@ -127,7 +127,7 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                (false, false, true) when two.AutoAdjust => Calls.Many(() => Brep.CreateFromSweep(first, second, shapes, two.Slashes, ends.Start, ends.End, Closed,
                    conditions.Tolerances.Absolute, fit.Mode, fit.Points, fit.Accuracy, two.MaintainHeight, two.First.Continuity.IfNone(BlendContinuity.Position),
                    two.Second.Continuity.IfNone(BlendContinuity.Position), two.PreserveFirstShape, two.PreserveLastShape)),
-               (true, false, false) when !pointed =>
+               (true, false, false) when !pointed && two.AutoAdjust =>
                    from sweeper in IO.lift(() => new SweepTwoRail {
                        SweepTolerance = conditions.Tolerances.Absolute,
                        AngleToleranceRadians = conditions.Tolerances.Angle,

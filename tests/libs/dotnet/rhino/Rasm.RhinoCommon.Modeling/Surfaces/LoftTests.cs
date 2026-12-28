@@ -50,6 +50,7 @@ public sealed class LoftTests {
         Loft.Sections loft = new() { Tangents = atStart ? (Unknown, EdgeTangentMode.Automatic) : (EdgeTangentMode.Automatic, Unknown) };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(loft.Run(ModelGrid.Model, atStart ? [smooth, other] : [other, smooth]), RhinoReason.Unsupported);
         Assert.Equal(Unknown, Assert.IsType<EdgeTangentMode>(fault.Subject));
+        Assert.Equal(Some(atStart ? 0 : 1), fault.Index);
     }
 
     [Fact]

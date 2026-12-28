@@ -98,9 +98,11 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
         (BoundaryCurve Curve, Option<Plane> Plane, Seq<double> At, int Index) section, LoftType condition, EdgeTangentMode direction, Option<Point3d> apex)
         => (section.Curve.Continues, apex.IsSome) switch {
             (true, true) => Fault.Of(RhinoReason.Unsupported, (section.Curve.Continuity, Apex: apex), section.Index),
-            (true, false) => Conversions.Known(direction).Map(static known => new rhino_loft_end {
+            (true, false) when condition is not LoftType.Normal => Fault.Of(RhinoReason.Unsupported, condition, section.Index),
+            (true, false) => Conversions.Known(direction).MapFail(error => error.Indexed(section.Index)).Map(static known => new rhino_loft_end {
                 condition = rhino_loft_condition.tangent, matches_tangent = true, direction = (rhino_tangent_direction)known,
             }),
+            (false, _) when direction is not EdgeTangentMode.Automatic => Fault.Of(RhinoReason.Unsupported, direction, section.Index),
             (false, _) => s_conditions.Find(condition).ToFin(Fault.Of(RhinoReason.Unsupported, condition, section.Index))
                 .Map(held => apex.Fold(new rhino_loft_end { condition = held }, static (end, at) => end with { point = at, has_point = true })),
         };

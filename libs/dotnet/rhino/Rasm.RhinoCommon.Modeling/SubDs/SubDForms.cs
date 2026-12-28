@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -95,6 +96,7 @@ public sealed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
 
     private static Fin<Seq<GeometryBase>> Pieces(GeometryBase source, int index)
         => source switch {
+            BrepFace { IsSurface: false } face => Fault.Of(RhinoReason.Unsupported, (ComponentIndexType.BrepFace, face.FaceIndex), index),
             Mesh or SubD or Surface => Seq(source),
             Brep brep => Calls.Each(toSeq(brep.Faces), static (face, at) => Fault.Unless(face.IsSurface, RhinoReason.Unsupported, (ComponentIndexType.BrepFace, at))
                 .Map(_ => (GeometryBase)face.UnderlyingSurface())).MapFail(error => error.Indexed(index)),
@@ -144,7 +146,7 @@ public closed record SubDLoft : ISingleOperation<Seq<SurfaceSection>, SubD> {
     public bool Corners { get; init; }
 
     public IO<SubD> FromChains(Conditions conditions, Seq<SubDChain> sections)
-        => sections.MapM(static chain => Scopes.Acquired(chain.Curve(forLoft: true)))
+        => sections.Map(static (chain, index) => Scopes.Acquired(chain.Curve(forLoft: true)) | @catch(error => IO.fail<NurbsCurve>(error.Indexed(index)))).MapM(identity)
             .Bind(curves => Run(conditions, [.. curves])).Bracket();
 
     public IO<SubD> Run(Conditions conditions, Seq<SurfaceSection> sections) {
@@ -178,6 +180,6 @@ public closed record SubDLoft : ISingleOperation<Seq<SurfaceSection>, SubD> {
         => from order in IO.lift(() => SectionOrder.Of(sections))
            from drawn in IO.lift(Fault.Unless(order.Start.IsNone && order.End.IsNone, RhinoReason.Unsupported, (order.Start, order.End)))
            from curves in order.Plain
-           from lowered in curves.MapM(static curve => curve.Nurbs)
+           from lowered in curves.Map(static (curve, index) => curve.Nurbs | @catch(error => IO.fail<NurbsCurve>(error.Indexed(index)))).MapM(identity)
            select lowered;
 }
