@@ -277,7 +277,7 @@ extension ImageWarp {
 // --- [STROKES]
 
 extension Collection<Warp_stroke> {
-    private func brushed<Value>(over picture: SIMD2<Int>, kept: Float = 0, _ run: (UnsafePointer<Warp_brushing>) -> Value) -> Value {
+    fileprivate func brushed<Value>(over picture: SIMD2<Int>, kept: Float = 0, _ run: (UnsafePointer<Warp_brushing>) -> Value) -> Value {
         let work = Warp_brushwork(width: UInt32(clamping: picture.x), height: UInt32(clamping: picture.y), count: UInt32(clamping: count), kept: kept)
         return Array(self).withUnsafeBufferPointer { strokes in unsafe withUnsafePointer(to: Warp_brushing(work: work, strokes: strokes.baseAddress)) { brushing in unsafe run(brushing) } }
     }
