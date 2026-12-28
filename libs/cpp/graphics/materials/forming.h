@@ -327,7 +327,7 @@ template <typename Record>
 #if __has_include(<metal_kernels>)
 template <typename Stage>
 [[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
-    kind = displaces<Stage> ? material_loss_broken : material_loss_worn;
+    kind = displaces<Stage>() ? material_loss_broken : material_loss_worn;
 }
 
 #define MATERIAL_LOSS_KIND(stage) \
