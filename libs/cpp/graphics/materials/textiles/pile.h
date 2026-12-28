@@ -6,8 +6,8 @@
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "motif.h"
-#include "sett.h"
 #include "yarn.h"
+#include "yarn_order.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -46,8 +46,8 @@ typedef struct ROLE(substance, 0.1F) material_pile {
     packed_float3 backing COLOR("Color of the ground cloth, linear Rec.709");
     packed_float3 heather COLOR("Color of a second yarn");
     float heather_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the clumps made of it");
-    material_sett rows MEANING("Dye sequence of the second yarn along the rows, 0 runs for its usual color");
-    packed_float3 dyes COLOR("Colors in the row sequence, linear Rec.709")[material_sett_dyes];
+    material_yarn_order rows MEANING("Order of the second yarn along the rows, none for its usual color");
+    material_yarn_dye_rows dyes MEANING("Dyes the order names");
     uint32_t seed MEANING("Draw of the pile");
     STAGE
 } material_pile;
@@ -142,7 +142,7 @@ static inline auto sample_wale(const material_wales wales, const Dual<2> x, cons
 inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     constexpr float triangular = 2.4495F;
     constexpr uint widest = 2U * material_tuft_reach + 1U;
-    const uint row_yarns = sett_yarns(rows);
+    const uint row_yarns = uint(order_extent(rows).yarns);
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, tufts.pitch, float2(1.0F, float(yarn_repeat(2U, row_yarns))));
     const float2 pitch = grid.pitch;
     const float narrow = metal::min(pitch.x, pitch.y);
@@ -183,7 +183,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const Dual<2> diameter = average_yarn_width(yarn) * (1.0F + tufts.splay * (1.0F - tufts.looped)) * middle.girth / sqrt(middle.flatness);
     const auto thickness = [&](const Pile_wale lot) {
         const float broadest = yarn.diameter * (tufts.looped < 1.0F ? 1.0F + tufts.splay : 1.0F);
-        const float spread = 1.0F + yarn.looseness + 2.0F * separate * yarn.unevenness + 2.0F * yarn.slub_swell * float(yarn.slubs > 0.0F);
+        const float spread = 1.0F + yarn.looseness + 2.0F * separate * yarn.unevenness + broadest_slub(yarn).x;
         return (0.5F * broadest * spread) * lot.girth / sqrt(lot.flatness);
     };
     const auto wandering = [&](const Pile_wale lot) { return (tufts.bow + 0.5F * float(tufts.looped > 0.0F) * tufts.reach) * narrow + 2.0F * yarn.wander * yarn.diameter * lot.girth; };
@@ -282,7 +282,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                         const auto lit = [&]() -> Pile_canopy {
                             const uint group = shared_lean ? clumped.z : clump_key().z;
                             const float2 color = unit_draws(group, seed, 5U).xy;
-                            const float3 spun = color.x < heather_share ? sett_mean(rows, row_yarns, float3(heather), dyes, place.y + float2(0.0F, 1.0F)) : float3(yarn.color);
+                            const float3 spun = color.x < heather_share ? order_color(rows, float3(heather), dyes, place.y + float2(0.0F, 1.0F)) : float3(yarn.color);
                             const float3 dyed = spun * lot.shade * lognormal(separate * yarn.shade, normal_quantile(color.y));
                             const Cloth_sample sample = shade_yarn_section(pile, section, dyed, footprint);
                             const auto exposed = with<&Cloth_sample::open>(sample, sheltered(metal::max(canopy - sample.height, 0.0F), density));
@@ -322,7 +322,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         };
         const float span = metal::max(1.0F, (metal::abs(held.stock.dx.y) + metal::abs(held.stock.dy.y)) / pitch.y);
         const float2 range = point.y / pitch.y + 0.5F * span * float2(-1.0F, 1.0F);
-        const float3 spun = metal::mix(float3(yarn.color), sett_mean(rows, row_yarns, float3(heather), dyes, range), heather_share);
+        const float3 spun = metal::mix(float3(yarn.color), order_color(rows, float3(heather), dyes, range), heather_share);
         const float tone = variation(5U, metal::max(nap.clump, narrow), separate * yarn.shade) + variation(4U, narrow, yarn.fiber.mottle);
         const float3 color = average_yarn_color(yarn, spun) * (middle.shade * metal::exp(tone));
         const Dual<2> upright = tuft.lie.upright();
