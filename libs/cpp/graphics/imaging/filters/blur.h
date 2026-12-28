@@ -537,23 +537,29 @@ template <typename Place, typename Picture, typename Flow>
     return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
 }
 
+template <typename Read>
+struct One_level {
+    Read read;
+    float2 extent;
+    float2 pixels;
+
+    auto top() const -> float { return 0.0F; }
+
+    auto size(const uint) const -> float2 { return pixels; }
+
+    auto texel_size(const uint) const -> float2 { return extent / pixels; }
+
+    auto held(const uint) const -> float2 { return float2(0.0F); }
+
+    auto operator()(const float2 at, const uint) const -> float4 { return read(at); }
+};
+
+template <typename Read>
+One_level(Read, float2, float2) -> One_level<Read>;
+
 template <typename Place, typename Picture, typename Shape>
 [[gnu::always_inline]] static inline auto view(const imaging_blur record, const Place site, const Picture picture, const Shape shape, const float share) -> float4 {
     const auto weighed = [&](const float2 at) { return entered(picture(site.bounds.xy + at), record.steadiness, record.highlights); };
-
-    struct One_level {
-        decltype(weighed) read;
-        float2 extent;
-        float2 pixels;
-
-        auto top() const -> float { return 0.0F; }
-
-        auto size(const uint) const -> float2 { return pixels; }
-
-        auto held(const uint) const -> float2 { return float2(0.0F); }
-
-        auto operator()(const float2 at, const uint) const -> float4 { return read(at); }
-    };
 
     const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pixel), 1.0F)};
     const float4 mean = left(opened(record, site, level, shape, share), record.steadiness, record.highlights);

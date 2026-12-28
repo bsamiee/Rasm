@@ -61,7 +61,7 @@ template <typename Source, typename Marks>
 }
 
 template <typename Source, typename Marks>
-[[gnu::always_inline]] static inline auto drawn_film(const imaging_film_gate& gate, const float2 at, const Source picture, const Film_rows, const thread Marks& marks) -> float4 {
+[[gnu::always_inline]] static inline auto drawn_film(const thread imaging_film_gate& gate, const float2 at, const Source picture, const Film_rows, const thread Marks& marks) -> float4 {
     const bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && gate_drawn_stated;
     return projected([&](const float2 place, const bool softened) { return gate_drawn && !softened ? kept_grain(picture, place) : picture.sample(edge_linear, place); },
         at,
