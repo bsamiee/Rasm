@@ -258,6 +258,10 @@ auto field_nodes(std::span<const material_node> fields) -> std::vector<field_nod
     }) | std::ranges::to<std::vector>();
 }
 
+auto reads_picture(std::string_view stage, std::span<const std::byte> record) -> bool {
+    return std::ranges::none_of(shared_types(), [&](const field_type& type) { return type.name == stage && type.pictured != nullptr && type.pictured(record.data()) == 0U; });
+}
+
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements) -> field_graph {
     return {
         .fields = fields.data(),

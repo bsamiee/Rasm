@@ -26,6 +26,7 @@ public final class ComputeEffectSession: Sendable {
             var submitted: Position
             var recorded: Position
             var origin: Origin?
+            var loop: (turn: Int, shift: Double)?
             var clock = SimulationClock()
             var taken = 0
         }
@@ -42,17 +43,17 @@ public final class ComputeEffectSession: Sendable {
         }
 
         func begin(
-            at time: Double, of frame: Double, by clock: SimulationClock, isRecorded: Bool
-        ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int) {
+            at time: Double, of frame: Double, by clock: SimulationClock, in loop: (turn: Int, shift: Double)?, isRecorded: Bool
+        ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int, isStill: Bool) {
             reached.withLock { held in
                 let before = isRecorded ? held.recorded : held.submitted
                 held.recorded = before
                 held.recorded.time = isRecorded ? max(before.time, time) : time
                 held.recorded.frame = frame
                 held.taken = isRecorded ? held.taken : 0
-                held.clock = clock
+                (held.clock, held.loop) = (clock, loop)
                 let owed = held.submitted.timeline.owed(at: held.submitted.time, by: clock)
-                return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken)
+                return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken, !isRecorded && frame == before.frame)
             }
         }
 
@@ -77,8 +78,13 @@ public final class ComputeEffectSession: Sendable {
 
         var isBehind: Bool { reached.withLock { held in held.submitted.timeline.owed(at: held.submitted.time, by: held.clock) > 0 } }
 
-        func next(before time: Double) -> Double? {
-            reached.withLock { held in held.submitted.timeline.next(before: time, by: held.clock, isBack: time < held.submitted.frame, missing: held.submitted.missed) }
+        func next(before time: Double, from turn: Int?) -> Double? {
+            reached.withLock { held in
+                let shift = held.loop?.shift ?? 0
+                let isNeeded = held.loop.map { loop in loop.turn >= turn ?? loop.turn } ?? true
+                let next = held.submitted.timeline.next(before: time - shift, by: held.clock, isBack: time - shift < held.submitted.frame, missing: held.submitted.missed)
+                return isNeeded ? next.map { next in next + shift } : nil
+            }
         }
     }
 
@@ -152,6 +158,8 @@ public final class ComputeEffectSession: Sendable {
         fileprivate func seal() -> SubmissionRetentions { recorded.withLock { $0.take() ?? SubmissionRetentions() } }
     }
 
+    private struct LoopSide: Hashable, Sendable { let isOdd: Bool }
+
     private struct ResourceSlot: Hashable {
         let scope: [ConcurrencyExtras.AnyHashableSendable]
         let effect: ObjectIdentifier
@@ -219,31 +227,36 @@ public final class ComputeEffectSession: Sendable {
 
     public let device: any MTLDevice
     private let storage: Storage
-    private let scope: [ConcurrencyExtras.AnyHashableSendable]
+    private let path: [ConcurrencyExtras.AnyHashableSendable]
+    private let loop: (turn: Int, shift: Double)?
 
-    public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(ring: nil), scope: []) }
+    private var scope: [ConcurrencyExtras.AnyHashableSendable] { path + (loop.map { loop in [ConcurrencyExtras.AnyHashableSendable(LoopSide(isOdd: !loop.turn.isMultiple(of: 2)))] } ?? []) }
 
-    public convenience init(ring: FrameRing) { self.init(device: ring.device, storage: Storage(ring: ring), scope: []) }
+    public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(ring: nil)) }
 
-    private init(device: any MTLDevice, storage: Storage, scope: [ConcurrencyExtras.AnyHashableSendable]) {
+    public convenience init(ring: FrameRing) { self.init(device: ring.device, storage: Storage(ring: ring)) }
+
+    private init(device: any MTLDevice, storage: Storage, path: [ConcurrencyExtras.AnyHashableSendable] = [], loop: (turn: Int, shift: Double)? = nil) {
         self.device = device
         self.storage = storage
-        self.scope = scope
+        self.path = path
+        self.loop = loop
     }
 
-    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
+    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path + [ConcurrencyExtras.AnyHashableSendable(id)], loop: loop) }
 
-    public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: []) }
+    public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, loop: loop) }
+
+    internal func apart(_ turn: Int, by shift: Double) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, path: path, loop: (turn, shift)) }
 
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
         set { storage.held.withLock { state in storage.change(&state) { $0.isResident = newValue } } }
     }
 
-    public var needsFrame: Bool {
-        get { storage.held.withLock(\.needsFrame) }
-        set { storage.held.withLock { state in state.needsFrame = newValue } }
-    }
+    public func requestFrame() { storage.held.withLock { state in state.needsFrame = true } }
+
+    func takeFrameRequest() -> Bool { storage.held.withLock { state in exchange(&state.needsFrame, with: false) } }
 
     public var history: Int {
         get { storage.held.withLock(\.history) }
@@ -324,7 +337,7 @@ public final class ComputeEffectSession: Sendable {
     // --- [TIME]
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double,
+        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
         into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
@@ -349,7 +362,7 @@ public final class ComputeEffectSession: Sendable {
         let progress = evolution.progress
         let isRecorded = graph.isPrepared(progress)
         let isFirst = !graph.isPrepared(storage)
-        let turn = progress.begin(at: time, of: frame ?? time, by: clock, isRecorded: isRecorded)
+        let turn = progress.begin(at: time, of: frame ?? time, by: clock, in: loop, isRecorded: isRecorded)
         storage.held.withLock { state in
             state.evolved = (isFirst ? [] : state.evolved) + (isRecorded ? [] : [(scope: scope, progress: progress)])
             state.frame = frame ?? time
@@ -364,7 +377,9 @@ public final class ComputeEffectSession: Sendable {
             return turn.timeline.reaching(origin.last)
         } ?? turn.timeline
         progress.record(start, missesInput: turn.origin != nil)
-        let moves = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
+        let steps = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
+        let again = steps.isEmpty && retakes && turn.isStill ? start.last.map { last in [(move: SimulationClock.Timeline.Move.take(last), timeline: start)] } : nil
+        let moves = again ?? steps
         _ = try moves.map { move, timeline throws(RenderingError) in
             switch move {
             case .restore(let slot):
@@ -419,12 +434,12 @@ public final class ComputeEffectSession: Sendable {
 
     private var evolved: [Progress] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.starts(with: scope) ? entry.progress : nil } } }
 
-    public var isBehind: Bool { needsFrame || evolved.contains(where: \.isBehind) }
+    public var isBehind: Bool { evolved.contains(where: \.isBehind) }
 
-    public func nextStep(before time: Double) -> Double? { evolved.compactMap { progress in progress.next(before: time) }.min() }
+    public func nextStep(before time: Double, from turn: Int? = nil) -> Double? { evolved.compactMap { progress in progress.next(before: time, from: turn) }.min() }
 
     @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
-        let first = nextStep(before: frame.context.time) ?? frame.context.time
+        let first = nextStep(before: frame.context.time, from: frame.context.turn) ?? frame.context.time
         var shown = (time: first, value: try await submit(frame.at(first)))
         while let next = try await following(shown.time, to: frame, submit) { shown = next }
         return shown.value
@@ -433,7 +448,7 @@ public final class ComputeEffectSession: Sendable {
     private func following<Value, Failure: Error>(
         _ shown: Double, to frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value
     ) async throws(Failure) -> (time: Double, value: Value)? {
-        switch nextStep(before: frame.context.time) ?? (shown == frame.context.time ? nil : frame.context.time) {
+        switch nextStep(before: frame.context.time, from: frame.context.turn) ?? (shown == frame.context.time ? nil : frame.context.time) {
         case let time?: (time, try await submit(frame.at(time)))
         case nil: nil
         }

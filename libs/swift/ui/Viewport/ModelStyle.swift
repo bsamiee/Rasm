@@ -23,7 +23,9 @@ public struct ModelPlane: Equatable, Sendable {
 
     var sheet: viewport_sheet { viewport_sheet(origin: (origin.x, origin.y, origin.z), across: (across.x, across.y, across.z), up: (up.x, up.y, up.z)) }
 
-    func record(in camera: Camera) -> viewport_plane { viewport_plane(origin: packed_float3(camera.scene(origin)), across: packed_float3(SIMD3<Float>(across)), up: packed_float3(SIMD3<Float>(up))) }
+    func record(from place: SIMD3<Double>) -> viewport_plane {
+        viewport_plane(origin: packed_float3(SIMD3<Float>(origin - place)), across: packed_float3(SIMD3<Float>(across)), up: packed_float3(SIMD3<Float>(up)))
+    }
 }
 
 public enum SectionRemoval: Equatable, Sendable {
@@ -41,6 +43,9 @@ public enum SectionRemoval: Equatable, Sendable {
     public var surface: SurfaceAppearance = .headlit()
     public var isFaceted: Bool = false
     public var textures: [SurfaceTexture] = []
+    public var occlusion: viewport_occlusion? = nil
+    public var shadow: SurfaceShadow? = nil
+    public var reflection: SurfaceReflection? = nil
     public var relief: viewport_relief? = nil
     public var marks: [SurfaceMarks] = []
     public var section: ModelSection = ModelSection()
@@ -51,12 +56,16 @@ public enum SectionRemoval: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ModelSection {
-    func record(in camera: Camera, width: Int, height: Int) throws(RenderingError) -> viewport_section {
+    func cut(from origin: SIMD3<Double>) throws(RenderingError) -> viewport_cut {
         let limit = Int(viewport_section_most_planes)
         try RenderingError.require(planes.count <= limit, .capacity(planes.count, limit: limit))
-        let held = planes.map { plane in plane.record(in: camera) } + repeatElement(viewport_plane(), count: limit - planes.count)
-        return viewport_section(
-            camera: try camera.view(width: width, height: height), planes: (held[0], held[1], held[2], held[3], held[4], held[5], held[6], held[7]), count: UInt32(planes.count),
-            tolerance: max(0, tolerance))
+        let held = planes.map { plane in plane.record(from: origin) } + repeatElement(viewport_plane(), count: limit - planes.count)
+        return viewport_cut(
+            planes: (held[0], held[1], held[2], held[3], held[4], held[5], held[6], held[7]), count: UInt32(planes.count), notched: removal == .beyondEveryPlane ? 1 : 0)
+    }
+
+    func record(in camera: Camera, width: Int, height: Int) throws(RenderingError) -> viewport_section {
+        let cut = try cut(from: camera.origin)
+        return viewport_section(camera: try camera.view(width: width, height: height), planes: cut.planes, count: cut.count, tolerance: max(0, tolerance))
     }
 }

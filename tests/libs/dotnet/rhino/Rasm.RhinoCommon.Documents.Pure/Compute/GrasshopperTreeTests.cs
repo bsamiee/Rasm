@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Compute;
 using Rasm.Testing;
 using Rhino.Geometry;

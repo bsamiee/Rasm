@@ -49,6 +49,7 @@
     </Folder>
     <Folder Name="/libs/dotnet/typography/">
         <Project Path="libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <Project Path="libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
@@ -140,6 +141,7 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/typography/">
         <Project Path="tests/libs/dotnet/typography/Rasm.Typography/Rasm.Typography.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />

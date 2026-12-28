@@ -22,6 +22,9 @@ constexpr constant uint spread_taps = 64U;
 constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
+constant bool moved_stated [[function_constant(imaging_film_constant_moved)]];
+constant bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Film_quadrature {
@@ -572,10 +575,11 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
 
 [[kernel]] void imaging_film_exposure(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    metal::texture2d_array<float, metal::access::read> slices [[texture(2)]],
+    metal::texture2d_array<float, metal::access::sample> slices [[texture(2)]],
     metal::texture2d<float, metal::access::read> held [[texture(3)]],
     metal::texture2d<float, metal::access::read> table [[texture(4)]],
     constant Film_exposure& settings [[buffer(0)]],
+    constant Film_frame& lens [[buffer(1), function_constant(spectrum_moved)]],
     const uint lane [[thread_index_in_threadgroup]],
     const uint3 lanes [[threads_per_threadgroup]]) {
     constexpr uint most_slices = 256U;
@@ -593,8 +597,14 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
         },
         count);
     const uint2 at = grid_position();
+    const auto passing = [&] {
+        const Film_frame frame = lens;
+        return frame.straight().picture(rotation(frame.gauge.travel) * frame.point(shading::sample_position(at)));
+    };
+    const Film_picture seen = spectrum_moved ? passing() : Film_picture{float2(0.0F), 1.0F};
+    const auto light = [&](const uint slice) { return spectrum_moved ? slices.sample(linear_clamp, seen.texel, slice).r : slices.read(at, slice).r; };
     const auto integrated = [&] {
-        return fold(Steps<most_slices>(count), float4(0.0F), [&](const uint slice, const float4 sum) { return sum + metal::max(slices.read(at, slice).r, 0.0F) * responses[slice]; });
+        return seen.share * fold(Steps<most_slices>(count), float4(0.0F), [&](const uint slice, const float4 sum) { return sum + metal::max(light(slice), 0.0F) * responses[slice]; });
     };
     const auto colored = [&] {
         const float4 color = picture.read(at);
@@ -739,7 +749,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     constant Film_frame& settings [[buffer(0)]]) {
     const uint2 at = grid_position();
     const Film_frame frame = settings;
-    output.write(float4(Film_table{table}.projected(light.read(at).rgb, frame.gate(shading::sample_position(at))), 1.0F), at);
+    output.write(float4(Film_table{table}.projected(light.read(at).rgb, frame.point(shading::sample_position(at))), 1.0F), at);
 }
 
 [[kernel]] void imaging_film_finish(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -21,11 +21,7 @@ use super::source::{Origin, without_bom};
 use super::{Compiler, Diagram};
 use crate::Project;
 
-// --- [SESSION] -------------------------------------------------------------------------
-
-#[ty]
-#[derive(Debug, Clone)]
-pub(super) struct Session(Arc<Run>);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Run {
@@ -35,20 +31,9 @@ struct Run {
     requests: Mutex<FxHashSet<Origin>>,
 }
 
-impl PartialEq for Session {
-    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) }
-}
-
-impl Hash for Session {
-    fn hash<H>(&self, state: &mut H)
-    where H: Hasher {
-        Arc::as_ptr(&self.0).hash(state);
-    }
-}
-
-impl Repr for Session {
-    fn repr(&self) -> EcoString { language().into() }
-}
+#[ty]
+#[derive(Debug, Clone)]
+pub(super) struct Session(Arc<Run>);
 
 impl Session {
     pub(super) fn new(compiler: Compiler, control: OperationControl) -> Self { Self(Arc::new(Run { compiler, control, outcomes: RwLock::default(), requests: Mutex::default() })) }
@@ -79,7 +64,22 @@ impl Session {
     }
 }
 
-// --- [SHOW] ----------------------------------------------------------------------------
+impl PartialEq for Session {
+    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) }
+}
+
+impl Hash for Session {
+    fn hash<H>(&self, state: &mut H)
+    where H: Hasher {
+        Arc::as_ptr(&self.0).hash(state);
+    }
+}
+
+impl Repr for Session {
+    fn repr(&self) -> EcoString { language().into() }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn language() -> &'static str { mermaid::data().name }
 

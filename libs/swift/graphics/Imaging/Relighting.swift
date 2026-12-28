@@ -17,11 +17,7 @@ extension Relighting_lamp {
 }
 
 extension Present_light {
-    public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self {
-        var light = Self()
-        (light.reach, light.likeness, light.taps) = (reach, likeness, taps)
-        return light
-    }
+    public static func compared(within reach: Float = 0.4, likeness: Float = 0.08, taps: UInt32 = 96) -> Self { Self(reach: reach, likeness: likeness, taps: taps) }
 }
 
 extension Relighting {

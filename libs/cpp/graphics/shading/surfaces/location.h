@@ -161,8 +161,9 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
 
 }
 
+static inline auto chart_mirrored(const uint chart) -> bool { return chart >> 31U != 0U; }
+
 static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const metal::texture2d<uint, metal::access::read> charts, const uint2 pixel) -> Surface_location {
-    constexpr uint mirrored = 1U << 31U;
     const float4 point = positions.read(pixel);
     const uint chart = read_or(charts, pixel, uint4(0U)).x;
     const auto joined = [&](const int2 at) {
@@ -170,7 +171,7 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
         return float4(next.xyz, float(next.w != 0.0F && read_or(charts, uint2(at), uint4(chart)).x == chart));
     };
     const auto step = [&](const int2 way) { return shading::surface_delta(joined, pixel, point.xyz, way); };
-    const auto stated = [&]() -> Surface_location { return {point.xyz, step(int2(1, 0)), step(int2(0, 1)), (chart & mirrored) != 0U ? 1.0F : -1.0F}; };
+    const auto stated = [&]() -> Surface_location { return {point.xyz, step(int2(1, 0)), step(int2(0, 1)), chart_mirrored(chart) ? 1.0F : -1.0F}; };
     return point.w != 0.0F && present(point) ? stated() : Surface_location{};
 }
 

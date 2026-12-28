@@ -55,13 +55,9 @@ struct Recorder {
 
     auto enqueue(const scheduling::Pass& pass) -> void;
 
-    template <typename Asked>
-    auto run(std::size_t (*plan)(const Asked* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable),
-        const Asked& asked,
-        MTLSize extent,
-        const std::map<std::uint32_t, id<MTLResource> _Nullable>& given,
-        const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
-        return run(scheduling::planner_of(plan), &asked, extent, given, wanted);
+    template <auto plan>
+    auto run(const auto& asked, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
+        return run(scheduling::planner_of<plan>, &asked, extent, given, wanted);
     }
 
     auto run(scheduling_planner planner,

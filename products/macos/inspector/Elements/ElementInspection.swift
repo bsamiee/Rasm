@@ -1,7 +1,6 @@
 internal import AccessibilityControl
 internal import AppKit
 internal import ApplicationServices.HIServices
-internal import CoreGraphics
 internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------

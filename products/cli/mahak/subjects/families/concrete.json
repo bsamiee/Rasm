@@ -196,7 +196,7 @@
                 },
                 "lifts": { "height": 0.0 },
                 "ties": { "radius": 0.0 },
-                "vibration": 0.0,
+                "aggregate": { "packing": { "effort": 0.0 } },
                 "air": { "volume": 0.03 },
                 "form": { "transfer": 0.0 }
             },

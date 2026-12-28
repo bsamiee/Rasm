@@ -8,6 +8,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
@@ -54,7 +55,7 @@ public closed record SceneMaterial {
         material_surface On(Formed formed, MaterialProgram held) => shared with {
             program = (material_program*)held.Native.DangerousGetHandle(),
             instance = (material_instance*)held.Design.Bound.ToOption().Map(design => (nint)formed.Instance.Parameters(design, pins)).IfNone(0),
-            environment = pins.Of<material_environment>(new[] { formed.Surroundings.Parameters(pins) }),
+            environment = pins.Of<material_environment>(new[] { formed.Surroundings.Parameters(held.Library, pins) }),
             corner = formed.CornerMeters,
             texels = formed.Texels.IfNone(0u),
         };

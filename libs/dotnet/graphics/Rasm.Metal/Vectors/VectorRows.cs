@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using MathNet.Numerics;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
@@ -41,10 +40,7 @@ internal sealed class VectorRows {
     private readonly Dictionary<VectorPath, uint> _outlined = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<uint, Picture> _images = [];
 
-    private readonly List<vector_path> _paths = [];
-    private readonly List<vector_verb> _verbs = [];
-    private readonly List<Vector2> _points = [];
-    private readonly List<float> _weights = [];
+    private readonly VectorOutlines _outlines = new();
     private readonly List<vector_node> _nodes = [];
     private readonly List<vector_shape> _shapes = [];
     private readonly List<vector_group> _groups = [];
@@ -90,8 +86,8 @@ internal sealed class VectorRows {
         XxHash128 digest = new XxHash128().Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<vector_view>(in view))).Integer((uint)encoding.primaries).Integer((uint)encoding.transfer);
         vector_drawing drawing = new() {
             paths = new vector_paths {
-                paths = Held(_paths), path_count = (nuint)_paths.Count, verbs = Held(_verbs), verb_count = (nuint)_verbs.Count,
-                points = Held(_points), point_count = (nuint)_points.Count, weights = Held(_weights), weight_count = (nuint)_weights.Count,
+                paths = Held(_outlines.Paths), path_count = (nuint)_outlines.Paths.Count, verbs = Held(_outlines.Verbs), verb_count = (nuint)_outlines.Verbs.Count,
+                points = Held(_outlines.Points), point_count = (nuint)_outlines.Points.Count, weights = Held(_outlines.Weights), weight_count = (nuint)_outlines.Weights.Count,
             },
             nodes = Held(_nodes), node_count = (nuint)_nodes.Count, shapes = Held(_shapes), shape_count = (nuint)_shapes.Count,
             groups = Held(_groups), group_count = (nuint)_groups.Count, instances = Held(_instances), instances_count = (nuint)_instances.Count,
@@ -118,6 +114,8 @@ internal sealed class VectorRows {
         rows.Add(row);
         return (uint)rows.Count - 1u;
     }
+
+    private static Vector2 Point(Complex at) => new((float)at.Real, (float)at.Imaginary);
 
     // --- [NODES]
 
@@ -197,10 +195,10 @@ internal sealed class VectorRows {
 
     private Fin<Unit> Inked(vector_node node, VectorPath path, VectorInk ink, Space inside)
         => (ink, ink.Paint) switch {
-            (VectorInk.Fill fill, VectorPaint.Repeated pattern) => Repeated(node, s_open with { clip = Outlined(path), clip_rule = Code(fill.Rule) }, None, pattern, inside),
+            (VectorInk.Fill fill, VectorPaint.Repeated pattern) => Repeated(node, s_open with { clip = Outlined(path), clip_rule = fill.Rule.Code }, None, pattern, inside),
             (VectorInk.Stroke stroke, VectorPaint.Repeated pattern) => Repeated(node, s_open with { clip = Outlined(Around(path, Reach(stroke, inside))) },
                 new VectorMask(new VectorDrawing.Shape(path, stroke with { Paint = Css.White })), pattern, inside),
-            (VectorInk.Fill fill, var paint) => Shaped(node, new vector_shape { stroke = NativeMethods.vector_none, fill_rule = Code(fill.Rule) }, path, paint),
+            (VectorInk.Fill fill, var paint) => Shaped(node, new vector_shape { stroke = NativeMethods.vector_none, fill_rule = fill.Rule.Code }, path, paint),
             (VectorInk.Stroke stroke, var paint) => Shaped(node, new vector_shape { stroke = Stroked(stroke, inside) }, path, paint),
         };
 
@@ -224,56 +222,7 @@ internal sealed class VectorRows {
             ], Closed: true));
         }).IfNone(static () => new VectorPath());
 
-    private static vector_fill_rule Code(VectorFillRule rule)
-        => rule switch {
-            VectorFillRule.NonZero => vector_fill_rule.nonzero,
-            VectorFillRule.EvenOdd => vector_fill_rule.evenodd,
-            VectorFillRule.NonOverlapping => vector_fill_rule.nonoverlapping,
-        };
-
-    // --- [OUTLINES]
-
-    private static Vector2 Point(Complex at) => new((float)at.Real, (float)at.Imaginary);
-
-    private uint Outlined(VectorPath path) {
-        return _outlined.TryGetValue(path, out uint held) ? held : _outlined[path] = Traced();
-
-        uint Traced() {
-            int first = _verbs.Count;
-            ignore(path.Subpaths.Iter(subpath => {
-                ignore(Followed(vector_verb.move, subpath.Start));
-                ignore(subpath.Segments.Fold(subpath.Start, Passed));
-                ignore(subpath.Closed ? Followed(vector_verb.close) : unit);
-            }));
-            return Added(_paths, new vector_path { verb_count = (uint)(_verbs.Count - first) });
-        }
-    }
-
-    private Unit Followed(vector_verb verb, params ReadOnlySpan<Complex> points) {
-        _verbs.Add(verb);
-        foreach (Complex point in points)
-            _points.Add(Point(point));
-        return unit;
-    }
-
-    private Complex Passed(Complex start, VectorSegment segment) {
-        ignore(segment switch {
-            VectorSegment.Line => Followed(vector_verb.line, segment.End),
-            VectorSegment.Quadratic quadratic => Followed(vector_verb.quadratic, quadratic.Control, segment.End),
-            VectorSegment.Cubic cubic => Followed(vector_verb.cubic, cubic.StartControl, cubic.EndControl, segment.End),
-            VectorSegment.Arc arc => arc.Centered(start).Match(Some: held => Turned(held, segment.End), None: () => Followed(vector_verb.line, segment.End)),
-        });
-        return segment.End;
-    }
-
-    private Unit Turned(EllipticalArc arc, Complex end) {
-        int count = int.Max(1, (int)double.Ceiling(double.Abs(arc.Sweep) / (double.Pi / 2d) - 1e-9d));
-        double weight = double.Cos(arc.Sweep / count / 2d);
-        return toSeq(Range(0, count)).Iter(index => {
-            _weights.Add((float)weight);
-            ignore(Followed(vector_verb.conic, arc.Center + (arc.At((index + 0.5d) / count) - arc.Center) / weight, index == count - 1 ? end : arc.At((index + 1d) / count)));
-        });
-    }
+    private uint Outlined(VectorPath path) => _outlined.TryGetValue(path, out uint held) ? held : _outlined[path] = _outlines.Add(path);
 
     // --- [STROKES]
 
@@ -290,7 +239,7 @@ internal sealed class VectorRows {
 
     private uint Stroked(VectorInk.Stroke stroke, Space inside) {
         Func<UnitsNet.Length, float> length = stroke.Measure is VectorMeasure.Drawing ? drawn => (float)(drawn / inside.Unit).ToDouble() : Pixels;
-        (Seq<double> dashes, double phase) = Dashed(stroke.Dashes.Map(dash => (double)length(dash)).Strict(), length(stroke.DashPhase));
+        (Seq<double> dashes, double phase) = stroke.Dashed(run => length(run));
         (uint dash, uint width) = ((uint)_dashes.Count, (uint)_widths.Count);
         _dashes.AddRange(dashes.Map(static run => (float)double.Abs(run)));
         _widths.AddRange(stroke.Profile.Map(static at => new vector_width { position = at.At, left = at.Left, right = at.Right }));
@@ -305,19 +254,6 @@ internal sealed class VectorRows {
 
         static vector_cap Code(VectorCap cap)
             => cap switch { VectorCap.Butt => vector_cap.butt, VectorCap.Square => vector_cap.square, VectorCap.Round => vector_cap.round, VectorCap.Brushed => vector_cap.brushed };
-    }
-
-    private static (Seq<double> Runs, double Phase) Dashed(Seq<double> lengths, double phase) {
-        Seq<double> runs = lengths.Fold(Seq<double>(), static (held, next) => held.Last.Filter(last => (last < 0d) == (next < 0d))
-            .Match(Some: last => held.Init.Add(last + next), None: () => held.Add(next))).Strict();
-        (Seq<double> whole, double joined) = runs is [var first, _, .., var last] && int.IsOddInteger(runs.Count) ? ((first + last).Cons(runs.Tail.Init).Strict(), phase + double.Abs(last)) : (runs, phase);
-        (Seq<double> turned, double start) = whole switch {
-            [< 0d and var gap] => (Seq(0d, gap), joined),
-            [< 0d and var gap, ..] => (whole.Tail.Add(gap).Strict(), joined + gap),
-            _ => (whole, joined),
-        };
-        double total = turned.Fold(0d, static (sum, run) => sum + double.Abs(run));
-        return turned.Count < 2 || total is 0d ? ([], 0d) : (turned, Euclid.Modulus(start, total));
     }
 
     // --- [PAINTS]

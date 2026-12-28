@@ -1,0 +1,73 @@
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal protocol Simulated { var clock: SimulationClock { get } }
+
+internal struct LoopPart: Sendable {
+    let frame: EffectFrame
+    let turn: Int
+    let shift: Double
+    let share: Float
+
+    fileprivate func textures(_ textures: EffectTextures) -> EffectTextures { textures.with { held in held.session = textures.session.apart(turn, by: shift) } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Reaction: Simulated {}
+extension Waves: Simulated {}
+extension ParticleSystem: Simulated {}
+extension Ribbons: Simulated {}
+extension TrailAgents: Simulated {}
+extension LiquidParticles: Simulated {}
+
+extension EffectContext { internal var turn: Int? { loop.flatMap { seconds in seconds > 0 ? Int((time / seconds).rounded(.down)) : nil } } }
+
+extension EffectFrame {
+    fileprivate func parts(of simulated: Any) -> [LoopPart] {
+        switch (simulated as? any Simulated, context.loop, context.turn) {
+        case (let simulated?, let seconds?, let turn?):
+            let overlap = min(max(simulated.clock.loopOverlap, 0), seconds)
+            let left = seconds * Double(turn + 1) - context.time
+            func part(_ turn: Int, share: Double) -> LoopPart {
+                let shift = seconds * Double(turn) - overlap
+                let frame = with { frame in (frame.context.time, frame.context.loop) = (context.time - shift, nil) }
+                return LoopPart(frame: frame, turn: turn, shift: shift, share: Float(share).eased)
+            }
+            return [part(turn, share: 1)] + (left < overlap ? [part(turn + 1, share: 1 - left / overlap)] : [])
+        case (nil, _, _), (_, nil, _), (_, _, nil): return []
+        }
+    }
+}
+
+extension FieldSource {
+    internal func looped(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+        let parts = try frame.parts(of: self).map { part throws(RenderingError) in (field: try field(reading, of: part.textures(textures), in: part.frame, into: &graph), share: part.share) }
+        return switch (parts.first, parts.dropFirst().first) {
+        case (nil, _): try field(reading, of: textures, in: frame, into: &graph)
+        case (let shown?, nil): shown.field
+        case (let shown?, let next?): shown.field.combined(.over, with: next.field, share: next.share)
+        }
+    }
+}
+
+extension PassGraph {
+    internal mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        let parts = frame.parts(of: effect)
+        switch (parts.first, parts.dropFirst().first) {
+        case (nil, _): try effect.encode(textures, in: frame, into: &self)
+        case (let shown?, nil): try effect.encode(shown.textures(textures), in: shown.frame, into: &self)
+        case (.some, let next?):
+            let drawn = try parts.map { part throws(RenderingError) in
+                let picture = try effectTexture(like: textures.destination, label: "Effects.Loop")
+                try effect.encode(part.textures(textures).with { held in held.destination = picture }, in: part.frame, into: &self)
+                return Field.picture(.texture(picture), sampling: .nearest)
+            }
+            let mixed = drawn[0].combined(.over, with: drawn[1], share: next.share)
+            try encode(Pass.fields([FieldTarget(mixed, into: textures.destination)], over: FieldBox(SIMD2(1, 1))).passes)
+        }
+    }
+}

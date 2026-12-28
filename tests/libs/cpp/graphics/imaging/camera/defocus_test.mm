@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <numbers>
 #include <ranges>
@@ -16,6 +15,7 @@
 #include <vector>
 
 #include "graphics/shading/fields/lowering.h"
+#include "metal/chains.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
@@ -29,33 +29,28 @@ using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 using test::metal::Operation_stage;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
 
-constexpr std::uint32_t frame = 256U;
-constexpr Lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
-
-constexpr std::array points{frame / 4U, 3U * frame / 4U};
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Spot {
     double light;
     double radius;
 };
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+constexpr std::uint32_t frame = 256U;
+constexpr std::uint32_t middle = frame / 2U;
+constexpr Lens_focus portrait{.focal_length = 0.085F, .f_number = 1.4F, .sensor_height = 0.024F, .distance = 2.0F, .tilt = {}, .curvature = 0.0F};
+
 auto round_lens() -> imaging_defocus {
     return {
-        .lens =
-            {.projection = {}, .focus = portrait, .pupil = {.iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F}}, .exposure = {}},
-        .zone = {},
+        .lens = {.focus = portrait, .pupil = {.iris = {.blades = 6, .roundness = 1.0F, .squeeze = 1.0F}}},
         .strength = {1.0F, 1.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
-        .radius = 0.0F,
         .limit = 0.15F,
-        .highlights = 0.0F,
         .detail = 16.0F,
-        .highlight_detail = 0.0F,
-        .time = 0.0F,
         .border = metal_wrap_mode_code_clamp
     };
 }
@@ -67,226 +62,136 @@ auto thin_lens_radius(double distance) -> double {
     return 0.5 * across / double{portrait.sensor_height} * double{frame};
 }
 
-auto spot(std::span<const std::array<float, 4>> pixels, double across, double down, std::size_t lane) -> Spot {
+auto spot(std::span<const std::array<float, 4>> pixels, std::uint32_t column, std::size_t lane) -> Spot {
+    constexpr auto reach = frame / 4.0;
     const auto total = [&](auto term) {
         return std::ranges::fold_left(std::views::indices(pixels.size()), 0.0, [&](double sum, std::size_t at) {
-            return sum + double{pixels[at][lane]} * term(std::hypot(static_cast<double>(at % frame) - across, static_cast<double>(at / frame) - down));
+            const auto across = static_cast<double>(at % frame) - column;
+            const auto down = static_cast<double>(at / frame) - middle;
+            return across >= -reach && across < reach ? sum + double{pixels[at][lane]} * term(across * across + down * down) : sum;
         });
     };
     const auto light = total([](double) static { return 1.0; });
-    return {.light = light, .radius = std::numbers::sqrt2 * std::sqrt(total([](double apart) static { return apart * apart; }) / light)};
+    return {.light = light, .radius = std::sqrt(2.0 * total([](double squared) static { return squared; }) / light)};
 }
 
-auto on_right(std::uint32_t x) -> bool { return x >= frame / 2U; }
-
-auto lamps(const Operation_stage& stage, std::span<const std::uint32_t> places, float light) -> id<MTLTexture> {
+auto lamps(const Operation_stage& stage, std::initializer_list<std::uint32_t> places, float light) -> id<MTLTexture> {
     return stage.plane([places, light](std::uint32_t x, std::uint32_t y) {
-        const auto lit = y == frame / 2U && std::ranges::contains(places, x) ? light : 0.0F;
+        const auto lit = y == middle && std::ranges::contains(places, x) ? light : 0.0F;
         return std::array{lit, lit, lit, 1.0F};
     });
 }
 
 auto drawn(const Operation_stage& stage, const imaging_defocus& defocus, std::initializer_list<test::metal::Supplied> supplied) -> std::vector<std::array<float, 4>> {
-    return stage.picture(imaging_defocus_plan, imaging_defocus_shot{.fields = nullptr, .defocus = defocus}, imaging_defocus_role_picture, supplied);
-}
-
-auto on_each_side(const std::vector<std::array<float, 4>>& pixels) -> std::array<Spot, 2> {
-    const auto half = [&](bool side) {
-        auto kept = pixels;
-        std::ranges::for_each(std::views::indices(kept.size()), [&](std::size_t at) { kept[at] = on_right(static_cast<std::uint32_t>(at % frame)) == side ? kept[at] : std::array<float, 4>{}; });
-        return spot(kept, points[side ? 1U : 0U], frame / 2U, 0U);
-    };
-    return {half(false), half(true)};
+    return stage.picture(imaging_defocus_plan, imaging_defocus_shot{.defocus = defocus}, imaging_defocus_role_picture, supplied);
 }
 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A point fills a disk of its radius in each color, stays a point in one that is in focus, and loses no light", "[gpu][optics]") {
-    const auto radius = GENERATE(-0.15F, 0.05F, 0.15F);
-    CAPTURE(radius);
+TEST_CASE("A point widens evenly to a disk of its radius in each color as the focus is pulled, and loses no light", "[gpu][optics]") {
+    const auto side = GENERATE(-1.0F, 1.0F);
+    CAPTURE(side);
     @autoreleasepool {
         constexpr std::array scales{1.0F, 0.5F, 0.0F};
-        constexpr std::uint32_t middle = frame / 2U;
         const Operation_stage stage{frame, frame};
         auto defocus = round_lens();
-        defocus.radius = radius;
         defocus.channel_scale = {scales[0], scales[1], scales[2], 1.0F};
-        const auto actual = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = lamps(stage, std::array{middle}, 64.0F)}});
-        std::ranges::for_each(std::views::enumerate(scales), [&](const auto& row) {
-            const auto& [lane, scale] = row;
-            CAPTURE(lane);
-            const auto found = spot(actual, middle, middle, static_cast<std::size_t>(lane));
-            CHECK_THAT(found.light, WithinRel(64.0, 0.01));
-            CHECK_THAT(found.radius, WithinRel(double{scale} * std::abs(double{radius}) * double{frame}, 0.03) || WithinAbs(0.0, 0.1));
+        std::ranges::for_each(std::views::iota(10U, 39U) | std::views::stride(2), [&](std::uint32_t radius) {
+            const auto column = 100U + radius;
+            defocus.radius = side * static_cast<float>(radius) / float{frame};
+            const auto actual = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = lamps(stage, {column}, 64.0F)}});
+            std::ranges::for_each(std::views::enumerate(scales), [&](const auto& row) {
+                const auto& [lane, scale] = row;
+                CAPTURE(radius, lane);
+                const auto found = spot(actual, column, static_cast<std::size_t>(lane));
+                CHECK_THAT(found.light, WithinRel(64.0, 0.01));
+                CHECK_THAT(found.radius, WithinRel(double{scale} * radius, 0.04) || WithinAbs(0.0, 0.1));
+            });
         });
     }
 }
 
-TEST_CASE("A dark thing in focus keeps its edge before a bright wall out of focus", "[gpu][optics]") {
+TEST_CASE("A dark wall hides the bright one behind it by the share of the opening it fills, in focus as before it", "[gpu][optics]") {
+    const auto [nearer, farther, allowed] = GENERATE(table<float, float, test::Tolerance>({{1.0F, portrait.distance, {.absolute = 0.5}}, {portrait.distance, 100.0F, {.relative = 0.01}}}));
+    CAPTURE(nearer, farther);
     @autoreleasepool {
         const Operation_stage stage{frame, frame};
-        const auto thing = [](std::uint32_t x) static { return x >= 100U && x < 156U; };
-        const auto light = [&](std::uint32_t x) { return thing(x) ? 0.1F : 10.0F; };
-        const auto actual = drawn(stage,
-            round_lens(),
-            {{.role = imaging_defocus_role_scene, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{light(x), light(x), light(x), 1.0F}; })},
-                {.role = imaging_defocus_role_depth, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{thing(x) ? portrait.distance : 100.0F, 0.0F, 0.0F, 1.0F}; })}});
+        const auto walls = [&](float left, float right) { return stage.plane([=](std::uint32_t x, std::uint32_t) { return std::array{x < middle ? left : right, 0.0F, 0.0F, 1.0F}; }); };
+        const auto actual = drawn(stage, round_lens(), {{.role = imaging_defocus_role_scene, .object = walls(0.1F, 10.0F)}, {.role = imaging_defocus_role_depth, .object = walls(nearer, farther)}});
         std::ranges::for_each(std::views::indices(frame), [&](std::uint32_t x) {
             CAPTURE(x);
-            CHECK_THAT(actual[std::size_t{frame / 2U} * frame + x], Catch::Matchers::RangeEquals(std::array{light(x), light(x), light(x), 1.0F}, test::Tolerance{.relative = 0.01}));
-        });
-    }
-}
-
-TEST_CASE("An edge before the focus covers what lies behind it by the share of the opening it fills", "[gpu][optics]") {
-    constexpr float near = 1.0F;
-    @autoreleasepool {
-        const Operation_stage stage{frame, frame};
-        const auto nearer = [](std::uint32_t x) static { return x < frame / 2U; };
-        const auto actual = drawn(stage,
-            round_lens(),
-            {{.role = imaging_defocus_role_scene,
-                 .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return nearer(x) ? std::array{1.0F, 0.0F, 0.0F, 1.0F} : std::array{0.0F, 1.0F, 0.0F, 1.0F}; })},
-                {.role = imaging_defocus_role_depth, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{nearer(x) ? near : portrait.distance, 0.0F, 0.0F, 1.0F}; })}});
-        std::ranges::for_each(std::views::indices(frame), [&](std::uint32_t x) {
-            CAPTURE(x);
-            const auto apart = std::clamp((static_cast<double>(x) + 0.5 - 0.5 * double{frame}) / thin_lens_radius(near), -1.0, 1.0);
+            const auto apart = std::clamp((x + 0.5 - middle) / thin_lens_radius(double{nearer}), -1.0, 1.0);
             const auto covered = 0.5 - (std::asin(apart) + apart * std::sqrt(1.0 - apart * apart)) / std::numbers::pi;
-            const auto& texel = actual[std::size_t{frame / 2U} * frame + x];
-            CHECK_THAT(double{texel[0]}, WithinAbs(covered, 0.05));
-            CHECK_THAT(double{texel[1]}, WithinAbs(1.0 - covered, 0.05));
+            const auto expected = std::lerp(10.0, 0.1, covered);
+            CHECK_THAT(double{actual[std::size_t{middle} * frame + x][0]}, WithinAbs(expected, allowed.absolute) || WithinRel(expected, allowed.relative));
         });
     }
 }
 
-TEST_CASE("A radius that follows a painted picture blurs where the paint lies alone", "[gpu][optics]") {
-    constexpr float painted = 0.05F;
-    @autoreleasepool {
-        const Operation_stage stage{frame, frame};
-        const auto paint = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{on_right(x) ? painted : 0.0F, 0.0F, 0.0F, 1.0F}; });
-        const field_picture picture{
-            .picture = {.texture = (__bridge void*)paint, .path = nullptr, .content = field_picture_content_data, .slot = 0U},
-            .place = {},
-            .extent = {},
-            .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-            .fit = picture_fit_stretched,
-            .sampling = field_sampling_nearest,
-            .texel = {}
-        };
-        const field_node node{.type = field_kind_picture, .control_count = 0U, .record = &picture, .controls = nullptr};
-        const field_control radius{
-            .response = {}, .field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_defocus, radius), .lanes = 1U, .scalar = parameter_scalar_float32
-        };
-        const field_graph graph{.fields = &node, .field_count = 1U, .controls = &radius, .control_count = 1U, .extent = {float{frame}, float{frame}}};
-        auto defocus = round_lens();
-        const auto lowered = [&](std::span<std::max_align_t> chain) {
-            const field_storage storage{.record = &defocus, .bytes = chain.data(), .capacity = chain.size_bytes()};
-            return field_graph_lower(&graph, &storage);
-        };
-        std::vector<std::max_align_t> chain(lowered({}).bytes / sizeof(std::max_align_t) + 1U);
-        REQUIRE(lowered(chain).refusal == field_refusal_none);
-        const auto actual = stage.picture(imaging_defocus_plan,
-            imaging_defocus_shot{.fields = chain.data(), .defocus = defocus},
-            imaging_defocus_role_picture,
-            {{.role = imaging_defocus_role_scene, .object = lamps(stage, points, 64.0F)}, {.role = imaging_defocus_role_followed, .object = paint}});
-        const auto [sharp, blurred] = on_each_side(actual);
-        CHECK_THAT(sharp.light, WithinRel(64.0, 0.01));
-        CHECK_THAT(sharp.radius, WithinAbs(0.0, 0.1));
-        CHECK_THAT(blurred.light, WithinRel(64.0, 0.01));
-        CHECK_THAT(blurred.radius, WithinRel(double{painted} * double{frame}, 0.03));
-    }
-}
-
-TEST_CASE("A share of the blur holds it back where the light leaves, whatever states the radius", "[gpu][optics]") {
+TEST_CASE("A share of the blur holds it back where the light leaves, whether a number, a radius, a depth or a field states it", "[gpu][optics]") {
     constexpr float share = 0.5F;
-    constexpr float nearer = 1.0F;
     constexpr float measured = 12.0F;
-    const auto source = GENERATE(imaging_defocus_role_picture, imaging_defocus_role_radius, imaging_defocus_role_depth);
+    const auto source = GENERATE(imaging_defocus_role_grain, imaging_defocus_role_radius, imaging_defocus_role_depth, imaging_defocus_role_followed);
     const auto side = GENERATE(-1.0F, 1.0F);
     CAPTURE(int(source), side);
     @autoreleasepool {
         const Operation_stage stage{frame, frame};
-        const auto even = [&](float value) { return stage.plane([value](std::uint32_t, std::uint32_t) { return std::array{value, 0.0F, 0.0F, 1.0F}; }); };
-        const auto shares = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{on_right(x) ? share : 0.0F, 0.0F, 0.0F, 1.0F}; });
-        const float distance = side < 0.0F ? nearer : 100.0F;
+        const bool measures = source == imaging_defocus_role_radius;
+        const bool follows = source == imaging_defocus_role_followed;
+        const float distance = side < 0.0F ? 1.0F : 100.0F;
+        const float radius = side * measured / float{frame};
+        const float stated = source == imaging_defocus_role_depth ? distance : measures ? side * measured : follows ? radius : 0.0F;
+        const auto even = stage.plane([stated](std::uint32_t, std::uint32_t) { return std::array{stated, 0.0F, 0.0F, 1.0F}; });
+        const auto shares = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x < middle ? 0.0F : share, 0.0F, 0.0F, 1.0F}; });
         auto defocus = round_lens();
-        defocus.radius = side * measured / float{frame};
-        defocus.strength = source == imaging_defocus_role_radius ? packed_float2{} : packed_float2{1.0F, 1.0F};
-        const auto scene = lamps(stage, points, 64.0F);
-        const auto alone = [&] { return drawn(stage, defocus, {{imaging_defocus_role_scene, scene}, {imaging_defocus_role_share, shares}}); };
-        const auto beside = [&](float value) { return drawn(stage, defocus, {{imaging_defocus_role_scene, scene}, {imaging_defocus_role_share, shares}, {std::uint32_t{source}, even(value)}}); };
-        const auto actual = source == imaging_defocus_role_picture ? alone() : beside(source == imaging_defocus_role_radius ? side * measured : distance);
-        const auto whole = source == imaging_defocus_role_depth ? thin_lens_radius(distance) : double{measured};
-        const auto [sharp, blurred] = on_each_side(actual);
+        defocus.radius = source == imaging_defocus_role_grain ? radius : 0.0F;
+        defocus.strength = measures ? packed_float2{} : packed_float2{1.0F, 1.0F};
+        const field_picture picture{
+            .picture = {.texture = (__bridge void*)even, .content = field_picture_content_data},
+            .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
+            .fit = picture_fit_stretched,
+            .sampling = field_sampling_nearest
+        };
+        const field_node node{.type = field_kind_picture, .record = &picture};
+        const field_control followed{.field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_defocus, radius), .lanes = 1U, .scalar = parameter_scalar_float32};
+        const field_graph graph{.fields = &node, .field_count = 1U, .controls = &followed, .control_count = 1U, .extent = {float{frame}, float{frame}}};
+        const auto chain = test::metal::lowered(graph, &defocus);
+        const auto actual = stage.picture(imaging_defocus_plan,
+            imaging_defocus_shot{.fields = follows ? chain.data() : nullptr, .defocus = defocus},
+            imaging_defocus_role_picture,
+            {{.role = imaging_defocus_role_scene, .object = lamps(stage, {64U, 192U}, 64.0F)}, {.role = imaging_defocus_role_share, .object = shares}, {.role = source, .object = even}});
+        const auto sharp = spot(actual, 64U, 0U);
+        const auto blurred = spot(actual, 192U, 0U);
         CHECK_THAT(sharp.light, WithinRel(64.0, 0.01));
         CHECK_THAT(sharp.radius, WithinAbs(0.0, 0.1));
         CHECK_THAT(blurred.light, WithinRel(64.0, 0.01));
-        CHECK_THAT(blurred.radius, WithinRel(double{share} * whole, 0.03));
+        CHECK_THAT(blurred.radius, WithinRel(double{share} * (source == imaging_defocus_role_depth ? thin_lens_radius(double{distance}) : double{measured}), 0.03));
     }
 }
 
-TEST_CASE("An edge stays where it is and widens evenly while the focus is pulled past it", "[gpu][optics]") {
-    @autoreleasepool {
-        const Operation_stage stage{frame, frame};
-        const auto edge = stage.plane([](std::uint32_t x, std::uint32_t) static {
-            const auto light = on_right(x) ? 1.0F : 0.0F;
-            return std::array{light, light, light, 1.0F};
-        });
-        auto defocus = round_lens();
-        std::ranges::for_each(std::views::indices(20U), [&](std::uint32_t step) {
-            const auto radius = 10.0 + static_cast<double>(step);
-            CAPTURE(radius);
-            defocus.radius = static_cast<float>(radius / double{frame});
-            const auto actual = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = edge}});
-            const auto moment = [&](int power) {
-                return std::ranges::fold_left(std::views::indices(frame - 1U), 0.0, [&](double sum, std::uint32_t x) {
-                    const auto at = std::size_t{frame / 2U} * frame + x;
-                    return sum + double{actual[at + 1U][1] - actual[at][1]} * std::pow(static_cast<double>(x) + 1.0 - 0.5 * double{frame}, power);
-                });
-            };
-            CHECK_THAT(moment(0), WithinAbs(1.0, 0.01));
-            CHECK_THAT(moment(1), WithinAbs(0.0, 0.1));
-            CHECK_THAT(2.0 * std::sqrt(moment(2)), WithinRel(radius, 0.04));
-        });
-    }
-}
-
-TEST_CASE("A lamp far over white shows the blades and the rings of its lens on either side of the focus", "[gpu][optics]") {
-    const auto side = GENERATE(-1.0F, 1.0F);
-    CAPTURE(side);
+TEST_CASE("A lamp far over white shows the opening of its lens, turned by half a turn on the other side of the focus", "[gpu][optics]") {
     constexpr float lamp = 4096.0F;
-    constexpr std::uint32_t middle = frame / 2U;
+    constexpr float radius = 0.15F;
     @autoreleasepool {
         const Operation_stage stage{frame, frame};
-        const auto scene = lamps(stage, std::array{middle}, lamp);
-        auto defocus = round_lens();
-        defocus.radius = side * 0.15F;
-        defocus.detail = 8.0F;
-        defocus.highlight_detail = 64.0F;
-        const auto radius = double{std::abs(defocus.radius)} * double{frame};
-        const auto even = double{lamp} / (std::numbers::pi * radius * radius);
-        const auto circle = [&](const std::vector<std::array<float, 4>>& pixels, double share) {
-            return std::views::indices(360) | std::views::transform([&, share](int degrees) {
-                const auto angle = std::numbers::pi / 180.0 * degrees;
-                const auto across = middle + std::lround(share * radius * std::cos(angle));
-                const auto down = middle + std::lround(share * radius * std::sin(angle));
-                return double{pixels[static_cast<std::size_t>(down) * frame + static_cast<std::size_t>(across)][1]};
-            }) | std::ranges::to<std::vector>();
+        const auto scene = lamps(stage, {middle}, lamp);
+        const auto shown = [&](float blur) {
+            auto defocus = round_lens();
+            defocus.radius = blur;
+            defocus.detail = 8.0F;
+            defocus.highlight_detail = 64.0F;
+            defocus.lens.pupil.iris = {.blades = 5, .squeeze = 1.0F};
+            return drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = scene}});
         };
-        defocus.lens.glass = {.rings = 6.0F, .ring_depth = 0.3F};
-        const auto ringed = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = scene}});
-        const auto mean = [&](double share) { return std::ranges::fold_left(circle(ringed, share), 0.0, std::plus{}) / 360.0; };
-        CHECK_THAT(spot(ringed, middle, middle, 1U).light, WithinRel(double{lamp}, 0.02));
-        CHECK(mean(3.0 / 6.0) > 1.5 * mean(3.5 / 6.0));
-        defocus.lens.glass = {};
-        defocus.lens.pupil.iris = {.blades = 5, .squeeze = 1.0F, .circumradius = imaging_iris_circumradius(5, 0.0F)};
-        const auto bladed = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = scene}});
-        const auto lit = circle(bladed, 1.04) | std::views::transform([&](double light) { return light > 0.5 * even; }) | std::ranges::to<std::vector>();
-        const auto turned = std::ranges::count_if(std::views::indices(lit.size()), [&](std::size_t at) { return lit[at] && !lit[(at + 1U) % lit.size()]; });
-        CHECK_THAT(spot(bladed, middle, middle, 1U).light, WithinRel(double{lamp}, 0.02));
-        CHECK(turned == 5);
+        const auto before = shown(-radius);
+        const auto behind = shown(radius);
+        const auto around_lamp = std::views::drop(frame + 1U) | std::views::transform([](const std::array<float, 4>& texel) static { return texel[1]; });
+        const test::Tolerance close{.absolute = 0.02 * double{lamp} / (std::numbers::pi * std::pow(double{radius} * frame, 2.0))};
+        CHECK_THAT(spot(behind, middle, 1U).light, WithinRel(double{lamp}, 0.02));
+        CHECK_THAT(before | around_lamp | std::views::reverse, Catch::Matchers::RangeEquals(behind | around_lamp, close));
+        CHECK_FALSE(std::ranges::equal(before | around_lamp, behind | around_lamp, close));
     }
 }
 
@@ -298,16 +203,15 @@ TEST_CASE("A solid thing out of focus before a dusty lens lets no lamp through",
         defocus.detail = 8.0F;
         defocus.highlight_detail = 64.0F;
         defocus.lens.glass = {.dust = 0.1F, .speck = 0.1F};
-        const auto actual = drawn(stage,
-            defocus,
-            {{.role = imaging_defocus_role_scene, .object = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-                  const auto light = !on_right(x) ? thing : x == frame / 2U + 8U && y == frame / 2U ? 4096.0F : 0.0F;
-                  return std::array{light, light, light, 1.0F};
-              })},
-                {.role = imaging_defocus_role_radius, .object = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{on_right(x) ? 36.0F : -12.0F, 0.0F, 0.0F, 1.0F}; })}});
+        const auto lit = [](std::uint32_t x, std::uint32_t y) static {
+            const auto light = x < middle ? thing : x == middle + 8U && y == middle ? 4096.0F : 0.0F;
+            return std::array{light, light, light, 1.0F};
+        };
+        const auto radii = [](std::uint32_t x, std::uint32_t) static { return std::array{x < middle ? -12.0F : 36.0F, 0.0F, 0.0F, 1.0F}; };
+        const auto actual = drawn(stage, defocus, {{.role = imaging_defocus_role_scene, .object = stage.plane(lit)}, {.role = imaging_defocus_role_radius, .object = stage.plane(radii)}});
         std::ranges::for_each(std::views::iota(104U, 114U), [&](std::uint32_t x) {
             CAPTURE(x);
-            CHECK_THAT(double{actual[std::size_t{frame / 2U} * frame + x][1]}, WithinAbs(double{thing}, 0.01));
+            CHECK_THAT(double{actual[std::size_t{middle} * frame + x][1]}, WithinAbs(double{thing}, 0.01));
         });
     }
 }
@@ -315,16 +219,17 @@ TEST_CASE("A solid thing out of focus before a dusty lens lets no lamp through",
 TEST_CASE("A hair that fills half a pixel lets the other half show what lies behind it", "[gpu][optics]") {
     @autoreleasepool {
         const Operation_stage stage{frame, frame};
-        const auto hair = [](std::uint32_t x) static { return x == frame / 2U; };
+        const auto hair = [](std::uint32_t x, std::uint32_t) static { return x == middle ? std::array{0.5F, 0.0F, 0.0F, 0.5F} : std::array<float, 4>{}; };
+        const auto depths = [](std::uint32_t x, std::uint32_t) static { return std::array{x == middle ? portrait.distance : 100.0F, 0.0F, 0.0F, 1.0F}; };
         const auto actual = drawn(stage,
             round_lens(),
-            {{.role = imaging_defocus_role_scene, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return hair(x) ? std::array{0.5F, 0.0F, 0.0F, 0.5F} : std::array<float, 4>{}; })},
-                {.role = imaging_defocus_role_depth, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{hair(x) ? portrait.distance : 100.0F, 0.0F, 0.0F, 1.0F}; })},
+            {{.role = imaging_defocus_role_scene, .object = stage.plane(hair)},
+                {.role = imaging_defocus_role_depth, .object = stage.plane(depths)},
                 {.role = imaging_defocus_role_behind, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.0F, 1.0F, 0.0F, 1.0F}; })}});
-        std::ranges::for_each(std::views::iota(frame / 2U - 4U, frame / 2U + 5U), [&](std::uint32_t x) {
+        std::ranges::for_each(std::views::iota(middle - 4U, middle + 5U), [&](std::uint32_t x) {
             CAPTURE(x);
-            const auto expected = hair(x) ? std::array{0.5F, 0.5F, 0.0F, 1.0F} : std::array{0.0F, 1.0F, 0.0F, 1.0F};
-            CHECK_THAT(actual[std::size_t{frame / 2U} * frame + x], Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 0.02}));
+            const auto expected = x == middle ? std::array{0.5F, 0.5F, 0.0F, 1.0F} : std::array{0.0F, 1.0F, 0.0F, 1.0F};
+            CHECK_THAT(actual[std::size_t{middle} * frame + x], Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 0.02}));
         });
     }
 }

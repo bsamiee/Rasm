@@ -58,8 +58,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : u
 
 typedef struct SUBJECT(quality) imaging_guided_filter {
     Guide_measure guide;
-    float tolerance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
-    uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 4096U, "Half width of the window") USUAL(4U, 64U);
+    float tolerance PARAMETER(parameter_unit_one, 0x1p-63F, 0x1p63F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
+    uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 16384U, "Half width of the window") USUAL(4U, 64U);
     uint32_t reduction MEANING("Pixels along a side of one texel of the averages, 0 to follow the radius");
     uint32_t scalar MEANING("1 to average the red channel alone");
 } imaging_guided_filter;

@@ -15,7 +15,7 @@
         "width": 19.999996185302734,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [20, 6.6], "joint": [0, 0.02], "depth": 0.004, "cell": "stack", "tolerance": "floor", "edge": "eased" },
-            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 0.00003 } },
+            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 3e-5 } },
             { "stage": "material_application", "base": "masonry_roller" }
         ]
     },
@@ -86,7 +86,7 @@
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [0.1, 0.622], "joint": [0.003, 0], "depth": 0.012, "cell": "stack", "lap": [0, 0.03], "scatter": [0.3, 0.01] },
             { "stage": "material_sawing", "base": "rift" },
-            { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "cedar", "stem": "conifer" },
+            { "stage": "material_log", "base": "cedar", "drying": 0.04 },
             { "stage": "material_tooling", "base": "planed" },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_oiling", "base": "hardwax" },
@@ -102,7 +102,7 @@
         "formed": [
             { "stage": "material_units", "base": "cladding", "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "cell": "stack", "lap": [0, 0.03], "scatter": [0.35, 0.03] },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_log", "base": "larch" },
             { "stage": "material_tooling", "base": "bandsawn" },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_pointing", "base": "cladding_dirt" }

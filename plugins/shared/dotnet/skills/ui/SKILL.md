@@ -7,7 +7,7 @@ description: "Use when drawing or hosting .NET UI, covering interaction, layout,
 
 [REFERENCES]:
 - [01]-[SKIA](references/skia.md): SkiaSharp drawing, resource ownership, and GPU presentation
-- [02]-[TEXT](references/text.md): Shaping, line breaking, caret positions, and composition
+- [02]-[TEXT](references/text.md): Text drawn by the application, from reading order and shaping to carets and composition
 - [03]-[ETO](references/eto.md): Native controls, pixel interop, and platform events
 
 ## [01]-[INTERACTION]
@@ -54,7 +54,7 @@ Choose native controls when they supply the required interaction and layout. Dra
 
 - Shape with resolved face, axes, direction, language, and features. Keep cluster and grapheme mappings for hits, carets, and selection
 - Measure advances for layout and ink for damage. Resolve fallback before measuring and keep its metrics relative to the primary baseline
-- Cache shaping separately from width-dependent layout when the engine exposes both. Keep text style immutable while a cached block uses it
+- Shape a paragraph once and break it for each width from the same runs. Key shaped runs by text, style, and language
 - Use paint-only overrides to recolor laid text. Invalidate layout when a change affects metrics, wrap, direction, or fallback
 
 ## [06]-[PRESENTATION]

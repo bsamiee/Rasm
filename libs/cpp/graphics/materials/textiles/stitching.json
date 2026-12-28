@@ -217,7 +217,7 @@
             "compression": 0.25
         },
         "gold_passing": {
-            "source": "Gold strip wound edge to edge on a core. Strip of 0.2 to 0.6 mm in embroideries of 1400 to 1900, Studies in Conservation 47:2, from a summary",
+            "source": "Gold strip wound edge to edge on a core. Strip of 0.2 to 0.6 mm in embroideries of 1400 to 1900, Tronner et al., Studies in Conservation 47 (2002), doi 10.2307/1506850",
             "strand": { "fiber": { "base": "silk", "diameter": 0.0003, "roughness": 0.3, "mottle": 0.05, "relief": 0.12, "tuft": 1.0 }, "color": [0.83, 0.55, 0.2], "diameter": 0.0005, "twist": 3300.0, "reach": 0.02, "drift": 5.3, "shade": 0.03 },
             "strands": 2,
             "turn": 0.0042,
@@ -371,8 +371,8 @@
     },
     "material_stitching": {
         "sashiko_waves": {
-            "source": "Seigaiha. Stitches of 3 to 5 mm, longer above the cloth, flossfield.com. The thread and the waves are estimates",
-            "lines": { "path": "seigaiha", "stitch": 0.0045 },
+            "source": "Seigaiha. Of a 6.5 mm repeat about 4 mm shows above the cloth, within the 3 to 5 mm of flossfield.com. Thread and waves estimated",
+            "lines": { "path": "seigaiha", "stitch": 0.0065 },
             "cord": "sashiko_thread",
             "stitch": "running",
             "sinking": 0.0002,
@@ -447,8 +447,8 @@
         },
         "wadded_waves": { "source": "Sashiko sewn through a layer of wadding", "base": "sashiko_waves", "wadding": { "loft": 0.0016, "fullness": 2.0, "reach": 0.004 } },
         "silk_cap": {
-            "source": "Lozenges of 7 by 11.6 mm in stitches of 3.5 to 5 mm, measured at clevelandart.org/art/1950.510. The wadding and the ends of its rows are estimates",
-            "lines": { "pitch": [0.005993, 0.005993], "direction": [1.0278, -1.0278], "stagger": [-0.068, 0.068], "path": "dashes", "stitch": 0.003387 },
+            "source": "Cleveland Museum of Art 1950.510 (CC0), 7 by 11.6 mm lozenges with 3.5 to 5 mm stitches. One repeat per side shows about 4.2 mm of thread. Wadding and row ends estimated",
+            "lines": { "pitch": [0.005993, 0.005993], "direction": [1.0278, -1.0278], "stagger": [-0.068, 0.068], "path": "dashes", "stitch": 0.006775 },
             "cord": "silk_thread",
             "stitch": "running",
             "wadding": { "loft": 0.0013, "fullness": 8.0, "reach": 0.0025 },
@@ -564,6 +564,11 @@
         "beaded_scroll": { "source": "The same beads strung along a drawing", "base": "seed_beads", "lines": { "pitch": [0.0, 0.0], "path": "scroll" }, "face": "amber_glass", "seed": 3 }
     },
     "material_stamping": {
-        "eyelet": { "source": "Round eyelets in every other place, which the rings of the stitching of that name bind. The spacing is an estimate", "rows": { "spacing": [0.012, 0.012], "stagger": 0.5, "seed": 1 }, "gauge": 0.0002, "extent": [0.0052, 0.0052], "open": 1.0, "raggedness": 8e-5, "ground": "unit" }
+        "eyelet": {
+            "source": "Round eyelets in every other place, which the rings of the stitching of that name bind. The spacing is an estimate",
+            "shapes": { "rows": { "spacing": [0.012, 0.012], "stagger": 0.5, "seed": 1 }, "extent": [0.0052, 0.0052], "raggedness": 8e-5, "ground": "unit" },
+            "gauge": 0.0002,
+            "open": 1.0
+        }
     }
 }

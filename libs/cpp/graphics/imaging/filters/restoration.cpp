@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "downsampling.hpp"
+#include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -34,10 +36,14 @@ using scheduling::within;
 auto over_cells(const char* function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
 auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const scheduling_resource& content) -> Resource {
-    const auto levels = halvings(content) | std::views::take(settings.levels) | std::ranges::to<std::vector>();
-    const auto halved = [&](Resource finer, const scheduling_resource& level) { return plan.run({.function = "imaging_noise_halved"}, level, {.resources = {finer}}); };
+    const auto count = std::min(settings.levels, most_levels(content));
+    const auto levels = std::views::indices(count) | std::views::transform([&](std::uint32_t level) { return level_of(content, level); }) | std::ranges::to<std::vector>();
+    const auto coarser = std::views::iota(1U, count)
+                         | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = plan.scratch(levels[halvings]), .mip = 0U}; })
+                         | std::ranges::to<std::vector>();
+    fill_levels(plan, noisy, content, coarser, {.reduction = pyramid_reduction_mean});
     std::vector noisier{noisy};
-    std::ranges::for_each(levels | std::views::drop(1), [&](const scheduling_resource& level) { noisier.push_back(halved(noisier.back(), level)); });
+    noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
     const auto smoothed = [&](Resource seen, const scheduling_resource& level) {
         const auto deviations = plan.run(over_cells("imaging_noise_deviations"), plane(scheduling_format_rgba32_float, 2U, 1U), {.resources = {seen}, .records = {Record{settings.measurement}}});
         return plan.run({.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {seen, deviations}, .records = {Record{settings.reduction}}});
@@ -45,7 +51,8 @@ auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const sc
     const auto filtered = std::views::zip_transform(smoothed, noisier, levels) | std::ranges::to<std::vector>();
     return std::ranges::fold_left(std::views::iota(1UZ, levels.size()) | std::views::reverse, filtered.back(), [&](Resource quieter, std::size_t coarse) {
         const auto finer = filtered[coarse - 1U];
-        return plan.run({.function = "imaging_noise_merged"}, levels[coarse - 1U], {.resources = {finer, quieter, halved(finer, levels[coarse])}});
+        return plan.run(
+            {.function = "imaging_noise_merged"}, levels[coarse - 1U], {.resources = {finer, quieter, reduced(plan, finer, levels[coarse - 1U], 1U, {.reduction = pyramid_reduction_mean})}});
     });
 }
 
@@ -126,18 +133,18 @@ auto planned(const Antialias& edges, const scheduling_request& request) -> std::
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_noise_plan(const imaging_noise* noise, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*noise, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*noise, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_defects_plan(const imaging_defects* defects, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*defects, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*defects, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_antialiasing_plan(const Antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*edges, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*edges, *request); }, storage, size, refusal);
+}
+
 }

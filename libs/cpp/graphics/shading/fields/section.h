@@ -307,6 +307,20 @@ struct Pressed_face {
 
 static inline auto crowned(const float fullness, const bool level = false) -> Profile<Crowned_shape> { return {{fullness, level}}; }
 
+template <int Axes = 1>
+static inline auto mound(const Dual<2> from, const Dual<2> breadth, const Dual<2> pixel) -> Dual<2> {
+    constexpr float faded = 64.0F;
+    const auto spread = [&] {
+        const auto width = length(breadth, pixel);
+        const auto ratio = breadth / width;
+        const auto kept = powr(ratio, float(Axes));
+        const auto level = exp(-min(squared(from / width), faded));
+        const float lost = level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept.value * (1.0F - kept.value * ratio.value * ratio.value) / (breadth.value * breadth.value);
+        return level * kept + hidden(from, lost);
+    };
+    return breadth.value > 0.0F ? spread() : Dual<2>();
+}
+
 template <typename Corners>
 static inline auto drawn_section(const Corners corners, const uint count, const float fillet = 0.0F) -> Drawn_section<Corners> {
     return {corners, count, fillet};

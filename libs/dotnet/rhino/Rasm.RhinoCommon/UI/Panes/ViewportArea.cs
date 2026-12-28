@@ -181,7 +181,7 @@ internal sealed class ViewportArea : IDisposable {
         => from held in _held.ValueIO
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
-           let axes = Appearance.ViewAids().ToOption().Map(static aids => 2f * aids.axes_icon_length + 4f * aids.axes_icon_label_radius)
+           let axes = Appearance.WorldAxesIconSize.ToOption()
            let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(seat => region with {
                Occupied = region.Occupied + Occupied(seat, region, axes),
                Subjects = region.Subjects + Placed(held.Subjects, seat.View, region),

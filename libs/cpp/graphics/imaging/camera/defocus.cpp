@@ -20,8 +20,8 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::chain_of;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::least_normal;
@@ -147,7 +147,7 @@ auto measured_radius(Plan& plan, const imaging_defocus_shot& shot) -> Resource {
     const auto depth = plan.supplied(imaging_defocus_role_depth);
     const auto radius = plan.supplied(imaging_defocus_role_radius);
     const auto share = plan.supplied(imaging_defocus_role_share, plane(scheduling_format_any, 0U, 0U));
-    const auto chain = Field_chain::of(shot.fields);
+    const auto chain = chain_of(shot.fields);
     const auto measured = [&] {
         return plan.run({.function = "imaging_defocus_radii"},
             radius == Resource::none ? as_role(imaging_defocus_role_radius, made) : made,
@@ -170,7 +170,7 @@ auto accepted(const imaging_defocus_shot& shot, const scheduling_request& reques
     const bool measured = plan.holds(imaging_defocus_role_depth) && !plan.holds(imaging_defocus_role_radius);
     return every(sized(request, longest),
         supplies(request, imaging_defocus_role_scene, "scene", plan.wants(imaging_defocus_role_picture)),
-        within("fields", Field_chain::of(shot.fields).pictures, 0.0, most_pictures),
+        within("fields", chain_of(shot.fields).pictures, 0.0, most_pictures),
         within("defocus.detail", defocus.detail, 4.0, imaging_defocus_detail_limit),
         within("defocus.highlight_detail", defocus.highlight_detail, 0.0, imaging_defocus_detail_limit),
         within("defocus.limit", defocus.limit, 0.0, 1.0),
@@ -229,10 +229,10 @@ auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> st
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*shot, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*shot, *request); }, storage, size, refusal);
+}
+
 }

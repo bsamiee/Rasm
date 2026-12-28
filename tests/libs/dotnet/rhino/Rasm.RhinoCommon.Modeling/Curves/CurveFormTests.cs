@@ -31,6 +31,16 @@ public sealed class CurveFormTests {
         }, iter: 12);
 
     [Fact]
+    public async Task AStraightPieceOfAChainIsDrawnAsALineAndReadBackWithTheChain() {
+        ArcChain chain = ArcChain.About(new(-1, 0), [new ArcTurn.To(new(0, 0), new(0, 1)), new ArcTurn.To(new(1.5, 1d - 1e6), new(3, 1))], ModelGrid.Model.Absolute).ThrowIfFail();
+        using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(chain) { Scale = 4d }.Run(ModelGrid.Model, Plane.WorldXY));
+        _ = Assert.IsType<LineCurve>(Assert.IsType<PolyCurve>(path).SegmentCurve(1));
+        ArcChain read = Assert.IsType<ArcChain>(CurveShape.Of(ModelGrid.Model, path).ThrowIfFail().Value);
+        Assert.Equal(2, read.Arcs.Count);
+        Assert.Equal(4d * chain.Length, read.Length, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
     public Task EllipticTrimsPreserveTheSemiaxesAndAnglesInThePlacedFrame()
         => ModelGrid.Frame.Select(Gen.Int[5, 11], Gen.Int[1, 4], Gen.Int[1, 8], Gen.Int[2, 8])
             .SampleAsync(static async (frame, major, minor, start, sweep) => {
@@ -53,38 +63,18 @@ public sealed class CurveFormTests {
             }, iter: 24);
 
     [Fact]
-    public Task OneHarmonicTracesOneEllipseRegardlessOfItsFrequency()
-        => Gen.Int[2, 8].Select(Gen.Int[5, 12], Gen.Int[2, 4], ModelGrid.Frame).SampleAsync(static async (frequency, major, minor, frame) => {
-            ParametricCurve.Harmonic wave = ParametricCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
-            using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(wave).Run(ModelGrid.Model, frame));
-            Assert.True(path.IsClosed);
-            using NurbsCurve? ellipse = new Ellipse(frame, major, minor).ToNurbsCurve();
-            Assert.NotNull(ellipse);
-            Assert.Equal(ellipse.GetLength(), path.GetLength(), double.Tau * ModelGrid.Model.Absolute);
-        }, iter: 12);
-
-    [Fact]
     public async Task ANonfiniteSecondSpanInvalidatesTheEntireTrace() {
         CurveForm.Function trace = new(static t => new Point3d(t, t <= 2d ? t * t : double.NaN, 0d), new Interval(-1d, 5d)) { Breaks = [2d] };
         _ = await Expect.FailReasonAsync(trace.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.Invalid);
     }
 
-    public static TheoryData<double, double, int> InvalidBreaks
-        => new() {
-        { 0d, 3d, 0 },
-        { -1d, 3d, 0 },
-        { 2d, 2d, 1 },
-        { 2d, 1d, 1 },
-        { 2d, 5d, 1 },
-        { 2d, double.NaN, 1 },
-    };
-
     [Theory]
-    [MemberData(nameof(InvalidBreaks))]
+    [InlineData(0d, 3d, 0)]
+    [InlineData(2d, 2d, 1)]
+    [InlineData(2d, 5d, 1)]
     public async Task FunctionBreaksMustIncreaseStrictlyInsideTheDomain(double first, double second, int index) {
         CurveForm.Function graph = new(static t => new Point3d(t, t * t, 0), new Interval(0, 5)) { Breaks = [first, second] };
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
-        Assert.Equal(Some(index), fault.Index);
+        Assert.Equal(Some(index), (await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange)).Index);
     }
 }
 

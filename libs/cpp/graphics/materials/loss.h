@@ -35,12 +35,23 @@ typedef struct Stored_loss {
 #endif
 } Stored_loss;
 
+typedef struct Stored_wear {
+    packed_float3 depth MEANING("Meters later events took below a surface, as the mean over a texel, then their change a texel to the right and down");
+    float marked MEANING("Of those meters, what marks narrower than the texel took");
+    float struck MEANING("Share of the texel such marks touched");
+#ifdef __METAL_VERSION__
+    static auto of(const Marked_wear held) -> Stored_wear { return {packed_float3(held.depth.value, held.depth.slope), held.marked, held.struck}; }
+
+    auto wear() const -> Marked_wear { return {Dual<2>(depth.x, float2(depth.y, depth.z)), marked, struck}; }
+#endif
+} Stored_wear;
+
 typedef struct Material_history {
 #ifdef __METAL_VERSION__
     device Differential* kept;
     const device Differential* top;
     const device Differential* base;
-    const device Differential* worn;
+    const device Stored_wear* worn;
     const device Stored_loss* taken;
     const device Surface_state* found;
     const device uchar* reached;
@@ -68,6 +79,7 @@ typedef struct Material_reading {
     uint32_t top MEANING("Entry of the height this surface left");
     uint32_t loss MEANING("Entry of the depth its reader takes, counted from 1, 0 where the reader takes none");
     uint32_t flags MEANING("material_reading_second where its reader lays it on another surface, material_reading_fresh where no forming shows the loss yet");
+    uint32_t node MEANING("Stage that made this surface, whose depth the first forming may already take");
 } Material_reading;
 
 typedef struct Sampled_depth {
@@ -75,9 +87,9 @@ typedef struct Sampled_depth {
     float risen MEANING("Most its height strayed when it was formed at that depth");
 } Sampled_depth;
 
-static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U);
+static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U && sizeof(Stored_wear) == 20U && alignof(Stored_wear) == 4U);
 static_assert(sizeof(Material_history) == 88U && alignof(Material_history) == 8U);
-static_assert(sizeof(Material_reading) == 16U && alignof(Material_reading) == 4U);
+static_assert(sizeof(Material_reading) == 20U && alignof(Material_reading) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -88,10 +100,6 @@ constant bool material_has_losses [[function_constant(3)]];
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DEPTHS]
-
-static inline auto depth_below(const Dual<2> worn, const Dual<2> rise) -> Dual<2> { return max(min(worn - rise, worn), 0.0F); }
-
-static inline auto depth_through(const Dual<2> worn, const Dual<2> laid, const Dual<2> taken) -> Dual<2> { return taken + depth_below(worn, laid); }
 
 [[gnu::always_inline]] static inline auto depth_in(const Dual<2> loss) -> Dual<2> { return loss; }
 
@@ -152,11 +160,11 @@ struct Stage_history {
 
     [[gnu::always_inline]] auto given(const device Surface_state& before) const -> Surface_state {
         const Surface_state held = before;
-        const Dual<2> worn = entry.worn != nullptr ? depth(entry.worn) : Dual<2>(entry.sunk);
+        const Marked_wear later = entry.worn != nullptr ? entry.worn[texel].wear() : Marked_wear{entry.sunk};
         const Surface_state opened = entry.taken != nullptr ? lowered(held, taken()) : held;
-        const auto around = with<&Surface_surroundings::worn, &Surface_surroundings::level, &Surface_surroundings::spanned>(
-            held.surroundings, worn, entry.level != nullptr ? evened(held.site) : Differential(), entry.level != nullptr ? entry.spanned : 0.0F);
-        return opened.with<&Surface_state::surroundings, &Surface_state::stock>(around, worn.value > 0.0F ? sunk(held.stock, worn) : held.stock);
+        const auto around = with<&Surface_surroundings::level, &Surface_surroundings::spanned>(
+            held.surroundings.worn_by(later), entry.level != nullptr ? evened(held.site) : Differential(), entry.level != nullptr ? entry.spanned : 0.0F);
+        return opened.with<&Surface_state::surroundings, &Surface_state::stock>(around, later.depth.value > 0.0F ? sunk(held.stock, later.depth) : held.stock);
     }
 
     [[gnu::always_inline]] auto settle(const Surface_location stock, const Dual<2> ground, const Surface_location given, device Surface_state& after) const -> void {
@@ -169,8 +177,8 @@ struct Stage_history {
             after.coat = coat + rise;
             entry.risen != nullptr ? void(entry.risen[texel] = metal::abs(rise.value)) : void();
         };
-        const bool finished = entry.taken != nullptr && depth(entry.worn).value <= 0.0F;
-        entry.worn != nullptr && !finished ? leveled() : void();
+        const bool lies = entry.worn != nullptr ? entry.taken == nullptr || entry.worn[texel].depth.x > 0.0F : false;
+        lies ? leveled() : void();
         entry.worn != nullptr || entry.sunk > 0.0F ? void(after.stock = carried(stock, given, after.stock)) : void();
         entry.kept != nullptr ? void(entry.kept[texel] = Differential(after.coat)) : void();
     }

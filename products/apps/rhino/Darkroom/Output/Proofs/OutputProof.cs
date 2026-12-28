@@ -1,23 +1,20 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
-using Darkroom.Queue.Runs;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 
@@ -190,7 +187,6 @@ internal closed record OutputProof(FilePath Path) {
             => Check(path) >> read.Bind(value => Check(path).Map(_ => value));
     }
 
-    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
     private static readonly ConditionalWeakTable<RhinoDoc, Inspector> s_inspectors = [];
 
     internal Option<PlannedFile> Locate(DeliveryPlan plan) => this switch {
@@ -244,8 +240,7 @@ internal closed record OutputProof(FilePath Path) {
         => from stamp in FileStamp.Read(path)
            from accepted in published.Traverse(receipt => receipt.Confirm(path)).As()
            from metadata in Rasm.Imaging.Files.ImageFile.Metadata(path.To())
-           let camera = metadata.Fields.Find(nameof(CameraView)).Bind(text =>
-               s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))).ToOption())
+           let camera = metadata.Fields.Find(nameof(CameraView)).Bind(static text => RhinoJson.Decoded<CameraView>(nameof(CameraView), text).ToOption())
            let units = metadata.Fields.Find(nameof(Rhino.Render.RenderSettings.ImageUnitSystem)).Bind(static text =>
                Enum.TryParse(text, out UnitSystem held) ? Some(held) : None)
            from sheets in ProofImages.Read(path, metadata.Fields.ContainsKey(nameof(OutputExport.StMap)), culture)

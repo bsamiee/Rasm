@@ -11,8 +11,23 @@ use crate::{Changes, FieldId, ModelError, RecordId, SheetId, Workspace};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Placement {
+    pub record: RecordId,
+    pub before: Option<RecordId>,
+    pub inserted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Delta {
+    pub fields_changed: bool,
+    pub removed: IndexSet<RecordId>,
+    pub edited: IndexSet<RecordId>,
+    pub placements: Vec<Placement>,
+}
+
 #[derive(Debug, Clone)]
-pub struct LiveView {
+pub struct SelectionIndex {
     view: View,
     workspace: Workspace,
     sheet: SheetId,
@@ -24,38 +39,22 @@ pub struct LiveView {
     rows: Vector<RecordId>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Delta {
-    pub fields_changed: bool,
-    pub removed: IndexSet<RecordId>,
-    pub edited: IndexSet<RecordId>,
-    pub placements: Vec<Placement>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Placement {
-    pub record: RecordId,
-    pub before: Option<RecordId>,
-    pub inserted: bool,
-}
-
-// --- [SELECTION] -------------------------------------------------------------------------
-
-impl View {
-    pub fn live(&self, workspace: &Workspace, sheet: SheetId) -> Result<LiveView, ModelError> {
+impl SelectionIndex {
+    pub(super) fn new(view: &View, workspace: &Workspace, sheet: SheetId) -> Result<Self, ModelError> {
         let mut ranks = HashMap::new();
         let candidates = workspace.rows(sheet)?.enumerate().map(|(position, id)| {
             ranks.insert(id, position);
             id
         });
-        let Selection { fields, rows, .. } = self.project(workspace, sheet, candidates, None)?;
-        let criteria = self.filter.fields().chain(self.sort.iter().map(|sort| sort.field)).collect();
-        let visible = fields.iter().copied().chain(self.group.iter().copied().map(GroupBy::field)).collect();
-        Ok(LiveView { view: self.clone(), workspace: workspace.clone(), sheet, fields, criteria, visible, next_rank: ranks.len(), ranks, rows: rows.into() })
+        let Selection { fields, rows, .. } = view.project(workspace, sheet, candidates, None)?;
+        let criteria = view.filter.fields().chain(view.sort.iter().map(|sort| sort.field)).collect();
+        let visible = fields.iter().copied().chain(view.group.iter().copied().map(GroupBy::field)).collect();
+        let next_rank = ranks.len();
+        Ok(Self { view: view.clone(), workspace: workspace.clone(), sheet, fields, criteria, visible, ranks, next_rank, rows: rows.into() })
     }
-}
 
-impl LiveView {
+    // --- [SELECTION]
+
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = RecordId> + ExactSizeIterator + '_ { self.rows.iter().copied() }
 
     #[must_use]
@@ -67,6 +66,8 @@ impl LiveView {
         let (rows, groups) = grouped(data, self.rows().map(|id| data.record(id).map(|row| (id, row))), &dimensions)?;
         Ok(Selection { workspace: data, sheet: self.sheet, fields: self.fields.clone(), rows, dimensions: self.view.group.clone(), groups })
     }
+
+    // --- [UPDATES]
 
     pub fn update(&mut self, workspace: &Workspace, changes: &Changes) -> Result<Delta, ModelError> {
         let previous = self.workspace.revision();
@@ -105,17 +106,18 @@ impl LiveView {
         let binding = self.view.bind_sort(workspace, self.sheet)?;
         let columns = &workspace.sheet(self.sheet)?.fields;
         let mut ranks = self.ranks.clone();
-        let mut next_rank = self.next_rank;
         let mut affected = changes.removed.iter().copied().filter(|id| self.ranks.contains_key(id)).collect::<IndexSet<_>>();
         affected.iter().for_each(|id| {
-            let _ = ranks.remove(id);
+            ranks.remove(id);
         });
-        let inserted = changes.inserted.iter().copied().filter(|&id| workspace.record(id).is_ok_and(|record| record.sheet == self.sheet));
-        inserted.for_each(|id| {
-            ranks.insert(id, next_rank);
-            next_rank += 1;
+        let inserted = changes.inserted.iter().copied().filter(|&id| workspace.state.record(id).is_some_and(|record| record.sheet == self.sheet));
+        let first_rank = self.next_rank;
+        let first_inserted = affected.len();
+        inserted.enumerate().for_each(|(offset, id)| {
+            ranks.insert(id, first_rank + offset);
             affected.insert(id);
         });
+        let next_rank = first_rank + (affected.len() - first_inserted);
         self.view.source.is_some().then(|| affected.extend(changes.members.iter().copied().filter(|id| ranks.contains_key(id))));
         let mut edited = IndexSet::new();
         changes.cells.iter().for_each(|(field, ids)| {
@@ -125,8 +127,8 @@ impl LiveView {
         let mut removals = Vec::new();
         let mut additions = Vec::new();
         let mut delta = Delta::default();
-        for id in affected {
-            let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &binding, &self.ranks, id).ok()).flatten();
+        affected.into_iter().try_for_each(|id| {
+            let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &binding, &self.ranks, id).1).flatten();
             let qualifies = ranks.contains_key(&id) && self.view.in_scope(workspace, id) && {
                 let row = workspace.record(id)?;
                 self.view.filter.candidate_matches(|field| workspace.state.content_from((id, row), (field, &columns[&field])))?
@@ -146,17 +148,18 @@ impl LiveView {
                 }
                 _ => (),
             }
-        }
+            Ok::<_, ModelError>(())
+        })?;
         let mut rows = self.rows.clone();
         removals.sort_unstable();
         removals.iter().rev().for_each(|&index| {
             rows.remove(index);
         });
         additions.iter().for_each(|&(id, _)| {
-            let index = position(&rows, workspace, &binding, &ranks, id).unwrap_or_else(core::convert::identity);
+            let index = position(&rows, workspace, &binding, &ranks, id).0;
             rows.insert(index, id);
         });
-        let mut placed = additions.into_iter().filter_map(|(record, previous)| position(&rows, workspace, &binding, &ranks, record).ok().map(|index| (index, record, previous))).collect::<Vec<_>>();
+        let mut placed = additions.into_iter().filter_map(|(record, previous)| position(&rows, workspace, &binding, &ranks, record).1.map(|index| (index, record, previous))).collect::<Vec<_>>();
         placed.sort_unstable_by_key(|&(index, ..)| index);
         let stable = increasing(placed.iter().enumerate().filter_map(|(offset, &(index, record, previous))| {
             let previous = previous?;
@@ -169,7 +172,7 @@ impl LiveView {
             .filter(|(_, record, _)| !stable.contains(record))
             .map(|(index, record, previous)| Placement { record, before: rows.get(index + 1).copied(), inserted: previous.is_none() })
             .collect();
-        edited.retain(|&id| position(&rows, workspace, &binding, &ranks, id).is_ok());
+        edited.retain(|&id| position(&rows, workspace, &binding, &ranks, id).1.is_some());
         delta.edited = edited;
         self.rows = rows;
         self.ranks = ranks;
@@ -179,22 +182,26 @@ impl LiveView {
     }
 }
 
-// --- [ORDERING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn compare(sort: &[SortColumn<'_>], (left, a): (&Workspace, RecordId), (right, b): (&Workspace, RecordId)) -> Ordering {
-    let [_, ..] = sort else { return Ordering::Equal };
-    let (Ok(a_row), Ok(b_row)) = (left.record(a), right.record(b)) else { return Ordering::Equal };
-    sort.iter()
-        .map(|column| {
-            let bound = (column.spec.field, column.output.field);
-            column.compare(left.state.value_from((a, a_row), bound), right.state.value_from((b, b_row), bound))
-        })
-        .find(|order| order.is_ne())
-        .unwrap_or(Ordering::Equal)
+fn position(rows: &Vector<RecordId>, workspace: &Workspace, sort: &[SortColumn<'_>], ranks: &HashMap<RecordId, usize>, id: RecordId) -> (usize, Option<usize>) {
+    match rows.binary_search_by(|&row| compare(sort, (workspace, row), (workspace, id)).then_with(|| ranks[&row].cmp(&ranks[&id]))) {
+        Ok(index) => (index, Some(index)),
+        Err(insertion) => (insertion, None),
+    }
 }
 
-fn position(rows: &Vector<RecordId>, workspace: &Workspace, sort: &[SortColumn<'_>], ranks: &HashMap<RecordId, usize>, id: RecordId) -> Result<usize, usize> {
-    rows.binary_search_by(|&row| compare(sort, (workspace, row), (workspace, id)).then_with(|| ranks[&row].cmp(&ranks[&id])))
+fn compare(sort: &[SortColumn<'_>], (left, left_id): (&Workspace, RecordId), (right, right_id): (&Workspace, RecordId)) -> Ordering {
+    let pair = left.state.record(left_id).zip(right.state.record(right_id));
+    pair.and_then(|(left_row, right_row)| {
+        sort.iter()
+            .map(|column| {
+                let bound = (column.spec.field, column.output.field);
+                column.compare(left.state.value_from((left_id, left_row), bound), right.state.value_from((right_id, right_row), bound))
+            })
+            .find(|order| order.is_ne())
+    })
+    .unwrap_or(Ordering::Equal)
 }
 
 fn increasing(positions: impl Iterator<Item = (RecordId, usize)>) -> HashSet<RecordId> {

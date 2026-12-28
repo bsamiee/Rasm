@@ -104,7 +104,10 @@ auto Shaders::surface(id<MTLFunction> fragment) const -> viewport::Stage { retur
 auto Shaders::inset() const -> viewport::Stage { return surface(at(Entry::rhino_widget_inset_fragment)); }
 
 auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
-    return {.vertex = at(flat ? Entry::present_placed_vertex : Entry::present_projected_vertex), .fragment = at(sectioned ? Entry::present_sectioned_fragment : Entry::present_fragment)};
+    return {
+        .vertex = at(flat ? Entry::imaging_present_placed_vertex : Entry::imaging_present_projected_vertex),
+        .fragment = at(sectioned ? Entry::imaging_present_sectioned_fragment : Entry::imaging_present_fragment)
+    };
 }
 
 // --- [PASSES]
@@ -388,7 +391,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
         const bool transient = selection.parts || selection.preview || pipeline.InQuickDrawSurface() || pipeline.IsCloned() || (output && !pipeline.RequiresCompleteDraw());
         const auto scratch = transient ? std::optional{list.reading(now)} : std::nullopt;
         const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);
-        const bool withheld = output && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_output);
+        const bool withheld = output && std::ranges::none_of(list.rows->parts, outputs);
         const auto prepared = hidden || withheld ? std::nullopt : prepare_frame(list, pipeline, now);
         return prepared
             .transform([&](Evaluation& evaluation) {

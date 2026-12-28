@@ -44,34 +44,32 @@ internal sealed record Repairing : IDomains<Repairing> {
     internal Option<Guid> Chosen { get; init; }
 }
 
-internal sealed record WallRepairs(PlacedObject Placed, PaintedStrokes Strokes);
-
 internal sealed class RepairBrush {
-    private readonly Atom<Seq<WallRepairs>> _shown = Atom(Seq<WallRepairs>());
+    private readonly Atom<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> _shown = Atom(Seq<(PlacedObject Placed, MaterialOverrides Overrides)>());
     private readonly Ref<Option<Owned<Unit>>> _tool = Ref(Option<Owned<Unit>>.None);
 
     private static RepairBrush Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(RepairBrush), static _ => new RepairBrush());
 
     // --- [DOCUMENT]
 
-    internal static IO<Seq<WallRepairs>> Read(StudioState state, Func<MaterialTarget, IO<Seq<ReachedSurface>>> reached)
+    internal static IO<Seq<(PlacedObject Placed, MaterialOverrides Overrides)>> Read(StudioState state, Func<MaterialTarget, IO<Seq<ReachedSurface>>> reached)
         => (from finish in state.Finish.Filter(static held => !RepairEvent.Of(held.Design).IsEmpty) from entry in state.Stored select entry).Match(
-            Some: entry => reached(new MaterialTarget.Uses(entry.Id)).Bind(static rows => PaintedStrokes.Record.Read(toSeq(rows.Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Strict()))
-                .Map(static rows => rows.Filter(static row => row.Kept.IsSome).Map(static row => new WallRepairs(row.Placed, new PaintedStrokes(row.Value))).Strict()),
-            None: static () => IO.pure(Seq<WallRepairs>()));
+            Some: entry => reached(new MaterialTarget.Uses(entry.Id)).Bind(static rows => MaterialOverrides.Read(rows.Map(static row => row.Placed).Strict()))
+                .Map(static rows => rows.Filter(static row => !row.Overrides.Strokes.IsEmpty).Strict()),
+            None: static () => IO.pure(Seq<(PlacedObject Placed, MaterialOverrides Overrides)>()));
 
-    internal static IO<Unit> Write(StudioState state, string label, Seq<WallRepairs> later, IO<Unit> written) {
-        (HashMap<Seq<Guid>, PaintedStrokes> before, HashMap<Seq<Guid>, PaintedStrokes> after) = (ByPath(state.Painted), ByPath(later));
+    internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> later, IO<Unit> written) {
+        (HashMap<Seq<Guid>, Seq<PaintedStroke>> before, HashMap<Seq<Guid>, Seq<PaintedStroke>> after) = (ByPath(state.Painted), ByPath(later));
         Seq<PlacedObject> changed = toSeq((state.Painted + later).Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Filter(placed => before.Find(placed.Path) != after.Find(placed.Path)).Strict();
-        IO<Unit> edit = written >> PaintedStrokes.Edit(state.Document, changed, (placed, held) => {
+        IO<Unit> edit = written >> MaterialOverrides.Edit(state.Document, changed, (placed, held) => {
             HashSet<Guid> replaced = toHashSet(Rows(before, placed).Map(static row => row.Stroke.Id));
-            return new PaintedStrokes((held.Rows.Filter(row => !replaced.Contains(row.Stroke.Id)) + Rows(after, placed)).Strict());
+            return held with { Strokes = (held.Strokes.Filter(row => !replaced.Contains(row.Stroke.Id)) + Rows(after, placed)).Strict() };
         }).Map(static _ => unit);
         return Building.Write(state, label, changed.Filter(placed => !Rows(after, placed).IsEmpty).Strict(), edit);
 
-        static HashMap<Seq<Guid>, PaintedStrokes> ByPath(Seq<WallRepairs> rows) => toHashMap(rows.Map(static row => (row.Placed.Path, row.Strokes)));
+        static HashMap<Seq<Guid>, Seq<PaintedStroke>> ByPath(Seq<(PlacedObject Placed, MaterialOverrides Overrides)> rows) => toHashMap(rows.Map(static row => (row.Placed.Path, row.Overrides.Strokes)));
 
-        static Seq<PaintedStroke> Rows(HashMap<Seq<Guid>, PaintedStrokes> held, PlacedObject placed) => held.Find(placed.Path).ToSeq().Bind(static strokes => strokes.Rows);
+        static Seq<PaintedStroke> Rows(HashMap<Seq<Guid>, Seq<PaintedStroke>> held, PlacedObject placed) => held.Find(placed.Path).IfNone([]);
     }
 
     // --- [CHANGES]
@@ -80,26 +78,27 @@ internal sealed class RepairBrush {
 
     private static double Year(StudioState state) => (state.Bench.Repair.Year || state.Finish.Map(static finish => RepairEvent.Present(finish.Design))).IfNone(0d);
 
-    private static Seq<WallRepairs> Changed(StudioState state, Guid stroke, Func<PaintedStroke, Seq<PaintedStroke>> change)
-        => state.Painted.Map(row => row with { Strokes = row.Strokes.Change(stroke, change) }).Strict();
+    private static Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Changed(StudioState state, Guid stroke, Func<PaintedStroke, Seq<PaintedStroke>> change)
+        => state.Painted.Map(row => row with { Overrides = row.Overrides.Repaint(stroke, change) }).Strict();
 
-    private static Seq<WallRepairs> Added(Seq<WallRepairs> walls, Seq<PlacedObject> on, PaintedStroke stroke)
-        => walls.Map(row => on.Exists(placed => placed.Path == row.Placed.Path) ? row with { Strokes = row.Strokes.Add(stroke.Field, stroke.Stroke) } : row).Strict()
-            + on.Filter(placed => !walls.Exists(row => row.Placed.Path == placed.Path)).Map(placed => new WallRepairs(placed, new PaintedStrokes([stroke]))).Strict();
+    private static Seq<(PlacedObject Placed, MaterialOverrides Overrides)> Added(Seq<(PlacedObject Placed, MaterialOverrides Overrides)> walls, Seq<PlacedObject> on, PaintedStroke stroke)
+        => walls.Map(row => on.Exists(placed => placed.Path == row.Placed.Path) ? row with { Overrides = row.Overrides.Paint(stroke.Field, stroke.Stroke) } : row).Strict()
+            + on.Filter(placed => !walls.Exists(row => row.Placed.Path == placed.Path)).Map(static placed => (Placed: placed, Overrides: new MaterialOverrides(MaterialSeed.Of(placed.Path)))).Map(row => row with { Overrides = row.Overrides.Paint(stroke.Field, stroke.Stroke) }).Strict();
 
     private static Option<PaintedStroke> Chosen(StudioState state)
-        => state.Bench.Repair.Chosen.Bind(id => state.Painted.Bind(static row => row.Strokes.Rows).Find(row => row.Stroke.Id == id));
+        => state.Bench.Repair.Chosen.Bind(id => state.Painted.Bind(static row => row.Overrides.Strokes).Find(row => row.Stroke.Id == id));
 
     private static Option<RepairEvent> Laying(StudioState state, PaintedStroke stroke)
         => state.Finish.Bind(finish => RepairEvent.Of(finish.Design).Find(held => string.Equals(held.Strokes, stroke.Field, StringComparison.Ordinal)));
 
     private static bool Alone(StudioState state, PaintedStroke stroke)
-        => !state.Painted.Exists(row => row.Strokes.Rows.Exists(other => string.Equals(other.Field, stroke.Field, StringComparison.Ordinal) && other.Stroke.Id != stroke.Stroke.Id));
+        => !state.Painted.Exists(row => row.Overrides.Strokes.Exists(other => string.Equals(other.Field, stroke.Field, StringComparison.Ordinal) && other.Stroke.Id != stroke.Stroke.Id));
 
     internal static Fin<StudioState> Drawn(StudioState state, BrushStroke drawn)
-        => drawn.Erases || state.Bench.Repair.Erases ? state with { Painted = state.Painted.Map(row => row with { Strokes = Rubbed(row.Strokes, drawn.Stroke) }).Strict() } : Laid(state, drawn);
+        => drawn.Erases || state.Bench.Repair.Erases ? state with { Painted = state.Painted.Map(row => row with { Overrides = Rubbed(row.Overrides, drawn.Stroke) }).Strict() } : Laid(state, drawn);
 
-    private static PaintedStrokes Rubbed(PaintedStrokes held, SurfaceStroke eraser) => new(held.Rows.Bind(row => row.Stroke.Erased(eraser).Map(part => row with { Stroke = part })).Strict());
+    private static MaterialOverrides Rubbed(MaterialOverrides held, SurfaceStroke eraser)
+        => held with { Strokes = held.Strokes.Bind(row => row.Stroke.Erased(eraser).Map(part => row with { Stroke = part })).Strict() };
 
     private static Fin<StudioState> Laid(StudioState state, BrushStroke drawn) {
         Repairing brush = state.Bench.Repair;
@@ -199,7 +198,7 @@ internal sealed class RepairBrush {
 
     // --- [CHOOSING]
 
-    internal static IO<Unit> Show(RhinoDoc doc, bool open, Seq<WallRepairs> painted) {
+    internal static IO<Unit> Show(RhinoDoc doc, bool open, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> painted) {
         RepairBrush brush = Of(doc);
         bool picks = open && !painted.IsEmpty;
         return from shown in brush._shown.SwapIO(_ => picks ? painted : [])
@@ -214,11 +213,11 @@ internal sealed class RepairBrush {
                select unit;
     }
 
-    private Option<PaintedStroke> At(FaceHit hit) => _shown.Value.Find(row => row.Placed.Path == hit.Piece.Path).Bind(row => row.Strokes.At(hit.At));
+    private Option<PaintedStroke> At(FaceHit hit) => _shown.Value.Find(row => row.Placed.Path == hit.Piece.Path).Bind(row => row.Overrides.StrokeAt(hit.At));
 
     internal static Widget Outlined(WidgetState<StudioState> state)
         => state.Value.Bench.Original || !state.Session.Exists(static session => !session.Hidden && session.Panel != PanelState.Closed && session.Tool == StudioTools.Paint) ? Widget.Empty
-            : Monoid.combine(toSeq(state.Value.Painted.Bind(static row => row.Strokes.Rows).DistinctBy(static row => row.Stroke.Id)).Map<Widget>(row => new WidgetPart(
+            : Monoid.combine(toSeq(state.Value.Painted.Bind(static row => row.Overrides.Strokes).DistinctBy(static row => row.Stroke.Id)).Map<Widget>(row => new WidgetPart(
                 new Primitive.Geometry(row.Stroke.Strip(state.Value.Units.Tolerances.Absolute))) {
                 Style = new WidgetStyle {
                     Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, state.Value.Bench.Repair.Chosen == Some(row.Stroke.Id) ? 0.45d : 0.15d), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always,
@@ -228,7 +227,7 @@ internal sealed class RepairBrush {
     // --- [CONTROLS]
 
     private static Option<string> Unshown(StudioState state)
-        => (state.Painted.IsEmpty, DesignMaterial.Forming.IsSucc, state.Painted.Exists(static row => !row.Placed.Within.IsEmpty)) switch {
+        => (state.Painted.IsEmpty, FormedMaterial.Forming.IsSucc, state.Painted.Exists(static row => !row.Placed.Within.IsEmpty)) switch {
             (true, _, _) or (false, true, false) => None,
             (false, false, _) => "Changed strokes show as outlines. The wall shows them once a Mac opens this model.",
             (false, true, true) => "Walls inside a block show their repairs as outlines.",
@@ -288,10 +287,10 @@ internal sealed class RepairBrush {
 
     private static Fin<StudioState> Joined(StudioState state)
         => from stroke in Chosen(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(PaintedStroke)))
-           from other in toSeq(state.Painted.Bind(static row => row.Strokes.Rows).Filter(row => row.Field == stroke.Field && row.Stroke.Id != stroke.Stroke.Id)
+           from other in toSeq(state.Painted.Bind(static row => row.Overrides.Strokes).Filter(row => row.Field == stroke.Field && row.Stroke.Id != stroke.Stroke.Id)
                .OrderBy(row => stroke.Stroke.Points.Map(point => row.Stroke.Nearest(point.At).Past).Min(double.PositiveInfinity))).Head.ToFin(Fault.Of(RhinoReason.Missing, stroke.Field))
            let joined = stroke with { Stroke = stroke.Stroke.Joined(other.Stroke) }
-           let on = state.Painted.Filter(row => row.Strokes.Rows.Exists(held => held.Stroke.Id == stroke.Stroke.Id || held.Stroke.Id == other.Stroke.Id)).Map(static row => row.Placed).Strict()
+           let walls = state.Painted.Filter(row => row.Overrides.Strokes.Exists(held => held.Stroke.Id == stroke.Stroke.Id || held.Stroke.Id == other.Stroke.Id)).Map(static row => row.Placed).Strict()
            let without = state with { Painted = Changed(state with { Painted = Changed(state, stroke.Stroke.Id, static _ => []) }, other.Stroke.Id, static _ => []) }
-           select without with { Painted = Added(without.Painted, on, joined) };
+           select without with { Painted = Added(without.Painted, walls, joined) };
 }

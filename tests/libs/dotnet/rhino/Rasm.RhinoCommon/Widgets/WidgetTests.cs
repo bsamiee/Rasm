@@ -31,48 +31,48 @@ public sealed class WidgetTests(Fixtures fixtures) {
         public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
     }
 
+    private static WidgetSource<T>.State Overlaid<T>(RhinoDoc doc, StateSource<T> source) where T : notnull => new(source, new WidgetHost.Overlay { Document = Some(doc) });
+
+    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(WidgetSource<T>.State source, TimeProvider? clock = null) where T : notnull
+        => from current in atomIO(Option<WidgetState<T>>.None)
+           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = clock }.Show(source)
+           select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
+
+    private static IO<BoundingBox> Bounds(RhinoDoc doc, WidgetPart part) => new WidgetDefinition<Unit>(_ => part).Show(doc, StateSource.Held(unit)).Bind(static shown => shown.Bounds);
+
     // --- [EDITS]
 
     [Fact]
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<Point3d> changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StateSource<Point3d> source = StateSource.Of(IO.pure(Point3d.Origin), Source.empty<Unit>(), commit => IO.lift(() => commit.Change(Point3d.Origin)).Bind(point => IO.lift(() => {
-            changed.SetResult(point);
-            Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
-            Assert.True(doc.Objects.Delete(id, quiet: true));
-        })));
+        Atom<Seq<Point3d>> changed = Atom(Seq<Point3d>());
+        IO<Guid> drawn = IO.lift(() => Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id);
+        StateSource<Point3d> source = StateSource.Of(IO.pure(Point3d.Origin), Source.empty<Unit>(), commit =>
+            from moved in IO.lift(() => commit.Change(Point3d.Origin))
+            from noted in changed.SwapIO(held => held.Add(moved))
+            from id in drawn
+            from deleted in IO.lift(() => Assert.True(doc.Objects.Delete(id, quiet: true)))
+            select unit);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
-                        Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
+                        Removed = _ => IO.lift(() => ignore(released.TrySetResult())),
                     },
                 })
-            from edited in IO.lift(() => {
-                Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
-                _ = doc.Objects.Transform(id, Transform.Translation(3, 0, 0), deleteOriginal: true);
-            })
-            from retired in IO.liftAsync(environment =>
-                released.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token).ToUnit())
+            from id in drawn
+            from edited in IO.lift(() => ignore(doc.Objects.Transform(id, Transform.Translation(3, 0, 0), deleteOriginal: true)))
+            from retired in IO.liftAsync(environment => released.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token).ToUnit())
+            from discarded in IO.liftVAsync(environment => shown.Bounds.RunSafeAsync(environment))
             from verified in IO.lift(() => {
-                Assert.True(changed.Task.IsCompletedSuccessfully);
+                Assert.Equal([new Point3d(3, 0, 0)], changed.Value);
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
+                Expect.FailedReason(discarded, RhinoReason.Missing);
             }).OnMainThread
-            from applied in IO.liftAsync(environment => changed.Task.WaitAsync(environment.Token))
-            from transformed in IO.lift(() => Assert.Equal(new Point3d(3, 0, 0), applied))
-            from discarded in IO.liftVAsync(async environment => (await shown.Bounds.RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
-            from missing in IO.lift(() => Assert.Equal(RhinoReason.Missing, discarded.Reason))
             select unit));
     }
-
-    private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
-        => from current in atomIO(Option<WidgetState<T>>.None)
-           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
-               .Show(doc, source)
-           select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
 
     [Fact(Timeout = 30_000)]
     public async Task HoldingAFieldOnOneItemDoesNotHoldItsSiblingWithTheSameValue() {
@@ -81,7 +81,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             Write = Some<Func<int, int, Fin<int>>>(static (_, next) => next),
         };
         Seq<bool> held = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(doc, StateSource.Held(Seq(3, 3)))
+            from states in States(Overlaid(doc, StateSource.Held(Seq(3, 3))))
             let items = states.Initial.Each(identity, static (_, values) => values)
             from editing in RhinoHost.Observed(states.Changed.Choose(static state => Conversions.Present(state.Held, state)),
                 items[1].Of(field).Write(EditPhase.Begin, 3))
@@ -95,7 +95,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         StateSource<int> targets = StateSource.Merged(Seq(StateSource.Held(3), StateSource.Held(3)));
         Atom<int> next = Atom(3);
         (Fin<Unit> attempted, Seq<int> after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from states in States(doc, targets)
+            from states in States(Overlaid(doc, targets))
             let edit = states.Initial.Run(nameof(next), _ => next.SwapIO(static value => value + 1))
             from result in IO.liftVAsync(env => edit.Ran([], Point3d.Origin).RunSafeAsync(env))
             from values in targets.Read
@@ -111,9 +111,8 @@ public sealed class WidgetTests(Fixtures fixtures) {
     [InlineData(true)]
     public async Task ASectorBoundsItsWholeSweptArcAroundItsOverriddenOrigin(bool native) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        IO<BoundingBox> measured = new WidgetDefinition<Unit>(static _ => new Widget(new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) {
-            Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)),
-        }))).Show(doc, StateSource.Held(unit)).Bind(static shown => shown.Bounds);
+        IO<BoundingBox> measured = Bounds(doc, new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) { Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)) }));
+
         BoundingBox bounds = await RhinoHost.RunAsync(native ? RhinoHost.Native(measured) : RhinoHost.Bound(measured));
 
         RhinoHost.PointsClose(new Point3d(3d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -124,50 +123,33 @@ public sealed class WidgetTests(Fixtures fixtures) {
     public async Task OneFactorScalesBothPlanarAxesOfARotatedBoxAndLeavesItsHeightAlone() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Bound<double> factor = new(new Key.Named(nameof(factor)), nameof(factor), Some(2d), static _ => unitIO);
-        Plane plane = new(Point3d.Origin, new Vector3d(3d, 4d, 0d), new Vector3d(-4d, 3d, 0d));
+
         BoundingBox bounds = await RhinoHost.RunAsync(RhinoHost.Bound(
             from box in use(static () => new BoundingBox(0d, 0d, 0d, 2d, 1d, 3d).ToBrep())
-            from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
-                Frame = new PartFrame.Model(plane),
-                Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
-            }).Show(doc, StateSource.Held(unit))
-            from measured in shown.Bounds
+            from measured in Bounds(doc, new WidgetPart(new Primitive.Geometry(box)) {
+                Frame = new PartFrame.Model(new Plane(Point3d.Origin, new Vector3d(3d, 4d, 0d), new Vector3d(-4d, 3d, 0d))),
+                Motions = [new PartMotion.Scale(factor, Plane.WorldXY, Axes.XY)],
+            })
             select measured));
+
         RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
         RhinoHost.PointsClose(new Point3d(2.4d, 4.4d, 3d), bounds.Max, RhinoMath.SqrtEpsilon);
     }
 
     // --- [CLOCKS]
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(90)]
-    public async Task TheDefinitionClockDrivesTransitionTimeInPlaceOfTheSystemClock(int seconds) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        NodaTime.Duration step = NodaTime.Duration.FromSeconds(seconds);
-        Seq<NodaTime.Duration> times = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from seen in atomIO(Seq<NodaTime.Duration>())
-            from shown in new WidgetDefinition<Unit>(state => ignore(seen.Swap(held => held.Add(state.Transitions.Now))).Return(Widget.Empty)) {
-                Clock = new SteppedClock(step.ToTimeSpan()),
-            }.Show(doc, StateSource.Held(unit))
-            select seen.Value));
-        Assert.NotEmpty(times);
-        Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, string.Create(CultureInfo.InvariantCulture, $"{now} is no whole count of {step}")));
-    }
-
     [Fact]
-    public async Task PlaybackTimeOverridesTheDefinitionClockAndKeyframesTransitions() {
+    public async Task TransitionsFollowTheClockOfTheDefinitionUnlessPlaybackStatesTheirTime() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        NodaTime.Duration step = NodaTime.Duration.FromSeconds(90);
         NodaTime.Duration played = NodaTime.Duration.FromMilliseconds(250);
-        WidgetState<Unit> initial = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from current in atomIO(Option<WidgetState<Unit>>.None)
-            from shown in new WidgetDefinition<Unit>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = new SteppedClock(TimeSpan.FromHours(1)) }
-                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }) {
-                    Playback = IO.pure(Some(played)),
-                })
-            select Assert.Single(current.Value.ToSeq())));
-        Assert.Equal(played, initial.Transitions.Now);
-        Assert.True(initial.Transitions.Keyframed);
+        (WidgetMotion live, WidgetMotion replayed) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from running in States(Overlaid(doc, StateSource.Held(unit)), new SteppedClock(step.ToTimeSpan()))
+            from recorded in States(Overlaid(doc, StateSource.Held(unit)) with { Playback = IO.pure(Some(played)) }, new SteppedClock(step.ToTimeSpan()))
+            select (running.Initial.Transitions, recorded.Initial.Transitions)));
+
+        Assert.True(live.Now >= step && live.Now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, string.Create(CultureInfo.InvariantCulture, $"{live.Now} is no whole count of {step}"));
+        Assert.Equal((played, true), (replayed.Now, replayed.Keyframed));
     }
 
     // --- [HOST]
@@ -179,7 +161,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Unicolour marker = new(ColourSpace.Rgb, 1d, 0d, 1d);
         Seq<bool> drawn = await RhinoHost.RunAsync(RhinoHost.Native(
-            from view in IO.lift(() => Optional(doc.Views.ActiveView).ToFin(Fault.Of(RhinoReason.Missing, nameof(doc.Views.ActiveView))))
+            from view in Calls.Of(() => doc.Views.ActiveView)
             from framed in IO.lift(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-10d, -10d, -10d, 10d, 10d, 10d)))
             from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
                 Role = WidgetRole.Line,
@@ -211,8 +193,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                               select read).Bracket()
             select (idle, prompted)));
 
-        Assert.Equal(rhino_input_state_flags.none, before);
-        Assert.Equal(rhino_input_state_flags.prompt_active, during);
+        Assert.Equal((rhino_input_state_flags.none, rhino_input_state_flags.prompt_active), (before, during));
     }
 
     private static unsafe IO<rhino_input_state_flags> InputState(RhinoDoc doc)

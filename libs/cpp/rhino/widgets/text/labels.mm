@@ -476,15 +476,16 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
     const double dpi = reader.evaluation().dpi;
     const double radius = evaluate(reader, inset.radius) * dpi;
     const double limit = evaluate(reader, inset.zoom);
-    const auto edge = places_of(reader, inset.edge);
-    const double minimum = evaluate(reader, inset.minimum);
+    const auto model = borrowed(inset.source == rhino_inset_source_model ? &inset.data.model : nullptr);
+    const auto edge = places_of(reader, model.transform(&rhino_inset_model::edge).value_or(rhino_range{}));
+    const double minimum = model.transform([&reader](const rhino_inset_model& held) { return evaluate(reader, held.minimum); }).value_or(0.0);
     const ON_3dPoint center = place_of(reader, inset.center);
     const ON_3dPoint& anchor = reader.cache(primitive).anchor;
     const ON_2dVector half{radius, radius};
     const auto places = slice(reader.rows().label_places, inset.places);
     const auto positioned = [&](std::uint32_t copy) -> std::optional<Candidate> {
-        const ON_Xform model = reader.placement().frame.placed(copy);
-        const View placed = view_in(view, model);
+        const ON_Xform transform = reader.placement().frame.placed(copy);
+        const View placed = view_in(view, transform);
         return screen_at(placed, anchor).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
             const auto fit = [&] {
                 return screen_at(placed, center)
@@ -513,7 +514,7 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
                 });
                 return ranked(reader,
                     view,
-                    model * anchor,
+                    transform * anchor,
                     {.options = std::move(options), .origin = origin, .zoom = zoom, .primitive = primitive, .run = copy, .priority = std::numeric_limits<std::int32_t>::max(), .claim = Claim::inset});
             };
             return ON_IsValidPositiveNumber(zoom) && (edge.empty() || zoom >= minimum) ? located() : std::nullopt;
@@ -543,7 +544,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
         return fixed(margin.at + (along * clamped(room, 0.0, margin.extent.Mid())) + (margin.outward * (margin.reach + clearance + reach(margin.outward))));
     };
     const auto beyond_sector = [&](const rhino_sector& sector) {
-        const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
+        const ON_Plane plane = frame_at(reader, sector.origin, sector.xaxis, sector.yaxis);
         const ON_Xform placed = view.device * reader.placement().frame.sized;
         const double middle = std::midpoint(evaluate(reader, sector.from), evaluate(reader, sector.to));
         const double outer = evaluate(reader, sector.outer);
@@ -713,12 +714,11 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
         const auto nested = evaluation.read_level != 0U ? std::span{neighbors} : std::span<const std::shared_ptr<List>>{};
         const auto scratch = nested | std::views::transform(reading) | std::ranges::to<std::vector>();
         const auto shown = [&](const List& list) {
-            const auto presence = list.rows->presence;
             const auto output = [&] {
-                return magic_enum::enum_flags_test(presence, rhino_presence_flags_output)
+                return std::ranges::any_of(list.rows->parts, outputs)
                        && std::ranges::any_of(hosts_of(state, list.handle) | std::views::values, [&](const auto& host) { return host->outputs(pipeline); });
             };
-            return !magic_enum::enum_flags_test(presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
+            return !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
         };
         std::vector<Label_slot> board;
         std::vector<Cover> covers;
@@ -740,7 +740,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](std::span<const Candidate> alike) {
         const Reader reader{list, evaluation, alike.front().part};
-        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.rows(), reader.row())) && is_selected(reader, selection);
+        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.row())) && is_selected(reader, selection);
     };
     const auto drawn = [&](Claim claim) {
         return std::ranges::equal_range(std::span<const Candidate>{evaluation.candidates}, claim, {}, &Candidate::claim) | std::views::chunk_by(together) | std::views::filter(selected);
@@ -749,7 +749,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     std::ranges::for_each(drawn(Claim::tick), [&](std::span<const Candidate> ticks) {
         const Candidate& first = ticks.front();
         const Reader reader{list, evaluation, first.part};
-        const Marks& marks = reader.cache(first.primitive).marks;
+        Marks& marks = reader.cache(first.primitive).marks;
         const Resolved_style style = resolved_style_of(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
@@ -765,7 +765,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
 
 // --- [DRAWING]
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     draw_panel(pipeline, box, style, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
@@ -774,7 +774,7 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
 
 // --- [CAPTIONS]
 
-auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const Run& {
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> Run& {
     return current(held, caption, [](const Caption_key& key) {
         return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
     }).run;

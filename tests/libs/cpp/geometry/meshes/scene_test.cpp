@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <vector>
 
 #include "geometry/meshes/body.h"
 #include "geometry/meshes/scene.h"
@@ -61,6 +60,22 @@ TEST_CASE("the mesh whose rows are refused is named, a stretched placement is re
     CHECK(made == nullptr);
 }
 
+TEST_CASE("preparation a caller ends once it has begun is made whole for the next one") {
+    const auto stage = required(staged(std::array{sheet(300U, 300U, [](float u, float v) static { return packed_float3{.x = u, .y = v, .z = 0.0F}; })}));
+    const auto& shape = *stage.shapes.front();
+    const mesh_edge* edges{};
+    const std::uint32_t* sides{};
+    std::size_t count{};
+    double share{};
+    const auto* const ends_once_told = static_cast<const std::uint32_t*>(static_cast<const void*>(&share));
+    CHECK(mesh_shape_edges_read(&shape, ends_once_told, &share, &edges, &count, &sides) == mesh_status_cancelled);
+    CHECK(edges == nullptr);
+    CHECK((share > 0.0 && share < 1.0));
+    REQUIRE(mesh_shape_edges_read(&shape, nullptr, &share, &edges, &count, &sides) == mesh_status_done);
+    CHECK(count == 300UZ * (3UZ * 300UZ + 2UZ));
+    CHECK_THAT(share, Catch::Matchers::WithinAbs(1.0, 0.0));
+}
+
 TEST_CASE("a mirrored frame scales the shape to meters and keeps its outside out") {
     auto drawn = box({}, {.x = 1000.0F, .y = 1000.0F, .z = 1000.0F});
     drawn.frame = mesh_frame{.x = {.x = -0.001F}, .y = {.y = 0.001F}, .z = {.z = 0.001F}, .origin = {.x = 5.0F}};
@@ -68,7 +83,8 @@ TEST_CASE("a mirrored frame scales the shape to meters and keeps its outside out
     const auto site = site_near(*stage.scene, {.x = 5.2F, .y = 0.5F, .z = 0.5F});
     packed_float4 place{};
     packed_float4 normal{};
-    REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, &place, &normal, nullptr, nullptr) == mesh_status_done);
+    const auto places = listed(*stage.scene, std::span{&site, 1UZ});
+    REQUIRE(mesh_sites_read(&places, mesh_space_scene, {}, nullptr, nullptr, &place, &normal, nullptr, nullptr, nullptr) == mesh_status_done);
     CHECK_THAT(float{place.x}, Catch::Matchers::WithinAbs(5.0, 1.0e-5));
     CHECK_THAT(float{normal.x}, Catch::Matchers::WithinAbs(1.0, 1.0e-5));
 }
@@ -83,7 +99,8 @@ TEST_CASE("a part keeps its identity while the body moves and another part chang
         const auto stage = required(staged(std::array{solid}, frame));
         const auto site = site_near(*stage.scene, point);
         std::uint32_t part{};
-        REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, nullptr, nullptr, nullptr, &part) == mesh_status_done);
+        const auto places = listed(*stage.scene, std::span{&site, 1UZ});
+        REQUIRE(mesh_sites_read(&places, mesh_space_scene, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &part) == mesh_status_done);
         return part;
     };
     const auto first = name(before, upright, {.x = 0.5F, .y = 0.5F, .z = 1.0F});
@@ -97,7 +114,7 @@ TEST_CASE("the nearest other body is found within reach, and the largest number 
     const auto beside = [&](float reach) {
         mesh_site site{};
         float distance{};
-        REQUIRE(mesh_sites_find(stage.scene.get(), &point, 1UZ, none, 0U, reach, &site, &distance) == mesh_status_done);
+        REQUIRE(mesh_sites_find(stage.scene.get(), &point, 1UZ, none, 0U, reach, nullptr, nullptr, &site, &distance) == mesh_status_done);
         CHECK(site.body == (distance <= reach ? 1U : none));
         return distance;
     };
@@ -114,7 +131,7 @@ TEST_CASE("faces that repeat their vertices still share their edges, named by th
     const mesh_edge* edges{};
     const std::uint32_t* sides{};
     std::size_t count{};
-    REQUIRE(mesh_shape_edges_read(stage.shapes.front().get(), &edges, &count, &sides) == mesh_status_done);
+    REQUIRE(mesh_shape_edges_read(stage.shapes.front().get(), nullptr, nullptr, &edges, &count, &sides) == mesh_status_done);
     REQUIRE(count == 18UZ);
     CHECK(std::ranges::all_of(viewed(edges, count), [](const mesh_edge& edge) static { return edge.ends[0] < 8U && edge.ends[1] < 8U && edge.faces[1] != none; }));
     CHECK(std::ranges::all_of(viewed(sides, 36UZ), [&](std::uint32_t side) { return side < count; }));

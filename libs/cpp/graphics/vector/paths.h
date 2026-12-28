@@ -12,6 +12,8 @@
 #include "graphics/shading/fields/strokes.h"
 #endif
 
+#include "outlines.h" // IWYU pragma: export
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_curve_pieces = 1U << 20U, vector_dash_limit = 1U << 16U };
@@ -19,38 +21,6 @@ enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curv
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [OUTLINES]
-
-typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
-    vector_fill_rule_nonzero,
-    vector_fill_rule_evenodd,
-    vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
-} vector_fill_rule;
-
-typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
-    vector_verb_move MEANING("A point, where a contour starts"),
-    vector_verb_line MEANING("A point"),
-    vector_verb_quadratic MEANING("A control point and an end"),
-    vector_verb_cubic MEANING("Two control points and an end"),
-    vector_verb_conic MEANING("A control point and an end, with a weight. The weight cos(a / 2) draws a circular arc of angle a"),
-    vector_verb_close MEANING("No point. A stroke joins the end to the start. Fills close every contour")
-} vector_verb;
-
-typedef struct vector_path {
-    uint32_t verb_count MEANING("Verbs of this path, which follow those of the path before it");
-    uint32_t sample_count MEANING("Pen samples of this path, 0 where no hand was recorded");
-    uint32_t seed MEANING("Random draws that stay with the path");
-    uint32_t revision MEANING("Raised by the caller when the path changes, so an update compares no points");
-} vector_path;
-
-typedef struct SUBJECT(form) vector_pen_sample {
-    float distance MEANING("Distance along the path, which counts on through its contours");
-    float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the hand");
-    float altitude PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle between the pen and the page, a quarter turn upright");
-    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pen leans in, on the page");
-    float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the pen about its own length");
-    float time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time since the pen came down");
-    packed_float4 values MEANING("Four numbers whose meaning the caller gives");
-} vector_pen_sample;
 
 typedef struct vector_curve {
     packed_float2 start;
@@ -145,8 +115,6 @@ typedef struct SUBJECT(form) vector_stroke {
     vector_width_space space;
 } vector_stroke;
 
-static_assert(sizeof(vector_verb) == 1U && sizeof(vector_path) == 16U && alignof(vector_path) == 4U);
-static_assert(sizeof(vector_pen_sample) == 40U && alignof(vector_pen_sample) == 4U && __builtin_offsetof(vector_pen_sample, values) == 24U);
 static_assert(sizeof(vector_curve) == 36U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
 static_assert(sizeof(vector_span) == 20U && alignof(vector_span) == 4U);
@@ -203,19 +171,6 @@ static inline vector_curve vector_line(const simd_float2 start, const simd_float
 #endif
 
 // --- [PATHS]
-
-typedef struct vector_paths {
-    const vector_path* _Nullable paths;
-    size_t path_count;
-    const vector_verb* _Nullable verbs;
-    size_t verb_count;
-    const packed_float2* _Nullable points;
-    size_t point_count;
-    const float* _Nullable weights MEANING("One for each conic");
-    size_t weight_count;
-    const vector_pen_sample* _Nullable samples;
-    size_t sample_count;
-} vector_paths;
 
 typedef struct vector_outline {
     uint32_t curve_count;

@@ -8,7 +8,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Observation
 internal import QuartzCore
-internal import Rendering
+public import Rendering
 public import SwiftUI
 internal import Synchronization
 
@@ -199,7 +199,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             (surfaceSize, origin) = (bounds.size, bounds.origin)
         }
         let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
-            held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location)) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
+            held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location), velocity: sample.velocity) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
         }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
@@ -379,7 +379,7 @@ private struct ProceduralSurface: View {
         }
         MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines).onStatusChange { [failures] status in
             switch status {
-            case .faulted(let error), .unavailable(let error): failures?.found([.refused(error)])
+            case .faulted(let error), .unavailable(let error): failures?.found([error])
             case .idle, .preparing, .active, .paused: ()
             }
         }
@@ -387,19 +387,19 @@ private struct ProceduralSurface: View {
 }
 
 @MainActor @Observable final class EffectFailures {
-    private(set) var reported: [InlinePass.Requirement] = []
+    private(set) var reported: [RenderingError] = []
 
-    nonisolated func found(_ requirements: [InlinePass.Requirement]) {
-        switch requirements.isEmpty {
+    nonisolated func found(_ refusals: [RenderingError]) {
+        switch refusals.isEmpty {
         case true: ()
-        case false: Task { @MainActor in reported += requirements.filter { requirement in !reported.contains(requirement) } }
+        case false: Task { @MainActor in reported += refusals.filter { refusal in !reported.contains(refusal) } }
         }
     }
 }
 
 private struct EffectFailureModifier: ViewModifier {
     @State private var failures = EffectFailures()
-    let action: @MainActor (InlinePass.Requirement) -> Void
+    let action: @MainActor (RenderingError) -> Void
 
     func body(content: Content) -> some View {
         content.environment(\.effectFailures, failures).onChange(of: failures.reported) { earlier, reported in reported.dropFirst(earlier.count).forEach(action) }
@@ -535,7 +535,7 @@ extension View {
         return playing(play, trigger: trigger, isEnabled: isEnabled)
     }
 
-    public func onEffectFailure(perform action: @escaping @MainActor (InlinePass.Requirement) -> Void) -> some View { modifier(EffectFailureModifier(action: action)) }
+    public func onEffectFailure(perform action: @escaping @MainActor (RenderingError) -> Void) -> some View { modifier(EffectFailureModifier(action: action)) }
 
     private func playing(_ play: EffectPlay, trigger: some Equatable, isEnabled: Bool) -> some View {
         modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play)).environment(

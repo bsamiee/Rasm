@@ -66,13 +66,14 @@ struct Diffraction_aperture {
 
 template <typename Power>
 [[gnu::always_inline]] inline auto diffracted_energy(const imaging_diffraction star, const float2 offset, const Power power) -> float3 {
-    const float needed = metal::clamp(4.0F / (star.radius * star.radius), 4.0F, 64.0F);
+    const float ring = star.radius * star.scale;
+    const float needed = metal::clamp(4.0F / (ring * ring), 4.0F, 64.0F);
     const Steps<uint(imaging_diffraction_sample_limit)> rounds(star.samples > 0U ? float(star.samples) : needed);
     const uint wavelengths = metal::clamp(4U * rounds.count, uint(metal_spectral_visible_wavelengths), uint(metal_spectral_most_wavelengths));
     const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, metal::max(4U * rounds.count, wavelengths));
     const auto landed = [&](const uint4 index, const float4 length) {
         const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-        return power(airy_zero / (star.radius * metal::mix(float4(1.0F), length / airy_wavelength, star.dispersion)),
+        return power(airy_zero / (ring * metal::mix(float4(1.0F), length / airy_wavelength, star.dispersion)),
             metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
     };
     const auto banded = [&](const float middle) {

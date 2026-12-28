@@ -250,7 +250,12 @@ struct Environment {
 
     auto irradiance(const float3 normal) const -> float3 { return M_PI_F * filtered(normal, held.filtered.get_num_mip_levels() - 1U); }
 
-    auto arriving(const Mirror_lobe lobe) const -> float3 { return lobe.diffuse ? M_1_PI_F * irradiance(lobe.axis) : reflected(lobe.axis, metal::sqrt(lobe.alpha())); }
+    auto arriving(const Mirror_lobe lobe) const -> float3 {
+        const float seen = M_PI_F * lobe.slope() * lobe.slope();
+        const float texels = seen * isotropic_share * float(held.filtered.get_width()) * float(held.filtered.get_height());
+        const auto mirrored = [&] { return mixed(texels, [&] { return radiance(lobe.axis, seen); }, [&] { return reflected(lobe.axis, metal::sqrt(lobe.alpha())); }); };
+        return lobe.diffuse ? M_1_PI_F * irradiance(lobe.axis) : mirrored();
+    }
 
     // --- [SAMPLING]
 

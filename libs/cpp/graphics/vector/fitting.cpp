@@ -742,9 +742,7 @@ auto drawable(const vector_paths& paths, const vector_hand& hand) -> std::expect
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto vector_paths_fit(const packed_float2* points,
     const vector_pen_sample* _Nullable samples,
@@ -755,13 +753,14 @@ extern "C" auto vector_paths_fit(const packed_float2* points,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const auto places = std::views::counted(points, static_cast<std::ptrdiff_t>(count));
     const auto held = data::outcomes::borrowed(samples, count);
-    return graphics::scheduling::stated(
-        [&] { return graphics::vector::seen(places, held, *smoothing).transform([&] { return graphics::vector::fitted(places, held, *smoothing); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return seen(places, held, *smoothing).transform([&] { return fitted(places, held, *smoothing); }); }, storage, size, refusal);
 }
 
 extern "C" auto vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::vector::drawable(*paths, *hand).transform([&] { return graphics::vector::drawn_by_hand(*paths, *hand); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return drawable(*paths, *hand).transform([&] { return drawn_by_hand(*paths, *hand); }); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

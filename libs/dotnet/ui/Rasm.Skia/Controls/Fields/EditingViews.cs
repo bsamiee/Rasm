@@ -141,7 +141,7 @@ public static class EditingViews {
         }
 
         internal Seq<(Fraction Share, StyleRole Role)> Marked
-            => (measured.Scale.Landmarks.Map(static mark => (mark.At, Role: StyleRole.Grid)) + measured.Neutral.Map(static at => (At: at, Role: StyleRole.Needle)).ToSeq())
+            => (measured.Scale.Detents.Map(static mark => (mark.At, Role: StyleRole.Grid)) + measured.Neutral.Map(static at => (At: at, Role: StyleRole.Needle)).ToSeq())
                 .Filter(mark => measured.Shows(mark.At)).Map(mark => (Share: measured.Scale.Share(mark.At), mark.Role)).Distinct().Strict();
 
         private Option<AccessibilityProperties> Spoken(int index)

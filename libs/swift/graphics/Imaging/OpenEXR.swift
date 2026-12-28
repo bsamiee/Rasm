@@ -52,20 +52,23 @@ extension OpenEXR {
     public func write(
         to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]
     ) async throws(RenderingError) {
-        let (planes, lines) = (planes, compression.lines)
+        let planes = planes
         let isStated = width > 0 && height > 0 && !planes.isEmpty && layers.allSatisfy { layer in layer.channels.count <= SIMD4<Float>.scalarCount }
         try RenderingError.require(isStated && Set(planes.map(\.name)).count == planes.count, .parameters)
-        let manager = FileManager.default
-        let staging = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        _ = try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
+            try await store(at: staging.appending(component: url.lastPathComponent), planes, linesAtOnce: linesAtOnce, values)
+            return [url.lastPathComponent]
         }
-        defer { _ = Result { try manager.removeItem(at: staging) } }
-        let staged = staging.appending(component: url.lastPathComponent)
-        let header = header(of: planes)
+    }
+
+    private func store(
+        at url: URL, _ planes: [Plane], linesAtOnce: Int, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]
+    ) async throws(RenderingError) {
+        let (lines, header) = (compression.lines, header(of: planes))
         let table = (height + lines - 1) / lines * MemoryLayout<UInt64>.size
         let file = try RenderingError.bridging(as: RenderingError.unwritten) {
-            try (header + Data(count: table)).write(to: staged)
-            let file = try FileHandle(forWritingTo: staged)
+            try (header + Data(count: table)).write(to: url)
+            let file = try FileHandle(forWritingTo: url)
             _ = try file.seekToEnd()
             return file
         }
@@ -89,7 +92,6 @@ extension OpenEXR {
             try file.seek(toOffset: UInt64(header.count))
             try file.write(contentsOf: offsets)
         }
-        try place(staged, at: url)
     }
 
     // --- [BLOCKS]
@@ -201,7 +203,8 @@ public struct OpenEXRSource: Sendable {
         let read = try headers.map { header throws(RenderingError) in
             var list = Cursor(data: try stated("channels", in: header))
             var channels: [(layer: String, name: String, sample: Sample)] = []
-            while let channel = try Self.channel(&list) { channels.append(channel) }
+            let part = header.first { attribute in isMultipart && attribute.name == "name" }.map { attribute in String(decoding: attribute.value, as: UTF8.self) } ?? ""
+            while let channel = try Self.channel(&list) { channels.append((channel.layer.isEmpty ? part : channel.layer, channel.name, channel.sample)) }
             channels.forEach { channel in layers[channel.layer, default: []].append(channel.name) }
             let isSame = try stated("dataWindow", in: header) == window
             switch OpenEXR.Compression(rawValue: try stated("compression", in: header).first ?? .max) {

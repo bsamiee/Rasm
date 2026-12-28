@@ -1,4 +1,4 @@
-internal import CoreGraphics
+public import CoreGraphics
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -16,15 +16,15 @@ public import SwiftUI
     }
 
     public var count: Int
-    public var spawn: SIMD4<Float>
+    @Init(label: "in") public var region: CGRect
     public var container: Field? = nil
-    public var cellSize: Float = 8.0 / 1080
+    public var cellSize: EffectLength = .share(8.0 / 1080)
     public var gravity: SIMD2<Float> = SIMD2(0, 500.0 / 1080)
     public var restDensity: Float = 3
     public var pressure: Float = 36.0 / (1080 * 1080)
     public var viscosity: Float = 0.14
     public var restitution: Float = 0.24
-    public var maximumSpeed: Float = 320.0 / 1080
+    public var mostDistancePerSecond: EffectLength = .share(320.0 / 1080)
     public var seed: UInt32 = 0
     public var onset: Float = 0.5
     public var body: LayerBody = LayerBody(
@@ -33,7 +33,7 @@ public import SwiftUI
     public var clock: SimulationClock = .init()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { body.drivers.union(.clock) }
+    public var drivers: EffectDriver { body.drivers.union([.clock, container?.drivers ?? []]) }
     public var authoredColors: Set<Color> { body.authoredColors }
     public var withoutTransparency: Self { with { liquid in liquid.body = body.withoutTransparency } }
 
@@ -41,13 +41,18 @@ public import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let destination = textures.destination
-        let scalar = [spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellSize, onset]
-        try RenderingError.require(
-            1...min(Int(Int32.max) / Int(Self.massUnits), destination.device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && scalar.allSatisfy(\.isFinite) && cellSize > 0
-                && restDensity > 0 && maximumSpeed > 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && (1...64).contains(substeps), .parameters)
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let side = extent.min()
-        let cell = min(max(cellSize * side, 1), extent.max())
+        let length = Double(frame.context.pixelLength) * Double(side)
+        let (cellShare, maximumSpeed) = (Float(frame.points(cellSize) / length), Float(frame.points(mostDistancePerSecond) / length))
+        let sides = extent / side
+        let spawn = SIMD4(
+            lowHalf: SIMD2(Float(region.minX), Float(region.minY)) * sides, highHalf: SIMD2(Float(region.width), Float(region.height)) * sides)
+        let scalar = [spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellShare, onset]
+        try RenderingError.require(
+            1...min(Int(Int32.max) / Int(Self.massUnits), destination.device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && scalar.allSatisfy(\.isFinite) && cellShare > 0
+                && restDensity > 0 && maximumSpeed > 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && (1...64).contains(substeps), .parameters)
+        let cell = min(max(cellShare * side, 1), extent.max())
         let cells = SIMD2<UInt32>((extent / cell).rounded(.up))
         let entries = Int(cells.x) * Int(cells.y) * SIMD3<Int32>.scalarCount
         try RenderingError.require(entries <= Int(UInt32.max), .capacity(entries, limit: Int(UInt32.max)))

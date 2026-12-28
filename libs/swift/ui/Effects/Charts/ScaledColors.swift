@@ -26,6 +26,8 @@ public import SwiftUI
     @Init(label: "_") public var colors: ColorScale
     public var reading: Reading = .light(.luminance)
 
+    public var authoredColors: Set<Color> { colors.authored }
+
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (measure, lane, picture, match): (effect_measure, field_lane, Image?, Match) =
             switch reading {
@@ -36,9 +38,9 @@ public import SwiftUI
             }
         let affordable = UInt32(max(1, (Double(frame.reads()).squareRoot() - 1) / 2))
         let reach = min(UInt32(clamping: match.reach), affordable, UInt32(imaging_difference_most_reach))
-        let knots = colors.knots
+        let knots = colors.knots(in: frame.context)
         let record = effect_scaled(
-            colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.lines ?? chart_isolines(), alignment: metal_packed_float3x2(match.alignment), measure: measure,
+            colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(), alignment: metal_packed_float3x2(match.alignment), measure: measure,
             lane: lane, reach: reach, reserved: 0)
         return EffectDraw(
             record, payload: Data(elements: knots), picture: picture.map { picture in FieldPicture.image(picture) }, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,

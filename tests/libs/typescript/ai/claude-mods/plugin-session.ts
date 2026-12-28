@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ProcessTable } from '@rasm/process/table';
 import { HeadlessSession } from '@rasm/testing-claude-mods/headless-session';
-import { Boolean, Context, type Duration, Effect, Layer, Schedule, type Schema, Struct } from 'effect';
+import { Context, type Duration, Effect, Layer, Option, Schedule, type Schema, Struct } from 'effect';
 import { inject } from 'vitest';
 import { evaluate } from '#/sample-plugin/evaluate';
 
@@ -16,12 +16,7 @@ class PluginSession extends Context.Service<PluginSession>()('@rasm/test-claude-
 }) {
     static readonly layer = (options: Parameters<typeof PluginSession.make>[0]) => Layer.effect(this, this.make(options)).pipe(Layer.provideMerge(layer));
     static readonly evaluate = (operation: string, ...args: readonly Schema.Json[]) => PluginSession.use((session) => session.evaluate(operation, ...args));
-    static readonly runsAfter = (pid: number, limit: Duration.Input) =>
-        ProcessTable.use(({ processes }) => processes).pipe(
-            Effect.map((processes) => processes.some((process) => process.pid === pid)),
-            Effect.repeat({ until: Boolean.not, schedule: Schedule.spaced('20 millis').pipe(Schedule.upTo({ duration: limit })) }),
-            Effect.provide(ProcessTable.layer),
-        );
+    static readonly runsAfter = (pid: number, limit: Duration.Input) => ProcessTable.use((table) => table.instance(pid)).pipe(Effect.repeat({ until: Option.isNone, schedule: Schedule.spaced('20 millis').pipe(Schedule.upTo({ duration: limit })) }), Effect.map(Option.isSome), Effect.provide(ProcessTable.layer));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

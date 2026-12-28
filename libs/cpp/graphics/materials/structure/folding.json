@@ -10,27 +10,27 @@
         "suiting": { "thickness": 0.0005, "relaxation": 1.0, "softness": 1.2, "crossing": 0.006 }
     },
     "material_broken_face": {
-        "paper": { "source": "Scans of worn folds in a black-faced sheet at 1200 dpi: bare 0.05 to 0.11 when fresh and 0.56 to 0.69 when worn. Tufts of 0.3 to 0.8 mm judged by eye", "core": [0.86, 0.85, 0.82], "baring": 0.95, "whitening": 0.12, "roughness": 0.9, "tuft": 0.0005, "nap": 3e-5 },
-        "handled_paper": { "source": "Color and dose estimated", "base": "paper", "grime": [0.6, 0.46, 0.3], "gathered": 0.6 },
+        "paper": { "source": "Tufts as wide as the frayed rims of the holes in a railroad map of 1891, about 0.5 mm, Library of Congress 95682120 (public domain). Colors, roughness and nap are a choice", "core": [0.86, 0.85, 0.82], "baring": 0.95, "whitening": 0.12, "roughness": 0.9, "tuft": 0.0005, "nap": 3e-5 },
+        "handled_paper": { "source": "Long folds of a railroad map of 1891, Library of Congress 95682120 (public domain), whose middle turns back 0.85, 0.78 and 0.73 of the light the sheet does", "base": "paper", "grime": [0.58, 0.47, 0.38], "gathered": 0.6 },
         "kraft": { "core": [0.52, 0.36, 0.22], "baring": 0.6, "whitening": 0.25, "roughness": 0.88, "tuft": 0.0007, "nap": 4e-5 },
         "foil": { "baring": 0.0, "roughness": 0.22, "tuft": 0.0001 },
         "film": { "core": [0.9, 0.9, 0.9], "baring": 0.0, "whitening": 1.1, "roughness": 0.35, "tuft": 0.0001 },
         "cloth": { "core": [0.72, 0.68, 0.6], "baring": 0.3, "roughness": 0.85, "tuft": 0.0005, "nap": 2e-5 }
     },
-    "material_split": { "gash": { "source": "One fold of the same scans, open to 2.7 mm. Its length of 20 mm judged by eye, and both up to 1.5 times longer if the scan is 786 dpi", "width": 0.0027, "length": 0.02, "share": 0.12 } },
+    "material_split": { "gash": { "source": "Holes of 15 to 164 mm2 at 5 of 16 crossings of a railroad map of 1891, Library of Congress 95682120 (public domain). The share between crossings is a choice", "width": 0.0046, "length": 0.01, "share": 0.02, "crossings": 0.5 } },
     "material_strands": {
         "torn_fibers": { "source": "Softwood pulp of 1 to 3 mm, 30 um wide", "length": 0.0018, "length_spread": 0.9, "width": 3e-5, "width_spread": 0.5, "depth": 8e-6, "curvature_spread": 500.0, "orientation_spread": 1.2, "density": 0.7, "density_spread": 0.8, "taper": 0.4, "seed": 51 },
         "fold_wrinkles": {
-            "source": "The same scans, judged by eye: one to four wrinkles 1.3 to 5 mm from a fold, 4 to 13 mm long",
-            "length": 0.0075,
-            "length_spread": 0.8,
-            "width": 0.0005,
-            "width_spread": 0.6,
-            "depth": 3e-5,
-            "depth_spread": 0.8,
-            "curvature_spread": 30.0,
-            "orientation_spread": 0.22,
-            "density": 0.22,
+            "source": "A choice made from the sheet alone: as long as a crease in copy paper takes to level out, four calipers wide and a quarter of one high",
+            "length": 0.012,
+            "length_spread": 0.7,
+            "width": 0.00042,
+            "width_spread": 0.5,
+            "depth": 2.6e-5,
+            "depth_spread": 0.7,
+            "curvature_spread": 20.0,
+            "orientation_spread": 0.15,
+            "density": 0.18,
             "density_spread": 1.0,
             "taper": 1.0,
             "seed": 41
@@ -53,10 +53,10 @@
     },
     "material_folding": {
         "letter": {
-            "source": "A4 sheet folded in thirds. Copy paper folded hard opens to 36 degrees between its faces, Farain, arXiv 1905.09220",
+            "source": "A4 sheet folded in thirds. Copy paper folded hard opens to 36 degrees between its faces, Farain, arXiv 1905.09220. Wear is a choice",
             "folds": [
-                { "name": "first", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.08, "band": 0.0005 },
-                { "name": "second", "from": [0.0, 0.198], "to": [0.21, 0.198], "angle": -3.1416, "radius": 0.0002, "wear": 0.06, "band": 0.0005 }
+                { "name": "first", "from": [0.0, 0.099], "to": [0.21, 0.099], "angle": -3.1416, "radius": 0.0002, "wear": 0.1, "band": 0.0004 },
+                { "name": "second", "from": [0.0, 0.198], "to": [0.21, 0.198], "angle": -3.1416, "radius": 0.0002, "wear": 0.1, "band": 0.0004 }
             ],
             "memory": 0.8,
             "opening": 0.93,
@@ -64,60 +64,55 @@
             "wander_length": 0.03,
             "companions": "fold_wrinkles",
             "companion_reach": 0.004,
-            "companion_gap": 0.0013,
+            "companion_gap": 0.001,
             "stiffness": "copy_paper",
             "face": "paper",
             "crossing_wear": 0.2,
             "pressing": 0.6
         },
         "worn_letter": {
+            "source": "Bands of 1 mm as on a railroad map of 1891, Library of Congress 95682120 (public domain). Wear is a choice",
             "base": "letter",
             "folds": [
-                { "name": "first", "wear": 0.6, "band": 0.0009 },
-                { "name": "second", "wear": 0.5, "band": 0.0008 },
-                { "name": "corner", "from": [0.115, 0.125], "to": [0.175, 0.06], "angle": 2.4, "radius": 0.0003, "taper": 0.03, "wear": 0.35, "band": 0.0006 }
+                { "name": "first", "wear": 0.5, "band": 0.001 },
+                { "name": "second", "wear": 0.4, "band": 0.001 },
+                { "name": "corner", "from": [0.115, 0.125], "to": [0.175, 0.06], "angle": 2.4, "radius": 0.0003, "taper": 0.03, "wear": 0.3, "band": 0.001 }
             ],
             "opening": 0.9,
             "wander": 0.00035,
-            "split": { "base": "gash", "share": 0.04 },
-            "crossing_wear": 0.85,
-            "rupture": 0.3,
+            "split": { "base": "gash", "crossings": 0.3 },
+            "crossing_wear": 0.3,
             "pressing": 0.75,
             "seed": 1
         },
-        "old_letter": { "source": "Wear and grime estimated", "base": "worn_letter", "face": "handled_paper", "seed": 9 },
+        "old_letter": { "source": "Wear estimated", "base": "worn_letter", "face": "handled_paper", "seed": 9 },
         "road_map": {
-            "source": "Panels of 100 by 135 mm. Face lost within 1.3 mm of a crossing against 6 to 13 mm away: 0.96 to 0.56, 0.84 to 0.18, 0.61 to 0.24, from the scans of worn folds",
+            "source": "Panels of 100 by 135 mm. Bands of 1 mm as on a railroad map of 1891, Library of Congress 95682120 (public domain), with about half its wear and a third of its holes, a choice",
             "base": "letter",
             "folds": [
-                { "name": "panels", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.00025, "pitch": 0.1, "wear": 0.45, "band": 0.0008, "crossing": "turning" },
-                { "name": "rows", "from": [0.0, 0.0], "to": [1.0, 0.0], "angle": 3.1416, "radius": 0.0002, "pitch": 0.135, "wear": 0.55, "band": 0.0009, "crossing": "turning" }
+                { "name": "panels", "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.00025, "pitch": 0.1, "wear": 0.2, "band": 0.001, "crossing": "turning" },
+                { "name": "rows", "from": [0.0, 0.0], "to": [1.0, 0.0], "angle": 3.1416, "radius": 0.0002, "pitch": 0.135, "wear": 0.35, "band": 0.001, "crossing": "turning" }
             ],
             "center": [0.05, 0.0675],
             "opening": 0.9,
             "wander": 0.00025,
             "wander_length": 0.05,
-            "companion_reach": 0.005,
-            "stiffness": { "crossing": 0.0045 },
-            "split": "gash",
-            "crossing_wear": 0.9,
-            "rupture": 0.45,
+            "split": { "base": "gash", "crossings": 0.15 },
             "pressing": 0.7,
             "seed": 2
         },
         "old_map": {
-            "source": "The road map after forty years of folding. Wear, holes and grime estimated",
+            "source": "Railroad map of 1891, Library of Congress 95682120 (public domain). Of 16 crossings 5 are open by 4.4 to 14.5 mm, the largest hole 9 by 28 to 46 mm along a fold, 10 show a slit and 1 is whole. Dark bands are 0.9 to 1.1 mm wide, brown on long folds and nearly gray on short ones",
             "base": "road_map",
             "folds": [
-                { "name": "panels", "wear": 0.7, "band": 0.0012 },
-                { "name": "rows", "wear": 0.8, "band": 0.0014 }
+                { "name": "panels", "wear": 0.4 },
+                { "name": "rows", "wear": 0.65 }
             ],
             "opening": 0.88,
             "wander": 0.0004,
             "face": "handled_paper",
-            "split": { "length": 0.03 },
-            "crossing_wear": 1.0,
-            "rupture": 0.95,
+            "split": "gash",
+            "crossing_wear": 0.3,
             "pressing": 0.85,
             "seed": 10
         },
@@ -149,7 +144,7 @@
             "wander_length": 0.08,
             "companions": { "base": "fold_wrinkles", "length": 0.011, "width": 0.0008, "depth": 5e-5 },
             "companion_reach": 0.006,
-            "companion_gap": 0.0013,
+            "companion_gap": 0.0012,
             "crushing": { "base": "crushed", "size": 0.09, "ratio": 0.6, "slope": 0.2, "evenness": 0.35, "patch": 0.16, "width": 0.0004, "wear": 0.18, "seed": 5 },
             "stiffness": "kraft",
             "face": "kraft",
@@ -206,12 +201,12 @@
         "tarpaulin": { "memory": 1.0, "crushing": { "size": 0.24, "ratio": 0.62, "count": 6, "slope": 0.12, "evenness": 0.4, "patch": 0.5, "width": 0.0012, "wear": 0.3, "seed": 32 }, "stiffness": "woven_polyethylene", "face": "film" },
         "crumpled": { "memory": 1.0, "crushing": { "size": 0.055, "ratio": 0.6, "count": 4, "slope": 0.15, "evenness": 0.6, "patch": 0.12, "width": 0.0015, "wear": 0.12, "seed": 4 }, "stiffness": "linen", "face": "cloth" },
         "packed_shirt": {
-            "source": "Shirt folded to 230 by 300 mm and pressed under what lay on it, estimated",
+            "source": "Shirt folded to 230 by 300 mm. Untreated cotton opens to about 95 degrees after a pressed fold (US 4900324), finished shirtings to between 65 and 123 (AATCC 66). Height of the crease, wrinkles and crushing estimated",
             "folds": [
                 { "name": "sides", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": 3.1416, "radius": 0.0012, "pitch": 0.23, "wear": 0.04, "band": 0.0015, "crossing": "turning" },
                 { "name": "lengths", "from": [0.0, 0.12], "to": [1.0, 0.12], "angle": 3.1416, "radius": 0.0016, "pitch": 0.3, "wear": 0.03, "band": 0.0015, "crossing": "turning" }
             ],
-            "memory": 0.6,
+            "memory": 0.47,
             "opening": 0.85,
             "wander": 0.0016,
             "wander_length": 0.15,
@@ -244,21 +239,21 @@
     },
     "material_tearing": {
         "torn_copy": {
-            "source": "Fitted to 22 rims of 11 torn white strips at 300 dpi: 0.36 mm of stray about a 20 mm mean, 0.53 mm between points 2.7 mm apart, a fringe of 0.2 mm and a rim at most 1.0 to 1.7 mm wide. Their grain is unknown",
+            "source": "Tear of the liner in ambientCG Cardboard001 (CC0) at half its size, as copy paper is about half as thick. That scale is a choice",
             "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.1, 0.0], "end": [0.0, 0.0, 0.0] } },
             "grain": 1.5708,
-            "fingering": 2.5,
-            "stray": 0.0008,
-            "reach": 0.02,
-            "bevel": 0.0013,
+            "fingering": 3.2,
+            "stray": 0.0009,
+            "reach": 0.006,
+            "bevel": 0.0011,
             "pull": 0.6,
             "depth": 1.0,
             "fibers": "torn_fibers",
-            "fringe": 0.0004,
+            "fringe": 0.0006,
             "face": "paper",
             "seed": 1
         },
-        "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0008, "fringe": 0.0002, "seed": 2 },
+        "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0006, "fringe": 0.0003, "seed": 2 },
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
         "label_torn_off": {
             "source": "Face stock left behind where a label was pulled off. An estimate",

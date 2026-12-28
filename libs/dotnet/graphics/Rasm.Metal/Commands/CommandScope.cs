@@ -2,9 +2,12 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO.Hashing;
+using System.Runtime.CompilerServices;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -15,6 +18,7 @@ using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Metal.Textures;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using TinyEXR;
 
@@ -37,6 +41,7 @@ internal sealed class CommandScope {
     private TemporalFrame? _temporal;
     private int _abandoned;
     private readonly Dictionary<UInt128, Made> _made = [];
+    private readonly Dictionary<NativeHandle, ulong> _versions = [];
     private HashMap<UInt128, int> _readers;
     private Seq<(MPSTemporaryImage Image, nuint Count)> _pinned;
     private Option<(UInt128 Digest, IMTLTexture Target)> _published;
@@ -127,6 +132,29 @@ internal sealed class CommandScope {
                     .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
                    .Bind(Wrap));
 
+    [Description("A picture with its smaller copies, for a plan that reads them. One that has them stays as it is")]
+    internal IO<MPSImage> Leveled(Picture picture)
+        => Image(picture).Bind(image => image.Texture.MipmapLevelCount > 1 ? IO.pure(image) : Leveled(Seq(image), MTLTextureType.k2D));
+
+    [Description("Images of one size in one texture, each with its smaller copies")]
+    internal IO<MPSImage> Leveled(Seq<MPSImage> images, MTLTextureType type)
+        => from size in IO.lift(images[0].Dimensions)
+           from stack in Rented(() => new MTLTextureDescriptor {
+               TextureType = type, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)size.Width, Height = (nuint)size.Height, ArrayLength = (nuint)images.Count,
+               MipmapLevelCount = (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1), StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
+           })
+           from drawn in images.Map((image, slice) => Copied(image, stack, slice)).IterM(identity)
+           from reduced in when(stack.MipmapLevelCount > 1, Stream.Blit(blit => blit.GenerateMipmaps(stack))).As()
+           from wrapped in Wrap(stack)
+           select wrapped;
+
+    private IO<Unit> Copied(MPSImage image, IMTLTexture stack, int slice)
+        => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
+               .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
+           from plane in Wrap(view)
+           from copied in Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
+           select copied;
+
     internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => Stream.Resources.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
@@ -151,7 +179,7 @@ internal sealed class CommandScope {
     internal IO<Unit> Encoded(Seq<Node> nodes, GraphItem root)
         => IO.lift(() =>
                 from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources).Map(_ => Stream.After(textures.Waits))).As()
-                from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false }).Count)
+                from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false } or Work.Planned { Plan.Kept.IsSome: true }).Count)
                 let counted = _readers = toHashMap(nodes.Filter(static node => node.Key.IsNone).Map(static node => (node.Digest, node.Readers)))
                 from digest in _graph.Digest(root)
                 select ignore(_published = _frame
@@ -170,25 +198,61 @@ internal sealed class CommandScope {
             .Map(found => (State: Stream.Resources.Hold(found.State).Value, found.Continues)));
 
     [Description("What a step keeps from frame to frame, empty where it doesn't continue")]
-    internal IO<GraphicsStream> Kept<TKey>(TKey key) where TKey : notnull
-        => from held in Step(key, GraphicsStream.Create)
-           from cleared in when(!held.Continues, IO.lift(held.State.Cleared)).As()
-           select held.State;
+    internal IO<GraphicsStream> Kept(object key)
+        => Coding.Match(Some: IO.pure, None: () =>
+            from held in Step(key, GraphicsStream.Create)
+            from cleared in when(!held.Continues, IO.lift(held.State.Cleared)).As()
+            select held.State);
 
     internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Record(Seq<PlannedOperation> operations, object subject)
         => IO.lift(() => GraphicsSession.Of(Renderer).Bind(session => session.Record(Stream, operations, subject)));
 
-    [Description("Records one operation over pictures a pass holds, into one of them. The size is that of the picture the operation is about")]
-    internal unsafe IO<Unit> Record<T>(
-        string planner, Func<PinnedMemory, T> record, PixelExtent size, (uint Role, MPSImage Image) written, Seq<(uint Role, Option<MPSImage> Image)> read,
-        Option<GraphicsStream> stream = default, Seq<(uint Role, Option<IMTLTexture> Texture)> textures = default) where T : unmanaged
-        => Record([
-            new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, [
-                .. read.Choose(static held => held.Image.Map(image => new PlannedResource(held.Role, Some<IMTLResource>(image.Texture), Filled: true))),
-                .. textures.Choose(static row => row.Texture.Map(texture => new PlannedResource(row.Role, Some<IMTLResource>(texture), Filled: true))),
-                new PlannedResource(written.Role, Some<IMTLResource>(written.Image.Texture), Filled: false),
-            ]) { Wanted = 1UL << (int)written.Role, Stream = stream },
-        ], planner).Map(static _ => unit);
+    [Description("Records an operation of the native library: its plan, its record, the picture it writes and what stands in its other roles. It is as large as that picture unless a size is stated, and one that keeps goes on from the frame before")]
+    internal IO<Unit> Record<T, TRole>(
+        string planner, Func<PinnedMemory, T> record, (TRole Role, MPSImage Image) written, Seq<(TRole Role, PlannedSource Source)> read = default,
+        Option<PixelExtent> size = default, bool keeps = false) where T : unmanaged where TRole : unmanaged
+        => from extent in size.Match(Some: IO.pure, None: () => IO.lift(written.Image.Dimensions))
+           from made in Record(planner, record, extent, [(written.Role, new PlannedSource(written.Image))], read, keeps ? Some<object>((planner, written.Role)) : None)
+           select unit;
+
+    [Description("Records an operation with several results. The library makes one whose role is empty and hands it back, held until the GPU ends. Keeps names what goes on from the frame before, and reached what the record itself reads by its address")]
+    internal unsafe IO<HashMap<TRole, IMTLResource>> Record<T, TRole>(
+        string planner, Func<PinnedMemory, T> record, PixelExtent size, Seq<(TRole Role, PlannedSource Source)> written, Seq<(TRole Role, PlannedSource Source)> read,
+        Option<object> keeps = default, Seq<PlannedSource> reached = default) where T : unmanaged where TRole : unmanaged
+        => from given in read.MapM(row => Standing(Unsafe.BitCast<TRole, uint>(row.Role), row.Source))
+           from results in written.MapM(row => Standing(Unsafe.BitCast<TRole, uint>(row.Role), row.Source, filled: false))
+           from named in reached.MapM(source => Standing(0u, source))
+           from stream in keeps.Traverse(Kept).As()
+           from made in Record([
+               new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, given.Filter(static resource => resource.Object.IsSome) + results) {
+                   Wanted = results.Fold(0UL, static (wanted, resource) => wanted | resource.Bit), Reached = named.Choose(static resource => resource.Object).Strict(), Stream = stream,
+               },
+           ], planner)
+           select toHashMap(made.AsIterable().Map(static row => (Unsafe.BitCast<uint, TRole>(row.Key.Role), row.Value)));
+
+    internal IO<PlannedResource> Standing(uint role, PlannedSource source, bool filled = true) {
+        return source switch {
+            Option<Picture> picture => picture.Traverse(Texture).As().Map(Textured),
+            KernelResource resource => Argument(resource).Bind(argument => argument switch {
+                Option<IMTLTexture> texture => IO.pure(Textured(texture)),
+                KernelBuffer rows => rows switch {
+                    BufferRange range => IO.pure(Placed(Some<IMTLResource>(range.Buffer)) with { Offset = range.Offset }),
+                    BoundRecord<KernelSource> { Handles.IsEmpty: true, Bytes: var bytes } => IO.lift(() => Renderer.Textures.Leased<byte>(bytes.Span).Map(Stream.Resources.Hold))
+                        .Map(lease => Placed(Some<IMTLResource>(lease.Buffer))),
+                    BoundRecord<KernelSource> => IO.fail<PlannedResource>(Fault.Of(ImagingReason.Unsupported, (role, nameof(KernelRows.Stated)))),
+                },
+            }),
+            Option<MPSImage> image => IO.pure(Textured(image.Map(static held => held.Texture))),
+            MPSImage image => IO.pure(Textured(Some(image.Texture))),
+            Option<IMTLTexture> texture => IO.pure(Textured(texture)),
+            IMTLResource resource => IO.pure(Placed(Some(resource))),
+        };
+
+        PlannedResource Textured(Option<IMTLTexture> texture)
+            => Placed(texture.Map(static held => (IMTLResource)held)) with { Version = texture.Filter(_ => filled).Map(held => _versions.GetValueOrDefault(held.Handle)).IfNone(0UL) };
+
+        PlannedResource Placed(Option<IMTLResource> held) => new(role, held, filled);
+    }
 
     private Unit Ended(bool completed) => Optional(Interlocked.Exchange(ref _temporal, value: null)).Iter(frame => frame.Ended(completed));
 
@@ -236,7 +300,7 @@ internal sealed class CommandScope {
     private IO<Unit> Encoded(Node node, int stage)
         => from pins in IO.lift(() => Pin(node.Inputs))
            from made in Encoded(node).Ensuring(IO.lift(() => Unpin(node))).MapFail(error => Refused(node, error))
-           select Recorded(node.Digest, made, stage);
+           select Recorded(node, made, stage);
 
     private IO<Made> Encoded(Node node)
         => node.Work switch {
@@ -256,9 +320,13 @@ internal sealed class CommandScope {
                      kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read.Texture))), Bound(handles))))
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
+            Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => this.Planned(node, plan, outputs),
             Work.Output output => IO.lift(() => Claimed(node, output)),
             Work.Render render => render.Encode(this, node),
         };
+
+    [Description("Size of a picture, which an operation over it takes where it writes something of another")]
+    internal IO<PixelExtent> Extent(Picture picture) => Texture(picture).Bind(static texture => Sized(Some(texture)));
 
     private static IO<PixelExtent> Sized(Option<IMTLTexture> texture)
         => IO.lift(texture.ToFin(Fault.Of(MetalReason.Missing, nameof(PixelExtent))).Bind(static read => PixelExtent.Validated((int)read.Width, (int)read.Height)));
@@ -266,7 +334,7 @@ internal sealed class CommandScope {
     // --- [RUNS]
 
     private IO<Made> Ran(Node node, Work.Run run) {
-        Option<Picture> first = run.Stated.Kernel.Reads.Choose(static read => read is Picture pass ? Some(pass) : None).Head;
+        Option<Picture> first = run.Stated.Reads.Choose(static read => read is Picture pass ? Some(pass) : None).Head;
         return run.Stated.Outputs is [KernelOutput.Picture only]
             ? from extent in Shaped(only)
               from image in Produced(node, extent, destination => Issued([new KernelArgument(Some(destination.Texture))]), only.Channels)
@@ -283,7 +351,7 @@ internal sealed class CommandScope {
             => picture.Extent.Match(Some: static stated => IO.pure(stated), None: () => (picture.Like || first).Traverse(Texture).As().Bind(Sized));
 
         IO<Unit> Issued(Seq<KernelArgument> written)
-            => from read in run.Stated.Kernel.Reads.MapM(Argument)
+            => from read in run.Stated.Reads.MapM(Argument)
                from handles in Handles(run.Record, read.Choose(static argument => argument is KernelBuffer rows ? Some(rows) : None).Strict())
                from issued in run.Record.Encode(Stream, written, read, Bound(handles))
                select issued;
@@ -356,7 +424,7 @@ internal sealed class CommandScope {
                                  select new RunOutput(new BufferRange(target)),
         };
 
-    private IO<KernelArgument> Argument(KernelResource read)
+    internal IO<KernelArgument> Argument(KernelResource read)
         => read switch {
             Picture pass => Texture(pass).Map(static texture => new KernelArgument(Some(texture))),
             KernelVolume volume => Volume(volume).Map(static texture => new KernelArgument(Some(texture))),
@@ -425,8 +493,18 @@ internal sealed class CommandScope {
            from image in Produced(node, size, destination => encode(source, destination))
            select image;
 
-    private Unit Recorded(UInt128 digest, Made made, int stage) {
-        _made[digest] = made;
+    [Description("States that a texture holds the same for as long as its number stays, which native code keeps what it prepares from it by")]
+    private IMTLTexture Dated(IMTLTexture texture, UInt128 digest, UInt128 content = default) {
+        _versions[texture.Handle] = (ulong)new XxHash128().Integer(digest).Integer(content).GetCurrentHashAsUInt128() | 1UL;
+        return texture;
+    }
+
+    private Unit Recorded(Node node, Made made, int stage) {
+        _made[node.Digest] = made;
+        ignore(from texture in made switch { MPSImage image => Some(image.Texture), IMTLTexture held => Some(held), BufferRange or Seq<RunOutput> => None }
+               from stated in node.Key.Map(static key => (key.Digest, key.Content))
+                   || (node.Work is Work.Data { Source: ImageSource.Held { Resource.Version: var version } } ? version.Map(static digest => (Digest: digest, Content: UInt128.Zero)) : None)
+               select Dated(texture, stated.Digest, stated.Content));
         Optional(_signal).Iter(shared => {
             ulong value = (ulong)(stage + 1);
             double fraction = (double)value / _stages;
@@ -465,7 +543,7 @@ internal sealed class CommandScope {
 
     private IO<IMTLTexture> Content(TextureKey key, IO<TextureLease> made)
         => IO.lift(() => Stream.Resources.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture =>
-            Stream.Resources.Made(key, texture))));
+            Stream.Resources.Made(key, texture)))).Map(texture => Dated(texture, key.Digest, key.Content));
 
     private IO<IMTLTexture> Uploaded(Node node, ImageSource source)
         => Content(node.Key.IfNone(TextureKey.Pass(node.Digest)), source switch {

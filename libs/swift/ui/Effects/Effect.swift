@@ -14,18 +14,11 @@ public import SwiftUI
 // --- [PASSES]
 
 public enum InlinePass: Sendable {
-    public enum Requirement: Error, Equatable {
-        case samplingExtent
-        case distinctImages
-        case textureInputs
-        case refused(RenderingError)
-    }
-
     case color(Shader)
     case distortion(Shader, maxSampleOffset: CGSize, spread: CGSize? = nil)
     case layer(Shader, maxSampleOffset: CGSize, spread: CGSize? = nil)
     case gaussianBlur(radius: CGFloat)
-    case unsupported(Requirement)
+    case unsupported(RenderingError)
 
     internal static let disabled = EffectDraw.unchanged.inline()
 
@@ -38,9 +31,9 @@ public enum InlinePass: Sendable {
         }
     }
 
-    internal var refusal: Requirement? {
+    internal var refusal: RenderingError? {
         switch self {
-        case .unsupported(let requirement): requirement
+        case .unsupported(let refusal): refusal
         case .color, .distortion, .layer, .gaussianBlur: nil
         }
     }
@@ -74,6 +67,12 @@ public enum EffectPass: Sendable {
         within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
+extension EffectPass {
+    internal static func drawn(by effect: some ComputeEffect) -> Self {
+        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
+    }
+}
+
 internal struct ResolvedEffectPass: Identifiable, Sendable {
     struct EffectKey: Hashable, Sendable {
         let type: ObjectIdentifier
@@ -102,7 +101,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 // --- [PROTOCOLS]
 
-public protocol Effect: Sendable {
+public protocol Effect: Editable, Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: Set<Color> { get }
     var degradesOnReduceTransparency: Bool { get }
@@ -132,12 +131,6 @@ extension Effect {
     public var degradesOnReduceTransparency: Bool { false }
     public var withoutFlashes: Self { self }
     public var withoutTransparency: Self { self }
-
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
 
     internal func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
@@ -288,7 +281,7 @@ public struct ImageEffectChain: ComputeEffect {
                         }
                     }
                 }
-            let working = frame.with { context in context.destination = context.destination.linear }
+            let working = frame.with { working in working.context.destination = frame.context.destination.linear }
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
             try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
@@ -329,11 +322,19 @@ extension PassGraph {
     public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let effect = stated.settled(in: frame.context)
         switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
-        case (true, _): try effect.encode(textures, in: frame, into: &self)
+        case (true, _): try looped(effect, textures, in: frame)
         case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
         case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
         }
     }
+}
+
+// --- [REFUSALS]
+
+extension RenderingError {
+    public static let samplingExtent = Self.refused(.init(.unsupported, stating: "This effect reads farther than a layer of a view reaches. A texture has no such limit"))
+    public static let distinctImages = Self.refused(.init(.unsupported, stating: "A view hands an effect one image, and this effect states several"))
+    public static let textureInputs = Self.refused(.init(.unsupported, stating: "A view hands an effect no textures. State the picture as an image, or draw this effect into a texture"))
 }
 
 // --- [EFFECTS]

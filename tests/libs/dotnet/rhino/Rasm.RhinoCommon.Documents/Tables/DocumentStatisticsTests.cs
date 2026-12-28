@@ -1,6 +1,7 @@
-using CsCheck;
-using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
@@ -11,40 +12,23 @@ namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 
 public sealed class DocumentStatisticsTests {
     [Fact]
-    public Task HiddenAndLockedObjectsCountOnTheirOwnLayerWhileDeletedObjectsAndEmptyAncestorsDoNot()
-        => Gen.Int[1, 8].Select(Gen.Int[1, 8], Gen.Int[1, 8]).SampleAsync(static async (shown, locked, hidden) => {
-            ObjectMode[] modes = [.. Enumerable.Repeat(ObjectMode.Normal, shown), .. Enumerable.Repeat(ObjectMode.Locked, locked), .. Enumerable.Repeat(ObjectMode.Hidden, hidden)];
-            (DocumentStatistics report, Guid parent, Guid child) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from root in use(static () => new Layer { Name = "Structure" })
-                let rootId = doc.Layers[doc.Layers.Add(root)].Id
-                from leaf in use(() => new Layer { Name = "Bracing", ParentLayerId = rootId })
-                let index = doc.Layers.Add(leaf)
-                from obsolete in use(() => new ObjectAttributes { LayerIndex = index })
-                let removed = doc.Objects.AddPoint(Point3d.Origin, obsolete)
-                from deleted in Calls.Accepted(() => doc.Objects.Delete(removed, quiet: true))
-                from added in toSeq(modes).Map((mode, at) => (Mode: mode, At: at)).MapM(row =>
-                    from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = row.Mode })
-                    select doc.Objects.AddPoint(new Point3d(row.At + 1, 0, 0), attributes))
-                from reading in DocumentStatistics.Read(doc)
-                select (reading, rootId, doc.Layers[index].Id)));
+    public async Task EveryStandingObjectAndLiveBlockMemberCountsOnItsOwnLayerAndNothingDeletedDoes() {
+        Seq<ObjectMode> modes = [ObjectMode.Normal, ObjectMode.Normal, ObjectMode.Normal, ObjectMode.Locked, ObjectMode.Locked, ObjectMode.Hidden];
+        using Point mark = new(Point3d.Origin);
+        (DocumentStatistics report, Guid bracing, Guid current) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from structure in Layers.Table.Put(doc, "Structure", [])
+            from bracing in Layers.Table.Put(doc, "Structure::Bracing", [])
+            from added in modes.MapM(mode => use(() => new ObjectAttributes { LayerIndex = bracing.Index, Mode = mode })
+                .Map(attributes => doc.Objects.AddPoint(Point3d.Origin, attributes)))
+            from removed in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from deleted in Calls.Accepted(() => doc.Objects.Delete(removed, quiet: true))
+            from live in Definitions.Add(doc, new DefinitionMetadata("Live"), Point3d.Origin, [new GeometryPair(mark, None)])
+            from gone in Definitions.Add(doc, new DefinitionMetadata("Gone"), Point3d.Origin, [new GeometryPair(mark, None)])
+            from dropped in Definitions.Remove(doc, gone, Prune.Delete)
+            from reading in DocumentStatistics.Read(doc)
+            select (reading, bracing.Id, doc.Layers.CurrentLayer.Id)));
 
-            Assert.Equal(modes.Length, report.ObjectCount);
-            Assert.All(modes.GroupBy(static mode => mode), group => Assert.Equal(group.Count(), report.Modes[group.Key]));
-            Assert.False(report.LayerUsage.ContainsKey(parent));
-            Assert.Equal(modes.Length, report.LayerUsage[child]);
-        });
-
-    [Fact]
-    public async Task MembersOfADeletedBlockAreNoLongerCounted() {
-        (DocumentStatistics live, DocumentStatistics left) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from mark in use(static () => new Point(Point3d.Origin))
-            let standing = doc.Objects.AddPoint(Point3d.Origin)
-            let block = doc.InstanceDefinitions.Add("Anchor", "", Point3d.Origin, [mark])
-            from live in DocumentStatistics.Read(doc)
-            from deleted in Calls.Accepted(() => doc.InstanceDefinitions.Delete(block, deleteReferences: false, quiet: true))
-            from left in DocumentStatistics.Read(doc)
-            select (live, left)));
-
-        Assert.Equal((2, 1), (live.ObjectCount, left.ObjectCount));
+        Assert.Equal((7, 2, 1), (report.ObjectCount, report.Modes[ObjectMode.Locked], report.Modes[ObjectMode.Hidden]));
+        Assert.Equal(HashMap((bracing, 6), (current, 1)), report.LayerUsage);
     }
 }

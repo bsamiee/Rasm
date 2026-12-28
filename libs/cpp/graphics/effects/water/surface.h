@@ -14,11 +14,9 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { effect_water_most_bands = 6, effect_water_band_planes = 2, effect_water_most_rings = 8, effect_water_most_lamps = 4 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum { effect_water_most_bands = 6, effect_water_band_planes = 2, effect_water_most_rings = 8, effect_water_most_lamps = 16, effect_water_foam_half_life = 8192, effect_water_foam_gone = 65535 };
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -32,6 +30,7 @@ typedef struct effect_water_bands {
     packed_float3 slopes MEANING("Variance of the slopes along x and along z in each band, then what the two share")[effect_water_most_bands];
     packed_float3 finer MEANING("The same for the waves too short for every band");
     uint32_t count MEANING("Bands in use, 0 where nothing has chosen them");
+    float tile MEANING("Side of the square all of them repeat over, in meters, 0 for water that does not");
 } effect_water_bands;
 
 typedef struct SUBJECT(form) effect_water_window {
@@ -40,6 +39,12 @@ typedef struct SUBJECT(form) effect_water_window {
     uint32_t rings PARAMETER(parameter_unit_one, 0, effect_water_most_rings, "Planes of the region, 0 for none");
 } effect_water_window;
 
+typedef struct SUBJECT(form) effect_water_ripples {
+    packed_float2 corner PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Least corner of the region across x and z");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Sides of the region the heights cover");
+    float highest PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Greatest height given, up or down. A crest above it is cut from a low view") USUAL(0.0F, 0.1F);
+} effect_water_ripples;
+
 // --- [PICTURE]
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uint32_t {
@@ -47,11 +52,13 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_scene MEANING("Light of the scene and its sky, premultiplied and linear, which the caller gives. Without it the surroundings stand behind the water"),
     effect_water_role_depth MEANING("Depth of the scene, coded as the view states. Without it the water lies over a bed at the stated depth"),
     effect_water_role_waves MEANING("Two planes for each band, as simulation_ocean_role_waves holds them. Without them the water is level"),
-    effect_water_role_foam MEANING("A plane for each ring of the window. Share of the water under foam, from 0 to 1, as simulation_foam_role_cover holds it"),
+    effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
     effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
     effect_water_role_whole MEANING("Light of the whole picture with every level, which the water in a tile of it mirrors"),
-    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same")
+    effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same"),
+    effect_water_role_ripples
+    MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them")
 } effect_water_role;
 
 typedef struct SUBJECT(light) effect_water_look {
@@ -67,7 +74,7 @@ typedef struct SUBJECT(light) effect_water_look {
     float foam_scale PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Width of the holes that open in old foam") USUAL(0.05F, 1.0F);
     float foam_relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of fresh foam") USUAL(0.0F, 0.1F);
     packed_float2 breaking PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Squeeze of the surface at which a crest whitens and is white") USUAL(0.2F, 1.0F);
-    float horizon PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sine of the angle under the horizon at which water fades into the sky") USUAL(0.0F, 0.05F);
+    float horizon PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Angle under the highest crests, as a sine, at which far water fades into the sky") USUAL(0.0F, 0.02F);
 } effect_water_look;
 
 typedef struct effect_water_frame {
@@ -77,19 +84,21 @@ typedef struct effect_water_frame {
     effect_water_look look;
     effect_water_bands bands;
     effect_water_window window;
+    effect_water_ripples ripples;
     float level;
     float tallest MEANING("Meters above and below the level that hold the relief");
+    float steepness MEANING("Deviation of the slopes the relief holds");
     uint32_t steps;
     uint32_t samples;
     uint32_t lamps;
     shading_color_encoding encoding;
 } effect_water_frame;
 
-static_assert(sizeof(effect_water_bands) == 136U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U);
+static_assert(sizeof(effect_water_bands) == 140U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET effect_water_look effect_water_look_sea = {
     .color = {0.008F, 0.065F, 0.085F},
@@ -103,17 +112,28 @@ PRESET effect_water_look effect_water_look_sea = {
     .foam_scale = 0.35F,
     .foam_relief = 0.02F,
     .breaking = {0.35F, 0.9F},
-    .horizon = 0.01F
+    .horizon = 0.002F
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Share of the water that foam of an age covers, from 0 to 1. An age counts half lives since foam there was whole, in steps of effect_water_foam_half_life") static inline float
+effect_water_foam_share(const uint32_t age) {
+    return age < effect_water_foam_gone ? __builtin_expf(STATIC_CAST(float, age) * (-0.6931472F / STATIC_CAST(float, effect_water_foam_half_life))) : 0.0F;
+}
+
+MEANING("Age of foam that covers a share of the water") static inline uint32_t effect_water_foam_age(const float share) {
+    const float age = share > 0.0F ? 0.5F - 1.442695F * STATIC_CAST(float, effect_water_foam_half_life) * __builtin_logf(share) : STATIC_CAST(float, effect_water_foam_gone);
+    return age < STATIC_CAST(float, effect_water_foam_gone) ? STATIC_CAST(uint32_t, age) : effect_water_foam_gone;
+}
 
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(light) effect_water_scene {
     effect_water_look look;
     effect_water_bands bands MEANING("The bands of the waves given. A count of 0 lays the water level");
-    effect_water_window window MEANING("Region the foam given covers");
+    effect_water_window window MEANING("Region the foam given covers, as simulation_foam_window answers it");
+    effect_water_ripples ripples MEANING("Region the ripples given cover");
     shading_camera_view view MEANING("Camera with y up, in meters. An eye under the level looks from under water");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
@@ -161,15 +181,17 @@ struct Water_relief {
 struct Water_surface {
     metal::texture2d_array<float> waves;
     effect_water_bands bands;
+    metal::texture3d<float> ripples = {};
+    effect_water_ripples region = {};
+
+    static auto resolved(const float footprint, const float texel) -> float { return 1.0F - metal::smoothstep(0.65F, 3.6F, footprint / texel); }
+
+    // --- [WAVES]
 
     template <typename Held, typename Add>
     auto over(const float footprint, const Held start, const Add add) const -> Held {
-        constexpr float2 resolved(0.65F, 3.6F);
         const uint count = metal::is_null_texture(waves) ? 0U : bands.count;
-        return fold(Steps<effect_water_most_bands>(count), start, [&](const uint band, const Held held) {
-            const float share = 1.0F - metal::smoothstep(resolved.x, resolved.y, footprint * float(waves.get_width()) / bands.sizes[band]);
-            return add(held, band, share);
-        });
+        return fold(Steps<effect_water_most_bands>(count), start, [&](const uint band, const Held held) { return add(held, band, resolved(footprint, bands.sizes[band] / float(waves.get_width()))); });
     }
 
     auto plane(const float2 origin, const uint band, const uint at) const -> float4 {
@@ -177,12 +199,36 @@ struct Water_surface {
         return waves.sample(tiled, origin / bands.sizes[band], effect_water_band_planes * band + at, metal::level(0.0F));
     }
 
+    // --- [RIPPLES]
+
+    auto texel() const -> float { return region.size.x / float(ripples.get_width()); }
+
+    auto carries(const float2 origin, const float footprint) const -> float {
+        const float2 place = origin - float2(region.corner);
+        return !metal::is_null_texture(ripples) && metal::all(place >= 0.0F && place <= float2(region.size)) ? resolved(footprint, texel()) : 0.0F;
+    }
+
+    auto ripple(const float2 origin) const -> float {
+        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return ripples.sample(smooth, float3((origin - float2(region.corner)) / float2(region.size), 0.5F), metal::level(0.0F)).r;
+    }
+
+    // --- [RELIEF]
+
     auto raised(const float2 origin, const float footprint) const -> float3 {
-        return over(footprint, float3(0.0F), [&](const float3 held, const uint band, const float share) { return share > 0.0F ? held + share * plane(origin, band, 0U).xyz : held; });
+        const float carried = carries(origin, footprint);
+        const float3 start(0.0F, carried > 0.0F ? carried * ripple(origin) : 0.0F, 0.0F);
+        return over(footprint, start, [&](const float3 held, const uint band, const float share) { return share > 0.0F ? held + share * plane(origin, band, 0U).xyz : held; });
     }
 
     auto relief(const float2 origin, const float footprint) const -> Water_relief {
-        return over(footprint, Water_relief{}, [&](const Water_relief held, const uint band, const float share) {
+        const float carried = carries(origin, footprint);
+        const auto rippled = [&] {
+            const float reach = texel();
+            const auto height = [&](const float2 at) { return ripple(at); };
+            return carried * Water_relief{float3(0.0F, ripple(origin), 0.0F), central_difference(height, origin, reach) / (2.0F * reach)};
+        };
+        return over(footprint, carried > 0.0F ? rippled() : Water_relief{}, [&](const Water_relief held, const uint band, const float share) {
             return share > 0.0F ? held + share * Water_relief::of(plane(origin, band, 0U), plane(origin, band, 1U)) : held;
         });
     }
@@ -198,21 +244,41 @@ struct Water_surface {
 
 struct Water_window {
     effect_water_window held;
+    float tile;
 
     auto size(const uint ring) const -> float { return held.size * metal::exp2(float(ring)); }
+
+    auto folded(const float2 place) const -> float2 { return tile > 0.0F ? place - tile * metal::rint((place - float2(held.center)) / tile) : place; }
 
     auto ring(const float2 place) const -> uint {
         const float2 beside = metal::abs(place - float2(held.center));
         return uint(metal::ceil(metal::max(metal::log2(2.0F * metal::max(beside.x, beside.y) / held.size), 0.0F)));
     }
 
-    auto place(const float2 share, const uint ring) const -> float2 { return float2(held.center) + (share - 0.5F) * size(ring); }
+    // --- [CELLS]
 
-    auto read(const metal::texture2d_array<float> planes, const float2 place) const -> float4 {
-        constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    auto place(const uint2 cell, const uint ring, const uint side) const -> float2 { return float2(held.center) + ((float2(cell) + 0.5F) / float(side) - 0.5F) * size(ring); }
+
+    auto cell(const float2 place, const uint ring, const uint side) const -> float2 { return ((place - float2(held.center)) / size(ring) + 0.5F) * float(side) - 0.5F; }
+
+    auto age(const metal::texture2d_array<uint, metal::access::read> ages, const int2 cell, const uint ring) const -> uint {
+        const int side = int(ages.get_width());
+        return ages.read(uint2(tile > 0.0F ? (cell + side) % side : metal::clamp(cell, 0, side - 1)), ring).r;
+    }
+
+    auto foam(const metal::texture2d_array<uint, metal::access::read> ages, const float2 origin) const -> float {
+        const float2 place = folded(origin);
         const uint found = ring(place);
-        const bool holds = !metal::is_null_texture(planes) && found < held.rings;
-        return holds ? planes.sample(smooth, (place - float2(held.center)) / size(found) + 0.5F, found, metal::level(0.0F)) : float4(0.0F);
+        const auto covered = [&] {
+            const float2 at = cell(place, found, ages.get_width());
+            const float2 first = metal::floor(at);
+            const auto row = [&](const int down) {
+                const auto share = [&](const int across) { return effect_water_foam_share(age(ages, int2(first) + int2(across, down), found)); };
+                return metal::mix(share(0), share(1), at.x - first.x);
+            };
+            return metal::mix(row(0), row(1), at.y - first.y);
+        };
+        return !metal::is_null_texture(ages) && found < held.rings ? covered() : 0.0F;
     }
 };
 

@@ -27,7 +27,7 @@ public static class ModelStyles {
             Fill = Some<WidgetPaint>(tag.Ground),
             Halo = Some<WidgetPaint>(tag.Ground),
             HaloWidth = Some((double)theme.Stem),
-            Face = label.Face.Family,
+            Face = label.TextStyle.Family,
             FontSize = Some<Scalar>(label.Size),
         };
         return WidgetStyleSheet.Empty
@@ -47,8 +47,8 @@ public static class HostTheme {
 
     // --- [READS]
 
-    public static IO<(TextFace Face, float Size)> Font(Rhino.UI.Fonts.Style style = Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size size = Rhino.UI.Fonts.Size.Normal)
-        => IO.lift(() => Rhino.UI.Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextFace {
+    public static IO<(TextStyle Style, float Size)> Font(Rhino.UI.Fonts.Style style = Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size size = Rhino.UI.Fonts.Size.Normal)
+        => IO.lift(() => Rhino.UI.Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextStyle {
             Family = font.Name,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
@@ -60,14 +60,14 @@ public static class HostTheme {
                 new(RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
-                font.Face, font.Size, float.Max(20f, MathF.Ceiling(font.Size * 1.9f)), Rounding.Standard.Share, NodaTime.Duration.FromSeconds(1d / 30d),
+                font.Style, font.Size, float.Max(20f, MathF.Ceiling(font.Size * 1.9f)), Rounding.Standard.Share, NodaTime.Duration.FromSeconds(1d / 30d),
                 doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)), fonts) { Choices = DisplayChoice.Current })
             select appearance).OnMainThread;
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Read(platform.Fonts, doc).Map(rhino => platform with {
             ColorScheme = platform.ColorScheme with { Ground = rhino.ColorScheme.Ground, Ink = rhino.ColorScheme.Ink },
-            Face = OperatingSystem.IsMacOS() ? platform.Face : platform.Face.Combine(rhino.Face),
+            TextStyle = OperatingSystem.IsMacOS() ? platform.TextStyle : platform.TextStyle.Combine(rhino.TextStyle),
             TextSize = OperatingSystem.IsMacOS() ? platform.TextSize : rhino.TextSize,
             Format = rhino.Format,
         });

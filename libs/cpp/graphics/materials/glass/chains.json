@@ -92,17 +92,17 @@
             { "stage": "material_came", "base": "narrow_lead" }
         ],
         "leaded_roundels": [
-            { "stage": "material_units", "base": "quarries", "cell": "roundel", "size": [0.189, 0.189], "angle": 0.0, "tolerance": { "tilt": [0.008, 0.008], "reach": 0.1, "span": 1.0 } },
+            { "stage": "material_units", "base": "quarries", "bond": "roundel", "size": [0.189, 0.189], "angle": 0.0, "tolerance": { "tilt": [0.008, 0.008], "reach": 0.1, "span": 1.0 } },
             { "stage": "material_glass", "base": "roundel", "tint_spread": 0.35, "pane": 1 },
             { "stage": "material_came", "base": "lead" }
         ],
         "stained_lights": [
-            { "stage": "material_units", "base": "quarries", "cell": "hexagon", "size": [0.09, 0.09], "angle": 0.0 },
+            { "stage": "material_units", "base": "quarries", "bond": "hexagon", "size": [0.09, 0.09], "angle": 0.0 },
             { "stage": "material_glass", "base": "stained_lights" },
             { "stage": "material_came", "base": "lead" }
         ],
         "fused_glass_tiles": [
-            { "stage": "material_units", "base": "quarries", "angle": 0.0, "cell": "stack", "size": [0.03, 0.03], "joint": [0.0, 0.0], "edge": { "width": 0.004, "depth": 0.0012, "fullness": 2.0, "corner": 0.002 }, "depth": 0.0 },
+            { "stage": "material_units", "base": "quarries", "angle": 0.0, "bond": "stack", "size": [0.03, 0.03], "joint": [0.0, 0.0], "edge": { "width": 0.004, "depth": 0.0012, "fullness": 2.0, "corner": 0.002 }, "depth": 0.0 },
             { "stage": "material_glass", "base": "fused_tiles" }
         ],
         "old_leaded_window": {
@@ -157,7 +157,7 @@
             "width": 0.15,
             "stages": [
                 { "stage": "material_glass", "base": "flashed_cobalt" },
-                { "stage": "material_etching", "base": "etched", "screen": { "dots": { "spacing": [0.012, 0.0103923], "margin": [0.006, 0.0051962], "stagger": 0.5 }, "diameter": 0.007 }, "depth": 0.00045 }
+                { "stage": "material_etching", "base": "etched", "stencil": { "ground": "corner", "rows": { "spacing": [0.012, 0.0103923], "margin": [0.006, 0.0051962], "stagger": 0.5 }, "extent": [0.007, 0.007] }, "depth": 0.00045 }
             ]
         },
         "fritted_glass": {
@@ -369,46 +369,14 @@
                 { "stage": "material_impact", "base": "edge_blow" }
             ]
         },
-        "monocrystalline_module": [
-            { "stage": "material_photovoltaic", "base": "monocrystalline" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "silver_frame" }
-        ],
-        "half_cut_module": [
-            { "stage": "material_photovoltaic", "base": "half_cut" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "silver_frame" }
-        ],
-        "black_module": [
-            { "stage": "material_photovoltaic", "base": "black" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "black_frame" }
-        ],
-        "bifacial_module": [
-            { "stage": "material_photovoltaic", "base": "bifacial" },
-            { "stage": "material_cover_glass", "base": "solar", "thickness": 0.002 },
-            { "stage": "material_framing", "base": "silver_frame" }
-        ],
-        "shingled_module": [
-            { "stage": "material_photovoltaic", "base": "shingled" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "black_frame" }
-        ],
-        "back_contact_module": [
-            { "stage": "material_photovoltaic", "base": "back_contact" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "black_frame" }
-        ],
-        "polycrystalline_module": [
-            { "stage": "material_photovoltaic", "base": "polycrystalline" },
-            { "stage": "material_cover_glass", "base": "solar" },
-            { "stage": "material_framing", "base": "silver_frame" }
-        ],
-        "cadmium_telluride_module": [
-            { "stage": "material_photovoltaic", "base": "cadmium_telluride" },
-            { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.0028, "glass": "low_iron_glass" },
-            { "stage": "material_framing", "base": "black_frame" }
-        ],
+        "monocrystalline_module": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "half_cut_module": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "black_module": [{ "stage": "material_photovoltaic", "base": "black" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "bifacial_module": [{ "stage": "material_photovoltaic", "base": "bifacial" }, { "stage": "material_cover_glass", "base": "solar", "thickness": 0.002 }, { "chain": "silver_frame" }],
+        "shingled_module": [{ "stage": "material_photovoltaic", "base": "shingled" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "back_contact_module": [{ "stage": "material_photovoltaic", "base": "back_contact" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "black_frame" }],
+        "polycrystalline_module": [{ "stage": "material_photovoltaic", "base": "polycrystalline" }, { "stage": "material_cover_glass", "base": "solar" }, { "chain": "silver_frame" }],
+        "cadmium_telluride_module": [{ "stage": "material_photovoltaic", "base": "cadmium_telluride" }, { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.0028, "glass": "low_iron_glass" }, { "chain": "black_frame" }],
         "amorphous_silicon_module": [
             { "stage": "material_photovoltaic", "base": "amorphous_silicon" },
             { "stage": "material_cover_glass", "base": "tabletop", "thickness": 0.0032, "glass": "low_iron_glass" }
@@ -435,17 +403,41 @@
                     "lane": "share"
                 }
             },
-            { "stage": "material_framing", "base": "silver_frame" }
+            { "chain": "silver_frame" }
         ],
         "hailed_module": {
             "synonyms": ["hail damaged solar panel", "shattered solar panel"],
             "source": "Chosen for one stone of hail that broke the glass and the wafers under it in a share of the modules",
             "width": 2.0,
+            "stages": [{ "stage": "material_photovoltaic", "base": "half_cut" }, { "stage": "material_cover_glass", "base": "solar" }, { "stage": "material_impact", "base": "hail" }, { "chain": "silver_frame" }]
+        },
+        "silver_frame": {
+            "synonyms": ["aluminum frame", "clear anodized frame"],
+            "width": 0.5,
             "stages": [
-                { "stage": "material_photovoltaic", "base": "half_cut" },
-                { "stage": "material_cover_glass", "base": "solar" },
-                { "stage": "material_impact", "base": "hail" },
-                { "stage": "material_framing", "base": "silver_frame" }
+                {
+                    "stage": "material_layer",
+                    "base": "frame",
+                    "with": [
+                        { "stage": "material_alloy", "base": "aluminum" },
+                        { "stage": "material_metal_finish", "base": "caustic" }
+                    ]
+                }
+            ]
+        },
+        "black_frame": {
+            "synonyms": ["black anodized frame"],
+            "width": 0.5,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "base": "frame",
+                    "with": [
+                        { "stage": "material_alloy", "base": "aluminum" },
+                        { "stage": "material_metal_finish", "base": "bead_blast" },
+                        { "stage": "material_paint", "coats": [{ "name": "finish", "base": "anodic_black" }] }
+                    ]
+                }
             ]
         }
     }

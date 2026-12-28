@@ -80,10 +80,9 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
             ReadoutFormat.Measured { Notation: Notation.Number { Decimals: var places, Suffix: var suffix } }
                 => new rhino_format { kind = rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Text(suffix) },
             ReadoutFormat.Measured { Notation: Notation.Spatial { Power: var power, Places: var places } }
-                => new rhino_format { kind = rhino_format_kind.length, factor = 1d, dimension = power, digits = places.IfNone(-1) },
+                => new rhino_format { kind = rhino_format_kind.length, dimension = power, digits = places.IfNone(-1) },
             ReadoutFormat.Measured { Notation: Notation.Angle { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.angle,
-                factor = 1d,
                 dimension = 1,
                 digits = places.IfNone(-1),
                 angle = unit switch {
@@ -106,14 +105,13 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
                 kind = rhino_format_kind.item,
-                factor = 1d, dimension = 1, digits = -1, items = _texts.Add(labels, Text),
+                dimension = 1, digits = -1, items = _texts.Add(labels, Text),
             },
         }));
 
     private rhino_format Split(Seq<SplitPiece> pieces)
         => new() {
             kind = rhino_format_kind.split,
-            factor = 1d,
             dimension = 1,
             digits = -1,
             pieces = _pieces.Add(pieces, piece => new rhino_piece { radix = piece.Radix, separator = Text(piece.Separator), padding = piece.Padding }),
@@ -248,7 +246,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
 
     private rhino_transition Transition(Option<TimingCurve> timing, bool lessMotion, bool fadesOnly)
         => timing.Filter(_ => !lessMotion || fadesOnly)
-            .Map(curve => rows.Settled(Motion.Timed(lessMotion && curve is TimingCurve.Eased { Easing: { Y1: < 0d or > 1d } or { Y2: < 0d or > 1d } } eased
+            .Map(curve => rows.Settled(PartMotion.Timed(lessMotion && curve is TimingCurve.Eased { Easing: { Y1: < 0d or > 1d } or { Y2: < 0d or > 1d } } eased
                 ? eased with { Easing = Easing.EaseOut } : curve, lessMotion)))
             .IfNone(default(rhino_transition));
 

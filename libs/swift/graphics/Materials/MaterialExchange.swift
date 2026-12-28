@@ -18,6 +18,30 @@ public enum MaterialShape: Sendable {
     case mesh(MaterialScene.Mesh)
 }
 
+struct PictureFile: Sendable {
+    let name: String
+    let lanes: Int
+    var isDeep = false
+    var isColor = false
+    var text: OrderedDictionary<String, String> = [:]
+
+    func opened(in folder: URL, over domain: MaterialProgram.Domain) throws(RenderingError) -> PNGWriter {
+        let texel = domain.placement.texel
+        let picture = PNG(
+            width: domain.width, height: domain.height, channels: lanes, isDeep: isDeep, isColor: isColor, pixelsPerMeter: texel > 0 ? UInt32(clamping: Int((1 / texel).rounded())) : 0, text: text)
+        return try PNGWriter(picture, to: folder.appending(component: name))
+    }
+
+    func samples(_ values: [SIMD4<Float>]) -> [UInt16] {
+        let full = Float(isDeep ? UInt16.max : UInt16(UInt8.max))
+        return (0..<values.count * lanes).map { place in
+            let (texel, lane) = place.quotientAndRemainder(dividingBy: lanes)
+            let share = min(1, max(0, values[texel][lane]))
+            return UInt16(((isColor && lane < 3 ? share.encodedSRGB : share) * full).rounded())
+        }
+    }
+}
+
 struct ExchangePicture: Sendable {
     enum Fit: Sendable {
         case unit
@@ -90,10 +114,11 @@ struct MeasuredPicture: Sendable {
         let isHeld = SIMD4<Float>((0..<4).map { lane -> Float in (lane < 3 && picture.isColor ? isColorful : varies(lane)) ? 1 : 0 })
         return { surface in
             let value = picture.pack(surface)
-            let shown = (picture.isWhole ? value : (value - least) / span * isHeld + (1 - isHeld)).clamped(lowerBound: .zero, upperBound: .one)
-            return picture.isColor ? SIMD4(shown.x.encodedSRGB, shown.y.encodedSRGB, shown.z.encodedSRGB, shown.w) : shown
+            return picture.isWhole ? value : (value - least) / span * isHeld + (1 - isHeld)
         }
     }
+
+    func file(of stem: String) -> PictureFile { PictureFile(name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor) }
 }
 
 // --- [READING] -------------------------------------------------------------------------
@@ -104,49 +129,50 @@ extension MaterialBake {
     ) { held, property in held | 1 << UInt64(Int(property.rawValue) / SIMD4<Float>.scalarCount) }
 
     func measured(_ pictures: [ExchangePicture], within measure: material_measure) async throws(RenderingError) -> [String: MeasuredPicture] {
-        let parts = try await texels(within: measure) { texels in
-            texels.reduce(into: pictures.map { _ in MeasuredPicture.Bounds() }) { held, texel in
-                let surface = material_exchanged(texel.texel)
-                (texel.isCovered ? pictures.indices : 0..<0).forEach { index in held[index].take(pictures[index].pack(surface)) }
-            }
-        }
-        let bounds = parts.reduce(pictures.map { _ in MeasuredPicture.Bounds() }) { held, part in zip(held, part).map { one, other in one.joined(other) } }
+        let bounds = try await bounds(of: pictures.map(\.pack), within: measure, material_exchanged)
         let found = Dictionary(uniqueKeysWithValues: zip(pictures, bounds).map { picture, bounds in (picture.suffix, MeasuredPicture(picture: picture, bounds: bounds)) })
         return found.filter { _, held in held.picture.weight.map { weight in (found[weight.suffix]?.most[weight.lane] ?? 0) > 0 } ?? true }
     }
 
-    func encoded(_ pictures: some Collection<MeasuredPicture>, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [String: Data] {
-        let maps = pictures.filter(\.isMap).map { map in (map: map, lanes: map.varies(3) ? 4 : 3, store: map.storing) }
-        let parts = try await texels(within: measure, progress: progress) { texels in
-            let surfaces = texels.map { texel in material_exchanged(texel.texel) }
-            return maps.map { map, lanes, store in
-                let values = surfaces.map(store)
-                let full = Float(map.picture.isDeep ? UInt16.max : UInt16(UInt8.max))
-                let samples = (0..<values.count * lanes).map { place in UInt16((values[place / lanes][place % lanes] * full).rounded()) }
-                return map.picture.isDeep ? samples.withUnsafeBytes { bytes in unsafe Data(bytes) } : Data(samples.map(UInt8.init(truncatingIfNeeded:)))
+    func bounds<Surface: Sendable>(
+        of reads: [@Sendable (Surface) -> SIMD4<Float>], within measure: material_measure, _ lower: @escaping @Sendable (material_texel) -> Surface
+    ) async throws(RenderingError) -> [MeasuredPicture.Bounds] {
+        var bounds = reads.map { _ in MeasuredPicture.Bounds() }
+        try await texels(within: measure) { texels in
+            texels.reduce(into: reads.map { _ in MeasuredPicture.Bounds() }) { held, texel in
+                let surface = lower(texel.texel)
+                (texel.isCovered ? reads.indices : 0..<0).forEach { index in held[index].take(reads[index](surface)) }
             }
+        } take: { parts in bounds = parts.reduce(bounds) { held, part in zip(held, part).map { one, other in one.joined(other) } } }
+        return bounds
+    }
+
+    func write<Surface: Sendable>(
+        _ files: [(file: PictureFile, store: @Sendable (Surface) -> SIMD4<Float>)], to folder: URL, within measure: material_measure, progress: (@Sendable (Double) async -> Void)?,
+        _ lower: @escaping @Sendable (material_texel) -> Surface
+    ) async throws(RenderingError) {
+        let writers = try files.map { file, _ throws(RenderingError) in try file.opened(in: folder, over: domain) }
+        try await texels(within: measure, progress: progress) { texels in
+            let surfaces = texels.map { texel in lower(texel.texel) }
+            return files.map { file, store in file.samples(surfaces.map(store)) }
+        } take: { parts async throws(RenderingError) in
+            _ = try await writers.indices.concurrentMap { index async throws(RenderingError) in try await writers[index].append(parts.flatMap { part in part[index] }) }
         }
-        let files = try maps.enumerated().map { index, held throws(RenderingError) in
-            let picture = held.map.picture
-            let pixels = parts.reduce(into: Data()) { held, part in held.append(part[index]) }
-            let raster = PackedRaster(pixels: pixels, width: domain.width, height: domain.height, channels: held.lanes, bits: picture.isDeep ? 16 : 8, isColor: picture.isColor)
-            return (picture.suffix, try raster.png(stating: [], texel: domain.placement.texel))
-        }
-        return Dictionary(uniqueKeysWithValues: files)
     }
 
     func texels<Part: Sendable>(
-        within measure: material_measure, progress: (@Sendable (Double) async -> Void)? = nil, _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part
-    ) async throws(RenderingError) -> [Part] {
+        within measure: material_measure, progress: (@Sendable (Double) async -> Void)? = nil, _ read: @escaping @Sendable ([(texel: material_texel, isCovered: Bool)]) -> Part,
+        take: ([Part]) async throws(RenderingError) -> Void
+    ) async throws(RenderingError) {
         let (uniform, mask, isLaid) = (measure.least, measure.varying & Self.read, domain.positions != nil)
         let rows = (0..<UInt64.bitWidth).filter { row in mask >> UInt64(row) & 1 == 1 }
         let (width, step) = (domain.width, max(1, (1 << 16) / domain.width))
-        var parts = rows.isEmpty ? [read([(uniform, true)])] : []
+        try await take(rows.isEmpty ? [read([(uniform, true)])] : [])
         try await bands(over: rows.isEmpty ? 0..<0 : 0..<domain.height, progress: progress) { lines async throws(RenderingError) in
             let texture = try texture(of: lines, rows: rows.count)
             try await write(Window(rows: texture, rowMask: mask, first: .init(x: 0, y: UInt32(lines.lowerBound))))
             let planes = rows.indices.map(texture.texels(slice:))
-            parts += await stride(from: 0, to: lines.count, by: step).map { first in first * width..<min(lines.count, first + step) * width }.concurrentMap { texels in
+            let parts = await stride(from: 0, to: lines.count, by: step).map { first in first * width..<min(lines.count, first + step) * width }.concurrentMap { texels in
                 read(
                     texels.map { texel in
                         var held = uniform
@@ -156,8 +182,8 @@ extension MaterialBake {
                         return (held, !isLaid || held.coverage > 0)
                     })
             }
+            try await take(parts)
         }
-        return parts
     }
 }
 
@@ -263,7 +289,7 @@ extension MaterialLibrary {
         let laid = unsafe runtime.atlas_domain_read(atlas)
         func texture(_ held: UnsafeMutableRawPointer?) -> (any MTLTexture)? { unsafe held.flatMap { held in unsafe Unmanaged<AnyObject>.fromOpaque(held).takeUnretainedValue() as? any MTLTexture } }
         return unsafe MaterialProgram.Domain(
-            placement: laid.placement, width: texels.x, height: texels.y, positions: texture(laid.positions), charts: texture(laid.charts), across: laid.across, down: laid.down,
-            padding: Int(laid.padding))
+            placement: laid.placement, width: texels.x, height: texels.y, positions: texture(laid.positions), charts: texture(laid.charts),
+            continuations: Array(UnsafeBufferPointer(start: laid.continuations, count: laid.continuation_count)), across: laid.across, down: laid.down, padding: Int(laid.padding))
     }
 }

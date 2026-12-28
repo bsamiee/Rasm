@@ -2,6 +2,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "restoration.h"
@@ -94,11 +95,6 @@ auto curvature(const Light light) {
     output.write(float4(restoration::rgb_to_opponent * restoration::stabilized(color.rgb, profiled(parameters, measured)), 1.0F), position);
 }
 
-[[kernel]] void imaging_noise_halved(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> finer [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(finer.sample(half_step, 2.0F * float2(position) + 1.0F), position);
-}
-
 [[kernel, required_threads_per_threadgroup(noise_side, noise_side, 1U)]] void imaging_noise_deviations(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Noise_measurement& parameters [[buffer(0)]],
@@ -126,8 +122,7 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::read> deviations [[texture(2)]],
     constant Noise_reduction& parameters [[buffer(0)]],
     const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]],
-    const uint lane [[thread_index_in_threadgroup]]) {
+    const uint2 size [[threads_per_threadgroup]]) {
     constexpr uint patch = 1U;
     constexpr uint reach = 2U;
     constexpr uint border = reach + patch;
@@ -164,19 +159,7 @@ auto curvature(const Light light) {
         const float3 kept = metal::select(float3(1.0F), mean[2] / (mean[1] * mean[1]), wanted);
         return float4(center + metal::select(float3(0.0F), mean[0] / mean[1], wanted), metal::dot(kept, float3(1.0F / 3.0F)));
     };
-    const uint2 span = size + 2U * border;
-    const auto shared = [&] {
-        const auto read = seen(position - local);
-        const uint lanes = size.x * size.y;
-        const uint texels = span.x * span.y;
-        each(Steps<capacity>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint index = lane + turn * lanes;
-            tile[index] = metal::packed_float3(read(uint2(index % span.x, index / span.x)));
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return filtered([&](const uint2 at) { return float3(tile[(local.y + at.y) * span.x + local.x + at.x]); });
-    };
-    output.write(span.x * span.y <= capacity ? shared() : filtered(seen(position)), position);
+    output.write(windowed(tile, size + 2U * border, position, local, size, seen, filtered), position);
 }
 
 [[kernel]] void imaging_noise_merged(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -184,11 +167,11 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
     metal::texture2d<float, metal::access::sample> replaced [[texture(3)]]) {
     const uint2 position = grid_position();
-    const float2 at = 0.5F * shading::sample_position(position);
+    const float2 at = shading::sample_position(position) / float2(texture_extent(filtered));
     const float4 fine = filtered.read(position);
-    const float4 quieter = coarse.sample(half_step, at);
+    const float4 quieter = coarse.sample(linear_uv, at);
     constexpr float carried = 0.25F * 0.75F * 0.75F;
-    output.write(float4(fine.rgb + quieter.rgb - replaced.sample(half_step, at).rgb, metal::mix(fine.a, quieter.a, carried)), position);
+    output.write(float4(fine.rgb + quieter.rgb - replaced.sample(linear_uv, at).rgb, metal::mix(fine.a, quieter.a, carried)), position);
 }
 
 [[kernel]] void imaging_noise_restored(metal::texture2d<float, metal::access::write> output [[texture(0)]],

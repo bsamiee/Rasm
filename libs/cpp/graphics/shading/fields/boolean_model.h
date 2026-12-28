@@ -87,7 +87,7 @@ struct Boolean_element {
 // --- [MARKS]
 
 struct Mark_law {
-    static constexpr constant float widest MEANING("Deviations past which no mark is drawn") = 2.5F;
+    static constexpr constant float widest MEANING("Deviations at which the largest and the smallest marks stand") = 2.5F;
 
     float size MEANING("Median length or diameter");
     float size_spread MEANING("Deviation of the logarithm of size") = 0.0F;
@@ -98,7 +98,16 @@ struct Mark_law {
 
     auto turned(const float draw) const -> float { return angle + angle_spread * (angle_spread > 1.0F ? 2.0F * draw - 1.0F : metal::clamp(normal_quantile(draw), -widest, widest)); }
 
-    auto mean_square() const -> float { return size * size * metal::exp(2.0F * size_spread * size_spread); }
+    MEANING("Mean of a power of the sizes they are drawn at") auto mean(const float power) const -> float {
+        const float shift = power * size_spread;
+        const float between = metal::exp(0.5F * shift * shift) * (normal_survival(shift - widest) - normal_survival(shift + widest));
+        const float ends = normal_survival(widest) * (metal::exp(widest * shift) + metal::exp(-widest * shift));
+        return metal::powr(size, power) * (between + ends);
+    }
+
+    MEANING("Size with half of the total of that power on either side") auto carrying(const float power) const -> float {
+        return size * metal::exp(size_spread * metal::min(power * size_spread, widest));
+    }
 
     auto longest() const -> float { return size * metal::exp(widest * size_spread); }
 

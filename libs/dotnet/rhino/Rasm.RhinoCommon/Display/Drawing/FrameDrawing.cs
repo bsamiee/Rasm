@@ -24,16 +24,9 @@ public static class FrameDrawing {
     private static readonly double s_pixelsPerMillimeter = 96d * Length.FromMillimeters(1d).Inches.ToDouble();
 
     extension(DisplayPipeline pipeline) {
-        private unsafe Option<rhino_frame> Facts {
-            get {
-                if (!Native.Available)
-                    return None;
-                rhino_frame frame = default;
-                rhino_status status = HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, &frame, pass: null);
-                GC.KeepAlive(pipeline);
-                return Conversions.Present(status is rhino_status.done, frame);
-            }
-        }
+        private unsafe Option<rhino_frame> Facts
+            => Native.Value<rhino_frame>(pipeline, frame => HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline),
+                RhinoMath.ZeroTolerance, draws: false, frame, pass: null, clip_planes: default), pipeline).ToOption();
 
         public bool IsCapturing
             => pipeline.Facts.Map(static frame => (frame.flags & (rhino_frame_flags.requires_complete_draw | rhino_frame_flags.printing | rhino_frame_flags.view_capture)) is not rhino_frame_flags.none)

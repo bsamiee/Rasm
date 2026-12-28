@@ -55,7 +55,7 @@ static inline uint64_t imaging_distance_bytes(const imaging_distance_transform t
 #endif
 #else
 
-// --- [SHADER_TYPES] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Site_column {
     static constexpr constant uint longest = SHRT_MAX;
@@ -144,7 +144,7 @@ struct Nearest_sites {
     }
 };
 
-// --- [SHADER_OPERATIONS] ---------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto offset_storage(device packed_ushort2* const storage, const uint2 extent, const imaging_distance_transform transform) -> device short* {
     return reinterpret_cast<device short*>(storage + imaging_distance_sets(transform) * imaging_distance_laps(transform.down) * extent.x * extent.y);

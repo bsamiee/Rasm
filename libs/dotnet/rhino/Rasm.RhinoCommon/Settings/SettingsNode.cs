@@ -9,7 +9,6 @@ using Microsoft.Extensions.Configuration;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
@@ -349,7 +348,7 @@ internal static class SettingAccess {
             typeof(string),
             (entry, rest) => s_text.Read(entry, rest).Bind(found => found.Bind(Conversions.Present).Traverse(text => Read(entry.Name, text)).As()),
             (entry, rest, value) => s_text.Write(entry, rest,
-                typeof(T).IsEnum ? Enum.Format(typeof(T), value, rest ? "D" : "G") : JsonSerializer.Serialize(value, DictionaryCodec.Options)),
+                typeof(T).IsEnum ? Enum.Format(typeof(T), value, rest ? "D" : "G") : JsonSerializer.Serialize(value, RhinoJson.Options)),
             (node, key, check) => s_text.Guard(node, key, text => Read(key, text).Exists(check)));
     }
 

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/domain.hpp"
@@ -76,29 +77,31 @@ struct simulation_particles {
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Failure;
 using graphics::scheduling::refused;
 using graphics::scheduling::reported;
-using graphics::scheduling::viewed;
 using graphics::simulation::Particles;
 
 }
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCENE]
 
 Particles::Design::Design(const simulation_particle_design& design)
     : stated{design}, air{design.fluid != nullptr ? design.fluid->held.track : nullptr} {
-    stated.fields = nodes.fields(viewed(design.fields, design.field_count), particle_fields).data();
-    stated.sources = nodes.hold(viewed(design.sources, design.source_count), source_bytes).data();
-    stated.forces = nodes.hold(viewed(design.forces, design.force_count), force_bytes).data();
+    stated.fields = nodes.fields(borrowed(design.fields, design.field_count), particle_fields).data();
+    stated.sources = nodes.hold(borrowed(design.sources, design.source_count), source_bytes).data();
+    stated.forces = nodes.hold(borrowed(design.forces, design.force_count), force_bytes).data();
     stated.fluid = nullptr;
 }
 
 auto Particles::scene(const simulation_particle_design& stated, double) const -> std::expected<Scene, Failure> {
-    return valid({bounded(domain_)}).and_then([&] { return Plan::accepted(step_of(Design{stated}, 0.0, 1.0), {}); }).transform([&] {
+    return scheduling::valid({bounded(domain_)}).and_then([&] { return Plan::accepted(step_of(Design{stated}, 0.0, 1.0), {}); }).transform([&] {
         const auto design = std::make_shared<const Design>(stated);
         const auto textures = design->nodes.textures() | std::views::transform([](void* texture) static -> id<MTLAllocation> { return (__bridge id<MTLTexture>)texture; });
         Needs needs{.named = textures | std::ranges::to<std::vector>(), .passing = stated.passing != 0U};
@@ -107,7 +110,7 @@ auto Particles::scene(const simulation_particle_design& stated, double) const ->
     });
 }
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [STEPS]
 
 auto Particles::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
     constexpr auto wanted = std::uint64_t{1} << simulation_particles_role_particles | std::uint64_t{1} << simulation_particles_role_order | std::uint64_t{1} << simulation_particles_role_store;
@@ -139,25 +142,26 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
     return named ? solved(*named) : refused(named.error());
 }
 
-}
+// --- [INTERFACE]
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_particles_create(
+extern "C" auto simulation_particles_create(
     simulation_world* world, const simulation_domain* domain, uint32_t capacity, const simulation_particle_design* design, simulation_particles** particles, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return created(*world, Particles{*domain, capacity}, *design, particles); });
 }
 
-auto simulation_particles_edit(simulation_particles* particles, const simulation_particle_design* design, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_particles_edit(simulation_particles* particles, const simulation_particle_design* design, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return particles->held.edit(*design); });
 }
 
-auto simulation_particles_buffers_read(const simulation_particles* particles, const simulation_frame* frame, simulation_particle_buffers* buffers, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_particles_buffers_read(const simulation_particles* particles, const simulation_frame* frame, simulation_particle_buffers* buffers, void** error) noexcept
+    -> scheduling_status {
     return reported(error, [&] {
         return particles->held.state(*frame).transform(
             [&](const Particles::State& state) { *buffers = {.particles = state.particles, .order = state.order, .store = state.store, .time = frame->held->time()}; });
     });
 }
 
-auto simulation_particles_destroy(simulation_particles* _Nullable particles) noexcept -> void { std::default_delete<simulation_particles>{}(particles); }
+extern "C" auto simulation_particles_destroy(simulation_particles* _Nullable particles) noexcept -> void { std::default_delete<simulation_particles>{}(particles); }
+
+}

@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
@@ -44,7 +44,7 @@ internal static class ArchWidget {
     public static WidgetDefinition<ArchState> Opening { get; } = Over(
         ArchParts.Controls.Filter(static handle => handle.Value.Key != ArchParameters.Depth.Key), proposed: true, opening: true);
 
-    private static WidgetDefinition<ArchState> Over(Seq<Handle<ArchState>> handles, bool proposed = false, bool opening = false) {
+    private static WidgetDefinition<ArchState> Over(Seq<PropertyHandle<ArchState>> handles, bool proposed = false, bool opening = false) {
         WidgetDefinition<ArchState> controls = new(handles);
         Widget Handles(WidgetState<ArchState> state) => controls.Of(state).Styled(s_figures);
         Widget Model(WidgetState<ArchState> state) {
@@ -62,7 +62,7 @@ internal static class ArchWidget {
 
         Widget InView(WidgetState<ArchState> state, ViewportRef row) {
             Widget crown = Crown(state, DraftingAids.Current(row.Viewport));
-            return DetailViewport.Of(row.Viewport).Map(screen => {
+            return CalloutViewport.Of(row.Viewport).Map(screen => {
                 ArchState arch = state.Value;
                 bool open = arch.Menu.Exists(menu => menu.Viewport.ForAll(id => id == screen.Id));
                 (Widget menu, Seq<SKRect> trigger, Seq<ArchState> shown) = state.Field.IsNone && !state.Held && arch.Draft.IsNone
@@ -103,7 +103,7 @@ internal static class ArchWidget {
         bool diagram = !field && !state.Held && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
             && current.Primary.ForAll(primary => primary.Owner == current.Owner);
         bool plotted = diagram && inspect && state.Inspecting && ThrustDrawing.SelectedBed(state.Hovered, current.Owner).IsSome;
-        Option<DetailPlacement> detail = inspect && !plotted ? view.Inspect(state) : None;
+        Option<CalloutPlacement> detail = inspect && !plotted ? view.Inspect(state) : None;
         ArchDetail remaining = detail.Map(view.Avoiding).IfNone(view);
         return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, remaining, diagram, comparing, plotted, field)))
             + detail.Map(static placed => placed.Widget).IfNone(Widget.Empty);

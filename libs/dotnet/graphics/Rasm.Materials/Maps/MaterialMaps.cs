@@ -129,7 +129,7 @@ public sealed record MaterialMaps {
                select Holding(shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel().Select(property => Covering(property).With(part.Covering(property)))]);
     }
 
-    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
+    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, the largest number where a part holds it, and an identity names nothing")]
     public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
         Seq<MaterialMaps> laid = parts.Map(row => new MaterialMaps(extent, row.Window, row.Part.Values, toSeq(row.Part.Planes).Map(plane => plane.At(extent, row.Window.Location)).Strict(), placement)).Strict();
         return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
@@ -140,21 +140,29 @@ public sealed record MaterialMaps {
                from maps in laid.FoldM(ground, static (held, part) => held.With(part)).As()
                select maps;
 
-        Vector4 Between(material_property property)
-            => property.Channel.Transform is material_transform.identity ? Vector4.Zero
-                : laid.Fold(Vector4.Zero, (sum, part) => sum + ((float)part.Window.Width * part.Window.Height * part.Covering(property).Mean)) / laid.Sum(static part => (float)part.Window.Width * part.Window.Height);
+        Vector4 Between(material_property property) => property.Channel.Transform is material_transform.identity ? Vector4.Zero : Open(laid.Map(part => part.Covering(property)).Strict());
+
+        static Vector4 Open(Seq<PropertyPlane> faces) {
+            LaneRange range = faces.Tail.Fold(faces[0].Range, static (held, face) => held.Joined(face.Range));
+            Vector4 mean = faces.Fold(Vector4.Zero, static (sum, face) => sum + ((float)face.Window.Width * face.Window.Height * face.Mean)) / faces.Sum(static face => (float)face.Window.Width * face.Window.Height);
+            return Vector4.ConditionalSelect(Vector4.Equals(range.Most, new Vector4(float.MaxValue)), range.Most,
+                Vector4.ConditionalSelect(Vector4.Equals(range.Least, new Vector4(-float.MaxValue)), range.Least, mean));
+        }
     }
 
     private PropertyPlane Covering(material_property property) => Plane(property).IfNone(() => PropertyPlane.Even(property, Extent, Window, Values.Texel.Values(property)));
 
     // --- [STATEMENTS]
 
-    [Description("Properties these maps state, varying or the same everywhere")]
-    public Seq<material_property> Properties => toSeq(Planes).Map(static plane => plane.Channel.Property) + Values.Properties;
+    [Description("Properties these maps state, varying or the same everywhere. A part of a wider one is listed where the rest of that one is not stated")]
+    public Seq<material_property> Properties => toSeq(Planes).Map(static plane => plane.Channel.Property) + toSeq(MaterialListing.Current.Channels)
+        .Filter(channel => !channel.Derived && Values.Includes(channel.Property) && (Widest(channel).Property == channel.Property || !Values.Includes(Widest(channel).Property)))
+        .Map(static channel => channel.Property);
 
     [Description("Whether these maps say what a property is. A derived one needs the property it shows, and no other source that was found to vary and is not held here. A source nobody states is as an unformed surface has it")]
     public bool States(material_property property)
-        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property)) && property.Sources.ForAll(Settled));
+        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property))
+            && !property.Sources.Exists(source => source.Lanes.Any(Values.Varying.Contains)));
 
     public Option<float> Constant(material_property property, int lane)
         => States(property) || _stated.Contains((int)property + lane) ? Range(property).Constant(lane) : None;
@@ -167,9 +175,6 @@ public sealed record MaterialMaps {
         => property.Channel.Derived ? Plane(property).Map(static plane => plane.Range).IfNone(() => _derived(property)) : LaneRange.Of(property, _least, _most);
 
     private bool Holds(material_property property) => property.Channel.Derived ? Plane(property).IsSome : property.Lanes.All(_stated.Contains);
-
-    private bool Settled(material_property source) => Enumerable.Range(0, source.Channel.Lanes)
-        .All(lane => _stated.Contains((int)source + lane) || Values.Texel.Values(source)[lane] == material_texel.Unformed.Values(source)[lane]);
 
     // --- [SAMPLES]
 
@@ -284,6 +289,7 @@ public sealed record MaterialMaps {
     public XxHash128 Digest(XxHash128 hash)
         => hash.ExtentValue(Extent).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
             .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Sequence(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
+            .Sequence(toSeq(Values.Varying.Order()), static (held, lane) => held.Integer(lane))
             .Sequence(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Channel.Property)));
 
     // --- [PICTURES]

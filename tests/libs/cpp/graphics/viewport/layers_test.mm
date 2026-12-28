@@ -100,7 +100,6 @@ auto drawn(const Subject& subject) -> std::vector<std::array<float, 4>> {
     };
     const auto finished = target(MTLPixelFormatRGBA32Float);
     const std::array<test::metal::Step, 1> steps{test::metal::Render_pass{
-        .label = "layers",
         .colors =
             {{.texture = finished, .clear = MTLClearColorMake(picture[0], picture[1], picture[2], 1)},
                 {.texture = target(MTLPixelFormatRGBA32Uint)},
@@ -123,7 +122,7 @@ auto drawn(const Subject& subject) -> std::vector<std::array<float, 4>> {
             {.vertex_entry = "viewport_fullscreen_vertex", .fragment_entry = "viewport_layers_resolve", .fragment_buffers = {read[2]}, .targets = writing(true)}
         }
     }};
-    return checked(gpu.run(steps).and_then([&](const auto&) { return gpu.read_texture<std::array<float, 4>>(finished); }));
+    return checked(gpu.run(steps).and_then([&] { return gpu.read_texture<std::array<float, 4>>(finished); }));
 }
 
 }

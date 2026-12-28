@@ -56,16 +56,16 @@ public sealed record StarInstrument(
     [Range(16, 1024)]
     public int Resolution { get; init; } = 256;
 
-    [Description("Points averaged over each texel, along a side")]
-    [Range(1, 32)]
-    public int Samples { get; init; } = 8;
+    [Description("Fours of points averaged over each texel, more for a star whose rings are finer than one. 0 for as many as its size needs")]
+    [Range(0, 256)]
+    public int Samples { get; init; } = 16;
+
+    [Description("Distance from the middle of the spread to the first dark ring in texels, in light of 550 nanometers")]
+    internal double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
 
     internal double Fringe => 2d * double.Sqrt((1d - Obstruction) / ((1d + Obstruction) * double.Pi * double.Pi * double.Pi));
 
-    internal Fin<Picture> Spread
-        => from open in Fault.Unless(Edges is 0 or >= 3 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Vanes, VaneWidth, Aperture))
-           from tile in PixelExtent.Validated(Resolution, Resolution)
-           select (Picture)new Picture.Generated(tile, new ProceduralField.InstrumentReach(new Picture.Generated(tile, new ProceduralField.InstrumentSpread(this))));
+    internal Fin<Unit> Valid => Fault.Unless(Edges is 0 or >= 3 && Resolution >= 16 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Resolution, Vanes, VaneWidth, Aperture));
 }
 
 public sealed record Starfield : IEffect<Starfield> {
@@ -79,7 +79,8 @@ public sealed record Starfield : IEffect<Starfield> {
             },
             ShortSideLength.Create(0.36f)),
         new CoverageLayer(new CoverageSource.Clouds(NoiseSource.Default with {
-            Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.65f, 2f, default), 0.4f).ThrowIfFail(),
+            Octaves = new Octaves { Detail = 6f, Roughness = 0.65f },
+            Distortion = 0.112f,
             ScaleX = ShortSideLength.Create(0.4f),
             ScaleY = ShortSideLength.Create(0.4f),
         })) {
@@ -248,7 +249,8 @@ public sealed record Starfield : IEffect<Starfield> {
     [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
-        Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.56f, 2f, default), 0.6f).ThrowIfFail(),
+        Octaves = new Octaves { Detail = 6f, Roughness = 0.56f },
+        Distortion = 0.168f,
         ScaleX = ShortSideLength.Create(1f / 3f),
         ScaleY = ShortSideLength.Create(1f / 3f),
     };
@@ -306,12 +308,10 @@ public sealed record Starfield : IEffect<Starfield> {
         => Dark ? Option<EffectResult>.None
             : from shared in Fault.Unless(Halo + Spikes <= 1f, ImagingReason.Range, (Halo, Spikes))
               from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
-              from noise in UsesNebulaNoise ? Nebula.Validated() : Nebula
-              from dust in (Dust > 0f ? DustNoise : default).Traverse(static source => source.Validated()).As()
               from nebulaMask in EmissionMask.Traverse(coverage => coverage.Plane(input, context)).As()
               from dustMask in AbsorptionMask.Traverse(coverage => coverage.Plane(input, context)).As()
               from clouds in context.Ramp(NebulaColors)
-              from spread in Instrument.Traverse(static held => held.Spread).As()
+              from opening in Instrument.Traverse(static held => held.Valid).As()
               let time = Clock.At(context).Held
               let elapsed = (float)time.TotalSeconds
               from placed in context.Populated(input, Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }, Clusters, time, reach: 0f)
@@ -319,7 +319,7 @@ public sealed record Starfield : IEffect<Starfield> {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
               let field = new ProceduralField.Starfield(
-                  this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten())
+                  this, stars, colors, clouds, nebulaMask.Flatten(), dustMask.Flatten())
               select Some<EffectResult>(new EffectResult.Layer(context.Field(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
                   AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
               });

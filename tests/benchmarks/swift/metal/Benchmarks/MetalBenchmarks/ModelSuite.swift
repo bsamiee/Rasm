@@ -29,6 +29,16 @@ private func grid(of mesh: SurfaceMesh) -> ModelScene {
     return ModelScene(objects, materials: materials + [ModelMaterial(id: inks)])
 }
 
+private func tubes(_ count: Int) -> [SurfaceTube] {
+    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x7700 ^ UInt32(count))
+    return (0..<count).map { _ in
+        let start = SIMD4<Float>(32 + 28 * lcg.nextSigned(), 32 + 28 * lcg.nextSigned(), 0, 0.3)
+        let end = start + SIMD4(4 * lcg.nextSigned(), 4 * lcg.nextSigned(), lcg.nextSigned(), 0)
+        let (first, second) = (simd_mix(start, end, SIMD4(repeating: 0.33)) + SIMD4(0, 2, 0, 0.1), simd_mix(start, end, SIMD4(repeating: 0.66)) + SIMD4(0, -2, 0, -0.1))
+        return SurfaceTube(start: start, startHandle: first, endHandle: second, end: end, color: SIMD4(0.3 + 0.6 * lcg.nextUnit(), 0.5, 0.8, 1))
+    }
+}
+
 private func pose(shift: Double) throws(RenderingError) -> CameraPose {
     let middle = SIMD3<Double>(Double(boxesAcross) / 2 + shift, Double(boxesAcross) / 2, 0)
     return switch CameraPose(eye: middle + SIMD3(0, 0, 10), target: middle, up: SIMD3(0, 1, 0), lens: .parallel(height: Double(boxesAcross))) {
@@ -50,6 +60,7 @@ extension simd_double4x4 { fileprivate init(translation: SIMD3<Double>) { self.i
 internal func registerModels() {
     let styles: KeyValuePairs<String, @Sendable () throws(RenderingError) -> ModelStyle> = [
         "surfaces": { () throws(RenderingError) in ModelStyle() }, "section": { () throws(RenderingError) in ModelStyle(surface: .plain, section: try section()) },
+        "shaded": { () throws(RenderingError) in ModelStyle(occlusion: .standard, shadow: SurfaceShadow(toward: SIMD3(0.4, 0.3, 0.9)), reflection: SurfaceReflection()) },
         "xray": { () throws(RenderingError) in ModelStyle(layers: [.xray]) }, "glass": { () throws(RenderingError) in ModelStyle(layers: [.glass]) }
     ]
     styles.forEach { name, styled in
@@ -68,6 +79,20 @@ internal func registerModels() {
                     Claim("share of the page the boxes cover", picture.share { texel in texel.w > 0.004 }, in: covered...covered),
                     Claim("share of the page a cut fills", picture.share { texel in texel.w > 0.75 }, in: filled...filled)
                 ]
+            }
+        }
+    }
+
+    [64, 512].forEach { count in
+        registerMetalWorkload("ModelScene.encode", tags: ["tubes": "\(count)"]) { resolution async throws(RenderingError) in
+            let output = try resolution.output()
+            let scene = ModelScene([ModelObject(id: 0, mesh: try await SurfaceMesh(tubes: tubes(count), on: output.device))])
+            let poses = try [pose(shift: 0), pose(shift: 0.25)]
+            let session = ComputeEffectSession(device: output.device)
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                try scene.encode(ModelStyle(), from: poses[cycling: step], into: EffectTextures(destination: output, session: session), in: EffectFrame(covering: output), graph: &graph)
+            } answer: { _, picture in
+                [picture.drawn(on: 2e-3...0.9)]
             }
         }
     }

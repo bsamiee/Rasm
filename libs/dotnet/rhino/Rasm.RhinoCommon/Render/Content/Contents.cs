@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
@@ -70,25 +71,23 @@ public sealed record ContentChange(uint Document, RenderContentKind Kind, Option
 
 public static class Contents {
     private sealed record ContentTable(
-        Type Type, RenderContentKind Kind, PurgeFilter Purged, Func<RhinoDoc, IEnumerable<RenderContent>> Rows,
+        Type Type, RenderContentKind Kind, Func<RhinoDoc, IEnumerable<RenderContent>> Rows,
         Func<RhinoDoc, RenderContent, bool> Add, Func<RhinoDoc, RenderContent, bool> Remove) {
         public static ContentTable Of<T>(
-            RenderContentKind kind, PurgeFilter purged, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add, Func<RhinoDoc, T, bool> remove) where T : RenderContent
-            => new(typeof(T), kind, purged, rows, (doc, content) => content is T typed && add(doc, typed), (doc, content) => content is T typed && remove(doc, typed));
+            RenderContentKind kind, Func<RhinoDoc, IEnumerable<T>> rows, Func<RhinoDoc, T, bool> add, Func<RhinoDoc, T, bool> remove) where T : RenderContent
+            => new(typeof(T), kind, rows, (doc, content) => content is T typed && add(doc, typed), (doc, content) => content is T typed && remove(doc, typed));
 
         public bool Holds(RenderContent content) => Type.IsInstanceOfType(content);
 
         public bool Serves(Type wanted) => Type.IsAssignableFrom(wanted) || wanted.IsAssignableFrom(Type);
     }
 
-    private sealed record PurgedContent(ContentTable Table, Guid Id, RenderContent Copy);
-
     private static readonly Seq<ContentTable> s_tables = [
-        ContentTable.Of(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials,
+        ContentTable.Of(RenderContentKind.Material, static doc => doc.RenderMaterials,
             static (doc, content) => doc.RenderMaterials.Add(content), static (doc, content) => doc.RenderMaterials.Remove(content)),
-        ContentTable.Of(RenderContentKind.Environment, PurgeFilter.Environments, static doc => doc.RenderEnvironments,
+        ContentTable.Of(RenderContentKind.Environment, static doc => doc.RenderEnvironments,
             static (doc, content) => doc.RenderEnvironments.Add(content), static (doc, content) => doc.RenderEnvironments.Remove(content)),
-        ContentTable.Of(RenderContentKind.Texture, PurgeFilter.Textures, static doc => doc.RenderTextures,
+        ContentTable.Of(RenderContentKind.Texture, static doc => doc.RenderTextures,
             static (doc, content) => doc.RenderTextures.Add(content), static (doc, content) => doc.RenderTextures.Remove(content)),
     ];
 
@@ -124,6 +123,16 @@ public static class Contents {
         Option<RenderMaterial> back = picked.Exists(static part => part.IsSet) ? None : Optional(owner.GetRenderMaterial(frontMaterial: false));
         return toSeq((parts.Choose(part => Optional(owner.GetRenderMaterial(part))) + back.ToSeq()).DistinctBy(static material => material.Id));
     }
+
+    [Description("Rows of the material table that stand for these materials, or for one that takes its look from them")]
+    internal static Seq<Material> Assigned(RhinoDoc doc, Seq<Guid> materials) {
+        FrozenSet<Guid> shown = (materials + Listed<RenderMaterial>(doc).Filter(held => held is IAppearanceContent { Follows: var followed } && followed.Exists(source => materials.Exists(id => id == source)))
+            .Map(static held => held.Id)).ToFrozenSet();
+        return toSeq(doc.Materials).Filter(row => !row.IsDeleted && !row.IsReference && shown.Contains(row.RenderMaterialInstanceId)).Strict();
+    }
+
+    [Description("How many objects and layers wear a material, or one that takes its look from it. It is right as soon as an edit is made, where Rhino counts the uses of a content later. A face painted on its own is not counted")]
+    public static IO<int> Uses(RhinoDoc doc, Guid material) => IO.lift(() => Assigned(doc, [material]).Sum(static row => row.UseCount)).OnMainThread;
 
     private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
         => (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
@@ -348,32 +357,22 @@ public static class Contents {
             Calls.Accepted(() => table.Remove(doc, content)).Map(static _ => unit),
             (held, _) => Calls.Accepted(() => table.Add(doc, held)).Map(static _ => unit))));
 
-    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds) {
-        return atomIO(Option<Seq<PurgedContent>>.None).Bind(kept => EditTransaction.Recorded(
-            Scopes.Acquired(kept.SwapIO(static _ => Some(Seq<PurgedContent>())), _ => IO.lift(() =>
-                Calls.Disposed(kept.Value.IfNone([]).Map(static row => row.Copy).Filter(static copy => copy.DocumentOwner is null)))),
-            Commits.Commit(doc, nameof(RhinoDoc.Purge), (HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleting += h, static h => RenderContent.ContentDeleting -= h)
-                .Choose(static args => Optional(args.Content)).Subscribe(content => Keep(kept, content)) >> Purged()).Bracket()),
-            (_, _) => Changing(doc, kept.Value.IfNone([]).IterM(row => Calls.Accepted(() => {
-                row.Copy.Id = row.Id;
-                return row.Table.Add(doc, row.Copy);
-            }).Map(static _ => unit))))).OnMainThread;
+    [Description("Takes out what nothing in the model shows, and answers which contents went. RhinoDoc.Purge also clears the wallpaper of every named view, whatever it is asked for")]
+    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
+        => (from used in Used(doc)
+            from unused in IO.lift(() => Listed(doc, table => kinds.HasFlag(table.Kind)).Filter(content => !content.IsReference() && content.UseCount() is 0 && !used.Contains(content.Id)).Strict())
+            let ids = unused.Map(static content => content.Id).Strict()
+            from removed in Remove(doc, unused)
+            select ids).OnMainThread;
 
-        IO<Seq<Guid>> Purged()
-            => from before in IO.lift(() => Ids(doc, kinds))
-               from purged in Changing(doc, IO.lift(() => doc.Purge(
-                   s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
-               from after in IO.lift(() => toHashSet(Ids(doc, kinds)))
-               select before.Filter(id => !after.Contains(id)).Strict();
-
-        static void Keep(Atom<Option<Seq<PurgedContent>>> kept, RenderContent content)
-            => _ = Conversions.Present(kept.Value.IsSome && Top(content).Id == content.Id, content).Bind(static top => s_tables.Find(table => table.Holds(top))).Iter(table => {
-                PurgedContent row = new(table, content.Id, content.MakeCopy());
-                _ = kept.Swap(held => held.Map(rows => rows.Add(row)));
-            });
-    }
-
-    private static Seq<Guid> Ids(RhinoDoc doc, RenderContentKind kinds) => Listed(doc, table => kinds.HasFlag(table.Kind)).Map(static content => content.Id).Strict();
+    [Description("What objects, layers, the ground and the environments show, with what those take their look from, as Rhino counts uses later than the edit that changed them")]
+    internal static IO<FrozenSet<Guid>> Used(RhinoDoc doc)
+        => from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static ground => Fin.Succ(ground.MaterialInstanceId))
+           from lit in RenderEnvironments.Read(doc)
+           from worn in IO.lift(() => (Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IdefObjects = true, ReferenceObjects = true })).Bind(static owner => Materials(owner))
+               + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))).Strict())
+           select (worn.Map(static material => material.Id) + worn.Choose(static material => Optional(material as IAppearanceContent)).Choose(static held => held.Follows)
+               + lit.Choose(static row => row.Content)).Add(grounded).ToFrozenSet();
 
     // --- [EDITS]
 

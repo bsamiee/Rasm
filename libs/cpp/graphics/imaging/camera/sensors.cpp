@@ -72,10 +72,8 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
 
 }
 
+extern "C" auto imaging_sensor_plan(const imaging_sensor_capture* capture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*capture, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_sensor_plan(const imaging_sensor_capture* capture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*capture, *request); }, storage, size, refusal);
 }

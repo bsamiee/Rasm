@@ -7,7 +7,7 @@ import { Array, Cause, Effect, Function, Match, Option, Predicate, Record, Undef
 
 const MUX = { hello: 0x00_00_00_01, version: 4, check: 0x10_00_00_04, alive: 0x80_00_00_05, proxy: 0x10_00_00_0f, proxied: 0x80_00_00_0f, pid: 4242 } as const;
 const CHANNEL = { open: 90, confirm: 91, windowAdjust: 93, data: 94, extendedData: 95, eof: 96, close: 97, request: 98, success: 99, failure: 100 } as const;
-const SFTP = { init: 1, version: 2, open: 3, close: 4, read: 5, write: 6, fstat: 8, opendir: 11, readdir: 12, stat: 17, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 200, extendedReply: 201 } as const;
+const SFTP = { init: 1, version: 2, open: 3, close: 4, read: 5, write: 6, fstat: 8, fsetstat: 10, opendir: 11, readdir: 12, realpath: 16, stat: 17, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 200, extendedReply: 201 } as const;
 const PACKET = 32 * 1024;
 const controls = new Map<number, (id: number) => Fields>([
     [MUX.hello, () => [MUX.hello, MUX.version]],
@@ -63,7 +63,7 @@ const onFrame = (source: Readable, handle: (body: Uint8Array) => void) => {
 
 const splitBytes = (bytes: Uint8Array, size: number) => Array.makeBy(Math.ceil(bytes.length / size), (index) => bytes.subarray(index * size, (index + 1) * size));
 
-const byCode = <Kinds extends Readonly<Record<string, number>>>(kinds: Kinds, handlers: Handlers<Kinds>) => new Map<number | undefined, NonNullable<Handlers<Kinds>[keyof Kinds]>>(Record.toEntries(kinds).flatMap(([name, code]) => Array.fromNullishOr(handlers[name]).map((handler) => [code, handler] as const)));
+const byCode = <Kinds extends Readonly<Record<string, number>>>(kinds: Kinds, handlers: Handlers<Kinds>) => new Map<number | undefined, Handlers<Kinds>[keyof Kinds]>(Record.toEntries(kinds).map(([name, code]) => [code, handlers[name]] as const));
 
 const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step = PACKET * PACKET, sftp, ...channel }: Handlers<typeof CHANNEL> & { readonly step?: number; readonly sftp?: Handlers<typeof SFTP> } = {}) {
     const sockets = new Set<Socket>();
@@ -71,6 +71,9 @@ const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step =
         Effect.callback<Server, Cause.UnknownError>((resume) => {
             const server = createServer((socket) => {
                 sockets.add(socket);
+                socket.once('close', () => {
+                    sockets.delete(socket);
+                });
                 const requests = new Readable({ read: Function.constVoid });
                 const send: Send<typeof CHANNEL> = (kind, ...fields) => {
                     splitBytes(frame([0, CHANNEL[kind]], [0, ...fields]), step).forEach((part) => {
@@ -92,7 +95,13 @@ const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step =
                     }),
                     ...channel,
                 });
-                const files = byCode(SFTP, { init: () => sendSftp('version', 3), close: (request) => sendSftp('status', request.readUint32(), 0, 'ok', ''), ...sftp });
+                const files = byCode(SFTP, {
+                    init: (_, sendReply) => sendReply('version', 3),
+                    open: (request, sendReply) => sendReply('handle', request.readUint32(), request.readString()),
+                    close: (request, sendReply) => sendReply('status', request.readUint32(), 0),
+                    realpath: (request, sendReply) => sendReply('name', request.readUint32(), 1, request.readString(), '', 0),
+                    ...sftp,
+                });
                 socket.on('error', Function.constVoid);
                 onFrame(requests, (body) => {
                     const request = new SshReader(body);

@@ -1,6 +1,5 @@
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -156,10 +155,10 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
 
     private static Seq<JobFrame> Numbered(int count) => toSeq(Range(0, count)).Map(static index => new JobFrame(SequenceNumber.From(index).ToOption(), None)).Strict();
 
-    private static RenderProgram<string, int> Program(JobPlan plan) => new("Study", 1, DictionaryCodec.Info<string>(), DictionaryCodec.Info<int>(), (_, _) => IO.pure(plan));
+    private static RenderProgram<string, int> Program(JobPlan plan) => new("Study", 1, RhinoJson.Info<string>(), RhinoJson.Info<int>(), (_, _) => IO.pure(plan));
 
     private static RenderProgram<string, int> Study(Func<string, int, IO<Unit>> draw)
-        => new("Study", 1, DictionaryCodec.Info<string>(), DictionaryCodec.Info<int>(), (_, turn) => IO.pure(
+        => new("Study", 1, RhinoJson.Info<string>(), RhinoJson.Info<int>(), (_, turn) => IO.pure(
             new JobPlan(new RenderJob(), None, static (_, _) => IO.pure(Seq<StagedFile>())) {
                 Frames = Numbered(turn.Job.Frames),
                 RecoverFiles = frame => draw(turn.Work, frame.Number.IfNone(SequenceNumber.MinValue).To())

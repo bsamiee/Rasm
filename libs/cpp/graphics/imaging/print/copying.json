@@ -1,7 +1,8 @@
 {
     "Imaging_scan": {
         "flatbed": {
-            "source": "Dust sized and gathered as in dirty, with fewer specks. Colors apart by 6 to 7 um along one axis and 2 um across it on a sheet at rest, scanned at 1200 dpi. The rest estimated",
+            "source": "Estimated",
+            "enlargement": 1.0,
             "lid": [0.78, 0.78, 0.76],
             "skew": 0.006,
             "gutter_reach": 0.03,
@@ -13,12 +14,12 @@
             "drag_length": 0.05,
             "streaks": 0.006,
             "streak_width": 0.004,
-            "fringe": [2e-6, 6.5e-6],
+            "fringe": [0.0, 5e-6],
             "white": 1.0,
             "wipes": { "amount": 0.004, "width": 0.002, "length": 0.06, "angle": 0.4 },
             "debris": {
                 "color": [0.22, 0.2, 0.18],
-                "dust": { "shape": "spot", "spacing": 0.012, "clear": 0.3, "burst": 0.04, "size": 2.4e-5, "size_spread": 0.9, "roughness": 0.24 },
+                "dust": { "shape": "spot", "spacing": 0.015, "clear": 0.3, "burst": 0.05, "size": 3e-5, "size_spread": 0.8, "roughness": 0.25 },
                 "hairs": { "shape": "line", "spacing": 0.18, "clear": 0.5, "burst": 0.04, "size": 0.0015, "size_spread": 0.35, "width": 6e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 }
             }
         },
@@ -36,7 +37,7 @@
             "streaks": 0.01,
             "white": 0.92,
             "wipes": { "amount": 0.0 },
-            "debris": { "dust": { "spacing": 0.0094, "size": 2.8e-5 }, "hairs": { "spacing": 0.155 } }
+            "debris": { "dust": { "spacing": 0.01 }, "hairs": { "spacing": 0.155 } }
         },
         "dragged": {
             "source": "Estimated",
@@ -55,21 +56,46 @@
             "black": 0.01,
             "white": 0.95,
             "wipes": { "amount": 0.008, "width": 0.0025, "length": 0.08, "angle": 1.2 },
-            "debris": { "dust": { "spacing": 0.0051, "size": 3.2e-5 }, "hairs": { "spacing": 0.082, "size": 0.0018 } }
+            "debris": { "dust": { "spacing": 0.005 }, "hairs": { "spacing": 0.08, "size": 0.0018 } }
         },
-        "dirty": { "source": "Fitted to 2668, 397, 71, 14 and 7 specks wider than 3, 6, 12, 24 and 48 px on one scanned bed, taken as 216 mm wide", "base": "flatbed", "debris": { "dust": { "spacing": 0.0014 }, "flakes": { "shape": "spot", "spacing": 0.07, "size": 0.0012, "size_spread": 0.5, "roughness": 0.35 } } },
-        "open_lid": { "source": "Empty beds scanned with the lid open, 24, 25, 19 of 255", "base": "flatbed", "lid": [0.0, 0.0, 0.0], "veil": [0.009, 0.0095, 0.0065] }
+        "dirty": { "source": "Estimated", "base": "flatbed", "debris": { "dust": { "spacing": 0.002 }, "flakes": { "shape": "spot", "spacing": 0.08, "size": 0.001, "size_spread": 0.5, "roughness": 0.3 } } },
+        "open_lid": { "source": "Estimated", "base": "flatbed", "lid": [0.0, 0.0, 0.0], "veil": [0.008, 0.008, 0.007] },
+        "platen": {
+            "source": "Estimated, the glass of a copier under its lid",
+            "base": "flatbed",
+            "lid": [1.0, 1.0, 1.0],
+            "shift_spread": 3e-4,
+            "skew": 0.0,
+            "skew_spread": 0.001,
+            "shadow": 0.0,
+            "streaks": 0.0,
+            "fringe": [0.0, 0.0],
+            "wipes": { "amount": 0.0 },
+            "debris": { "color": [0.3, 0.3, 0.3], "dust": { "spacing": 0.027 }, "hairs": { "spacing": 0.0 } }
+        },
+        "worn_platen": {
+            "source": "Estimated, with the lid left open",
+            "base": "platen",
+            "enlargement": 1.004,
+            "lid": [0.04, 0.04, 0.04],
+            "shift": [3e-4, 5e-4],
+            "shift_spread": 8e-4,
+            "skew": 0.003,
+            "skew_spread": 0.004,
+            "lift": 0.006,
+            "shadow": -0.96,
+            "debris": { "color": [0.2, 0.2, 0.2], "dust": { "spacing": 0.0094, "size": 4.4e-5 }, "hairs": { "spacing": 0.17, "size": 0.0018, "width": 7e-5 } }
+        }
     },
     "Imaging_page_photograph": {
         "book": {
-            "source": "Estimated",
+            "source": "Estimated, a telephone whose sensor of 9.8 by 7.4 mm takes in 1.15 rad along its longer side",
             "aim": [0.0, 0.01],
             "distance": 0.38,
             "tilt": 0.22,
             "turn": 1.45,
             "roll": 0.03,
-            "view": 1.15,
-            "focus": 0.012,
+            "focus": { "focal_length": 0.0076, "f_number": 1.8, "sensor_height": 0.0074 },
             "rise": 0.011,
             "reach": 0.024,
             "ground": [0.13, 0.08, 0.05],
@@ -84,7 +110,6 @@
             "tilt": 0.12,
             "turn": 1.6,
             "roll": -0.02,
-            "focus": 0.01,
             "rise": 0.0,
             "ground": [0.3, 0.21, 0.14],
             "light": { "toward": [0.6, -0.8, 1.0], "ambient": 0.5, "spread": 0.2 },
@@ -105,11 +130,7 @@
             "stray_reach": 4e-4,
             "scars": { "shape": "spot", "spacing": 0.13, "size": 6.2e-4, "size_spread": 0.35, "roughness": 0.24 },
             "drum_length": 0.094,
-            "supply": 1.0,
-            "enlargement": 1.0,
-            "skew_spread": 0.001,
-            "shift_spread": 3e-4,
-            "glass": { "color": [0.3, 0.3, 0.3], "dust": { "shape": "spot", "spacing": 0.027, "clear": 0.3, "burst": 0.05, "size": 3.2e-5, "size_spread": 0.9, "roughness": 0.24 } }
+            "supply": 1.0
         },
         "worn": {
             "source": "Estimated",
@@ -125,15 +146,25 @@
             "stray_reach": 6e-4,
             "scars": { "spacing": 0.05 },
             "supply": 0.94,
-            "fading": { "amount": 0.05, "width": 0.03, "length": 0.2, "angle": 1.5707964 },
-            "enlargement": 1.004,
-            "skew": 0.003,
-            "skew_spread": 0.004,
-            "shift": [3e-4, 5e-4],
-            "shift_spread": 8e-4,
-            "open_lid": 0.8,
-            "lid_reach": 0.006,
-            "glass": { "color": [0.2, 0.2, 0.2], "dust": { "spacing": 0.0094, "size": 4.4e-5 }, "hairs": { "shape": "line", "spacing": 0.17, "clear": 0.5, "burst": 0.05, "size": 0.0018, "size_spread": 0.35, "width": 7e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 } }
+            "fading": { "amount": 0.05, "width": 0.03, "length": 0.2, "angle": 1.5707964 }
         }
+    },
+    "Scanned_picture": {
+        "moved_by_hand": {
+            "source": "Estimated, a sheet shaken, then swung, then held",
+            "scan": { "base": "flatbed", "split": 0.0002 },
+            "keys": [
+                { "travel": -0.13 },
+                { "travel": -0.115, "slip": [0.01, 0.0] },
+                { "travel": -0.1, "slip": [-0.01, 0.002] },
+                { "travel": -0.085, "slip": [0.01, 0.0] },
+                { "travel": -0.07, "slip": [-0.01, 0.003] },
+                { "travel": -0.03, "slip": [0.025, 0.015], "turn": 0.04 },
+                { "travel": 0.03, "slip": [-0.02, 0.04], "turn": -0.04 },
+                { "travel": 0.07, "slip": [-0.02, 0.04], "turn": -0.04 }
+            ]
+        },
+        "copied": { "source": "Estimated", "scan": "platen", "copier": "office", "copies": 1 },
+        "copied_again": { "source": "Estimated", "scan": "worn_platen", "copier": "worn", "copies": 3 }
     }
 }

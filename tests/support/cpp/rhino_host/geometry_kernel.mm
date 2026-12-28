@@ -4,6 +4,8 @@
 #include <expected>
 #include <optional>
 
+#include "background.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extern "C" auto TL_Begin() -> int;
@@ -11,8 +13,13 @@ extern "C" auto TL_End() -> int;
 
 namespace test {
 
+auto claim_rhino() -> bool {
+    static const bool claimed = background_claim("Rhinoceros");
+    return claimed;
+}
+
 auto Geometry_kernel::open() -> std::expected<Geometry_kernel, int> {
-    const int status = TL_Begin();
+    const int status = claim_rhino() ? TL_Begin() : -1;
     return status == 0 ? std::expected<Geometry_kernel, int>{Geometry_kernel{}} : std::unexpected{status};
 }
 

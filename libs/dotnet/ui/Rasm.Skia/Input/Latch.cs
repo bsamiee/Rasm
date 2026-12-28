@@ -20,13 +20,13 @@ internal closed record Latch {
 
     internal bool Live
         => this switch {
-            Interaction { Active.IsSome: var live } => live,
+            Tracking { Active.IsSome: var live } => live,
             Scroll scroll => scroll.Active,
         };
 
     internal Seq<IO<Unit>> Cancelled
         => this switch {
-            Interaction { Active: var active } => active.Map(static live => live.Track.Cancelled()).IfNone([]),
+            Tracking { Active: var active } => active.Map(static live => live.Track.Cancelled()).IfNone([]),
             Scroll => [],
         };
 

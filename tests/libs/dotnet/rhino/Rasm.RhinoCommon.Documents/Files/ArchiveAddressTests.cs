@@ -1,7 +1,6 @@
-using System.Text.Json;
+using System.Text;
 using NodaTime;
 using Rasm.Storage.Files;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
@@ -20,61 +19,46 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Point3d mark = new(2, 3, 5);
         Guid id = original.Objects.AddPoint(mark);
         original.Strings.SetString("Notes", "North", "Field verified");
-        original.Strings.SetString("Views", "Old", JsonSerializer.Serialize(new { at = 0, content = 1 }));
+        original.Strings.SetString("Views", "Old", """{"at":0,"content":[1]}""");
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         Instant revised = Instant.FromUtc(2025, 2, 3, 4, 5) + NodaTime.Duration.FromTicks(17);
-        DocumentSet<int[]> views = new("Views", DictionaryCodec.Info<int[]>(), WriteVersion: 4);
-        int[] cuts = [5, 2, 7];
+        DocumentSet<int[]> views = new("Views", RhinoJson.Info<int[]>(), WriteVersion: 4);
 
         bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(revised), store =>
-            store.Run(views.Put("North", cuts)).Bind(written => store.Run(Document.Delete(views.Name, "Old")))));
+            store.Run(views.Put("North", [5, 2, 7])).Bind(_ => store.Run(Document.Delete(views.Name, "Old")))));
 
-        using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.True(deleted);
+        using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
         File3dmObject surviving = Assert.Single(reopened.Objects);
-        Assert.Equal(id, surviving.Id);
-        Assert.Equal(mark, Assert.IsType<Point>(surviving.Geometry).Location);
+        Assert.Equal((id, mark), (surviving.Id, Assert.IsType<Point>(surviving.Geometry).Location));
         Assert.Equal("Field verified", reopened.Strings.GetValue("Notes", "North"));
         Assert.Equal(["North"], reopened.Strings.GetEntryNames("Views"));
-        using JsonDocument envelope = JsonDocument.Parse(reopened.Strings.GetValue("Views", "North"));
-        Assert.Equal(4, envelope.RootElement.GetProperty("schema").GetInt32());
-        Assert.Equal(revised.ToUnixTimeTicks(), envelope.RootElement.GetProperty("at").GetInt64());
-        Assert.Equal(cuts, envelope.RootElement.GetProperty("content").EnumerateArray().Select(static item => item.GetInt32()));
-    }
-
-    [Theory]
-    [InlineData("plan-0", "plan-X", "plan-a")]
-    [InlineData("other", "plan-0", "plan-X")]
-    public async Task PagingFiltersAndSortsBeforeDecodingOnlyTheRequestedRows(string after, string first, string second) {
-        FilePath path = FilePath.From(await fixtures.PathAsync("shelf.3dm")).ThrowIfFail();
-        using File3dm original = new();
-        original.Strings.SetString("Looks", "plan-z", "damaged");
-        original.Strings.SetString("Looks", "plan-a", JsonSerializer.Serialize(new { at = 0, content = 3 }));
-        original.Strings.SetString("Looks", "plan-X", JsonSerializer.Serialize(new { at = 0, content = 2 }));
-        original.Strings.SetString("Looks", "plan-0", JsonSerializer.Serialize(new { at = 0, content = 1 }));
-        original.Strings.SetString("Looks", "plan", "damaged");
-        Assert.True(original.Write(path, new File3dmWriteOptions()));
-
-        Seq<Stored<Unit>> page = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
-            store => store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: after, Limit: 2)))));
-        Assert.Equal([first, second], [.. page.Map(static row => row.Key)]);
+        Assert.Equal("""{"schema":4,"at":17385555000000017,"content":[5,2,7]}""", reopened.Strings.GetValue("Views", "North"));
     }
 
     [Fact]
-    public async Task ReadingAFutureSchemaLeavesItsPayloadOpaqueAndTheArchiveUntouched() {
-        FilePath path = FilePath.From(await fixtures.PathAsync("future.3dm")).ThrowIfFail();
+    public async Task ReadingAnArchiveStoreOpensTheRequestedRowsAloneAndLeavesANewerOneAndTheArchiveUntouched() {
+        const string Newer = """{"new":[2,3]}""";
+        FilePath path = FilePath.From(await fixtures.PathAsync("shelf.3dm")).ThrowIfFail();
         using File3dm original = new();
-        original.Strings.SetString("Looks", "Plan", JsonSerializer.Serialize(new { at = 0, schema = 6, content = new { @new = Seq(2, 3) } }));
+        original.Strings.SetString("Looks", "plan-z", "damaged");
+        original.Strings.SetString("Looks", "plan-a", """{"at":0,"content":3}""");
+        original.Strings.SetString("Looks", "plan-X", $$"""{"at":0,"schema":6,"content":{{Newer}}}""");
+        original.Strings.SetString("Looks", "plan-0", """{"at":0,"content":1}""");
+        original.Strings.SetString("Looks", "plan", "damaged");
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        DocumentSet<int> looks = new("Looks", DictionaryCodec.Info<int>(), new SchemaRange(Maximum: 5));
-        DocumentEntry<int> found = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store => store.Run(looks.Read("Plan"))));
+        DocumentSet<int> looks = new("Looks", RhinoJson.Info<int>(), new SchemaRange(Maximum: 5));
 
-        Stored<EncodedBytes> future = Assert.IsType<DocumentEntry<int>.Newer>(found).Raw;
-        Assert.Equal(Some(6), future.SchemaVersion);
-        EncodedBytes bytes = future.Value;
-        using JsonDocument payload = JsonDocument.Parse(bytes.Bytes);
-        Assert.Equal([2, 3], payload.RootElement.GetProperty("new").EnumerateArray().Select(static item => item.GetInt32()));
+        (Seq<Stored<Unit>> page, DocumentEntry<int> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store =>
+            from page in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))
+            from found in store.Run(looks.Read("plan-X"))
+            select (page, found)));
+
+        Assert.Equal(["plan-X", "plan-a"], page.Map(static row => row.Key));
+        Stored<EncodedBytes> raw = Assert.IsType<DocumentEntry<int>.Newer>(found).Raw;
+        EncodedBytes content = raw.Value;
+        Assert.Equal((Some(6), Newer), (raw.SchemaVersion, Encoding.UTF8.GetString(content.Bytes.Span)));
         Assert.Equal(before, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
     }
 
@@ -86,8 +70,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
             static store => store.Run(Document.Delete("Views", "Old"))), RhinoReason.Unreadable);
 
-        Assert.Equal(path, Assert.IsType<FilePath>(fault.Subject));
-        Assert.True(fault.Inner.IsSome);
+        Assert.Equal((path, true), (Assert.IsType<FilePath>(fault.Subject), fault.Inner.IsSome));
         Assert.Equal(damaged, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
     }
 }

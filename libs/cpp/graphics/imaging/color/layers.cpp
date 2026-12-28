@@ -23,6 +23,7 @@ namespace graphics::imaging {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::chain_of;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::Field_chain;
@@ -59,7 +60,7 @@ struct Chains {
     std::vector<std::byte> bytes{};
 
     explicit Chains(std::span<const void* const> fields)
-        : chains{std::from_range, fields | std::views::transform([](const void* chain) static { return Field_chain::of(chain); })} {
+        : chains{std::from_range, fields | std::views::transform(chain_of)} {
         std::ranges::for_each(chains, [this](const Field_chain& chain) {
             constexpr auto alignment = 16UZ;
             starts.push_back(static_cast<std::uint32_t>(bytes.size()));
@@ -141,13 +142,13 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
 
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_layers_plan(const imaging_layers* stack, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*stack, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*stack, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

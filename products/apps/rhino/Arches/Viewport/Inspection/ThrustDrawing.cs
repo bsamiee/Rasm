@@ -12,7 +12,7 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Figures;
@@ -333,7 +333,7 @@ internal static class ThrustDrawing {
             double dpi = view.Screen.Dpi * state.Presence.EffectiveScale;
             bool inside = view.Screen.Project(source).Exists(center => Fits(new SKRect((float)(center.X + ink.Left * dpi),
                 (float)(center.Y + ink.Top * dpi), (float)(center.X + ink.Right * dpi), (float)(center.Y + ink.Bottom * dpi))));
-            DetailSiting siting = view.Siting with {
+            CalloutSiting siting = view.Siting with {
                 Toward = inside ? None : Some(row ? new Vector2d(0d, 1d) : new Vector2d(1d, 0d)),
                 KeepClear = view.Screen.Project(anchor.Top).ToSeq()
                     + (state.Hovered.IsSome && SelectedBed(state.Hovered, owner).IsNone ? state.PointerIn(view.Screen.Id).ToSeq() : []),

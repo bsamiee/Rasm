@@ -160,7 +160,11 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
         within("flow.reference", flow.reference, least_normal, greatest_finite),
         within("flow.grain", flow.grain, 0.5, greatest_finite),
         within("flow.spacing", flow.spacing, 1.0, greatest_finite),
-        within("trails.stations", drawing.trails.stations, 0.0, chart_trail_most_stations))
+        within("trails.stations", drawing.trails.stations, 0.0, chart_trail_most_stations),
+        within("trails.density", drawing.trails.density, 0.0, 1.0),
+        within("trails.thickness", drawing.trails.thickness, 0.0, greatest_finite),
+        within("trails.strength", drawing.trails.strength, 0.0, greatest_finite),
+        within("trails.fading", drawing.trails.fading, 0.0, greatest_finite))
         .transform([&] {
             Plan plan{request, chart_flow_role_streaks};
             const Record settings{flow};
@@ -178,6 +182,7 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
                 {.resources = {vectors}, .records = {settings}});
             const auto each = [&](chart_flow_role role, std::size_t count, std::size_t size) { return as_role(role, scheduling::buffer(std::uint64_t{flow.columns} * rows * count * size)); };
             const auto stations = std::max(drawing.trails.stations, 2U);
+            const auto factors = [&](chart_flow_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
             plan.output({.function = "chart_flow_trails", .grid = {flow.columns, rows, 1U}},
                 std::array{
                     each(chart_flow_role_joints, stations, sizeof(vector_joint)),
@@ -186,33 +191,34 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
                     each(chart_flow_role_trails, 1U, sizeof(vector_ribbon)),
                     each(chart_flow_role_paints, 1U, sizeof(vector_paint))
                 },
-                {.resources = {field}, .records = {settings, Record{drawing.trails}, Record{data::outcomes::borrowed(drawing.knots, drawing.knot_count)}}});
+                {.resources = {field, factors(chart_flow_role_density), factors(chart_flow_role_thickness), factors(chart_flow_role_strength)},
+                    .records = {settings, Record{drawing.trails}, Record{data::outcomes::borrowed(drawing.knots, drawing.knot_count)}}});
             return plan;
         });
 }
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto chart_scaled_plan(const chart_scaled_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto chart_bins_plan(const chart_bins_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto chart_marks_plan(const chart_marks_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto chart_series_plan(const chart_series_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto chart_flow_plan(const chart_flow_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
+}
+
 }

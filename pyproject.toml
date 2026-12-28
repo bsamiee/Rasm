@@ -607,9 +607,8 @@ skip-magic-trailing-comma = true
 # --- [TARGET_VERSIONS]
 
 [tool.ruff.per-file-target-version]
-"tests/libs/python/graphics/imaging-stubs/*.py"                                                                       = "py313"
 "{libs/python/{data,graphics,observability,terminal},products/developer/refurb,tests/support/python/testing}/**/*.py" = "py313" # Distributions both uv roots install
-"products/cli/mahak/**/*.py"                                                                                          = "py313" # Member of the Blender uv root, whose libraries it measures with
+"{products/cli/mahak,tests/libs/python/graphics/imaging-stubs}/**/*.py"                                               = "py313"
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py"                                               = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 # --- [LINT]
@@ -784,12 +783,11 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [TESTS]
 
-"**/tests/**"                                               = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/observability/telemetry/test_process.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/libs/python/observability/telemetry/test_records.py" = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/support/python/blender_host/bootstrap.py"            = ["import-outside-top-level"]             # Packages of the test environment join `sys.path` before pytest loads
-"tests/support/python/blender_host/plugin.py"               = ["pytest-fixture-autouse"]               # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
-"tests/support/python/testing/telemetry.py"                 = ["banned-api", "pytest-fixture-autouse"] # The fixture surrounds every test and restores third-party process logging and structlog configuration
+"**/tests/**"                                                         = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/observability/telemetry/test_{process,records}.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/blender_host/bootstrap.py"                      = ["import-outside-top-level"]             # Packages of the test environment join `sys.path` before pytest loads
+"tests/support/python/blender_host/plugin.py"                         = ["pytest-fixture-autouse"]               # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"                           = ["banned-api", "pytest-fixture-autouse"] # The fixture surrounds every test and restores third-party process logging and structlog configuration
 
 # --- [IMPORTS]
 

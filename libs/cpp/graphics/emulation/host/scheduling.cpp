@@ -76,7 +76,7 @@ auto proceeds(std::optional<const std::uint32_t&> cancelled) -> std::expected<vo
 // --- [BINDING]
 
 auto bytes_of(const Range& range) -> std::span<std::byte> {
-    const auto whole = viewed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
+    const auto whole = borrowed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
     return whole.first(range.length > 0U ? range.length : whole.size());
 }
 
@@ -149,7 +149,7 @@ auto rows_of(const id<MTLTexture>& texture) -> Rows {
     const auto& texels = *texture.object();
     const auto held = texels.occupied();
     const auto& level = *texels.image().level;
-    return {.bytes = viewed(static_cast<std::byte*>(level.first), held.length), .row = held.row, .slice = level.slice, .width = held.width, .height = level.height, .depth = level.depth};
+    return {.bytes = borrowed(static_cast<std::byte*>(level.first), held.length), .row = held.row, .slice = level.slice, .width = held.width, .height = level.height, .depth = level.depth};
 }
 
 auto copied(const Rows& from, const Rows& into) -> void {
@@ -272,20 +272,20 @@ public:
     Recorder(Queue::State& state, const Submission& submission)
         : state_{state}, submission_{submission} {}
 
-    auto run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return perform(passes, portion); }
-
-    auto run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return perform(steps, portion); }
-
     auto wait() -> std::expected<void, Failure> override { return {}; }
 
 private:
-    auto perform(const auto& steps, Portion portion) -> std::expected<void, Failure> {
-        return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return perform(step); }); }).transform([&] {
+    auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
+
+    auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
+
+    auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+        return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return take(step); }); }).transform([&] {
             std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
         });
     }
 
-    auto perform(const Pass& pass) -> std::expected<void, Failure> {
+    auto take(const Pass& pass) -> std::expected<void, Failure> {
         const auto work = work_of(pass);
         auto arguments = pass.arguments;
         const auto dispatched = [&](Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
@@ -302,9 +302,9 @@ private:
         return work > 0.0 ? state_.find(pass.kernel).and_then(run) : std::expected<void, Failure>{};
     }
 
-    auto perform(const Step& step) -> std::expected<void, Failure> {
+    auto take(const Step& step) -> std::expected<void, Failure> {
         return step.visit<std::expected<void, Failure>>(Overloaded{
-            [&](const Pass& pass) { return perform(pass); },
+            [&](const Pass& pass) { return take(pass); },
             [](const Fill& fill) static {
                 std::ranges::fill(bytes_of(fill.range), std::byte{fill.value});
                 return std::expected<void, Failure>{};

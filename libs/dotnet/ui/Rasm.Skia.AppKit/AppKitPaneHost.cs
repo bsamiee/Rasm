@@ -165,7 +165,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
         return MainThread.Post(() => {
             _awaitingStage = false;
             if (_disposed) return;
-            ignore(InTransaction(_covered.Exists(held => Optional(held.View.Window) != Covering(held.Covered.Key).Map(static overlay => overlay.Window)) ? Regrouped : Restaged));
+            ignore(InTransaction<Unit>(_covered.Exists(held => Optional(held.View.Window) != Covering(held.Covered.Key).Map(static overlay => overlay.Window)) ? Regrouped : Restaged));
         });
     }
 
@@ -259,7 +259,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
             _panes.Filter(affected).Iter((_, held) => {
                 held.View.Back(Underlaid(held.Pane));
                 held.View.Drawn.Invalidate(releaseSurface: true);
-                _ = Laid(held);
+                ignore(Laid(held));
             });
             return Stacked();
         });
@@ -497,7 +497,7 @@ public sealed class AppKitPaneHost : IOverlayHost {
                 Try.lift(() => AppKitPasteboard.Read(NSPasteboard.GeneralPasteboard, clipboard: true)
                     .Iter(transfer => ignore(Sent(paste.Pane, new InputEvent.Pasted(transfer, paste.Request))))).Run(), nameof(HostRequest.Paste), Some(ReportFailure)))),
             HostRequest.Browse browse => Browsed(_panes.Find(browse.Pane).Bind(static held => Optional(held.View.Window)) || Optional(Staging.Window), browse),
-            HostRequest.Announce announce => AppKitAccessibility.Announced(announce.Text, announce.Live, Staging),
+            HostRequest.Announce announce => AppKitAccessibilityTree.Announced(announce.Text, announce.Live, Staging),
             HostRequest.Haptic haptic => Optional(NSHapticFeedbackManager.DefaultPerformer).Iter(performer => performer.PerformFeedback(
                 haptic.Kind.Map(alignment: NSHapticFeedbackPattern.Alignment, limit: NSHapticFeedbackPattern.LevelChange), NSHapticFeedbackPerformanceTime.Now)),
         }));

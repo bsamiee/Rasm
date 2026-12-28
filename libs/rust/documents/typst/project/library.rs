@@ -9,20 +9,7 @@ use crate::diagrams::flows::sankey;
 use crate::figures::network::layout::{route, shoal};
 use crate::layout::partition::pagination::PaginateElem;
 
-pub(super) fn extend(mut library: Library) -> Arc<LazyHash<Library>> {
-    let mut extensions = Scope::new();
-    extensions.define_elem::<PaginateElem>();
-    extensions.define_func::<shoal>();
-    extensions.define_func::<route>();
-    #[cfg(feature = "diagrams")]
-    extensions.define_func::<sankey>();
-    system(&mut library, |scope| {
-        extensions.iter().for_each(|(name, binding)| {
-            scope.bind(name.clone(), binding.clone());
-        });
-    });
-    Arc::new(library.into())
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn system(library: &mut Library, edit: impl Fn(&mut Scope)) {
     let install = |scope: &mut Scope| {
@@ -64,4 +51,21 @@ fn edit_module(binding: &mut Binding, edit: impl FnOnce(&mut Module)) -> Option<
             _ => None,
         },
     }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(super) fn extend(mut library: Library) -> Arc<LazyHash<Library>> {
+    let mut extensions = Scope::new();
+    extensions.define_elem::<PaginateElem>();
+    extensions.define_func::<shoal>();
+    extensions.define_func::<route>();
+    #[cfg(feature = "diagrams")]
+    extensions.define_func::<sankey>();
+    system(&mut library, |scope| {
+        extensions.iter().for_each(|(name, binding)| {
+            scope.bind(name.clone(), binding.clone());
+        });
+    });
+    Arc::new(library.into())
 }

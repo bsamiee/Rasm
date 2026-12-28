@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
@@ -23,7 +24,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 
     public static Theme Of(HostAppearance host)
         => new(host.ColorScheme, new Metrics(host.ControlHeight),
-            new TypeScale(host.Face, host.TextSize).Styled(TypeRole.Code, style => style with { Face = host.CodeFace }),
+            new TypeScale(host.TextStyle, host.TextSize).Styled(TypeRole.Code, style => style with { TextStyle = host.CodeStyle }),
             new Rounding(host.CornerShare));
 
     public static Theme Neutral(Theme host)
@@ -33,7 +34,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
                 : host.ColorScheme with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") }) with { Accent = Css.RoyalBlue },
             Metrics = host.Metrics with { Control = 20f },
             Rounding = host.Rounding with { Share = 0.2f },
-            TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextFace { Weight = (int)SKFontStyleWeight.Light }) },
+            TypeScale = host.TypeScale with { TextStyle = host.TypeScale.TextStyle.Combine(new TextStyle { Weight = (int)SKFontStyleWeight.Light }) },
             Rules = host.Rules.Combine(StyleSheet.Hueless),
         };
 
@@ -41,6 +42,14 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
         => host with {
             Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
                 .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with { Backdrop = new Backdrop.Glass(GlassStyle.Regular) }),
+        };
+
+    [Description("Quiet lines on black for a dense panel. Only letters and data reach white")]
+    public static Theme Instrument(Theme host)
+        => host with {
+            ColorScheme = host.ColorScheme with { Ground = Css.Black, Ink = Css.White, Distinction = 0.045d, Fills = (4, 5, 6) },
+            Rounding = host.Rounding with { Share = 0f },
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(StyleSheet.Instrument),
         };
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
@@ -61,7 +70,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
                 > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity), SkiaReason.Range, tokens),
             Fault.Unless(types.Values.All(static style => style.Size is > 0f and < float.PositiveInfinity && float.IsFinite(style.Tracking)
-                && style.Face.LetterSpacing.ForAll(float.IsFinite) && style.Face.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),
+                && style.TextStyle.LetterSpacing.ForAll(float.IsFinite) && style.TextStyle.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),
                 SkiaReason.Range, TypeScale),
             Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
@@ -208,7 +217,7 @@ public sealed partial class CornerCurve {
     public partial SKPath Traced(SKRoundRect shape);
 }
 
-public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
+public sealed record TypeScale(TextStyle TextStyle, float Size, double Ratio = 1.125d) {
     public double Tightening { get; init; } = 0.03d;
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
@@ -217,20 +226,20 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
     public TypeScale Styled(TypeRole role, Func<TypeStyle, TypeStyle> change) => this with { Stated = Stated.AddOrUpdate(role, change(Styled(role))) };
 
     internal SolvedType Solved(TypeStyle style) {
-        float body = Face.Size.IfNone(Size);
-        float size = style.Face.Size.IfNone(() => (float)(body * double.Pow(Ratio, style.Step)));
-        TextFace face = (style.Tabular ? TextFace.Tabular : TextFace.Empty)
-            .Combine(Face)
-            .Combine(new TextFace { Weight = style.Weight })
-            .Combine(style.Face);
-        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
+        float body = TextStyle.Size.IfNone(Size);
+        float size = style.TextStyle.Size.IfNone(() => (float)(body * double.Pow(Ratio, style.Step)));
+        TextStyle textStyle = (style.Tabular ? TextStyle.Tabular : TextStyle.Empty)
+            .Combine(TextStyle)
+            .Combine(new TextStyle { Weight = style.Weight })
+            .Combine(style.TextStyle);
+        return new(textStyle with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
     }
 }
 
 public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {
     public float Tracking { get; init; }
     public bool Tabular { get; init; }
-    public TextFace Face { get; init; } = TextFace.Empty;
+    public TextStyle TextStyle { get; init; } = TextStyle.Empty;
 }
 
 [SmartEnum]
@@ -238,7 +247,7 @@ public sealed partial class TypeRole {
     public static readonly TypeRole Title = new(new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Heading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Label = new(new TypeStyle(0, None, Ink.Soft));
-    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong) { Face = new TextFace { LineHeight = 1.25f } });
+    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong) { TextStyle = new TextStyle { LineHeight = 1.25f } });
     public static readonly TypeRole Body = new(new TypeStyle(0, None, Ink.Strong));
     public static readonly TypeRole Value = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
     public static readonly TypeRole Note = new(new TypeStyle(-1, None, Ink.Soft) { Tabular = true });
@@ -312,9 +321,7 @@ public closed record Backdrop {
     }
 
     internal Seq<Filter> Effects => this switch {
-        Blur { Saturation: not 1d and var saturation } blur
-            => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
-        Blur blur => blur.Filters,
+        Blur blur => Filter.Css.Chain((FilterFunction.Saturate, (float)blur.Saturation)) + blur.Filters,
         Glass glass => glass.Sheet.Map(static sheet => sheet.Effects).IfNone([]) + glass.Filters,
         Solid => [],
     };
@@ -339,11 +346,7 @@ public sealed record GlassSheet {
     public Fraction Surroundings { get; init; }
 
     internal Seq<Filter> Effects
-        => Seq((Function: FilterFunction.Blur, Amount: float.Max(Radius, BackRadius), Neutral: 0f),
-                (Function: FilterFunction.Saturate, Amount: Saturation, Neutral: 1f),
-                (Function: FilterFunction.Brightness, Amount: Brightness, Neutral: 1f))
-            .Filter(static row => row.Amount.CompareTo(row.Neutral) is not 0)
-            .Choose(static row => Filter.Css.Validated(row.Function, row.Amount).Map(static Filter (css) => css).ToOption()).Strict();
+        => Filter.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
 
     internal bool Mirrors => Room > Fraction.MinValue;
 

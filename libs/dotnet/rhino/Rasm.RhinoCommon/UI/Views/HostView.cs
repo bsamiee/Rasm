@@ -77,6 +77,10 @@ public closed record HostView {
 
     public sealed record Section : HostView {
         public Seq<CommandItem<IO<Unit>>> Actions { get; init; }
+
+        [Description("Section for a holder of Rhino's, such as its render settings. The scope is read from the section once it shows. None on a platform the view leaves out")]
+        public Option<EtoCollapsibleSection> Built(Func<EtoCollapsibleSection, IO<RowScope>> scope)
+            => Presentation.Platforms.IsCurrent ? Some<EtoCollapsibleSection>(new DefinedSection(this, scope)) : None;
     }
 
     public sealed record Page : HostView {
@@ -85,6 +89,16 @@ public closed record HostView {
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
+
+        [Description("Page with its subpages for a dialog of Rhino's. None on a platform the view leaves out, or while its Visible rule hides it")]
+        public IO<Option<OptionsDialogPage>> Built(Option<RhinoDoc> document)
+            => (Presentation.Platforms.IsCurrent ? Condition.Applies(Visible, new RowScope(Identity, document)) : IO.pure(value: false)).Bind(shown => shown
+                ? SubPages.ChooseM(page => page.Built(document)).Map(children => {
+                    DefinedOptionsPage built = new(this, document);
+                    built.Children.AddRange(children);
+                    return Some<OptionsDialogPage>(built);
+                })
+                : IO.pure(Option<OptionsDialogPage>.None)).OnMainThread;
     }
 
     public sealed record PropertiesPage : HostView {

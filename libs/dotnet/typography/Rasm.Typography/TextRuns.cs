@@ -5,13 +5,14 @@ using System.Text;
 using HarfBuzzSharp;
 using Meziantou.Framework;
 using Rasm.Traversals;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record TextRun(string Text, [property: Description("Whole face of the run, or none for that of the paragraph")] Option<TextFace> Face = default) {
+public sealed record TextRun(string Text, [property: Description("Whole style of the run, or none for that of the paragraph")] Option<TextStyle> TextStyle = default) {
     public Option<CultureInfo> Language { get; init; }
 
     [Description("Number shared by the runs of one link or chip, which a point and a box then answer as one")]
@@ -19,7 +20,7 @@ public sealed record TextRun(string Text, [property: Description("Whole face of 
 
     public static implicit operator TextRun(string text) => new(text);
 
-    public static implicit operator TextRun((string Text, TextFace Face) run) => new(run.Text, run.Face);
+    public static implicit operator TextRun((string Text, TextStyle TextStyle) run) => new(run.Text, run.TextStyle);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,22 +37,22 @@ internal static class TextRuns {
 
     // --- [ITEMIZATION]
 
-    internal static Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> Itemize(
-        FontCollection fonts, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
+    internal static Seq<(int Start, int Length, ResolvedStyle Style, SKTypeface Typeface, byte Level)> Itemize(
+        FontCollection fonts, string fullText, Seq<(int Start, int Length, ResolvedStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
         => (from run in styleRuns
             from face in FaceSegments(fonts, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
             let instance = fonts.Instance(face.Typeface, run.Style)
             let start = run.Start + face.Start
-            from piece in Bidi.Segments(bidi.Levels.Span.Slice(start, face.Length), start)
+            from piece in bidi.Runs(start, start + face.Length)
             from script in ScriptSegments(fullText, piece.Start, piece.End - piece.Start, run.Style)
             select (script.Start, script.Length, script.Style, instance, piece.Level)).Strict();
 
-    private static Seq<(int Start, int Length, TextStyle Style)> ScriptSegments(string fullText, int start, int length, TextStyle style) {
+    private static Seq<(int Start, int Length, ResolvedStyle Style)> ScriptSegments(string fullText, int start, int length, ResolvedStyle style) {
         if (style.Mask.IsSome || style.Script.IsSome)
             return [(start, length, style)];
-        List<(int Start, int Length, TextStyle Style)> scripts = [];
-        foreach (UnicodeScriptRun run in Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length))) {
-            TextStyle scripted = style with { Script = Script.Parse(UnicodeScripts.GetIso15924Code(run.Script)) };
+        List<(int Start, int Length, ResolvedStyle Style)> scripts = [];
+        foreach (UnicodeScriptRun run in Meziantou.Framework.Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length))) {
+            ResolvedStyle scripted = style with { Script = Script.Parse(UnicodeScripts.GetIso15924Code(run.Script)) };
             (int first, int end) = (start + run.Index, start + run.Index + run.Length);
             while (first < end) {
                 int count = (style.Tab.IsSome ? fullText.AsSpan(first, end - first).IndexOf('\t') : -1) switch { 0 => 1, < 0 => end - first, var before => before };
@@ -63,7 +64,7 @@ internal static class TextRuns {
         return toSeq(scripts).Strict();
     }
 
-    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCollection fonts, ReadOnlySpan<char> text, TextStyle style, CultureInfo culture) {
+    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCollection fonts, ReadOnlySpan<char> text, ResolvedStyle style, CultureInfo culture) {
         SKTypeface face = fonts.Typeface(style);
         Font primary = fonts.HarfBuzzFont(face);
         if (style.Mask.ToNullable() is { } mask)
@@ -72,7 +73,7 @@ internal static class TextRuns {
         if (!text.ContainsAnyExceptInRange('\0', (char)(EnclosingKeycap - 1)) && Covers(primary, text))
             return [(0, text.Length, face)];
         List<(int Start, int Length, SKTypeface Typeface)> clusters = [];
-        foreach (System.Range cluster in Unicode.EnumerateGraphemeClusters(text)) {
+        foreach (System.Range cluster in Meziantou.Framework.Unicode.EnumerateGraphemeClusters(text)) {
             (int start, int length) = cluster.GetOffsetAndLength(text.Length);
             SKTypeface fallback = Fallback(fonts, text.Slice(start, length), style, primary, culture).IfNone(face);
             if (clusters.Count > 0 && ReferenceEquals(clusters[^1].Typeface, fallback))
@@ -94,7 +95,7 @@ internal static class TextRuns {
     private static bool Covers(Font font, ReadOnlySpan<char> text)
         => !Holds(text, rune => !Rune.IsControl(rune) && !UnicodeProperties.IsDefaultIgnorable(rune.Value) && !font.TryGetGlyph(rune.Value, out uint _));
 
-    private static Option<SKTypeface> Fallback(FontCollection fonts, ReadOnlySpan<char> grapheme, TextStyle style, Font primary, CultureInfo culture) {
+    private static Option<SKTypeface> Fallback(FontCollection fonts, ReadOnlySpan<char> grapheme, ResolvedStyle style, Font primary, CultureInfo culture) {
         bool nominal = Covers(primary, grapheme);
         List<int> points = [];
         foreach (Rune rune in grapheme.EnumerateRunes())
@@ -111,7 +112,7 @@ internal static class TextRuns {
         if (nominal && variations.Length is 0 && presentation.IsNone)
             return None;
 
-        Seq<SKTypeface> candidates = presentation.ToSeq() + style.Face.FallbackFamilies.Choose(family =>
+        Seq<SKTypeface> candidates = presentation.ToSeq() + style.Stated.FallbackFamilies.Choose(family =>
             fonts.Match(family, style.Weight, style.Width, style.Slant));
         if (!nominal || variations.Length > 0) {
             string language = style.Language.IfNone(culture).IetfLanguageTag;
@@ -149,19 +150,19 @@ internal static class TextRuns {
 
     // --- [SHAPING]
 
-    internal static GlyphRun Shaped(FontCollection fonts, string context, int contextOffset, int start, int length, TextStyle style,
+    internal static GlyphRun Shaped(FontCollection fonts, string context, int contextOffset, int start, int length, ResolvedStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
         using FontCollection.Scope scope = fonts.Borrow();
         Font font = fonts.HarfBuzzFont(typeface);
         bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
         bool masked = style.Mask.IsSome;
-        float tracking = style.Face.LetterSpacing.IfNone(0f);
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Face.Variant.Filter(_ => !masked).Bind(Variant);
+        float tracking = style.Stated.LetterSpacing.IfNone(0f);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Stated.Variant.Filter(_ => !masked).Bind(Variant);
         int[] graphemes = [.. TextBoundaries.Graphemes(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
         float spacing = tracking is 0f || (!masked && Holds(context.AsSpan(contextOffset, length), static rune => UnicodeProperties.GetJoiningType(rune.Value)
             is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.RightJoining)) ? 0f : tracking;
         bool continues = rtl ? contextOffset > 0 : contextOffset + length < context.Length;
-        Feature[] features = [.. spacing is 0f ? [] : s_separated, .. style.Face.Features.AsIterable().Select(static feature => new Feature(feature.Key, value: feature.Value))];
+        Feature[] features = [.. spacing is 0f ? [] : s_separated, .. style.Stated.Features.AsIterable().Select(static feature => new Feature(feature.Key, value: feature.Value))];
         Glyph[] glyphs = masked ? Mask() : Shape(variant.Map(value => (Feature[])[.. features, value.Feature]).IfNone(features));
         bool synthesized = variant.IsSome && Shape(features) is var plain
             && glyphs.Length == plain.Length && !glyphs.Where((glyph, index) => glyph.Id != plain[index].Id).Any();

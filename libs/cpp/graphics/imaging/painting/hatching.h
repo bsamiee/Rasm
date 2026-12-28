@@ -1,18 +1,16 @@
 #pragma once
 
 #include "graphics/imaging/analysis/stripes.h"
-#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/motion.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { hatch_most_layers = 16, hatch_most_grounds = 11 };
+enum { hatch_most_layers = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,8 +43,7 @@ typedef struct SUBJECT(pattern) Hatching {
     packed_float4 ink;
     packed_float4 paper;
     packed_float3 luminance;
-    float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
-    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which rows turn along the form. 0 draws straight rows and solves nothing");
+    imaging_course course MEANING("What the rows of every layer follow. Without following they are ruled straight and nothing is solved");
     float toning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which widths are set so that all layers together leave as much ink as the picture is dark. 0 keeps the stated widths");
     float bend PARAMETER(parameter_unit_one, -256.0F, 256.0F, "Pixels a row moves for a full slope of the relief");
     Hatch_relief relief MEANING("What the picture of relief holds");
@@ -54,24 +51,19 @@ typedef struct SUBJECT(pattern) Hatching {
     uint32_t seed;
 } Hatching;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role : uint32_t {
-    imaging_hatching_role_drawing MEANING("The finished drawing, premultiplied with the coverage of the picture"),
-    imaging_hatching_role_picture MEANING("Picture to draw, premultiplied linear light"),
-    imaging_hatching_role_relief MEANING("Height or normals that bend rows"),
-    imaging_hatching_role_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead the rows, the farther the longer the vectors are"),
-    imaging_hatching_role_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
-    imaging_hatching_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
-    imaging_hatching_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
-    imaging_hatching_role_motion MEANING("Motion that carries the rows of the frame before"),
-    imaging_hatching_role_form MEANING("Direction of form as a structure tensor, for rows that follow another form than these show"),
+typedef enum __attribute__((enum_extensibility(open))) imaging_hatching_role : uint32_t {
+    imaging_hatching_role_drawing MEANING("The finished drawing, premultiplied with the coverage of the picture") = 0U,
+    imaging_hatching_role_picture MEANING("Picture to draw, premultiplied linear light") = 1U,
+    imaging_hatching_role_relief MEANING("Height or normals that bend rows") = 2U,
+    imaging_hatching_role_rows MEANING("Rows of every layer and their waves, kept from frame to frame") = 3U,
+    imaging_hatching_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order") = 4U,
     imaging_hatching_role_grounds
-    MEANING("Ground of the first layer. Each of the first eleven takes two roles: the form its own rows follow in place of the shared one, then its share of the tone in red and of its "
-            "widths in green")
+    MEANING("Ground of the first layer. Each layer takes two roles: the form its own rows follow in place of the shared one, then its share of the tone in red and of its widths in green") = 10U
 } imaging_hatching_role;
 
 static_assert(sizeof(Hatch_layer) == 100U && alignof(Hatch_layer) == 4U);
-static_assert(sizeof(Hatching) == 72U && alignof(Hatching) == 4U);
-static_assert(imaging_hatching_role_grounds + 2U * hatch_most_grounds + 2U * hatch_most_layers <= 64U);
+static_assert(sizeof(Hatching) == 128U && alignof(Hatching) == 4U && __builtin_offsetof(Hatching, course) == 44U);
+static_assert(imaging_hatching_role_grounds + 2U * hatch_most_layers <= 64U);
 
 // --- [LAYERS]
 
@@ -95,7 +87,7 @@ PRESET Hatch_layer hatch_layer_sketched = {
     .spacing = 6.0F,
     .pitch = 6.8F
 };
-PRESET Hatch_layer hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 2.0F, .stagger = 0.5F};
+PRESET Hatch_layer hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 1.0F};
 
 PRESET Hatch_layer hatch_layer_cut = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = hatch_tool_knife};
 PRESET Hatch_layer hatch_layer_engraved_between = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
@@ -114,7 +106,7 @@ struct Hatched_rows {
 };
 
 template <typename Tap>
-static inline auto relief_shift(const float2 point, const Hatching record, const Tap tap) -> float2 {
+[[gnu::always_inline]] static inline auto relief_shift(const float2 point, const Hatching record, const Tap tap) -> float2 {
     const auto risen = [&] {
         const float4 sample = tap(point);
         const float share = metal::saturate(sample.a);
@@ -128,8 +120,8 @@ static inline auto relief_shift(const float2 point, const Hatching record, const
     return record.bend != 0.0F && record.relief != hatch_relief_none ? record.bend * risen() : float2(0.0F);
 }
 
-static inline auto straight_hatching(const Hatching record, const Hatch_layer layer, const float2 point, const float pixel) -> Hatched_rows<> {
-    const Ruled_place rows = straight_rows(point, bearing(record.hand + layer.angle), layer.spacing, layer.pitch);
+[[gnu::always_inline]] static inline auto straight_hatching(const Hatching record, const Hatch_layer layer, const float2 point, const float pixel) -> Hatched_rows<> {
+    const Ruled_place rows = straight_rows(point, bearing(record.course.hand + layer.angle), layer.spacing, layer.pitch);
     const float2 along = rows.along - layer.stagger * rows.across;
     return {{{float2(rows.cell.x - layer.stagger * rows.cell.y, rows.cell.y), along * pixel, rows.across * pixel}, 0.0F}, {}};
 }
@@ -139,7 +131,7 @@ struct Even_ground {
 };
 
 template <typename Layers, typename Rows, typename Ground = Even_ground>
-static inline auto hatched(const Hatching record, const Layers layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {}) -> float {
+[[gnu::always_inline]] static inline auto hatched(const Hatching record, const Layers layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {}) -> float {
     constexpr float darkest = 0.999F;
     const auto crosses = [&](const uint index, const Hatch_layer layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
     const auto parts = [](const Hatch_layer layer, const Hatch_layer by) { return layer.tool == hatch_tool_knife && by.tool == hatch_tool_pen; };
@@ -217,11 +209,6 @@ typedef struct SUBJECT(pattern) imaging_hatching_work {
     Hatching hatching MEANING("The plan counts its layers");
     const Hatch_layer* _Nullable layers;
     uint32_t layer_count;
-    imaging_structure structure MEANING("How form is measured from the strokes, positions, normals and picture");
-    float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
-        USUAL(0.3F, 0.6F);
-    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Seconds since the frame before");
-    motion_field motion MEANING("What the picture of motion holds");
 } imaging_hatching_work;
 
 [[gnu::nothrow]] size_t imaging_hatching_plan(

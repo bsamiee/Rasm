@@ -179,8 +179,8 @@ auto evaluate_chain(const ON_Brep& brep, std::span<const rhino_edge_chain_link> 
         });
     };
     return values::require(!links.empty() && std::in_range<int>(links.size()), values::Rhino_error::out_of_range)
-        .and_then([&] { return each(links, values::naming(refusal.link, append)); })
-        .and_then([&] { return traverse(parameters, values::naming(refusal.sample, std::bind_front(evaluate, std::cref(chain)))); });
+        .and_then([&] { return each(links, append, values::naming(refusal.link)); })
+        .and_then([&] { return traverse(parameters, std::bind_front(evaluate, std::cref(chain)), values::naming(refusal.sample)); });
 }
 
 }
@@ -382,7 +382,7 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
         .and_then([&] { return values::require(surface.has_value(), values::Rhino_error::invalid); })
         .and_then([&] { return values::require(held.items.Reserve(capacity) != nullptr, values::Rhino_error::out_of_memory); })
         .and_then(attach)
-        .and_then([&] { return each(rows, values::naming(refused, std::bind_front(&Bend_constraints::append, std::ref(held)))); })
+        .and_then([&] { return each(rows, std::bind_front(&Bend_constraints::append, std::ref(held)), values::naming(refused)); })
         .and_then([&] { return each(boundary | std::views::filter(free), std::bind_front(&Bend_constraints::hold, std::ref(held))); })
         .and_then([&] { return start_surface(*surface, held.pins); })
         .and_then([&](std::unique_ptr<ON_NurbsSurface> start) { return solve_bend(bent, held, *start, limits.seconds, cancellation, now).and_then([&] { return values::adopt(std::move(start)); }); });

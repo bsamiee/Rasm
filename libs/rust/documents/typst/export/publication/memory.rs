@@ -8,6 +8,8 @@ use typst_bundle::VirtualFs;
 
 use super::{Commit, File, Receipt, Retirement, Sink};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Sink for Mutex<VirtualFs> {
     type File = Bytes;
     type Directory = !;

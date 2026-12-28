@@ -1,35 +1,32 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it, vi } from '@effect/vitest';
 import { inheritProcess } from '@rasm/process/inheritance';
-import { Context, Effect, Layer, Option, Record, References, Stdio, Stream, Tracer } from 'effect';
-import { Headers, HttpTraceContext } from 'effect/http';
+import { Bytes, Context, Effect, Layer, References, Schema, Sink, Stdio, Stream, Tracer } from 'effect';
+import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TRACEPARENT = '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01';
-const EXTERNAL = Option.getOrThrow(HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent: TRACEPARENT })));
+const EXTERNAL = Tracer.externalSpan({ traceId: '0123456789abcdef0123456789abcdef', spanId: '0123456789abcdef' });
+const TRACEPARENT = `00-${EXTERNAL.traceId}-${EXTERNAL.spanId}-01`;
 const BAGGAGE = Context.make(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader('tenant=acme'));
 const TRACED = Context.add(BAGGAGE, Tracer.ParentSpan, EXTERNAL);
 const GROUPS = String.raw`printf '%s\n' "$$"; ps -o pgid= -p "$$"; ps -o pgid= -p "$PPID"`;
 
-const readStdout = Effect.fnUntraced(function* (command: ChildProcess.Command) {
-    const { stdout, stderr, exitCode } = yield* command;
-    const [printed, errors, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exitCode], { concurrency: 'unbounded' });
-    assert.strictEqual(code, ChildProcessSpawner.ExitCode(0), errors);
-    return printed;
-}, Effect.scoped);
+const readOutput = Effect.fnUntraced(
+    function* (command: ChildProcess.Command, fd?: number) {
+        const { stdout, stderr, exitCode, getOutputFd } = yield* command;
+        const output = fd === undefined ? stdout : getOutputFd(fd);
+        const [printed, errors, code] = yield* Effect.all([output.pipe(Stream.decodeText, Stream.mkString), stderr.pipe(Stream.decodeText, Stream.mkString), exitCode], { concurrency: 'unbounded' });
+        assert.strictEqual(code, ChildProcessSpawner.ExitCode(0), errors);
+        return printed;
+    },
+    Effect.scoped,
+    Effect.timeout('5 seconds'),
+);
 
-const environment = (options: ChildProcess.CommandOptions = {}) =>
-    ChildProcess.make('/usr/bin/env', ['-0'], options).pipe(
-        readStdout,
-        Effect.map((printed) =>
-            Record.fromIterableWith(printed.split('\0').slice(0, -1), (entry) => {
-                const separator = entry.indexOf('=');
-                return [entry.slice(0, separator), entry.slice(separator + 1)];
-            }),
-        ),
-    );
+const decode = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
+const environment = (options: ChildProcess.CommandOptions = {}) => readOutput(ChildProcess.make(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.env))'], options)).pipe(Effect.flatMap(decode));
 const context = Effect.map(environment(), (env) => ({ TRACEPARENT: env['TRACEPARENT'], BAGGAGE: env['BAGGAGE'] }));
 
 const answering = (isTerminal: boolean) => Stdio.layerTest({ stdinIsTerminal: Effect.succeed(isTerminal) });
@@ -41,40 +38,31 @@ it.layer(Layer.provide(inheritProcess(), layer), { excludeTestServices: true })(
     // --- [TRACE_PROPAGATION]
 
     suite.effect.each([
-        { name: 'a short unsampled trace ID padded to 32 digits', services: Context.make(Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })), expected: { TRACEPARENT: '00-00000000000000001234567890abcdef-fedcba9876543210-00', BAGGAGE: undefined } },
-        { name: 'baggage without a parent span', services: BAGGAGE, expected: { TRACEPARENT: undefined, BAGGAGE: 'tenant=acme' } },
-        { name: 'baggage alone for a span that opts out', services: Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ ...EXTERNAL, annotations: Context.make(Tracer.DisablePropagation, true) })), expected: { TRACEPARENT: undefined, BAGGAGE: 'tenant=acme' } },
-        { name: 'nothing while tracing is off', services: Context.add(TRACED, References.TracerEnabled, false), expected: { TRACEPARENT: undefined, BAGGAGE: undefined } },
+        {
+            name: 'a short unsampled trace ID padded to 32 digits',
+            child: Effect.provideService(context, Tracer.ParentSpan, Tracer.externalSpan({ traceId: '1234567890abcdef', spanId: 'fedcba9876543210', sampled: false })),
+            expected: { TRACEPARENT: '00-00000000000000001234567890abcdef-fedcba9876543210-00', BAGGAGE: undefined },
+        },
+        { name: 'baggage without a parent span', child: Effect.provide(context, BAGGAGE), expected: { TRACEPARENT: undefined, BAGGAGE: 'tenant=acme' } },
+        { name: 'baggage alone for a span that opts out', child: Effect.provide(context, Context.add(BAGGAGE, Tracer.ParentSpan, Tracer.externalSpan({ ...EXTERNAL, annotations: Context.make(Tracer.DisablePropagation, true) }))), expected: { TRACEPARENT: undefined, BAGGAGE: 'tenant=acme' } },
+        { name: 'the nearest participating ancestor when the active span opts out', child: context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL)), expected: { TRACEPARENT, BAGGAGE: undefined } },
+        { name: 'nothing while tracing is off', child: Effect.provide(context, Context.add(TRACED, References.TracerEnabled, false)), expected: { TRACEPARENT: undefined, BAGGAGE: undefined } },
+        { name: 'no unexported local spans', child: context.pipe(Effect.withSpan('inner'), Effect.withSpan('outer')), expected: { TRACEPARENT: undefined, BAGGAGE: undefined } },
     ])(
         'hands a child $name',
-        Effect.fnUntraced(function* ({ services, expected }) {
-            assert.deepStrictEqual(yield* Effect.provide(context, services), expected);
+        Effect.fnUntraced(function* ({ child, expected }) {
+            assert.deepStrictEqual(yield* child, expected);
         }),
     );
 
     suite.effect.each([
-        { name: 'a tracer that exports', services: Context.make(Tracer.Tracer, Tracer.make({ span: (options) => Tracer.nativeTracer.span(options) })) },
+        { name: 'a supplied tracer', services: Context.make(Tracer.Tracer, Tracer.make({ ...Tracer.nativeTracer })) },
         { name: 'an external ancestor', services: Context.make(Tracer.ParentSpan, EXTERNAL) },
     ])(
         'hands a child the active span under $name',
         Effect.fnUntraced(function* ({ services }) {
             const { span, variables } = yield* Effect.all({ span: Effect.currentSpan, variables: context }).pipe(Effect.withSpan('inner'), Effect.withSpan('outer'), Effect.provide(services));
             assert.strictEqual(variables.TRACEPARENT, `00-${span.traceId}-${span.spanId}-01`);
-        }),
-    );
-
-    suite.effect(
-        'passes the nearest participating ancestor when the active span opts out',
-        Effect.fnUntraced(function* () {
-            const variables = yield* context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL));
-            assert.strictEqual(variables.TRACEPARENT, TRACEPARENT);
-        }),
-    );
-
-    suite.effect(
-        'omits unexported local spans',
-        Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(yield* context.pipe(Effect.withSpan('inner'), Effect.withSpan('outer')), { TRACEPARENT: undefined, BAGGAGE: undefined });
         }),
     );
 
@@ -94,31 +82,42 @@ it.layer(Layer.provide(inheritProcess(), layer), { excludeTestServices: true })(
     suite.effect(
         'isolates an explicit environment from the parent and its span',
         Effect.fnUntraced(function* () {
-            const env = { ONLY: '1' };
-            assert.deepStrictEqual(yield* Effect.provide(environment({ env }), TRACED), env);
+            vi.stubEnv('PARENT', '1');
+            const child = yield* Effect.provide(environment({ env: { ONLY: '1' } }), TRACED);
+            assert.deepStrictEqual([child['ONLY'], child['PARENT'], child['TRACEPARENT'], child['BAGGAGE']], ['1', undefined, undefined, undefined]);
         }),
     );
 
     suite.effect.each([
-        { name: 'preserves caller-supplied trace variables', options: { env: { TRACEPARENT: 'stated', BAGGAGE: 'stated=1' }, extendEnv: true }, expected: { TRACEPARENT: 'stated', BAGGAGE: 'stated=1' } },
-        { name: 'adds trace variables to the extended environment', options: { env: { EXTRA: '1' }, extendEnv: true }, expected: { TRACEPARENT, BAGGAGE: 'tenant=acme', EXTRA: '1' } },
+        { name: 'preserves caller-supplied trace variables', env: { TRACEPARENT: 'stated', BAGGAGE: 'stated=1' }, expected: { TRACEPARENT: 'stated', BAGGAGE: 'stated=1' } },
+        { name: 'adds trace variables to the extended environment', env: { EXTRA: '1' }, expected: { TRACEPARENT, BAGGAGE: 'tenant=acme', EXTRA: '1' } },
     ])(
         '$name',
-        Effect.fnUntraced(function* ({ options, expected }) {
-            const variables = yield* environment(options).pipe(Effect.provide(TRACED));
-            assert.deepStrictEqual(
-                Record.filter(variables, (_, name) => Object.hasOwn(expected, name)),
-                expected,
-            );
+        Effect.fnUntraced(function* ({ env, expected }) {
+            assert.deepInclude(yield* Effect.provide(environment({ env, extendEnv: true }), TRACED), expected);
         }),
     );
 
     suite.effect(
         'respects each pipeline stage’s environment policy',
         Effect.fnUntraced(function* () {
-            const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'while read -r line; do echo "$line"; done; echo "${TRACEPARENT-none}"'], options);
-            const pipeline = stage({ stdin: 'ignore' }).pipe(ChildProcess.pipeTo(stage({ env: { ONLY: '1' } })), ChildProcess.pipeTo(stage({ env: { EXTRA: '1' }, extendEnv: true })));
-            assert.deepStrictEqual(yield* readStdout(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL)), `${TRACEPARENT}\nnone\n${TRACEPARENT}\n`);
+            const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'cat && echo "${TRACEPARENT-none}"'], options);
+            const pipeline = stage({ stdin: 'ignore' }).pipe(ChildProcess.pipeTo(stage({ env: { PATH: process.env['PATH'] } })), ChildProcess.pipeTo(stage({ env: { EXTRA: '1' }, extendEnv: true })));
+            assert.deepStrictEqual(yield* readOutput(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL)), `${TRACEPARENT}\nnone\n${TRACEPARENT}\n`);
+        }),
+    );
+
+    // --- [DESCRIPTORS]
+
+    suite.effect(
+        'keeps the sender’s input stream and the receiver’s output sink when a pipe uses both descriptors in reverse',
+        Effect.fnUntraced(function* () {
+            const stream = Stream.encodeText(Stream.succeed('message\n'));
+            const sink = Sink.map(Sink.collect<Uint8Array>(), (chunks) => Bytes.concat([new TextEncoder().encode('reported '), ...chunks]));
+            const sender = ChildProcess.make('/bin/sh', ['-c', 'read -r line <&3 && echo "sent $line" >&3'], { additionalFds: { fd3: { type: 'input', stream } } });
+            const receiver = ChildProcess.make('/bin/sh', ['-c', 'read -r line <&3 && echo "received $line" >&3'], { additionalFds: { fd3: { type: 'output', sink } } });
+            const pipeline = ChildProcess.pipeTo(sender, receiver, { from: 'fd3', to: 'fd3' });
+            assert.strictEqual(yield* readOutput(pipeline, 3), 'reported received sent message\n');
         }),
     );
 });
@@ -134,7 +133,7 @@ it.layer(Layer.empty, { excludeTestServices: true })('process group of a child',
     ] as const)(
         '$name',
         Effect.fnUntraced(function* ({ stdin, stdio, isLeader }) {
-            const printed = yield* readStdout(ChildProcess.make('/bin/sh', ['-c', GROUPS])).pipe(Effect.provide(Layer.provide(inheritProcess({ stdin }), [spawner, stdio])));
+            const printed = yield* readOutput(ChildProcess.make('/bin/sh', ['-c', GROUPS])).pipe(Effect.provide(Layer.provide(inheritProcess({ stdin }), [spawner, stdio])));
             const [pid, group, parentGroup] = printed.trim().split(/\s+/v);
             assert.match(printed, /^\s*\d+\s+\d+\s+\d+\s*$/v);
             assert.strictEqual(group, isLeader ? pid : parentGroup);
@@ -149,7 +148,7 @@ it.layer(Layer.empty, { excludeTestServices: true })('process group of a child',
         Effect.fnUntraced(function* ({ to, input, isLeader }) {
             const source = ChildProcess.make('/bin/sh', ['-c', 'echo upstream'], { stdin: 'ignore' });
             const receiver = ChildProcess.make('/bin/sh', ['-c', String.raw`IFS= read -r line${input} && printf '%s\n' "$line" && { ${GROUPS}; }`], { stdin: 'inherit' });
-            const printed = yield* readStdout(ChildProcess.pipeTo(source, receiver, { to })).pipe(Effect.provide(Layer.provide(inheritProcess(), [spawner, answering(true)])));
+            const printed = yield* readOutput(ChildProcess.pipeTo(source, receiver, { to })).pipe(Effect.provide(Layer.provide(inheritProcess(), [spawner, answering(true)])));
             const [line, pid, group, parentGroup] = printed.trim().split(/\s+/v);
             assert.match(printed, /^\S+\s+\d+\s+\d+\s+\d+\s*$/v);
             assert.deepStrictEqual({ line, group }, { line: 'upstream', group: isLeader ? pid : parentGroup });

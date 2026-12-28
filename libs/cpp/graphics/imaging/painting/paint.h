@@ -6,11 +6,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
-#else
+#ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/motion.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,11 +24,12 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_levels = 16U,
     imaging_paint_limit_rounds = 6U,
     imaging_paint_limit_drawings = 16U,
-    imaging_paint_limit_reach MEANING("Places of strokes to each side whose strokes can cross a point") = 3U,
-    imaging_paint_limit_margin MEANING("Places of strokes outside the sheet") = 1U
+    imaging_paint_limit_brushes MEANING("Brushes that paint from the picture whose strokes a clip keeps, or a caller hands over") = 16U,
+    imaging_paint_limit_reach MEANING("Cells to each side whose strokes can cross a point. A painting starts with a stroke in one cell of four") = 6U,
+    imaging_paint_limit_margin MEANING("Cells of strokes outside the sheet") = 2U
 } imaging_paint_limit;
 
-typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_rounds = 24U, imaging_paint_table_columns = 4U, imaging_paint_table_rows = 10U } imaging_paint_table;
+typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_columns = 4U, imaging_paint_table_rows = 11U } imaging_paint_table;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,9 +63,9 @@ typedef struct SUBJECT(relief) imaging_paint_sheet {
 // --- [WATER]
 
 typedef struct SUBJECT(pattern) imaging_paint_water {
-    float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
+    float viscosity PARAMETER(parameter_unit_pascal_second, 0x1p-126F, __FLT_MAX__, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
-    float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
+    float drying PARAMETER(parameter_unit_second, 0x1p-126F, __FLT_MAX__, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Pigment fine enough to travel that a wash gathers where it ends, over what lies in its middle, for a dark edge") USUAL(0.0F, 2.0F);
     float rim_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.01F, "Width of that edge at half its height. Under two pixels it keeps its amount over two") USUAL(1.0e-4F, 5.0e-4F);
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);
@@ -107,6 +106,10 @@ typedef struct SUBJECT(form) imaging_paint_brush {
         0.0F,
         1000.0F,
         "Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[imaging_paint_limit_pigments];
+    float second PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tuft in a second color, which lies beside the first unmixed. Where a brush paints a picture it is that of a stroke nearby")
+        USUAL(0.0F, 0.5F);
+    float second_mix PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Share of each of the palette's pigments in that color for a brush that follows a drawing")[imaging_paint_limit_pigments];
+    float parting PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between streaks of the two colors") USUAL(1.0e-4F, 2.0e-3F);
     float width PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Width of the mark under full pressure") USUAL(5.0e-4F, 0.05F);
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of wet paint a full brush lays, 0 for a clean brush that only moves what lies there") USUAL(2.0e-5F, 1.5e-3F);
     float pigment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of pigment in that wet paint. A palette that does not cover thins it by itself where it paints a picture") USUAL(0.005F, 0.4F);
@@ -114,6 +117,7 @@ typedef struct SUBJECT(form) imaging_paint_brush {
     float bristle PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Distance between bristles") USUAL(1.0e-4F, 1.0e-3F);
     float furrow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film the bristles plough into ridges") USUAL(0.1F, 0.7F);
     float bead PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Paint pushed up at the sides of the mark, over the film") USUAL(0.0F, 1.5F);
+    float lip PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Paint a full brush pushes ahead of it and leaves across the end of the mark, over the film") USUAL(0.0F, 2.0F);
     float streaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the load differs from bristle to bristle") USUAL(0.0F, 0.6F);
     float rounding PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How much lighter its sides press than its middle, 0 for a flat brush held flat, near 1 for a round or worn one. A drying stroke opens there first");
@@ -151,178 +155,39 @@ typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_brush brush;
 } imaging_paint_step;
 
-typedef struct imaging_paint_view {
-    Sheet_light light MEANING("Lamp over the finished sheet");
-    float pixel;
-    float binder;
-    float roughness;
-} imaging_paint_view;
-
 typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
     imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
     imaging_paint_role_painting
-    MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers"),
-    imaging_paint_role_ground MEANING("What is dry below it, as reflectance in eight bands on two planes"),
-    imaging_paint_role_painted_before MEANING("A painting to go on from"),
+    MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers, and the roughness "
+            "of what is dry below"),
+    imaging_paint_role_ground MEANING("What is dry below it, as reflectance seen in air in eight bands on two planes"),
+    imaging_paint_role_painted_before MEANING("A painting to go on from, by the same palette, or by any other where its last step was a glaze"),
     imaging_paint_role_ground_before,
     imaging_paint_role_picture MEANING("Picture to paint from, premultiplied linear Rec.709"),
     imaging_paint_role_relief MEANING("Height of the bare sheet over the painting in meters, as a formed sheet or a print gives it, or the prepared picture its tooth repeats"),
-    imaging_paint_role_regions MEANING("A number for each region. Paint stays inside its own"),
+    imaging_paint_role_labels MEANING("A whole number for each region, stored as an integer. Paint stays inside its own"),
+    imaging_paint_role_numbers MEANING("The same for a picture that stores its numbers as fractions"),
+    imaging_paint_role_outlines
+    MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. A stroke begins and ends there, and a wash stops"),
     imaging_paint_role_form MEANING("Direction of form as a structure tensor, for strokes that turn along another form than that of the picture"),
     imaging_paint_role_air MEANING("Air over the wet sheet, meters per second to the right and down"),
+    imaging_paint_role_motion MEANING("Motion that carries the strokes of the frame before"),
     imaging_paint_role_mixtures MEANING("Films of pigment for each color of the picture"),
     imaging_paint_role_drawings
     MEANING("First of the drawn strokes. Each takes two roles: what it leaves (micrometers of pigment, micrometers of water, load, coverage), then its contact (meters along, "
-            "place across from -1 to 1, pressure, heading in radians)")
+            "place across from -1 to 1, pressure, heading in radians). After the last of them come the strokes of each brush that paints from the picture, one role each, a texel for a stroke: "
+            "its middle in meters, heading and place in the order of painting, 0 or less for none, then the meters it reaches back and ahead, curvature a meter and load, then the pigment of its "
+            "two colors in micrometers")
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U
-              && sizeof(imaging_paint_brush) == 144U);
+              && sizeof(imaging_paint_brush) == 188U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
-static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
+static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + imaging_paint_limit_brushes <= 64U);
 
-#ifdef __METAL_VERSION__
-
-// --- [STATE]
-
-struct Paint_film {
-    metal::array<float4, imaging_paint_limit_planes> planes;
-
-    template <typename Plane>
-    static auto of(const uint count, const Plane plane) -> Paint_film {
-        return fold(Steps<imaging_paint_limit_planes>(count), Paint_film{}, [&](const uint index, Paint_film held) {
-            held.planes[index] = plane(index);
-            return held;
-        });
-    }
-
-    template <typename Curve>
-    auto mapped(const Curve curve) const -> Paint_film {
-        return {{{curve(0U, planes[0]), curve(1U, planes[1])}}};
-    }
-
-    auto total() const -> float { return metal::dot(planes[0] + planes[1], float4(1.0F)); }
-
-    friend auto operator+(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] + b.planes[0], a.planes[1] + b.planes[1]}}}; }
-
-    friend auto operator-(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] - b.planes[0], a.planes[1] - b.planes[1]}}}; }
-
-    friend auto operator*(const Paint_film a, const Paint_film b) -> Paint_film { return {{{a.planes[0] * b.planes[0], a.planes[1] * b.planes[1]}}}; }
-
-    friend auto operator*(const Paint_film a, const float amount) -> Paint_film { return {{{a.planes[0] * amount, a.planes[1] * amount}}}; }
-};
-
-struct Painted {
-    Paint_film floating;
-    Paint_film settled;
-    float height;
-    float water;
-    float wet;
-};
-
-struct Paints {
-    metal::texture2d<float, metal::access::read> table;
-    uint planes;
-
-    auto lanes(const uint column) const -> Paint_film {
-        return Paint_film::of(planes, [&](const uint plane) { return table.read(uint2(column, imaging_paint_limit_pigments + plane)); });
-    }
-
-    auto sinking() const -> Paint_film { return lanes(0U); }
-
-    auto loose() const -> Paint_film { return lanes(1U); }
-
-    auto unit() const -> Paint_film { return lanes(3U); }
-
-    auto depth(const Paint_film amounts) const -> float { return (amounts * lanes(2U)).total(); }
-
-    auto film(const Paint_film amounts) const -> Pigment {
-        return fold(Steps<imaging_paint_limit_pigments>(4U * planes), Pigment{0.0F, 0.0F}, [&](const uint index, const Pigment held) {
-            const float amount = amounts.planes[index / 4U][index % 4U];
-            const auto added = [&] {
-                const auto band = [&](const uint column) { return table.read(uint2(column, index)); };
-                return held + Pigment{{band(0U), band(1U)}, {band(2U), band(3U)}} * amount;
-            };
-            return amount > 0.0F ? added() : held;
-        });
-    }
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PLANES]
-
-template <typename Texture>
-static inline auto paint_planes(const Texture painting) -> uint {
-    return (painting.get_array_size() - 1U) / 2U;
-}
-
-static inline auto painted_at(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at) -> Painted {
-    const uint planes = paint_planes(painting);
-    const float4 sheet = painting.read(at, 2U * planes);
-    return {
-        Paint_film::of(planes, [&](const uint plane) { return painting.read(at, plane); }),
-        Paint_film::of(planes, [&](const uint plane) { return painting.read(at, planes + plane); }),
-        sheet.x,
-        sheet.y,
-        sheet.z
-    };
-}
-
-static inline auto write_painted(const metal::texture2d_array<float, metal::access::write> output, const Painted paint, const uint2 at) -> void {
-    const uint planes = paint_planes(output);
-    each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) {
-        output.write(paint.floating.planes[plane], at, plane);
-        output.write(paint.settled.planes[plane], at, planes + plane);
-    });
-    output.write(float4(paint.height, paint.water, paint.wet, 0.0F), at, 2U * planes);
-}
-
-static inline auto paint_ground(const metal::texture2d_array<float, metal::access::read> ground, const uint2 at) -> Band_spectrum { return {ground.read(at, 0U), ground.read(at, 1U)}; }
-
-// --- [COLOR]
-
-static inline auto paint_color(const Paints paints, const Paint_film amounts, const Band_spectrum ground, const float binder) -> float3 {
-    return paints.film(amounts).over(ground).mapped([&](const float4 within) { return saunderson_external(within, binder); }).color();
-}
-
-template <typename Mixtures>
-static inline auto paint_matching(const Mixtures mixtures, const float3 color, const uint planes) -> Paint_film {
-    const float3 at = metal::sqrt(metal::saturate(color)) * float(imaging_paint_table_side - 1U);
-    const uint3 low = uint3(metal::min(metal::floor(at), float(imaging_paint_table_side - 2U)));
-    return Paint_film::of(planes, [&](const uint plane) {
-        return tetrahedral(at - float3(low), [&](const uint3 step) { return mixtures.read(uint2(low.x + step.x + imaging_paint_table_side * (low.y + step.y), low.z + step.z), plane); });
-    });
-}
-
-// --- [TOOTH]
-
-static inline auto paint_prominence(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float pixel) -> float {
-    constexpr float surroundings = 1.0e-3F;
-    constexpr uint taps = 8U;
-    const uint sheet = painting.get_array_size() - 1U;
-    const int2 farthest = int2(texture_extent(painting)) - 1;
-    const float reach = metal::max(surroundings / pixel, 1.0F);
-    const float around = fold(Steps<taps>(), 0.0F, [&](const uint tap, const float held) {
-        const int2 place = metal::clamp(int2(at) + int2(metal::rint(reach * fibonacci_point(tap, taps).disc())), int2(0), farthest);
-        return held + painting.read(uint2(place), sheet).x / float(taps);
-    });
-    return painting.read(at, sheet).x - around;
-}
-
-static inline auto paint_column(const float prominence, const float water) -> float {
-    const float around = water + metal::abs(prominence);
-    return 1.0F - safe_div(prominence * water, around * around);
-}
-
-static inline auto paint_contact(const float prominence, const float reach) -> float {
-    const float softness = 5.0F + 0.25F * reach;
-    return metal::smoothstep(-softness, softness, prominence + reach);
-}
-
-#else
+#ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_palette palette;
@@ -330,7 +195,8 @@ typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_water water;
     Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
-    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
+    float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
+    motion_field motion SUPPLIED("What the picture of motion holds");
     const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
     uint32_t step_count;
 } imaging_paint_work;

@@ -35,9 +35,9 @@ typedef struct SUBJECT(age) effect_worn_film {
     uint32_t leaks PARAMETER(parameter_unit_one, 0U, light_leak_limit_leaks, "Light_leak records that follow this one, each with a color of the palette over its own");
 } effect_worn_film;
 
-static_assert(sizeof(effect_film_strip) == 276U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 252U);
-static_assert(sizeof(effect_worn_film) == 720U && alignof(effect_worn_film) == 4U);
-static_assert(__builtin_offsetof(effect_worn_film, print) == 276U && __builtin_offsetof(effect_worn_film, gate) == 556U && __builtin_offsetof(effect_worn_film, corner) == 696U);
+static_assert(sizeof(effect_film_strip) == 288U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 264U);
+static_assert(sizeof(effect_worn_film) == 756U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 288U && __builtin_offsetof(effect_worn_film, gate) == 580U && __builtin_offsetof(effect_worn_film, corner) == 732U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,7 +67,7 @@ static inline auto film_scaled(const Film_frame frame, const float points) -> Fi
         Light_leak leak = at.items<Light_leak>()[index];
         leak.frame = film_scaled(leak.frame, at.pixel);
         const float4 tint = at.ink(index);
-        return held + float4(tint.a * tint.rgb, tint.a) * leak(leak.frame.gate(place));
+        return held + float4(tint.a * tint.rgb, tint.a) * leak(leak.frame.point(place));
     };
     return film.leaks > 0U && film.fogged > 0.0F ? leaked(light, film.fogged * fold(Steps<light_leak_limit_leaks>(film.leaks), float4(0.0F), lit)) : light;
 }
@@ -101,7 +101,7 @@ template <typename Layer, typename Read, typename Element>
     const float2 corner = float2(record.corner) / site.pixel;
     const auto position = [&](const float2 texel) { return site.bounds.xy + site.pixel * (texel - corner); };
     const auto strip = [&](const float4 light, const float2 place, const float blur) __attribute__((always_inline)) {
-        const float2 scene = position(frame.picture(rotation(frame.gauge.travel) * frame.gate(place)).texel);
+        const float2 scene = position(frame.picture(rotation(frame.gauge.travel) * frame.point(place)).texel);
         const float share = mask(scene);
         const auto worn = [&]() __attribute__((always_inline)) {
             const effect_worn_film film = elements(scene);

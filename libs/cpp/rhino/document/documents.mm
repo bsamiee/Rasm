@@ -112,7 +112,7 @@ auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order, std::int32
                  | std::ranges::to<ankerl::unordered_dense::map<std::int32_t, std::size_t>>();
     return values::require(ranks.size() == order.size(), values::Rhino_error::invalid)
         .and_then([&] {
-            return each(order, values::naming(refused, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }));
+            return each(order, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }, values::naming(refused));
         })
         .transform([&] {
             const auto compare = [](const CRhinoPageViewGroup* left, const CRhinoPageViewGroup* right, void* context) static -> int {

@@ -20,8 +20,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.14, 0.14, 0.14] }
-                        },
-                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                        }
                     }
                 }
             },
@@ -80,8 +79,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.14, 0.14, 0.14] }
-                        },
-                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                        }
                     }
                 }
             },
@@ -107,8 +105,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.18, 0.18, 0.18] }
-                        },
-                        "outline": { "amplitude": 0.00032, "wavelength": 0.005 }
+                        }
                     }
                 }
             },
@@ -137,8 +134,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.3, 0.3, 0.3] }
-                        },
-                        "outline": { "amplitude": 0.00053, "wavelength": 0.0084 }
+                        }
                     }
                 }
             },

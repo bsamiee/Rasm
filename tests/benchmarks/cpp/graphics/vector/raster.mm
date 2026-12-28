@@ -7,8 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
-#include <functional>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -18,8 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
@@ -36,8 +34,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::uint32_t vector_seed = 0x5EC7'2026U;
-constexpr std::array<Extent, 3> resolutions{Extent{.width = 512U, .height = 512U}, Extent{.width = 1920U, .height = 1080U}, Extent{.width = 3840U, .height = 2160U}};
-constexpr std::array<std::int64_t, 4> shape_counts{64, 1'024, 16'384, 100'000};
 constexpr metal_packed_float3x2 in_place{.rows = {{1, 0}, {0, 1}, {0, 0}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -75,8 +71,6 @@ struct Artwork {
         return nodes.emplace_back(vector_node{.transform = in_place, .opacity = 1, .kind = kind, .blend_mode = blending_mode_code_normal, .item = static_cast<std::uint32_t>(item)});
     }
 };
-
-enum class Stage : std::uint8_t { counted, repeated };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -158,27 +152,28 @@ auto page_tile(Extent extent) -> vector_view {
     return view;
 }
 
-[[gnu::aligned(128)]] auto pictured(benchmark::State& state, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), Stage stage) -> void {
+[[gnu::aligned(128)]] auto pictured(benchmark::State& state, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), bool counts) -> void {
     @autoreleasepool {
         const Extent extent = extent_of(state);
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
-        const auto opened = graphics_session_open([device newMTL4CommandQueue], nullptr, std::out_ptr(session), nullptr);
-        MTLTextureDescriptor* const plane = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:extent.width height:extent.height mipmapped:NO];
-        plane.storageMode = MTLStorageModePrivate;
-        plane.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-        const id<MTLTexture> target = [device newTextureWithDescriptor:plane];
+        const id<MTLTexture> target = picture_of(device, extent);
         const auto artwork = make(extent, static_cast<std::uint32_t>(state.range(2)));
-        const auto measured = test::metal::block_of(artwork.stated()).and_then([&](const std::vector<std::byte>& block) -> std::expected<void, std::string> {
-            test::metal::Picture_run picture{session.get(), device, block, {look(extent)}, extent.width, extent.height};
-            const auto submit = [&]() -> std::expected<double, std::string> {
-                const auto before = graphics_session_usage_read(session.get()).seconds;
-                std::ranges::for_each(std::views::repeat(&picture, stage == Stage::counted ? 1 : 0), &test::metal::Picture_run::forget);
-                return picture.draw(vector_picture_role_color, target).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
-            };
-            return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); });
-        });
-        verify(state, opened == scheduling_status_done && measured.has_value(), measured.error_or("no session opened"));
+        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+        const auto measured = call<graphics_session_open>([device newMTL4CommandQueue], nullptr, std::out_ptr(session))
+                                  .and_then([&] { return test::metal::block_of(artwork.stated()); })
+                                  .and_then([&](const std::vector<std::byte>& block) {
+                                      test::metal::Picture_run picture{session.get(), device, block, {look(extent)}, extent.width, extent.height};
+                                      return measure_gpu(state, [&] {
+                                          const auto before = graphics_session_usage_read(session.get()).seconds;
+                                          std::ranges::for_each(std::views::repeat(&picture, counts ? 1 : 0), &test::metal::Picture_run::forget);
+                                          return picture.draw(vector_picture_role_color, target).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
+                                      });
+                                  })
+                                  .transform([&] {
+                                      const auto texels = texels_of(target);
+                                      return std::ranges::any_of(texels, [first = texels.front().lanes](const Texel& texel) { return texel.lanes != first; });
+                                  });
+        verify(state, measured.value_or(false), measured.error_or("The drawing left the picture blank"));
     }
 }
 
@@ -188,17 +183,18 @@ auto page_tile(Extent extent) -> vector_view {
 
 auto register_benchmarks() -> void {
     record_gpu_context();
+    constexpr std::array<Extent, 1> frame{Extent{.width = 3840U, .height = 2160U}};
+    constexpr std::array<Extent, 1> tile{Extent{.width = 2'048U, .height = 2'048U}};
+    constexpr std::array<std::int64_t, 2> documents{1'024, 100'000};
+    constexpr std::array<std::int64_t, 1> folds{1'001};
     const auto registered =
-        [](const std::string& name, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), Stage stage, std::span<const Extent> sizes, std::span<const std::int64_t> counts) {
-            sized(*benchmark::RegisterBenchmark(name, pictured, make, look, stage), sizes, Parameter{.name = "shapes", .values = counts});
+        [](const std::string& name, Artwork (*make)(Extent, std::uint32_t), vector_view (*look)(Extent), bool counts, std::span<const Extent> sizes, std::span<const std::int64_t> shapes) static {
+            sized(*benchmark::RegisterBenchmark(name, pictured, make, look, counts), sizes, Parameter{.name = "shapes", .values = shapes});
         };
-    constexpr std::array<Extent, 1> window{Extent{.width = 2'048U, .height = 2'048U}};
-    constexpr std::array<std::int64_t, 1> document{100'000};
-    constexpr std::array<std::int64_t, 2> folds{129, 1'001};
-    registered("vector/scattered/first", scattered, whole_view, Stage::counted, resolutions, shape_counts);
-    registered("vector/scattered/again", scattered, whole_view, Stage::repeated, resolutions, shape_counts);
-    registered("vector/page_tile", scattered, page_tile, Stage::counted, window, document);
-    registered("vector/folded", folded, whole_view, Stage::counted, window, folds);
+    registered("vector/scattered/first", scattered, whole_view, true, frame, documents);
+    registered("vector/scattered/again", scattered, whole_view, false, frame, documents);
+    registered("vector/page_tile", scattered, page_tile, true, tile, std::span{documents}.last(1U));
+    registered("vector/folded", folded, whole_view, true, tile, folds);
 }
 
 }

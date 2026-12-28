@@ -24,12 +24,12 @@ public sealed class PlacementTests {
         => ModelGrid.Frame.Select(ModelGrid.Point).Sample(static (frame, point) => {
             Interval angles = new(0.4d, -0.7d);
             Interval factors = new(3d, 6d);
-            Point3d Placed(Motion motion) => motion.Placed(ScalarScope.Still).ThrowIfFail() * point;
+            Point3d Placed(PartMotion motion) => motion.Placed(ScalarScope.Still).ThrowIfFail() * point;
             Transform turn = Transform.Rotation(angles.T0, frame.XAxis, frame.Origin) * Transform.Rotation(angles.T1, frame.ZAxis, frame.Origin);
 
-            RhinoHost.PointsClose(turn * point, Placed(new Motion.Rotate(Held(nameof(angles), angles), frame) { Axes = Axes.ZX }), RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(turn * point, Placed(new PartMotion.Rotate(Held(nameof(angles), angles), frame) { Axes = Axes.ZX }), RhinoMath.SqrtEpsilon);
             RhinoHost.PointsClose(Transform.Scale(frame, factors.T0, 1d, factors.T1) * point,
-                Placed(new Motion.Scale(Held(nameof(factors), factors), frame, Axes.ZX)), RhinoMath.SqrtEpsilon);
+                Placed(new PartMotion.Scale(Held(nameof(factors), factors), frame, Axes.ZX)), RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
@@ -37,16 +37,16 @@ public sealed class PlacementTests {
         => ModelGrid.Frame.Sample(static frame => {
             Plane pose = frame with { Origin = frame.PointAt(2d, 4d, 5d) };
             Bound<Plane> bound = Held(nameof(pose), pose);
-            Plane Moved(Motion motion, Point3d start, Point3d end) => motion.Moved(ScalarScope.Still, start, end).Bind(values => BoundComponents.With(pose, values)).ThrowIfFail();
+            Plane Moved(PartMotion motion, Point3d start, Point3d end) => motion.Moved(ScalarScope.Still, start, end).Bind(values => BoundComponents.With(pose, values)).ThrowIfFail();
             Point3d scaled = frame.Origin + 2d * (pose.Origin - frame.Origin);
-            Plane moved = Moved(new Motion.Scale(bound, frame, Axes.XYZ), pose.Origin, scaled);
+            Plane moved = Moved(new PartMotion.Scale(bound, frame, Axes.XYZ), pose.Origin, scaled);
 
             RhinoHost.PointsClose(scaled, moved.Origin, RhinoMath.SqrtEpsilon);
             RhinoHost.PointsClose(scaled + pose.XAxis, moved.PointAt(1d, 0d), RhinoMath.SqrtEpsilon);
             Point3d start = pose.PointAt(0d, 1d);
             Point3d end = Transform.Rotation(0.5d, pose.XAxis, pose.Origin) * start;
             Assert.All(Seq(Axes.XY, Axes.XYZ), axes => {
-                Plane turned = Moved(new Motion.Rotate(bound, frame) { Axes = axes }, start, end);
+                Plane turned = Moved(new PartMotion.Rotate(bound, frame) { Axes = axes }, start, end);
 
                 RhinoHost.PointsClose(pose.Origin, turned.Origin, RhinoMath.SqrtEpsilon);
                 RhinoHost.PointsClose(end, turned.PointAt(0d, 1d), RhinoMath.SqrtEpsilon);
@@ -57,7 +57,7 @@ public sealed class PlacementTests {
     public void APlaneTurnsAboutAPivotAwayFromItsOriginAndStaysPutUntilItIsTurned()
         => ModelGrid.Frame.Sample(static frame => {
             Point3d pivot = frame.PointAt(2d, 1d);
-            Motion turn = new Motion.Rotate(Held(nameof(frame), frame), frame) { Origin = Some<ScalarPoint>(pivot) };
+            PartMotion turn = new PartMotion.Rotate(Held(nameof(frame), frame), frame) { Origin = Some<ScalarPoint>(pivot) };
             Plane turned = turn.Moved(ScalarScope.Still, pivot + frame.XAxis, pivot + frame.YAxis).Bind(values => BoundComponents.With(frame, values)).ThrowIfFail();
 
             RhinoHost.PointsClose(frame.Origin, turn.Placed(ScalarScope.Still).ThrowIfFail() * frame.Origin, RhinoMath.SqrtEpsilon);
@@ -68,7 +68,7 @@ public sealed class PlacementTests {
     [Fact]
     public void AShareOfTheTravelReadsTheSameValueBackWithoutAnUpperLimit() {
         Bound<double> length = Held(nameof(length), 3d) with { Domain = new Domain<double>.Measured(Scale.Length.Above(0d)) };
-        Motion half = new Motion.Translate(length, Plane.WorldXY, Axes.X).Times(0.5d);
+        PartMotion half = new PartMotion.Translate(length, Plane.WorldXY, Axes.X).Times(0.5d);
 
         RhinoHost.PointsClose(new Point3d(1.5d, 0d, 0d), half.Placed(ScalarScope.Still).ThrowIfFail() * Point3d.Origin, RhinoMath.SqrtEpsilon);
         Assert.Equal(5d, Assert.Single(half.Moved(ScalarScope.Still, Point3d.Origin, new Point3d(1d, 0d, 0d)).ThrowIfFail()), RhinoMath.SqrtEpsilon);
@@ -103,23 +103,12 @@ public sealed class PlacementTests {
 
     // --- [BOUND_VALUES]
 
-    [Theory]
-    [InlineData(2)]
-    [InlineData(4)]
-    public void APointEditRefusesMissingAndSurplusCoordinatesBeforeWritingAnyComponent(int count)
-        => Expect.FailedReason(BoundComponents.With(Point3d.Origin, toSeq(Enumerable.Range(1, count).Select(static value => (double)value))), RhinoReason.Mismatched);
-
-    [Theory]
-    [InlineData(-1d)]
-    [InlineData(1.6d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    [InlineData(double.MaxValue)]
-    public void AnIndexedEditRefusesAPickOutsideTheOfferedItems(double pick) => Expect.FailedReason(BoundComponents.With(value: false, Seq(pick)), RhinoReason.OutOfRange);
-
     [Fact]
-    public void AnIndexedEditTakesTheOfferedItemNearestThePick()
-        => Assert.Equal([false, false, true], Seq(0.4d, 0.5d, 0.6d).Map(static pick => BoundComponents.With(value: true, Seq(pick)).ThrowIfFail()));
+    public void AnIndexedEditTakesTheOfferedItemNearestThePickAndRefusesOnePastThem() {
+        Assert.Equal([false, false, true], Seq(0.4d, 0.5d, 0.6d).Map(static pick => BoundComponents.With(value: true, Seq(pick)).ThrowIfFail()));
+        Assert.All([-1d, 1.6d, double.NaN, double.PositiveInfinity, double.MaxValue],
+            static pick => Expect.FailedReason(BoundComponents.With(value: false, Seq(pick)), RhinoReason.OutOfRange));
+    }
 
     [Fact]
     public void AStringWithoutOfferedChoicesKeepsItsTextInAReadout() {

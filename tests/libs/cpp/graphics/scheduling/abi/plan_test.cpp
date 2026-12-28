@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -59,7 +60,7 @@ TEST_CASE("a plan has the same bytes whatever its storage held, and every name i
     const auto needed = summing(first.storage.data(), count * sizeof(Block));
     CHECK(std::ranges::equal(std::as_bytes(std::span{bytes}).first(needed), std::as_bytes(std::span{first.storage}).first(needed)));
     const auto held = std::as_bytes(std::span{first.storage});
-    const auto passes = listed(first.plan().passes, first.plan().pass_count);
+    const auto passes = data::outcomes::borrowed(first.plan().passes, first.plan().pass_count);
     CHECK_FALSE(passes.empty());
     CHECK(std::ranges::all_of(passes, [&](const scheduling_pass& pass) {
         const auto* const name = reinterpret_cast<const std::byte*>(pass.function);

@@ -1,7 +1,6 @@
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -93,7 +92,7 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         PictureTiles tiles = new(100) { Border = 6 };
         int count = tiles.Of(s_picture).ThrowIfFail().Count;
         IO<QueueReading> Run(int limit) {
-            RenderProgram<int, int> program = new("Tiles", 1, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), (_, _) => IO.pure(new JobPlan(new RenderJob {
+            RenderProgram<int, int> program = new("Tiles", 1, RhinoJson.Info<int>(), RhinoJson.Info<int>(), (_, _) => IO.pure(new JobPlan(new RenderJob {
                 Renderer = new Renderer.Own(Sights(drawn, limit)), Camera = Some(camera), Size = Some<RenderSize>(new RenderSize.Fixed(s_picture)), Tiles = Some(tiles),
             }, new FileOutput(new OutputFolder.Absolute(saved), Stem.Validated("tiled").ThrowIfFail()), static (_, view) =>
                 IO.pure(Seq(new FrameSave.Encoded(FileExtension.Create(".raw"), static (frame, stream) => frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))).Staged(view.Frame))))));

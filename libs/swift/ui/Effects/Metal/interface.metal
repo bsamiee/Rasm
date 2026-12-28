@@ -2,7 +2,7 @@
 
 #include <metal_stdlib>
 
-#include "graphics/effects/layers/interface.h"
+#include "graphics/effects/layers/indicators.h"
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

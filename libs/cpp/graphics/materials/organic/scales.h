@@ -1,16 +1,15 @@
 #pragma once
 
-#include "anatomy.h"
-#include "creases.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marking.h"
+#include "skin.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -108,7 +107,8 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
         };
         const auto keeled = [&] { return squared(max(1.0F - length(across, Dual<2>(0.5F * keel_width / half_extent.y)), 0.0F)) * saturate(0.5F + 0.5F * along) * (keel * skin.kept()); };
         const Dual<2> cleft = slit > 0.0F ? mound(member.across, slit, pixel) * (skin.kept() * face) : Dual<2>();
-        const Crease_relief lined = wrinkles.formed() ? sample_creases(wrinkles, skin_location(member.along + member.draw.x, member.across + member.draw.y, {})) : Crease_relief{};
+        const Crease_relief lined =
+            wrinkles.formed() ? sample_creases(wrinkles, with<&Skin_place::at>(skin, skin_location(member.along + member.draw.x, member.across + member.draw.y, {}))) : Crease_relief{};
         const Dual<2> top = mix(swell, plane, ground) + member.along * leaned.x + member.across * leaned.y + (keel > 0.0F ? keeled() : Dual<2>())
                             - (member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>()) - lined.depth;
         const Dual<2> laid = scales.overlap > 0.0F ? scales.lift * mix(Dual<2>(0.5F), member.rise, seen) : Dual<2>();

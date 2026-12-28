@@ -15,15 +15,6 @@
 
 enum { metal_occlusion_most_slices = 32, metal_occlusion_most_steps = 256, metal_shadow_most_steps = 512 };
 
-#ifdef __METAL_VERSION__
-namespace shading {
-
-constexpr constant uint occlusion_sector_count = uint(sizeof(uint) * CHAR_BIT);
-constexpr constant float occlusion_sector_angle = M_PI_F / float(occlusion_sector_count);
-
-}
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -79,6 +70,51 @@ struct Sky_view {
     float3 bounced;
 };
 
+struct Sky_slice {
+    uint hidden MEANING("Sectors of a half circle that surfaces hide, a bit each") = 0U;
+
+    static auto inclination(const float2 normal) -> float { return metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F; }
+
+    static auto between(const float2 angles) -> Sky_slice {
+        const uint2 bins = uint2(metal::clamp(metal::ceil(angles / sector + float(count - 1U) * 0.5F), 0.0F, float(count)));
+        return {metal::insert_bits(0U, ~0U, metal::min(bins.x, bins.y), metal::absdiff(bins.x, bins.y))};
+    }
+
+    MEANING("Light its hidden sectors would give a face, what the whole half circle gives, then the open light across and ahead") auto flux(const float2 normal) const -> float4 {
+        const float horizon = inclination(normal) - M_PI_2_F;
+        const auto primitive = [&](const float at) {
+            const float2 turn = bearing(metal::abs(at));
+            const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
+            const float axial = metal::copysign(turn.y * turn.y, at);
+            return metal::dot(normal, float2(radial, axial));
+        };
+        const auto flux = [&](const uint2 span) {
+            const float2 ends = metal::fma(float2(span), float2(sector), float2(horizon));
+            const float2 first = bearing(ends.x);
+            const float2 last = bearing(ends.y);
+            return float3(metal::max(primitive(ends.y) - primitive(ends.x), 0.0F), first.x - last.x, last.y - first.y);
+        };
+
+        struct Covered {
+            uint mask;
+            float3 flux;
+        };
+
+        const auto integrate = [&](const uint, const Covered held) {
+            const uint first = metal::ctz(held.mask);
+            const uint end = first + metal::ctz(~(held.mask >> first));
+            return Covered{held.mask & (held.mask + (1U << first)), held.flux + flux(uint2(first, end))};
+        };
+        const Covered covered = fold(Steps<count / 2U>(), Covered{hidden, float3(0.0F)}, integrate, [](const Covered held) { return held.mask != 0U; });
+        const float3 whole = flux(uint2(0U, count));
+        return float4(covered.flux.x, whole.x, whole.yz - covered.flux.yz);
+    }
+
+private:
+    static constexpr constant uint count = uint(sizeof(uint) * CHAR_BIT);
+    static constexpr constant float sector = M_PI_F / float(count);
+};
+
 struct Blocker {
     float depth;
     float opacity;
@@ -118,56 +154,12 @@ static inline auto covered(const float4 position) -> bool { return position.w > 
 
 // --- [AMBIENT_OCCLUSION]
 
-static inline auto sectors(const float2 angles) -> uint {
-    const uint2 bins = uint2(metal::clamp(metal::ceil(angles / occlusion_sector_angle + float(occlusion_sector_count - 1U) * 0.5F), 0.0F, float(occlusion_sector_count)));
-    return metal::insert_bits(0U, ~0U, metal::min(bins.x, bins.y), metal::absdiff(bins.x, bins.y));
-}
-
-static inline auto inclination(const float2 normal) -> float { return metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F; }
-
-static inline auto occlusion_flux(const uint mask, const float2 normal) -> float4 {
-    const float horizon = inclination(normal) - M_PI_2_F;
-    const auto primitive = [&](const float at) {
-        const float2 turn = bearing(metal::abs(at));
-        const float radial = metal::fma(-turn.x, turn.y, metal::abs(at));
-        const float axial = metal::copysign(turn.y * turn.y, at);
-        return metal::dot(normal, float2(radial, axial));
-    };
-    const auto flux = [&](const uint2 span) {
-        const float2 ends = metal::fma(float2(span), float2(occlusion_sector_angle), float2(horizon));
-        const float2 first = bearing(ends.x);
-        const float2 last = bearing(ends.y);
-        return float3(metal::max(primitive(ends.y) - primitive(ends.x), 0.0F), first.x - last.x, last.y - first.y);
-    };
-
-    struct Covered {
-        uint mask;
-        float3 flux;
-    };
-
-    const auto integrate = [&](const uint, const Covered held) {
-        const uint first = metal::ctz(held.mask);
-        const uint end = first + metal::ctz(~(held.mask >> first));
-        return Covered{held.mask & (held.mask + (1U << first)), held.flux + flux(uint2(first, end))};
-    };
-    const Covered covered = fold(Steps<occlusion_sector_count / 2U>(), Covered{mask, float3(0.0F)}, integrate, [](const Covered held) { return held.mask != 0U; });
-    const float3 whole = flux(uint2(0U, occlusion_sector_count));
-    return float4(covered.flux.x, whole.x, whole.yz - covered.flux.yz);
-}
-
-static inline auto brought(const Dark, const uint, const float2, const int2, const float3) -> float3 { return float3(0.0F); }
-
-template <typename Radiance>
-static inline auto brought(const Radiance radiance, const uint hidden, const float2 leaning, const int2 texel, const float3 toward) -> float3 {
-    return occlusion_flux(hidden, leaning).x * radiance(texel, toward);
-}
-
 template <typename Place, typename View, typename Radiance>
 static inline auto sky_view(
     const Place place, const uint2 extent, const uint2 position, const float3 normal, const float3 facing, const metal_occlusion_parameters parameters, const View view, const Radiance radiance)
     -> Sky_view {
     struct Searched {
-        uint mask;
+        uint hidden;
         float3 light;
     };
 
@@ -191,7 +183,7 @@ static inline auto sky_view(
             const float2 axis(metal::cospi(angle), metal::sinpi(angle));
             const float3 across = safe_normalize(metal::cross(metal::cross(facing, screen * axis), facing));
             const float2 leaning(metal::dot(normal, across), metal::dot(normal, facing));
-            const float upright = inclination(leaning);
+            const float upright = Sky_slice::inclination(leaning);
             const auto [dither, offset] = sequence(index, 1U).square;
             const auto march = [&, dither = dither, offset = offset](const float side, const Searched initial) {
                 const float projected = metal::length(camera_pixel(view, float4(center.xyz + side * parameters.radius * across, 1.0F)).point - pixel);
@@ -205,13 +197,20 @@ static inline auto sky_view(
                     const float z = metal::dot(delta, facing);
                     const bool solid = hit.w > golden_sequence(at, dither);
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
-                    const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness)) - upright) & ~found.mask : 0U;
-                    return hidden != 0U ? Searched{found.mask | hidden, found.light + brought(radiance, hidden, leaning, texel, -delta)} : found;
+                    const uint own = solid && front ? Sky_slice::between(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness)) - upright).hidden & ~found.hidden : 0U;
+                    const auto brought = [&]() -> float3 {
+                        if constexpr (metal::is_same_v<Radiance, Dark>) {
+                            return float3(0.0F);
+                        } else {
+                            return Sky_slice{own}.flux(leaning).x * radiance(texel, -delta);
+                        }
+                    };
+                    return own != 0U ? Searched{found.hidden | own, found.light + brought()} : found;
                 };
-                return marched({{1.0F, 1.0F + reach}}, steps, float(steps.count) < reach ? 2.0F : 1.0F, offset, initial, blocked, [](const Searched found) { return found.mask != ~0U; });
+                return marched({{1.0F, 1.0F + reach}}, steps, float(steps.count) < reach ? 2.0F : 1.0F, offset, initial, blocked, [](const Searched found) { return found.hidden != ~0U; });
             };
             const Searched found = march(1.0F, march(-1.0F, Searched{0U, float3(0.0F)}));
-            const float4 flux = occlusion_flux(found.mask, leaning);
+            const float4 flux = Sky_slice{found.hidden}.flux(leaning);
             return Gathered{held.flux + flux.xy, held.open + flux.z * across + flux.w * facing, held.light + found.light};
         };
         const Gathered seen = fold(Steps<metal_occlusion_most_slices>(parameters.slices), Gathered{float2(0.0F), float3(0.0F), float3(0.0F)}, slice);

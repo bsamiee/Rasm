@@ -23,41 +23,7 @@ use crate::{Document, PageError, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Matching {
-    pub ignore_case: bool,
-    pub ignore_diacritics: bool,
-}
-
-impl Matching {
-    pub(crate) fn key(self, text: &str) -> Cow<'_, str> {
-        match text {
-            ascii
-                if ascii.is_ascii()
-                    && !ascii.contains("  ")
-                    && ascii.chars().all(|character| (!character.is_whitespace() || character == ' ') && (!self.ignore_case || !character.is_ascii_uppercase())) =>
-                Cow::Borrowed(ascii),
-            text => Cow::Owned(normalized(text, self, |_, _| {})),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Text {
-    pub mut(self) index: usize,
-    pub mut(self) size: Size,
-    content: String,
-    positions: Vec<Position>,
-    marked: HashMap<(McidScope, u32), Vec<Range<usize>>>,
-}
-
-#[derive(Debug)]
-pub struct Search<'text> {
-    pub mut(self) page: &'text Text,
-    matching: Matching,
-    content: String,
-    offsets: Vec<(usize, Range<usize>)>,
-}
+// --- [PAGE_CONTENT]
 
 #[derive(Debug, Clone)]
 struct Position {
@@ -75,6 +41,15 @@ impl Position {
         let shift = |offset| target + (offset - source);
         Self { bytes: shift(self.bytes.start)..shift(self.bytes.end), corners: self.corners }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct Text {
+    pub mut(self) index: usize,
+    pub mut(self) size: Size,
+    content: String,
+    positions: Vec<Position>,
+    marked: HashMap<(McidScope, u32), Vec<Range<usize>>>,
 }
 
 impl Text {
@@ -123,13 +98,6 @@ impl Text {
     #[must_use]
     pub fn marked(&self, scope: McidScope, mcid: u32) -> &[Range<usize>] { self.marked.get(&(scope, mcid)).map_or(&[], Vec::as_slice) }
 
-    pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
-        self.positions.iter().map(|position| {
-            let [_, along, across] = position.corners;
-            (along.midpoint(across), covering_graphemes(&self.content, position.bytes.clone()))
-        })
-    }
-
     pub fn words(&self) -> impl Iterator<Item = Range<usize>> { self.content.unicode_word_indices().map(|(start, word)| start..start + word.len()) }
 
     #[must_use]
@@ -142,6 +110,13 @@ impl Text {
     pub fn regions(&self, bytes: Range<usize>) -> impl Iterator<Item = [Point; 4]> {
         let first = self.positions.partition_point(|position| position.bytes.end <= bytes.start);
         self.positions[first..].iter().take_while(move |position| bytes.start < bytes.end && position.bytes.start < bytes.end).map(Position::quad)
+    }
+
+    pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
+        self.positions.iter().map(|position| {
+            let [_, along, across] = position.corners;
+            (along.midpoint(across), covering_graphemes(&self.content, position.bytes.clone()))
+        })
     }
 
     pub(super) fn bounds(&self, ranges: impl IntoIterator<Item = Range<usize>>) -> Option<Rect> {
@@ -176,25 +151,37 @@ impl Text {
     }
 }
 
-pub(super) fn coalesced(ranges: impl Iterator<Item = Range<usize>>) -> impl Iterator<Item = Range<usize>> {
-    ranges.coalesce(|left, right| (left.end >= right.start).then(|| left.start..left.end.max(right.end)).ok_or((left, right)))
-}
-
-fn covering_graphemes(text: &str, bytes: Range<usize>) -> Range<usize> {
-    let boundary = |offset, trailing| {
-        let mut cursor = GraphemeCursor::new(offset, text.len(), true);
-        match (cursor.is_boundary(text, 0), trailing) {
-            (Ok(false), false) => cursor.prev_boundary(text, 0).ok().flatten(),
-            (Ok(false), true) => cursor.next_boundary(text, 0).ok().flatten(),
-            _ => None,
-        }
-        .unwrap_or(offset)
-    };
-    boundary(bytes.start, false)..boundary(bytes.end, true)
-}
-
 impl AsRef<str> for Text {
     fn as_ref(&self) -> &str { &self.content }
+}
+
+// --- [SEARCH]
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Matching {
+    pub ignore_case: bool,
+    pub ignore_diacritics: bool,
+}
+
+impl Matching {
+    pub(crate) fn key(self, text: &str) -> Cow<'_, str> {
+        match text {
+            ascii
+                if ascii.is_ascii()
+                    && !ascii.contains("  ")
+                    && ascii.chars().all(|character| (!character.is_whitespace() || character == ' ') && (!self.ignore_case || !character.is_ascii_uppercase())) =>
+                Cow::Borrowed(ascii),
+            text => Cow::Owned(normalized(text, self, |_, _| {})),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Search<'text> {
+    pub mut(self) page: &'text Text,
+    matching: Matching,
+    content: String,
+    offsets: Vec<(usize, Range<usize>)>,
 }
 
 impl Search<'_> {
@@ -219,6 +206,8 @@ impl Search<'_> {
 impl AsRef<str> for Search<'_> {
     fn as_ref(&self) -> &str { &self.content }
 }
+
+// --- [READING_ORDER]
 
 #[derive(Default)]
 pub(super) struct Reader(OnceCell<HashMap<usize, ReadingOrderContext>>);
@@ -254,6 +243,8 @@ impl Reader {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TEXT_SPANS]
+
 pub fn pages<I>(document: &Document, indices: I, order: ReadingOrder) -> Result<impl Iterator<Item = Result<Text, PageError>>, PdfError>
 where I: IntoIterator<Item = usize> {
     let reader = Reader::default();
@@ -276,6 +267,8 @@ fn separator(prior: &TextSpan, next: &TextSpan) -> &'static str {
         () => "",
     }
 }
+
+// --- [GLYPH_GEOMETRY]
 
 fn positioned(span: &TextSpan, frame: Affine) -> impl Iterator<Item = Position> {
     let origin = Point::new(f64::from(span.bbox.x), f64::from(span.bbox.y));
@@ -314,6 +307,27 @@ pub(super) fn intersects(first: [Point; 4], second: [Point; 4]) -> bool {
         projection(first).zip(projection(second)).is_some_and(|((left, right), (start, end))| left < end && start < right)
     })
 }
+
+// --- [BYTE_RANGES]
+
+pub(super) fn coalesced(ranges: impl Iterator<Item = Range<usize>>) -> impl Iterator<Item = Range<usize>> {
+    ranges.coalesce(|left, right| (left.end >= right.start).then(|| left.start..left.end.max(right.end)).ok_or((left, right)))
+}
+
+fn covering_graphemes(text: &str, bytes: Range<usize>) -> Range<usize> {
+    let boundary = |offset, trailing| {
+        let mut cursor = GraphemeCursor::new(offset, text.len(), true);
+        match (cursor.is_boundary(text, 0), trailing) {
+            (Ok(false), false) => cursor.prev_boundary(text, 0).ok().flatten(),
+            (Ok(false), true) => cursor.next_boundary(text, 0).ok().flatten(),
+            _ => None,
+        }
+        .unwrap_or(offset)
+    };
+    boundary(bytes.start, false)..boundary(bytes.end, true)
+}
+
+// --- [NORMALIZATION]
 
 fn normalized(text: &str, matching: Matching, mut indexed: impl FnMut(usize, Range<usize>)) -> String {
     let mut result = String::with_capacity(text.len());

@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_setting_quanti
     MEANING("Meters of water a year the air takes from the wet face in x and from the one that looks the other way in y, and midsummer over that rate in z, as a share of it"),
     material_setting_quantity_rain MEANING("Meters of rain a year on the face in x, days a year that bring it in y, and the share of the loose dust one of them takes in z, half with each millimeter"),
     material_setting_quantity_storm MEANING("Rain of one such day on an upright face, on an object the mean of all around it: meters it moves to the right in x and down in y for each meter it comes "
-                                            "closer, meters of water the air takes meanwhile in z, and the depth it brings in w"),
+                                            "closer, meters of water the air takes meanwhile in z, and in w the depth it brings, on an object to open ground, whose rain each of its faces shares"),
     material_setting_quantity_frost MEANING("Days a year that freeze and thaw a face wet by the air or by rain in x, and all such days in y"),
     material_setting_quantity_air MEANING("Kelvin in x, relative humidity in y, and in z the share of the year the air alone keeps a face wet and free of frost"),
     material_setting_quantity_fallout
@@ -115,17 +115,26 @@ material_setting_constant(const void* _Nonnull setting, packed_float4 clock, pac
 struct Face_bearings {
     float3 north;
     float3 up;
+    float3 east;
 
     static auto of(const Surface_state held, const material_place place) -> Face_bearings {
         const float3 up = held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F);
-        const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
-        const float2 turned = bearing(place.bearing);
-        const bool drawn = metal::all(float3(place.north) == 0.0F);
-        const float3 toward = drawn ? ahead * turned.x + metal::cross(ahead, up) * turned.y : metal::transpose(surface_axes(held.site)) * float3(place.north);
-        return {safe_normalize(toward - up * metal::dot(toward, up)), up};
+        const auto drawn = [&] {
+            const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
+            const float2 turned = bearing(place.bearing);
+            const float3 north = ahead * turned.x + metal::cross(ahead, up) * turned.y;
+            return Face_bearings{north, up, metal::cross(up, north)};
+        };
+        const auto stood = [&] {
+            const metal::float3x3 axes = surface_axes(held.site);
+            const float3 above = axes * up;
+            const float3 east = safe_normalize(metal::cross(float3(place.north), above));
+            return Face_bearings{metal::cross(above, east) * axes, up, east * axes};
+        };
+        return metal::any(float3(place.north) != 0.0F) ? stood() : drawn();
     }
 
-    auto looking(const float3 way) const -> packed_float3 { return packed_float3(metal::dot(way, north), metal::dot(way, up), metal::dot(way, metal::cross(up, north))); }
+    auto looking(const float3 way) const -> packed_float3 { return packed_float3(metal::dot(way, north), metal::dot(way, up), metal::dot(way, east)); }
 };
 
 template <typename Read>

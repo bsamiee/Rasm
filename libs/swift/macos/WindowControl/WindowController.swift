@@ -119,7 +119,7 @@ public actor WindowController: Service {
 
     init(
         stateDirectory: FilePath? = nil, scheme: String? = nil, recovery: (executable: FilePath, arguments: [String])? = nil, initialState: DesktopState = DesktopState(),
-        layoutPersistence: LayoutPersistence? = nil, effects: (@Sendable (DesktopEffect) async -> Void)? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        layoutPersistence: LayoutPersistence? = nil, looks: OverlayLooks = .standard, effects: (@Sendable (DesktopEffect) async -> Void)? = nil, clock: any Clock<Duration> = ContinuousClock(),
         logger: Logging.Logger = Logging.Logger(label: "WindowControl")
     ) {
         let feedback = Broadcast<DesktopEvent>()
@@ -135,7 +135,7 @@ public actor WindowController: Service {
         self.clock = AnyClock(clock)
         self.logger = logger
         self.feedback = feedback
-        hud = HUDPresenter(clock: clock, settings: initial.settings.overlays, send: feedback.yield)
+        hud = HUDPresenter(clock: clock, settings: initial.settings.overlays, looks: looks, send: feedback.yield)
         latest = OSAllocatedUnfairLock(initialState: initial)
     }
 

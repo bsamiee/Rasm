@@ -115,10 +115,10 @@ typedef struct rhino_scale_curve {
     uint32_t reserved;
 } rhino_scale_curve;
 
-typedef struct rhino_landmark {
+typedef struct rhino_detent {
     double at;
     rhino_range name;
-} rhino_landmark;
+} rhino_detent;
 
 typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {
     rhino_component_flags_none = 0U,
@@ -135,7 +135,7 @@ typedef struct rhino_component {
     double origin;
     double whole;
     rhino_range rest;
-    rhino_range landmarks;
+    rhino_range detents;
     rhino_range low_refusal;
     rhino_range high_refusal;
     uint32_t format;
@@ -438,10 +438,8 @@ typedef enum __attribute__((flag_enum)) rhino_ruler_flags : uint32_t {
     rhino_ruler_flags_faces_normal = 1U << 3U,
     rhino_ruler_flags_faces_plane = 1U << 4U,
     rhino_ruler_flags_aligned_labels = 1U << 5U,
-    rhino_ruler_flags_snaps = 1U << 6U,
-    rhino_ruler_flags_open = 1U << 7U,
-    rhino_ruler_flags_cells = 1U << 8U,
-    rhino_ruler_flags_grid = 1U << 9U
+    rhino_ruler_flags_open = 1U << 6U,
+    rhino_ruler_flags_cells = 1U << 7U
 } rhino_ruler_flags;
 
 typedef struct rhino_ruler {
@@ -507,7 +505,8 @@ typedef struct rhino_geometry_primitive {
 } rhino_geometry_primitive;
 
 typedef struct rhino_sector {
-    rhino_plane plane;
+    rhino_vector xaxis;
+    rhino_vector yaxis;
     rhino_place origin;
     rhino_scalar inner;
     rhino_scalar outer;
@@ -601,12 +600,7 @@ typedef struct rhino_burst {
 
 typedef enum rhino_inset_filter : uint32_t { rhino_inset_filter_automatic, rhino_inset_filter_nearest, rhino_inset_filter_linear } rhino_inset_filter;
 
-typedef enum __attribute__((flag_enum)) rhino_inset_flags : uint32_t {
-    rhino_inset_flags_none = 0U,
-    rhino_inset_flags_associated_alpha = 1U << 0U,
-    rhino_inset_flags_annotations = 1U << 1U,
-    rhino_inset_flags_selection = 1U << 2U
-} rhino_inset_flags;
+typedef enum rhino_inset_source : uint32_t { rhino_inset_source_model, rhino_inset_source_drawing, rhino_inset_source_texture } rhino_inset_source;
 
 typedef struct rhino_inset_layer {
     rhino_uuid mode;
@@ -615,27 +609,51 @@ typedef struct rhino_inset_layer {
     rhino_color ink;
 } rhino_inset_layer;
 
+typedef struct rhino_inset_model {
+    rhino_uuid viewport;
+    rhino_uuid mode;
+    rhino_scalar minimum;
+    rhino_range edge;
+    rhino_range camera_axes;
+    rhino_range objects;
+    rhino_range geometry;
+    rhino_range layers;
+    rhino_range section;
+    rhino_handle annotations;
+    bool selection;
+    uint8_t reserved[3];
+} rhino_inset_model;
+
+typedef struct rhino_inset_drawing {
+    rhino_vector2d sample;
+    rhino_handle drawing;
+    uint32_t reserved;
+} rhino_inset_drawing;
+
+typedef struct rhino_inset_texture {
+    rhino_vector2d sample;
+    const void* texture;
+    bool associated_alpha;
+    uint8_t reserved[7];
+} rhino_inset_texture;
+
+typedef union rhino_inset_data {
+    rhino_inset_model model;
+    rhino_inset_drawing drawing;
+    rhino_inset_texture texture;
+} rhino_inset_data;
+
 typedef struct rhino_inset {
+    rhino_inset_data data;
     rhino_place center;
     rhino_scalar zoom;
     rhino_scalar radius;
     rhino_range places;
-    rhino_range edge;
-    rhino_scalar minimum;
-    rhino_uuid viewport;
-    rhino_uuid mode;
-    rhino_range objects;
-    rhino_range layers;
-    rhino_range section;
-    rhino_vector2d sample;
-    const void* _Nullable texture;
-    rhino_handle image;
+    rhino_range anchor;
     uint32_t clip;
     rhino_inset_filter filter;
-    rhino_inset_flags flags;
-    rhino_range camera_axes;
-    rhino_range geometry;
-    rhino_range anchor;
+    rhino_inset_source source;
+    uint32_t reserved;
 } rhino_inset;
 
 typedef enum rhino_picture_projection : uint32_t {
@@ -650,7 +668,6 @@ typedef struct rhino_picture {
     rhino_interval across;
     rhino_interval up;
     double depth;
-    double meters_per_unit;
     rhino_interval crop_across;
     rhino_interval crop_down;
     rhino_vector2d edge_from;
@@ -722,7 +739,8 @@ typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
 } rhino_part_flags;
 
 typedef struct rhino_part {
-    rhino_plane frame;
+    rhino_vector xaxis;
+    rhino_vector yaxis;
     rhino_place origin;
     rhino_place repeat_offset;
     rhino_scalar shown;
@@ -755,15 +773,13 @@ typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
     rhino_presence_flags_disabled = 1U << 1U,
     rhino_presence_flags_follows = 1U << 2U,
     rhino_presence_flags_dark = 1U << 3U,
-    rhino_presence_flags_output = 1U << 4U,
-    rhino_presence_flags_waits = 1U << 5U,
-    rhino_presence_flags_observe = 1U << 6U,
-    rhino_presence_flags_keyframed = 1U << 7U
+    rhino_presence_flags_waits = 1U << 4U,
+    rhino_presence_flags_keyframed = 1U << 5U
 } rhino_presence_flags;
 
 typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_components,
-    rhino_display_pool_landmarks,
+    rhino_display_pool_detents,
     rhino_display_pool_values,
     rhino_display_pool_operations,
     rhino_display_pool_scalars,
@@ -871,17 +887,6 @@ typedef struct rhino_grip_replacement {
     rhino_status status;
 } rhino_grip_replacement;
 
-typedef enum __attribute__((flag_enum)) rhino_display_pointer_flags : uint32_t {
-    rhino_display_pointer_flags_none = 0U,
-    rhino_display_pointer_flags_device = 1U << 0U,
-    rhino_display_pointer_flags_dpi = 1U << 1U,
-    rhino_display_pointer_flags_world = 1U << 2U,
-    rhino_display_pointer_flags_ray = 1U << 3U,
-    rhino_display_pointer_flags_source = 1U << 4U,
-    rhino_display_pointer_flags_snap = 1U << 5U,
-    rhino_display_pointer_flags_pressure = 1U << 6U
-} rhino_display_pointer_flags;
-
 typedef enum rhino_display_snap_source : uint32_t {
     rhino_display_snap_source_geometry,
     rhino_display_snap_source_added_point,
@@ -901,7 +906,7 @@ typedef struct rhino_display_pointer {
     uint32_t viewport_serial;
     uint32_t snap_mode;
     rhino_display_snap_source snap_source;
-    rhino_display_pointer_flags flags;
+    uint32_t reserved;
 } rhino_display_pointer;
 
 typedef struct rhino_display_contact {
@@ -923,9 +928,7 @@ typedef struct rhino_display_contact {
 
 typedef struct rhino_display_event {
     const double* _Nullable values RHINO_EVENT_DEFAULT;
-    rhino_text text RHINO_EVENT_DEFAULT;
     CRhinoObject* _Nullable* _Nullable replacement RHINO_EVENT_DEFAULT;
-    size_t value_count RHINO_EVENT_DEFAULT;
     rhino_xform xform RHINO_EVENT_DEFAULT;
     rhino_point point RHINO_EVENT_DEFAULT;
     rhino_object object RHINO_EVENT_DEFAULT;
@@ -935,11 +938,9 @@ typedef struct rhino_display_event {
     uint32_t held RHINO_EVENT_DEFAULT;
     const uint32_t* _Nullable parts RHINO_EVENT_DEFAULT;
     size_t part_count RHINO_EVENT_DEFAULT;
-    double* _Nullable scrubbed RHINO_EVENT_DEFAULT;
     rhino_uuid viewport RHINO_EVENT_DEFAULT;
     const rhino_grip_replacement* _Nullable grip_replacement RHINO_EVENT_DEFAULT;
     uint64_t definition RHINO_EVENT_DEFAULT;
-    const double* _Nullable requested RHINO_EVENT_DEFAULT;
     double* _Nullable resolved RHINO_EVENT_DEFAULT;
     const rhino_display_contact* _Nullable contact RHINO_EVENT_DEFAULT;
 } rhino_display_event;
@@ -961,15 +962,15 @@ typedef struct rhino_picture_request {
     CRhinoDisplayPipeline* pipeline;
     rhino_bounding_box area;
     uint64_t definition;
-    uint32_t part;
     uint32_t primitive;
+    uint32_t reserved;
 } rhino_picture_request;
 
 typedef struct rhino_display_callbacks {
     rhino_status (*on)(void* _Nullable context, const rhino_display_event* event);
     void (*_Nullable released)(void* _Nullable context);
     void* _Nullable context;
-    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, CRhinoDisplayPipeline* pipeline);
+    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t primitive, uint32_t fill, CRhinoDisplayPipeline* pipeline);
     rhino_status (*_Nullable picture)(void* _Nullable context, const rhino_picture_request* request, rhino_picture_frame* frame);
 } rhino_display_callbacks;
 

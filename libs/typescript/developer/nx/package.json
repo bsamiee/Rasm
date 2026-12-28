@@ -45,6 +45,7 @@
         "@effect/platform-node": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/telemetry": "workspace:*",
         "detect-indent": "catalog:",
         "jsonc-parser": "catalog:",
         "npm-run-path": "catalog:",

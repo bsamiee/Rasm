@@ -22,10 +22,13 @@
                 "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
                 "CMAKE_MAKE_PROGRAM": "ninja",
                 "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/$env{PRESET_FAMILY}.cmake",
+                "VCPKG_HOST_TRIPLET": "$env{PRESET_FAMILY}",
+                "VCPKG_TARGET_TRIPLET": "$env{PRESET_FAMILY}",
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/$env{PRESET_DIRECTORY}/packages"
             }
         },
-        { "name": "llvm", "hidden": true, "inherits": "tree", "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Darwin" }, "cacheVariables": { "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_TARGET_TRIPLET": "llvm" } },
+        { "name": "llvm", "hidden": true, "inherits": "tree", "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Darwin" }, "environment": { "PRESET_FAMILY": "llvm" } },
         { "name": "sanitizers", "hidden": true, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO": false } },
         {
             "name": "tidy",
@@ -41,21 +44,16 @@
             "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes" }
         },
 
-        { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VCPKG_INSTALLED_DIR": "${sourceDir}/.cache/.build/cmake/llvm/vcpkg_installed" } },
+        { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "VCPKG_INSTALLED_DIR": "${sourceDir}/.cache/.build/cmake/$env{PRESET_FAMILY}/vcpkg_installed" } },
         { "name": "release", "inherits": "default", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO": true } },
-        { "name": "asan", "inherits": ["sanitizers", "llvm"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_TARGET_TRIPLET": "llvm-asan" } },
-        { "name": "tsan", "inherits": ["sanitizers", "llvm"], "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }, "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "llvm-tsan" } },
+        { "name": "asan", "inherits": ["sanitizers", "llvm"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_TARGET_TRIPLET": "$env{PRESET_FAMILY}-${presetName}" } },
+        { "name": "tsan", "inherits": ["sanitizers", "llvm"], "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }, "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "$env{PRESET_FAMILY}-${presetName}" } },
         { "name": "lint", "inherits": ["tidy", "llvm"] },
         { "name": "fix", "inherits": ["tidy-fix", "llvm"] },
 
-        {
-            "name": "xcode",
-            "inherits": "tree",
-            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO": true, "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake", "VCPKG_HOST_TRIPLET": "xcode", "VCPKG_TARGET_TRIPLET": "xcode" }
-        },
-        { "name": "xcode-asan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;nullability;local-bounds", "VCPKG_TARGET_TRIPLET": "xcode-asan" } },
-        { "name": "xcode-tsan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "xcode-tsan" } },
+        { "name": "xcode", "inherits": "tree", "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }, "environment": { "PRESET_FAMILY": "xcode" }, "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO": true } },
+        { "name": "xcode-asan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;nullability;local-bounds", "VCPKG_TARGET_TRIPLET": "${presetName}" } },
+        { "name": "xcode-tsan", "inherits": ["sanitizers", "xcode"], "cacheVariables": { "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_TARGET_TRIPLET": "${presetName}" } },
         { "name": "xcode-lint", "inherits": ["tidy", "xcode"] },
         { "name": "xcode-fix", "inherits": ["tidy-fix", "xcode"] },
 
@@ -69,16 +67,8 @@
                     { "type": "notEquals", "lhs": "$env{UNREAL_ENGINE_ROOT}", "rhs": "" }
                 ]
             },
-            "environment": { "PRESET_DIRECTORY": "${presetName}$env{UNREAL_ENGINE_ROOT}" },
-            "cacheVariables": {
-                "BUILD_TESTING": false,
-                "CMAKE_BUILD_TYPE": "Release",
-                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake",
-                "VCPKG_HOST_TRIPLET": "unreal",
-                "VCPKG_MANIFEST_FEATURES": "cavalier-contours;eigen3;embree;glaze;magic-enum;utf8proc",
-                "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": true,
-                "VCPKG_TARGET_TRIPLET": "unreal"
-            }
+            "environment": { "PRESET_FAMILY": "unreal", "PRESET_DIRECTORY": "${presetName}$env{UNREAL_ENGINE_ROOT}" },
+            "cacheVariables": { "BUILD_TESTING": false, "CMAKE_BUILD_TYPE": "Release", "VCPKG_MANIFEST_FEATURES": "cavalier-contours;eigen3;embree;glaze;libwebp;magic-enum;utf8proc", "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": true }
         }
     ],
     "buildPresets": [

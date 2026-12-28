@@ -39,11 +39,6 @@ public sealed partial class GradientKind {
     public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
 }
 
-public closed record LightAnchor {
-    public sealed record Screen(Vector2 Position) : LightAnchor;
-    public sealed record Projected(Camera Camera, Vector4 Target) : LightAnchor;
-}
-
 public closed record ProceduralField {
 
     // --- [NOISE]
@@ -67,14 +62,12 @@ public closed record ProceduralField {
         public float Persistence { get; init; } = 1.9f;
     }
 
-    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed, float FourthCoordinate = 0f) : ProceduralField;
+    public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, double Time, HashSeed Seed) : ProceduralField;
 
     public sealed record DensityLayer(
-        NoiseSource Source, NoiseBasis WarpBasis, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
+        NoiseSource Source, NoiseSource Bend, float Warp, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding,
         Option<VortexField> Vortex, Option<FieldEnvelope> Envelope, Option<float> Extinction, float Contrast, Vector2 Lighting, float Shadow,
         float Lit, float Risen, float Level, float Bank) : ProceduralField;
-
-    public sealed record Flame(FlameShape Shape, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, HashSeed Seed, float Lean, float Climb, float Churn) : ProceduralField;
 
     // --- [GUIDES]
 
@@ -119,12 +112,8 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, Option<Picture> Instrument, RampTable NebulaColors,
+        Skies.Starfield Settings, PointPopulation Stars, RampTable StarColors, RampTable NebulaColors,
         Option<Picture> NebulaMask, Option<Picture> DustMask) : ProceduralField;
-
-    public sealed record InstrumentSpread(StarInstrument Instrument) : ProceduralField;
-
-    public sealed record InstrumentReach(Picture Instrument) : ProceduralField;
 
     // --- [LIGHTS]
 
@@ -139,21 +128,17 @@ public closed record ProceduralField {
         }
     }
 
-    public sealed record Flare(
-        LightAnchor Anchor, Option<Picture> Occluders,
-        Option<(RampTable Colors, float Stops)> Hotspot, float HotspotSize, float HotspotBand,
-        Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseBasis Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
-        Option<(RampTable Colors, float Stops)> Bar, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
-        Option<(RampTable Colors, float Stops)> Ring, float RingRadius, float RingWidth, float RingBand, float RingMagnification,
-        Option<(RampTable Colors, float Stops)> Ghosts, float GhostSize, int GhostCount, float GhostFirst, float GhostLast,
-        float GhostVariation, float GhostSoftness, float GhostSpacing,
-        Iris Aperture, float Fringe, Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField {
-        public Option<ShortSideLength> OcclusionRadius { get; init; }
+    [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
+    public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
+        [Description("Camera that sees its lamps, unset where each stands at a pixel")] public Option<Camera> Camera { get; init; }
+        [Description("Linear picture a lamp is measured in")] public Option<Picture> Scene { get; init; }
+        [Description("Light that casts shafts and shows in the glass, as ImageFilter.BrightPass gives it")] public Option<Picture> Source { get; init; }
+        [Description("Meters to each surface, which hides a lamp behind it")] public Option<Picture> Depth { get; init; }
+        [Description("Picture hung in the opening of the lens")] public Option<Picture> Opening { get; init; }
+        [Description("Light to add to")] public Option<Picture> Before { get; init; }
+        [Description("Time that moves the rays of a star")] public float Seconds { get; init; }
+        [Description("Draw of the samples along its shafts")] public HashSeed Draw { get; init; }
     }
-
-    public sealed record Rays(
-        LightAnchor Anchor, Picture Light, Option<Picture> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter,
-        float Falloff, int Samples, float Strength, HashSeed Seed) : ProceduralField;
 
     // --- [PARTICLES]
 
@@ -205,14 +190,33 @@ public closed record ProceduralField {
         public Seq<VolumeGrid> Grids { get; init; }
     }
 
+    [Description("A flame in colors from its coolest to its hottest, before nothing")]
+    public sealed record PaintedFlame(
+        Volume Burning, RampTable Colors, ColorEncoding Encoding, [property: Description("Takes a pixel to meters from the root, up along the second axis")] Matrix3x2 Frame, double Time, uint Stream)
+        : ProceduralField {
+        [Description("Slices through its depth")] public int Slices { get; init; } = 8;
+    }
+
     [Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
     public sealed record Weather(Skies.Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Scene { get; init; }
         public Option<Picture> Depth { get; init; }
+        [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
     }
 
     [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
-    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField;
+    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField {
+        [Description("Larger picture this one is a part of, with the place of its first pixel there. The pane covers all of it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Scene behind the whole pane at any size, for a part of a larger picture. Without it drops show that part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
+    }
+
+    [Description("A scene wetted, flooded or snowed under by a storm. Linear Rec.709")]
+    public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
+        public Option<Picture> Depth { get; init; }
+        [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+    }
 
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
     public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {

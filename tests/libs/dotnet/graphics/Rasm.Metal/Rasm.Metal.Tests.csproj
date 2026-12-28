@@ -5,7 +5,6 @@
     <PropertyGroup>
         <Description>Pictures, their passes and their presentation on an Apple silicon GPU</Description>
 
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
 
         <TestHost>metal</TestHost>

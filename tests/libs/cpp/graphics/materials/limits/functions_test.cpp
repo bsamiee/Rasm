@@ -15,9 +15,11 @@
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <span>
 #include <string_view>
 
 #include "functions.hpp"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,7 +40,7 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
     std::minstd_rand draws{seed};
     const auto drawn = [&](const float least, const float most) { return std::uniform_real_distribution<float>{least, most}(draws); };
     functions::Surface held{};
-    std::ranges::generate(held.lanes, [&] { return drawn(0.05F, 1.0F); });
+    std::ranges::generate(std::span{held.lanes}.first(offsetof(metal_surface_properties, reserved) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
     std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
     std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
     held.lanes[roughness] = drawn(0.05F, 0.7F);
@@ -167,6 +169,18 @@ TEST_CASE("marks press the same mean depth into a face whatever share of one a t
     });
 }
 
+TEST_CASE("scratches too narrow to see bare the share of a film they cross and reach the ground there, over even wear too", "[limits]") {
+    constexpr float film = 64.0e-9F;
+    constexpr float scratch = 2.0e-6F;
+    constexpr float crossed = 0.05F;
+    const float even = GENERATE(0.0F, 30.0e-9F);
+    const std::array events{functions::Loss{.mean = even, .variance = 0.0F}, functions::Loss{.mean = crossed * scratch, .variance = crossed * (1.0F - crossed) * scratch * scratch}};
+    const auto found = functions::worn(events, film);
+    CHECK_THAT(found.bared, Catch::Matchers::WithinRel(crossed + (1.0F - crossed) * even / film, 1.0e-4F));
+    CHECK_THAT(found.pierced, Catch::Matchers::WithinRel(crossed, 1.0e-4F));
+    CHECK_THAT(found.below, Catch::Matchers::WithinRel(crossed * (even + scratch - film), 1.0e-4F));
+}
+
 TEST_CASE("a hammered face spreads its shine as wide from across the street as in the hand", "[limits]") {
     const auto evenness = GENERATE(0.0F, 0.05F);
     const functions::Marks marks{.share = 4.0F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U, .evenness = evenness};
@@ -273,7 +287,7 @@ TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[foldin
     constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .angle = 0.4F}};
     const auto at = [&](const float across) { return functions::folded(fold, 0.01F, {across, 0.3F}, texel); };
     const auto taken = std::ranges::fold_left(std::views::iota(-10000, 10000), 0.0, [&](const double sum, const int step) {
-        const double slope = at((static_cast<float>(step) + 0.5F) * texel).slope[0];
+        const auto slope = static_cast<double>(at((static_cast<float>(step) + 0.5F) * texel).slope[0]);
         return sum + 0.5 * slope * slope * static_cast<double>(texel);
     });
     CHECK_THAT(taken, Catch::Matchers::WithinRel(2.0e-4, 0.02));

@@ -67,7 +67,7 @@ public struct ColorCube: Equatable, Sendable {
         baking steps: [ColorStep], covering gamut: Gamut = .displayP3, upTo light: Float = 1, size: Int = 49, using renderer: Renderer
     ) async throws(RenderingError) {
         try RenderingError.require(steps.allSatisfy(\.followsColorAlone), .parameters)
-        let program = try await ImageColorProgram(steps.map { step throws(RenderingError) in try ImageColorStep(step, on: renderer.device) }, using: renderer, alpha: .straight)
+        let program = try ImageColorProgram(steps.map { step throws(RenderingError) in try ImageColorStep(step) }, on: renderer.device, alpha: .straight)
         try await self.init(covering: gamut, upTo: light, size: size, using: renderer) { lattice, shown, graph throws(RenderingError) in
             try graph.encode(program.passes(from: lattice, into: shown))
         }

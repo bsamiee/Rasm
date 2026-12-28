@@ -140,23 +140,26 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
         float half = 0.5f * (float)lamp.Size.Radians;
         (float sine, float side) = (float.Sin(half), 2f * distance * float.Tan(half));
         float seen = lamp.Emitter is StudioEmitter.Square ? 4f / float.Pi * sine * float.Atan(sine) : sine * sine;
+        (Vector3 color, Option<LampSpectrum> spectrum) = lamp.Color switch {
+            UnitsNet.Temperature temperature => (Gamut.StandardRgb.Linear(new Wacton.Unicolour.Temperature((double)temperature.Kelvins).Emission(Gamut.StandardRgb)).AsVector3(),
+                Some<LampSpectrum>(new LampSpectrum.Thermal(temperature))),
+            Gel gel => (gel.Light, Option<LampSpectrum>.None),
+        };
         return new SceneLamp(lamp.Emitter switch {
             StudioEmitter.Disc => new LampShape.Ellipse(side, side),
             StudioEmitter.Square => new LampShape.Rectangle(side, side),
             StudioEmitter.Bulb => new LampShape.Sphere(distance * sine),
             StudioEmitter.Sun => new LampShape.Distant(lamp.Size / 2),
-        }, float.Exp2(lamp.Stops) / seen * lamp.Temperature.Map(Glow).IfNone(Vector3.One)) {
+        }, Shining(color, lamp.Stops) / seen) {
             Position = distance * Around(lamp.Azimuth, lamp.Elevation),
             Beam = lamp.Beam.Map<LampBeam>(static beam => new LightPicture(s_cone(beam))).IfNone(static () => 0f),
             Masks = masks,
-            Spectrum = lamp.Temperature.Map<LampSpectrum>(static temperature => new LampSpectrum.Thermal(temperature)),
+            Spectrum = spectrum,
         }.Aimed(Vector3.Zero, Vector3.UnitY);
     }
 
-    private static Vector3 Glow(UnitsNet.Temperature temperature) {
-        Vector3 color = Gamut.StandardRgb.Linear(new Wacton.Unicolour.Temperature((double)temperature.Kelvins).Emission(Gamut.StandardRgb)).AsVector3();
-        return color / Vector3.Dot(Gamut.StandardRgb.Luminance, color);
-    }
+    internal static Vector3 Shining(Vector3 color, float stops)
+        => Vector3.Dot(Gamut.StandardRgb.Luminance, color) switch { > 0f and var luminance => float.Exp2(stops) / luminance * color, _ => Vector3.Zero };
 
     private static PixelFrame Cone(StudioBeam beam) {
         float edge = float.Cos(0.5f * (float)beam.Angle.Radians);
@@ -260,10 +263,11 @@ public sealed unsafe record SceneLighting(SceneSurroundings Surroundings, params
             Gain = rig.gain,
         };
 
-    [Description("A named studio setup around a subject one unit across, its front toward +z and its top toward +y, before the photographer's backdrop. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
+    [Description("A named studio setup around a subject one unit across, its front toward +z and its top toward +y, before the photographer's backdrop unless it states an even light of its own. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(StudioRig rig) {
         Seq<LampMask> cards = rig.Cards.Map(LampMask.Of).Strict();
-        return new(new SceneSurroundings.Backdrop(), rig.Lamps.Map(lamp => SceneLamp.Of(lamp, SceneLamp.Radius * rig.Distance, cards)).Strict());
+        return new(rig.Ambient.Map(static sky => SceneSurroundings.Backdrop.Even(SceneLamp.Shining(sky.Gel.Light, sky.Stops))).IfNone(static () => new SceneSurroundings.Backdrop()),
+            rig.Lamps.Map(lamp => SceneLamp.Of(lamp, SceneLamp.Radius * rig.Distance, cards)).Strict());
     }
 
     [Description("Every lamp and mask turned about the middle, under surroundings that stand still. A quarter turn about +x brings the front of a setup from +z to -y and its top to +z")]

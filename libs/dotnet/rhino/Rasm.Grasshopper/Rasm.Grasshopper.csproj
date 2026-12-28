@@ -41,5 +41,6 @@
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 </Project>

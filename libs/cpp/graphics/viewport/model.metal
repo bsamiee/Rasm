@@ -201,9 +201,10 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
 [[fragment]] Scene_depth viewport_scene_depth(
     const float4 pixel [[position]], const constant shading_camera_view& camera [[buffer(0)]], const metal::texture2d<float, metal::access::read> positions [[texture(0)]]) {
     const float4 stored = positions.read(uint2(pixel.xy));
-    const float4 clip = viewport::View::from(camera).projection * float4(stored.xyz, 1.0F);
-    const float depth = clip.z / clip.w;
-    return {metal::select(camera.depth.empty, metal::saturate(depth), stored.w > 0.0F && clip.w > 0.0F && metal::isfinite(depth))};
+    const shading_camera_view view = camera;
+    const float meters = camera_pixel(view, float4(stored.xyz, 1.0F)).depth;
+    const bool ahead = meters > 0.0F || view.camera.lens.kind == shading_camera_projection_orthographic;
+    return {stored.w > 0.0F && ahead && metal::isfinite(meters) ? metal::saturate(view.depth.stored(meters)) : view.depth.empty};
 }
 
 // --- [CUTS]
@@ -326,7 +327,8 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const device viewport_body* const bodies [[buffer(1)]],
     constant viewport_layers& layers [[buffer(2)]],
     const device packed_float4* const colors [[buffer(3)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(0)]]) {
+    const metal::texture2d<float, metal::access::read> scene [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> nearest [[texture(1)]]) {
     const viewport::View view = viewport::View::from(section.camera);
     const Ray ray = view.ray(in.position.xy);
     const device viewport_body& body = bodies[in.body];
@@ -334,7 +336,8 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const float4 color = float4(layers.tint) * in.color * (identity.material < layers.colors ? float4(colors[identity.material]) : float4(1.0F));
     const float edge = metal::powr(1.0F - metal::saturate(metal::abs(metal::dot(safe_normalize(in.normal), ray.direction))), metal::max(layers.rim, FLT_MIN));
     const shading_camera_depth coding = section.camera.depth;
-    const float shown = metal::is_null_texture(scene) ? INFINITY : coding(scene.read(uint2(in.position.xy)).r);
+    const uint2 pixel = uint2(in.position.xy);
+    const float shown = !metal::is_null_texture(nearest) ? nearest.read(pixel).r : metal::is_null_texture(scene) ? INFINITY : coding(scene.read(pixel).r);
     const float behind = view.distance(in.world) * (1.0F - layers.bias) - shown;
     const float unseen = layers.hidden * (metal::isfinite(layers.fade) ? metal::saturate(1.0F - behind / layers.fade) : 1.0F);
     const float kept = (identity.object - layers.focus < layers.focused ? 1.0F : layers.others) * (behind > 0.0F ? unseen : 1.0F);

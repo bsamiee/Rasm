@@ -127,6 +127,7 @@ typedef struct SUBJECT(form) viewport_lines {
     uint32_t steadied PARAMETER(parameter_unit_one, 0U, 16U, "Samples on either side whose majority decides whether a place is in view, so a line does not flicker");
     uint32_t stations PARAMETER(
         parameter_unit_one, 0U, viewport_most_samples, "Samples from one joint to the next along a segment, where a stroke follows values that change within it. 0 for joints at its ends alone");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance in meters added to that margin, for strokes whose width is in meters");
 } viewport_lines;
 
 #ifndef __METAL_VERSION__
@@ -153,7 +154,8 @@ typedef struct viewport_mesh {
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
     viewport_drawing_role_bodies
     MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation. A cut takes the part of the triangle it crosses, and its material too where "
-            "the body states viewport_none. The surfaces bound before it hide lines, and without any every line is "
+            "the body states viewport_none. Where the surfaces name a cut by the first part of its body, as a fill does, so do its lines. The surfaces bound before it hide lines, and without any "
+            "every line is "
             "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
@@ -225,7 +227,8 @@ typedef struct viewport_line_sample {
 
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]]
-MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge. Takes "
+MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge, and a "
+        "triangle that closes to a line, as at a pole, parts no two faces. Takes "
         "room for three edges for each triangle and one for each line. Returns how many it wrote, 0 where memory ran out") uint32_t viewport_edges_write(const viewport_mesh* mesh,
     viewport_edge* edges,
     uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),
@@ -236,7 +239,7 @@ static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
 static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, first_edge) == 32U);
 static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
-static_assert(sizeof(viewport_lines) == 64U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
+static_assert(sizeof(viewport_lines) == 68U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
 static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
 static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 8U && sizeof(viewport_line_sample) == 16U);
 

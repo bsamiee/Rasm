@@ -275,11 +275,8 @@ impl Ledger {
     const FIRST: RecordId = RecordId(Uuid::from_u128(1));
     const PARENT: RecordId = RecordId(Uuid::nil());
 
-    fn new((count, shared): (u32, bool)) -> Self {
-        let group_size = match shared {
-            true => count,
-            false => 16,
-        };
+    fn new((count, group): (u32, Option<u32>)) -> Self {
+        let group_size = group.unwrap_or(count);
         let owners = SheetId(Uuid::from_u128(1));
         let entries = SheetId(Uuid::from_u128(2));
         let owner = FieldId(Uuid::from_u128(3));
@@ -306,38 +303,26 @@ impl Ledger {
         }));
         Self { workspace, group_size }
     }
-
-    fn cases() -> impl Iterator<Item = Case> {
-        Case::mutating(
-            iproduct!([256, 4_096, 65_536], [false, true]),
-            |(count, shared)| {
-                Id::new(
-                    "workbook-edit",
-                    match shared {
-                        true => "all-related",
-                        false => "fixed-fanout",
-                    },
-                    Size::new(u64::from(count), "records"),
-                )
-            },
-            Self::new,
-            |ledger| ledger.workspace.edit(|edit| edit.set(Self::FIRST, Self::AMOUNT, LiteralValue::Int(7))),
-            |ledger, result| {
-                let changed = result.as_ref().or_refuse("edit")?;
-                Refused::equal(changed.cells.len(), 2, "only the edited and rolled-up fields change")?;
-                let rows = changed.cells.get(&Self::TOTAL).or_refuse("rollup changes")?;
-                Refused::unless(rows.len() == 1 && rows.contains(&Self::PARENT), "only related parent changes")?;
-                let total = ledger.workspace.value(Self::PARENT, Self::TOTAL).or_refuse("rolled-up balance")?.as_serial_number().or_refuse("numeric total")?;
-                Refused::equal(total, f64::from(ledger.group_size + 6), "edited sum")?;
-                Ok(digest([total.to_le_bytes()]))
-            },
-        )
-    }
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
+    let edits = Case::mutating(
+        iproduct!([256, 4_096, 65_536], [Some(16), None]),
+        |(count, group)| Id::new("workbook-edit", group.map_or("all-related", |_| "fixed-fanout"), Size::new(u64::from(count), "records")),
+        Ledger::new,
+        |ledger| ledger.workspace.edit(|edit| edit.set(Ledger::FIRST, Ledger::AMOUNT, LiteralValue::Int(7))),
+        |ledger, result| {
+            let changed = result.as_ref().or_refuse("edit")?;
+            Refused::equal(changed.cells.len(), 2, "only the edited and rolled-up fields change")?;
+            let rows = changed.cells.get(&Ledger::TOTAL).or_refuse("rollup changes")?;
+            Refused::unless(rows.len() == 1 && rows.contains(&Ledger::PARENT), "only related parent changes")?;
+            let total = ledger.workspace.value(Ledger::PARENT, Ledger::TOTAL).or_refuse("rolled-up balance")?.as_serial_number().or_refuse("numeric total")?;
+            Refused::equal(total, f64::from(ledger.group_size + 6), "edited sum")?;
+            Ok(digest([total.to_le_bytes()]))
+        },
+    );
     Case::per_call(
         iproduct!(Formula::VARIANTS, CELLS),
         |(&formula, count)| Id::new("workbook-recalculate", formula.into(), Size::new(u64::from(count), "cells")),
@@ -363,7 +348,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(written::<Opening>())
     .chain(Rows::<Measure>::cases())
     .chain(Rows::<Opening>::cases())
-    .chain(Ledger::cases())
+    .chain(edits)
     .chain(wide::cases())
     .chain(Case::per_call(
         [500, 50_000],

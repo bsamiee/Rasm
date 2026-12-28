@@ -355,7 +355,7 @@ public enum MaterialSurface: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension material_view: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension material_view: NativeRecord {}
 
 extension MaterialLibrary {
     public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: material_light_rig.self)]?.presets ?? [:] }

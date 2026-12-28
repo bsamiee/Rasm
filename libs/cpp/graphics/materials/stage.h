@@ -7,6 +7,7 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/flakes.h"
@@ -119,17 +120,68 @@ struct Surface_corner {
     auto distance() const -> Dual<2>;
 };
 
+struct Marked_wear {
+    Dual<2> depth MEANING("Meters gone, as the mean over a texel") = 0.0F;
+    float marked MEANING("Of those meters, what marks narrower than the texel took, the rest gone evenly") = 0.0F;
+    float struck MEANING("Share of the texel such marks touched") = 0.0F;
+
+    static auto of(const Dual<2> loss) -> Marked_wear {
+        const float marked = metal::min(metal::max(loss.value, 0.0F), metal::sqrt(metal::max(loss.variance, 0.0F)));
+        const float power = marked * marked;
+        return {loss.without_unresolved_variance(), marked, safe_div(power, power + loss.variance)};
+    }
+
+    auto even() const -> Dual<2> { return depth - marked; }
+
+    auto deep() const -> float { return safe_div(marked, struck); }
+
+    auto joined(const Marked_wear other) const -> Marked_wear { return {depth + other.depth, marked + other.marked, 1.0F - (1.0F - struck) * (1.0F - other.struck)}; }
+
+    MEANING("What of it is left below a layer that thick") auto under(const Dual<2> laid) const -> Marked_wear {
+        const float reached = even().value - metal::max(laid.value, 0.0F);
+        const float evenly = metal::max(reached, 0.0F);
+        const float deeper = metal::max(reached + deep(), 0.0F) - evenly;
+        const float through = evenly > 0.0F ? 1.0F : struck * float(deeper > 0.0F);
+        const Dual<2> left(evenly + struck * deeper, (depth.slope - laid.slope) * through);
+        return laid.value > 0.0F || depth.value <= 0.0F ? Marked_wear{left, struck * deeper, deeper > 0.0F ? struck : 0.0F} : *this;
+    }
+
+    MEANING("Share of the matter of a layer that it took") auto bared(const float thickness) const -> float {
+        const float evenly = metal::saturate(safe_div(even().value, thickness));
+        return evenly + metal::min(struck * (1.0F - evenly), safe_div(marked, thickness));
+    }
+
+    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> {
+        const Dual<2> left = thickness - even();
+        const Dual<2> open = shape_coverage(left, blend);
+        return struck > 0.0F ? open + (shape_coverage(left - deep(), blend) - open) * struck : open;
+    }
+};
+
 struct Surface_surroundings {
     float3 sky;
     Differential visibility;
     metal::array<Surface_shape, material_shape_scales> shapes;
     float finest;
     metal::array<Differential, 2> runoff;
-    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
+    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it, as the mean over a texel");
+    float marked MEANING("Of that depth, what marks narrower than the texel took") = 0.0F;
+    float struck MEANING("Share of the texel such marks touched") = 0.0F;
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
+    float rightward MEANING("1 where right on the raster is the right of someone who looks at the face from outside, -1 on a mirrored chart") = 1.0F;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
+
+    auto wear() const -> Marked_wear { return {max(worn, 0.0F), metal::clamp(marked, 0.0F, metal::max(worn.value, 0.0F)), struck}; }
+
+    auto bared(const float thickness) const -> float { return wear().bared(thickness); }
+
+    auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return wear().pierced(thickness, blend); }
+
+    [[gnu::always_inline]] auto worn_by(const Marked_wear later) const -> Surface_surroundings {
+        return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
+    }
 
     auto toward(const float lean, const float heading) const -> float3 {
         const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
@@ -137,7 +189,7 @@ struct Surface_surroundings {
         const float3 right = safe_normalize(across - up * metal::dot(across, up));
         const float2 turned = bearing(heading);
         const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
     [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {

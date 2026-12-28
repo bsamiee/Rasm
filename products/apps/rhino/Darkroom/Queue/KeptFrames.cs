@@ -5,15 +5,12 @@ using Darkroom.Cameras;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -46,7 +43,7 @@ internal static class KeptFrames {
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
     private static readonly FileExtension s_chosen = FileExtension.Create(".chosen");
     private static readonly NamePart s_kept = NamePart.Create("Kept");
-    private static readonly StoreCodec<ViewFrames> s_choices = DictionaryCodec.Info<ViewFrames>();
+    private static readonly StoreCodec<ViewFrames> s_choices = RhinoJson.Info<ViewFrames>();
     private static readonly Atom<HashMap<Guid, KeptGeneration>> s_latest = Atom(HashMap<Guid, KeptGeneration>());
     private static readonly FileCache<FrameMetadata> s_metadata = new(static path => IO.lift(FilePath.From(path)).Bind(static file => FrameMetadata.Read(file)));
 
@@ -237,8 +234,7 @@ internal static class KeptFrames {
             return (pin || newest.Head, newest.At(pin.IsSome ? 0 : 1));
         });
 
-    internal static IO<Option<KeptGeneration>> At(Guid entry, int moment, bool previous = false)
-        => Scanned(folder => Frames(folder, entry, moment).At(previous ? 1 : 0));
+    internal static IO<Option<KeptGeneration>> At(Guid entry, int moment) => Scanned(folder => Frames(folder, entry, moment).Head);
 
     internal static IO<Seq<KeptGeneration>> Index(Guid entry)
         => Scanned(folder => toSeq(Rows(folder, entry).GroupBy(static row => row.Moment).OrderBy(static group => group.Key.To())
@@ -259,15 +255,6 @@ internal static class KeptFrames {
     internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => IO.lift(located.ToFin(Fault.Of(FinishingReason.Missing, kept))))
             .Bind(path => FrameArchive.Open(path, archive => read(archive.Rendered(doc) with { Shot = Shot(doc, kept) }), document: Some(doc)));
-
-    public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, bool previous = false)
-        => At(entry, moment, previous).Bind(found => found.Traverse(kept => Find(doc, kept, size)).As().Map(static read => read.Flatten()));
-
-    public static IO<Option<DocumentStamp>> Stamp(Guid entry, int moment, KeptSize size)
-        => from kept in At(entry, moment)
-           from located in kept.Traverse(frame => Metadata(frame, size)).As()
-           from stamp in IO.lift(located.Flatten().Traverse(static header => header.Stamp).As())
-           select stamp.Flatten();
 
     internal static IO<Option<FrameMetadata>> Metadata(KeptGeneration kept, KeptSize size)
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(static path => s_metadata.Read(path.To())).As());

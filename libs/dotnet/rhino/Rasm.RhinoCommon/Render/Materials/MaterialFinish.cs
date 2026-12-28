@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.Versioning;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -60,7 +59,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {
-            DesignMaterial held => held.Binding.Read().Map(static finish => Some(finish)),
+            DesignMaterial held => held.Finish.Map(static finish => Some(finish)),
             FormedMaterial held => held.Finish.Map(static finish => Some(finish)),
             _ => DesignMaterial.Source(material),
         };
@@ -68,19 +67,16 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [LAYING]
 
     [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
-    internal IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
+    public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
         const double Inset = 0.1d;
-        Transform standing = IsMapped ? Transform.Identity : placed.Placement;
-        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(corners => {
-            Seq<Point3d> at = toSeq(corners).Map(corner => standing * corner).Strict();
-            Vector3d sum = (Vector3d)at[0] + (Vector3d)at[1] + (Vector3d)at[2];
-            Vector3d normal = Vector3d.CrossProduct(at[1] - at[0], at[2] - at[0]) * double.Sign(standing.Determinant);
+        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(static corners => {
+            Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
+            Vector3d normal = Vector3d.CrossProduct(corners[1] - corners[0], corners[2] - corners[0]);
             _ = normal.Unitize();
-            return at.Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
+            return toSeq(corners).Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
         }).Strict();
-        return (from placement in IsMapped
-                    ? TexturePlacement.Read(placed.Object).Bind(held => IO.lift(held.Find(row => row.Channel == MappingChannel).ToFin(Fault.Of(RhinoReason.Missing, MappingChannel))))
-                    : TexturePlacement.WorldBox().Map(static mapping => new TexturePlacement(1, mapping))
+        return (from laid in TexturePlacement.Of(placed, MappingChannel)
+                from placement in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, MappingChannel)))
                 from local in IO.lift(() => Projected(Formed).Local(doc)).OnMainThread
                 from found in placement.Evaluate(samples)
                 select toSeq(found.Chunk(3)).Bind(read => {
@@ -120,25 +116,17 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [FORMING]
 
     public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
-        => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
+        => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this with { Design = design })
+           from maps in new DesignMaps(forming.Library).Maps(this with { Design = design })
            select maps;
 
-    [Description("The same on one object, with what stands around it")]
-    [SupportedOSPlatform("macos")]
-    public IO<FinishMaps> Maps(LaidObject surface, Option<RhinoDoc> document = default)
-        => from design in document.Match(Some: doc => DesignMaterial.Resolve(Design, doc), None: () => IO.pure(Design))
+    [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
+    public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
+        => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this with { Design = design }, surface)
-           select maps;
-
-    public IO<(DesignMaterial Material, MaterialBake Bake)> Form(
-        RhinoDoc doc, MaterialTarget target, Option<MaterialPlacement> placement = default, Option<string> name = default)
-        => from assigned in target.Assign(doc, this, placement, name)
-           from material in IO.lift(() => Conversions.Cast<DesignMaterial>(assigned, assigned.Id))
-           from bake in material.Baked()
-           select (material, bake);
+           from written in new DesignMaps(forming.Library).Write(this with { Design = design }, texels, stream)
+           select written;
 
     public override Seq<IO<Material>> Simulated(RhinoDoc doc)
         => MaterialBake.Stages(this).Map(texels => MaterialBake.Of(this with { Texels = texels }, Some(doc)).Bind(bake => use(static () => new Material())

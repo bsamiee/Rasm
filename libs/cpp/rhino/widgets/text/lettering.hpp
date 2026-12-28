@@ -58,10 +58,34 @@ struct Line {
     bool accent;
 };
 
+struct Placed_glyph {
+    ON_2dPoint at;
+    double angle;
+
+    auto operator==(const Placed_glyph&) const -> bool = default;
+};
+
+struct Raster_key {
+    ON_Color ink;
+    ON_Color accent;
+    double angle;
+    ON_4iRect region;
+    std::vector<Placed_glyph> glyphs;
+
+    auto operator==(const Raster_key&) const -> bool = default;
+};
+
+struct Raster {
+    Raster_key key;
+    std::vector<std::uint8_t> pixels;
+    CRhinoCacheHandle cache{};
+};
+
 struct Run {
     std::vector<Line> lines;
     ON_2dPoint min;
     ON_2dPoint max;
+    std::optional<Raster> raster{};
 };
 
 struct Lettering {
@@ -108,11 +132,6 @@ struct Field {
     std::size_t occurrence{};
 };
 
-struct Placed_glyph {
-    ON_2dPoint at;
-    double angle;
-};
-
 struct Anchor {
     ON_2dPoint at{};
     double angle{};
@@ -137,7 +156,7 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
+auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
 

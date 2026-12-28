@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
-using System.Text;
+using System.Text.Json;
 using Darkroom.Grading;
+using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -12,13 +14,11 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
@@ -29,9 +29,20 @@ namespace Darkroom.Output.Formats;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal closed record OutputTarget {
-    public Guid Recipe { get; init; }
+    private sealed record Carried(Property<OutputTarget> Setting, OutputTarget From, OutputTarget Into) : IShapeReader<OutputTarget> {
+        public OutputTarget Read<T>() where T : notnull
+            => (from setting in Optional(Setting as Property<OutputTarget, T>)
+                from held in From.Settings.Find(other => other.Key == setting.Key).Bind(static other => Optional(other as Property<OutputTarget, T>))
+                from value in held.Read(From)
+                from made in setting.Written(Into, value).ToOption()
+                select made).IfNone(Into);
+    }
 
-    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+    private static readonly Seq<Key> s_unlisted = [new Key.Named(nameof(Recipe)), new Key.Named(nameof(Omitted))];
+
+    public Guid Recipe { get; init; }
+    public HashSet<LayerKey> Omitted { get; init; }
+
     private static readonly Seq<RenderChannel> s_standard = toSeq(MatteKind.Items)
         .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))
         .Add(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera));
@@ -52,14 +63,16 @@ internal closed record OutputTarget {
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
         internal static FileExtension Suffix { get; } = FileExtension.Create(ImageFormat.Exr.Extension);
-        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static target => target.OfferedDepths)];
+        public static Seq<DomainRule<Exr>> Domains { get; } = [
+            DomainRule.Of(static (Exr target) => target.Depth, static target => target.OfferedDepths),
+            DomainRule.Of(static (Exr target) => target.Reader, static _ => toSeq(LayerReader.Items)),
+        ];
 
         public ExrCompression Codec { get; init; } = ExrCompression.Zip;
         public Option<LayerReader> Reader { get; init; }
         public bool Position { get; init; }
         public bool Mattes { get; init; } = true;
         public bool ExtraLayers { get; init; }
-        public HashSet<LayerKey> Omitted { get; init; }
 
         public bool HasLayers => ExtraLayers || Reader.IsSome || Position;
     }
@@ -67,13 +80,9 @@ internal closed record OutputTarget {
     internal sealed record Dng : OutputTarget;
 
     internal sealed record Layered(OutputDepth Depth, bool Position = false) : OutputTarget, IDomains<Layered> {
-        public static Seq<DomainRule<Layered>> Domains { get; } = [
-            DomainRule.Of(static (Layered target) => target.Depth, static target => target.OfferedDepths),
-            DomainRule.Of(static (Layered target) => target.Mode, static _ => toSeq(LayeredMode.Items)),
-        ];
+        public static Seq<DomainRule<Layered>> Domains { get; } = [DomainRule.Of(static (Layered target) => target.Depth, static target => target.OfferedDepths)];
 
         public LayeredMode Mode { get; init; } = LayeredMode.ByEffect;
-        public HashSet<LayerKey> Omitted { get; init; }
     }
 
     internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
@@ -106,21 +115,20 @@ internal closed record OutputTarget {
             _ => kind.GetType() == GetType(),
         }).IfNone(this);
 
-    private (string Suffix, Seq<OutputDepth> Depths) Capabilities
+    private ImageFormat Container
         => this switch {
-            Png => (ImageFormat.Png.Extension, ImageFormat.Png.Depths),
-            Tiff => (ImageFormat.Tiff.Extension, ImageFormat.Tiff.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict()),
-            Exr => (ImageFormat.Exr.Extension, ImageFormat.Exr.Depths),
-            Dng => (ImageFormat.Dng.Extension, ImageFormat.Dng.Depths),
-            Layered => (ImageFormat.Tiff.Extension, Rasm.Imaging.Files.ImageFile.Document.Depths),
-            Jpeg => (ImageFormat.Jpeg.Extension, ImageFormat.Jpeg.Depths),
-            Heic => (ImageFormat.Heic.Extension, ImageFormat.Heic.Depths),
-            GainMap map => (map.Container.Extension, [OutputDepth.UInt16]),
-            Bmp => (ImageFormat.Bmp.Extension, ImageFormat.Bmp.Depths),
-            Targa => (ImageFormat.Targa.Extension, ImageFormat.Targa.Depths),
+            Png => ImageFormat.Png,
+            Tiff or Layered => ImageFormat.Tiff,
+            Exr => ImageFormat.Exr,
+            Dng => ImageFormat.Dng,
+            Jpeg => ImageFormat.Jpeg,
+            Heic => ImageFormat.Heic,
+            GainMap { Container: var container } => container,
+            Bmp => ImageFormat.Bmp,
+            Targa => ImageFormat.Targa,
         };
 
-    public Fin<FileExtension> Extension => FileExtension.From(Capabilities.Suffix);
+    public Fin<FileExtension> Extension => FileExtension.From(Container.Extension);
 
     public string Title(CultureInfo culture)
         => this switch {
@@ -133,7 +141,21 @@ internal closed record OutputTarget {
 
     // --- [EDITS]
 
-    public Seq<OutputDepth> OfferedDepths => Capabilities.Depths;
+    [Description("What a person sets on this format. The panel, the commands and a macro read it here")]
+    internal Seq<Property<OutputTarget>> Settings
+        => Property.Derived(this).Filter(setting => setting.Settable && !s_unlisted.Contains(setting.Key) && setting.Key != this switch {
+            Exr { HasLayers: false } => (Key)new Key.Named(nameof(Exr.Mattes)),
+            Exr { ExtraLayers: false } => new Key.Named(nameof(Exr.ExtraLayers)),
+            Png or Tiff or Exr or Dng or Layered or Jpeg or Heic or GainMap or Bmp or Targa => new Key.Path([]),
+        });
+
+    public Seq<OutputDepth> OfferedDepths
+        => this switch {
+            Tiff => Container.Depths.Filter(static depth => depth != OutputDepth.Bit).Strict(),
+            Layered => Rasm.Imaging.Files.ImageFile.Document.Depths,
+            GainMap => [OutputDepth.UInt16],
+            Png or Exr or Dng or Jpeg or Heic or Bmp or Targa => Container.Depths,
+        };
 
     public OutputDepth BitDepth
         => this switch {
@@ -145,40 +167,10 @@ internal closed record OutputTarget {
             Dng or Jpeg or GainMap or Bmp or Targa => OfferedDepths[0],
         };
 
-    internal Option<bool> AlphaChannel
-        => this switch {
-            Png { Alpha: var alpha } => alpha,
-            Tiff { Alpha: var alpha } => alpha,
-            Exr { Alpha: var alpha } => alpha,
-            Bmp { Alpha: var alpha } => alpha,
-            Targa { Alpha: var alpha } => alpha,
-            Dng or Layered or Jpeg or Heic or GainMap => None,
-        };
-
+    [Description("Another format with every setting both have, as far as the other one takes its value")]
     public OutputTarget Retyped(OutputTarget kind)
-        => Format() == kind.Format() ? this : AlphaChannel.Fold(kind.WithDepth(BitDepth), static (fitted, alpha) => fitted.WithAlpha(alpha)) with { Recipe = Recipe };
-
-    internal OutputTarget WithAlpha(bool alpha)
-        => this switch {
-            Png png => png with { Alpha = alpha },
-            Tiff tiff => tiff with { Alpha = alpha },
-            Exr exr => exr with { Alpha = alpha },
-            Bmp bmp => bmp with { Alpha = alpha },
-            Targa targa => targa with { Alpha = alpha },
-            Dng or Layered or Jpeg or Heic or GainMap => this,
-        };
-
-    public OutputTarget WithDepth(OutputDepth depth)
-        => OfferedDepths.Exists(offered => offered == depth)
-            ? this switch {
-                Png png => png with { Depth = depth },
-                Tiff tiff => tiff with { Depth = depth },
-                Exr exr => exr with { Depth = depth },
-                Layered layered => layered with { Depth = depth },
-                Heic heic => heic with { Depth = depth },
-                Dng or Jpeg or GainMap or Bmp or Targa => this,
-            }
-            : this;
+        => Format() == kind.Format() ? this
+            : kind.Settings.Fold(kind, (made, setting) => setting.Open(new Carried(setting, this, made))) with { Recipe = Recipe };
 
     internal bool UsesGrade => this is not Dng && (this is not Layered layered || layered.Mode != LayeredMode.MattesOnly);
 
@@ -186,22 +178,7 @@ internal closed record OutputTarget {
 
     public bool SupportsLayers => this is Exr { HasLayers: true } or Layered;
 
-    public HashSet<LayerKey> Omissions
-        => this switch {
-            Exr exr => exr.Omitted,
-            Layered layered => layered.Omitted,
-            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => [],
-        };
-
-    public OutputTarget ToggledLayer(LayerKey key) {
-        HashSet<LayerKey> omitted = Omissions;
-        HashSet<LayerKey> toggled = omitted.Contains(key) ? omitted.Remove(key) : omitted.Add(key);
-        return this switch {
-            Exr exr => exr with { Omitted = toggled },
-            Layered layered => layered with { Omitted = toggled },
-            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => this,
-        };
-    }
+    public OutputTarget ToggledLayer(LayerKey key) => this with { Omitted = Omitted.SymmetricExcept([key]) };
 
     public Seq<LayerKey> Layers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
         => this switch {
@@ -221,7 +198,7 @@ internal closed record OutputTarget {
         };
 
     public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
-        => Layers(stack, channels).Filter(key => !SupportsLayers || !Omissions.Contains(key));
+        => Layers(stack, channels).Filter(key => !SupportsLayers || !Omitted.Contains(key));
 
     internal Option<LayerKey> Cover(EffectChain stack, Seq<LayerKey> included)
         => this is Layered layered ? TiffCover(layered, stack, included.Filter(static layer => layer is LayerKey.Raw or LayerKey.Effect or LayerKey.Stage))
@@ -254,7 +231,7 @@ internal closed record OutputTarget {
         });
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
-        int color = (AlphaChannel.IfNone(this is Layered) ? 4 : 3) * BitDepth.Bits;
+        int color = (this is Layered or Png { Alpha: true } or Tiff { Alpha: true } or Exr { Alpha: true } or Bmp { Alpha: true } or Targa { Alpha: true } ? 4 : 3) * BitDepth.Bits;
         Seq<LayerKey> layers = IncludedLayers(stack, channels);
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
@@ -315,11 +292,10 @@ internal closed record OutputTarget {
            from product in IO.lift(static () => Session.Product)
            from resolution in stated.Match(Some: IO.pure, None: () => Resolution(doc))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
-           from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
-               .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture)),
-               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString())))
-           select new FileMetadata(plugIn.Name, created, resolution.PerInch, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
+               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), resolution.Unit.ToString()))
+               + camera.Map(static view => (nameof(CameraView), JsonSerializer.Serialize(view, RhinoJson.Options))).ToSeq())
+           select new FileMetadata(plugIn.Name, created, resolution.PerInch, fields);
 
     // --- [RENDERING]
 

@@ -4,7 +4,9 @@ use typst::visualize::{Curve, CurveItem, FillRule, Geometry};
 
 use super::frame::{item_ink, project_frames};
 
-// --- [CONVERSION] ----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONVERSION]
 
 pub(crate) fn curve(elements: impl IntoIterator<Item = PathEl>) -> Curve {
     let point = |vertex: kurbo::Point| Point::new(Abs::pt(vertex.x), Abs::pt(vertex.y));
@@ -40,7 +42,7 @@ pub(crate) fn elements(curve: &Curve, point: impl Fn(Point) -> kurbo::Point) -> 
     })
 }
 
-// --- [PICKING] -------------------------------------------------------------------------
+// --- [HIT_TESTING]
 
 pub(crate) fn contains(item: &FrameItem, point: Point) -> bool {
     match item {

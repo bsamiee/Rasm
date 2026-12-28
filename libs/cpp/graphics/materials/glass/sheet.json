@@ -86,9 +86,57 @@
         "low_iron": { "base": "float", "sheet": { "matrix": "low_iron_glass", "thickness": 0.01 } },
         "bronze": { "base": "float", "sheet": { "matrix": "bronze_glass" } },
         "grey": { "base": "float", "sheet": { "matrix": "grey_glass" } },
-        "crown": { "sheet": { "matrix": "old_window_glass", "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds", "content": 6e-5, "diameter": 0.0009, "elongation": 2.6, "direction": 0.0 }], "faces": ["rolled", "rolled"], "thickness": 0.0022 }, "forming": "table" },
+        "crown": {
+            "sheet": {
+                "matrix": "old_window_glass",
+                "inclusions": [
+                    {
+                        "name": "drawn_seeds",
+                        "base": "drawn_seeds",
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.00157, "passing": 1.0 },
+                                    { "opening": 0.000517, "passing": 0.0 }
+                                ]
+                            },
+                            "volume": 6e-5
+                        },
+                        "stretch": 3.6,
+                        "direction": 0.0
+                    }
+                ],
+                "faces": ["rolled", "rolled"],
+                "thickness": 0.0022
+            },
+            "forming": "table"
+        },
         "roundel": { "base": "crown", "sheet": { "thickness": 0.0026 }, "forming": "roundel" },
-        "cylinder": { "sheet": { "matrix": "old_window_glass", "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds", "content": 5e-5, "diameter": 0.001, "elongation": 4.0, "direction": 0.0 }], "faces": ["wavy", "wavy"], "thickness": 0.0024 }, "forming": "cylinder" },
+        "cylinder": {
+            "sheet": {
+                "matrix": "old_window_glass",
+                "inclusions": [
+                    {
+                        "name": "drawn_seeds",
+                        "base": "drawn_seeds",
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.00174, "passing": 1.0 },
+                                    { "opening": 0.000574, "passing": 0.0 }
+                                ]
+                            },
+                            "volume": 5e-5
+                        },
+                        "stretch": 5.0,
+                        "direction": 0.0
+                    }
+                ],
+                "faces": ["wavy", "wavy"],
+                "thickness": 0.0024
+            },
+            "forming": "cylinder"
+        },
         "vertically_drawn": { "base": "float", "sheet": { "thickness": 0.003 }, "forming": "vertical" },
         "reeded": { "base": "float", "sheet": { "faces": ["floated", "rolled"], "thickness": 0.004 }, "roller": "reeded" },
         "fluted": { "base": "reeded", "sheet": { "matrix": "low_iron_glass", "thickness": 0.008 }, "roller": "fluted" },
@@ -115,8 +163,51 @@
         "raindrop": { "base": "rain", "sheet": { "faces": [{ "base": "wavy", "roughness": 0.45 }, { "base": "rolled" }] }, "trails": "raindrop" },
         "cathedral": { "sheet": { "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["drawn_seeds"], "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 }, "faces": ["wavy", "rolled"], "thickness": 0.003 } },
         "amber_cathedral": { "base": "cathedral", "sheet": { "matrix": "amber_glass" } },
-        "bubbled": { "sheet": { "matrix": "low_iron_glass", "inclusions": [{ "name": "seeds", "base": "seeds", "content": 0.0004, "diameter": 0.0016, "spread": 2.0 }], "faces": ["wavy", "wavy"], "thickness": 0.008 } },
-        "streaky_cobalt": { "synonyms": ["streaky glass", "art glass"], "base": "low_iron", "sheet": { "zoning": "streaks", "inclusions": [{ "base": "seeds", "content": 0.0006, "diameter": 0.0018, "spread": 1.5 }], "faces": ["buffed", "buffed"], "thickness": 0.015 } },
+        "bubbled": {
+            "sheet": {
+                "matrix": "low_iron_glass",
+                "inclusions": [
+                    {
+                        "name": "seeds",
+                        "base": "seeds",
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.0064, "passing": 1.0 },
+                                    { "opening": 0.0004, "passing": 0.0 }
+                                ]
+                            },
+                            "volume": 0.0004
+                        }
+                    }
+                ],
+                "faces": ["wavy", "wavy"],
+                "thickness": 0.008
+            }
+        },
+        "streaky_cobalt": {
+            "synonyms": ["streaky glass", "art glass"],
+            "base": "low_iron",
+            "sheet": {
+                "zoning": "streaks",
+                "inclusions": [
+                    {
+                        "base": "seeds",
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.00509, "passing": 1.0 },
+                                    { "opening": 0.000636, "passing": 0.0 }
+                                ]
+                            },
+                            "volume": 0.0006
+                        }
+                    }
+                ],
+                "faces": ["buffed", "buffed"],
+                "thickness": 0.015
+            }
+        },
         "cut_crystal": { "sheet": { "matrix": "lead_crystal", "faces": [{}, {}], "thickness": 0.009 }, "roller": "pyramid" },
         "laminated": {
             "base": "float",

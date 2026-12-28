@@ -9,6 +9,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "stripes.hpp"
+#include "structure_tensor.h"
 
 namespace graphics::imaging {
 
@@ -18,40 +19,39 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::Resource;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto carried(const imaging_stripe_field& field, bool moves) -> std::expected<void, scheduling_refusal> {
-    return every(within("rows.spacing", field.rows.spacing, least_normal, greatest_finite),
-        within("rows.pitch", field.rows.pitch, least_normal, greatest_finite),
-        within("rows.middle", field.rows.middle, least_normal, 1.0),
-        within("rows.reach", field.rows.reach, 1.0, greatest_finite))
-        .and_then([&] { return moves ? within("motion.span", std::abs(double{field.motion.span}), least_normal, greatest_finite) : std::expected<void, scheduling_refusal>{}; });
+auto carried(const Stripes& rows, bool moves) -> std::expected<void, scheduling_refusal> {
+    return every(within("spacing", rows.spacing, least_normal, greatest_finite),
+        within("pitch", rows.pitch, least_normal, greatest_finite),
+        within("middle", rows.middle, least_normal, 1.0),
+        within("reach", rows.reach, 1.0, greatest_finite),
+        within("course.motion.span", moves ? std::abs(double{rows.course.motion.span}) : 1.0, least_normal, greatest_finite));
 }
 
-auto planned(const imaging_stripe_field& field, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const Stripes& rows, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    constexpr auto motion = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_motion;
     Plan plan{request, imaging_stripes_role_stripes};
-    return carried(field, plan.holds(imaging_stripes_role_motion)).transform([&] {
-        static_cast<void>(imaging::stripes(plan,
-            field.rows,
-            Stripe_grid::over(request.width, request.height, field.rows),
-            plan.supplied(imaging_stripes_role_form),
+    return carried(rows, plan.holds(motion)).transform([&] {
+        static_cast<void>(stripes(plan,
+            rows,
+            Stripe_grid::over(request.width, request.height, rows),
+            led(plan, rows, imaging_stripes_role_guides, Resource::none, request.width, request.height),
             plan.supplied(imaging_stripes_role_tone),
-            {.outlines = plan.supplied(imaging_stripes_role_outlines),
-                .motion = plan.supplied(imaging_stripes_role_motion),
-                .field = field.motion,
-                .pairs = Stripe_pairs{.stripes = imaging_stripes_role_stripes, .waves = imaging_stripes_role_waves}}));
+            Stripe_pairs{.first = 0U, .stripes = imaging_stripes_role_stripes, .waves = imaging_stripes_role_waves}));
         return std::move(plan);
     });
 }
 
 }
 
+// --- [INTERFACE]
+
+extern "C" auto imaging_stripes_plan(const Stripes* rows, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*rows, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_stripes_plan(const imaging_stripe_field* field, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*field, *request); }, storage, size, refusal);
 }

@@ -268,7 +268,8 @@ internal sealed record Pointers {
         => from aimed in Aimed(map, pane, at)
            let targets = map.Drops(aimed.Pane, aimed.At, source)
            where !targets.IsEmpty
-           select lifted.Transfer.Bind(transfer => Accepted(targets, transfer, lifted.Keys)
+           let rows = map.InteractionAt(source).Map(_ => lifted.Keys).IfNone([])
+           select lifted.Transfer.Bind(transfer => Accepted(targets, transfer, rows)
                .Filter(result => !Unfit(result.Answer, transfer)).Map(static result => IO.lift(result.Answer).Bind(identity)).IfNone(unitIO));
 
     internal static Option<(Key Pane, SKPoint At)> Aimed(HitMap map, Key pane, SKPoint at)

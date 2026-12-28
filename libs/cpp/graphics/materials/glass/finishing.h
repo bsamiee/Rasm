@@ -1,13 +1,12 @@
 #pragma once
 
-#include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/unit_finish.h"
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/detachment.h"
+#include "graphics/materials/structure/embossing.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "sheet.h"
@@ -15,14 +14,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
-#include "graphics/materials/structure/ridges.h"
-#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -50,36 +46,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
 
 // --- [ON_A_FACE]
 
-typedef struct SUBJECT(pattern) material_glass_screen {
-    material_fixings dots MEANING("Where its dots stand, counted from the top left corner of a pane, none for a whole face");
-    float diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot, following a ramp where they shrink down a pane") USUAL(0.0F, 0.01F);
-#ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{dots.steps()}}; }
-
-    auto operator()(const Surface_state held) const -> Dual<2>;
-#endif
-} material_glass_screen;
-
-typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_etching {
-    material_glass_screen screen MEANING("Stencil the face is cut through");
-    material_face face MEANING("Pits the acid or the grit leaves. At a roughness of 0 the body keeps its own");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open stencil that is cut, 0 for a face left alone");
-    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between islands of a spattered resist, 0 without one") USUAL(0.0002F, 0.003F);
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of an island, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
-    float depth PARAMETER(parameter_unit_meter,
-        -0.002F,
-        0.02F,
-        "Matter taken off where it is cut, through a flash of color or a coat to what lies behind it. Below 0 the mold was cut, and its bite stands up on the part") USUAL(-0.0002F, 0.002F);
-    float undercut PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the wall around an island over that depth");
-    uint32_t seed SEED("Draw of the resist");
-#ifdef __METAL_VERSION__
-    auto bitten(const Surface_state held) const -> Dual<2>;
-#endif
-    WEAR
-} material_etching;
-
 typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
-    material_glass_screen screen MEANING("Screen, mask or stencil it is laid through");
+    material_shapes screen MEANING("Openings of the screen, mask or stencil it is laid through, none for a whole face");
     material_detachment loss MEANING("Where damp gets behind it and it lets go");
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss") USUAL(0.0F, 0.01F);
     material_constituent body MEANING("Fired enamel, paint or a metal, as silver and aluminum today and an amalgam of tin before 1840");
@@ -139,13 +107,6 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     STAGE
 } material_spacer;
 
-typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
-    material_constituent body MEANING("Anodized or painted metal, or wood");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Breadth of its lip over the edge of each piece, 0 for none") USUAL(0.008F, 0.05F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the lip above the glass") USUAL(0.001F, 0.02F);
-    STAGE
-} material_framing;
-
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -179,36 +140,13 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
 
 // --- [ON_A_FACE]
 
-[[gnu::always_inline]] inline auto material_glass_screen::operator()(const Surface_state held) const -> Dual<2> {
-    const auto dotted = [&] {
-        return dots.on(from_corner(held), held.period, held.object).near(Dual<2>(), [&](const Dual<2> open, const Fixing dot) { return max(open, dot.covered(0.5F * diameter)); });
-    };
-    return dots.spacing.x > 0.0F && dots.spacing.y > 0.0F ? dotted() : Dual<2>(1.0F);
-}
-
-[[gnu::always_inline]] inline auto material_etching::bitten(const Surface_state held) const -> Dual<2> {
-    const auto resisted = [&] {
-        const Dual<2> resist = rough(held.stock, pitch, hurst, seed);
-        return patches(resist, share, metal::length(resist.slope) * safe_div(undercut * metal::abs(depth), held.stock.footprint()));
-    };
-    return share > 0.0F ? screen(held) * (pitch > 0.0F ? resisted() : Dual<2>(share)) : Dual<2>();
-}
-
-[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Dual<2> { return depth > 0.0F ? bitten(held) * depth : Dual<2>(); }
-
-[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
-    const Dual<2> open = bitten(held);
-    const auto worked = with<&metal_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
-    return held.replaced(worked, open, held.constituent, held.pores).raised(open * (face(held.stock, face.seed) + metal::max(-depth, 0.0F)));
-}
-
 [[gnu::always_inline]] inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
     const auto coated = [&] {
         constexpr float micrometer = 1.0e-6F;
         const Dual<2> worn = held.surroundings.worn;
         const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
         const Dual<2> open = screen(held);
-        const Dual<2> area = open * shape_coverage(worn - covered - thickness * micrometer);
+        const Dual<2> area = open * (1.0F - held.surroundings.pierced(covered + thickness * micrometer));
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
@@ -300,15 +238,6 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
             .raised((under_bar + under_seal) * rise);
     };
     return width > 0.0F ? barred() : held;
-}
-
-[[gnu::always_inline]] inline auto material_framing::operator()(const Surface_state held) const -> Surface_state {
-    const auto framed = [&] {
-        const Dual<2> lip = unit_coverage(-held.edge - width);
-        const Dual<2> top = held.coat + rise;
-        return held.replaced(body.surface(), lip, material_glass_constituent_frame).with<&Surface_state::height, &Surface_state::coat>(mix(held.height, top, lip), mix(held.coat, top, lip));
-    };
-    return width > 0.0F && held.edge.value > -FLT_MAX ? framed() : held;
 }
 
 #endif

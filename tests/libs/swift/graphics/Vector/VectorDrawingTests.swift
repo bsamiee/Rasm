@@ -30,10 +30,13 @@ struct VectorDrawingTests {
         #expect([1, 3, 5, 6].map { id in drawing.nodes(identifiedBy: id) } == [0..<4, 2..<3, 4..<5, nil])
     }
 
-    @Test func aDrawingSaysWhetherItDiffersFromTheOneBefore() throws {
-        let before = try VectorDrawing([.fill(triangle(size: 12), with: VectorPaint())])
-        #expect(try VectorDrawing([.fill(triangle(size: 12), with: VectorPaint())], after: before).changed == .zero)
-        #expect(try VectorDrawing([.fill(triangle(size: 13), with: VectorPaint())], after: before).changed != .zero)
+    @Test func aDrawingSaysWhereItDiffersFromTheOneBefore() throws {
+        func drawing(size: Float, after previous: VectorDrawing? = nil) throws(RenderingError) -> VectorDrawing {
+            try VectorDrawing([.fill(triangle(size: 90), with: VectorPaint()), .fill(triangle(size: size), with: VectorPaint())], after: previous)
+        }
+        let before = try drawing(size: 12)
+        #expect(try drawing(size: 12, after: before).changed.isEmpty)
+        #expect(try drawing(size: 13, after: before).changed.bounds == SIMD4(0, 0, 13, 13))
     }
 
     @Test(arguments: [

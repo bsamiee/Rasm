@@ -113,7 +113,7 @@ struct Image {
                 .textures = {{.index = 0, .texture = level_view(level)}, {.index = 1, .texture = level == 0U ? picture : level_view(level - 1U)}}
             }};
         }) | std::ranges::to<std::vector>();
-        checked(gpu.run(steps).transform([](const auto&) static {}), source);
+        checked(gpu.run(steps), source);
         return levels;
     }
 
@@ -128,7 +128,7 @@ struct Image {
 
     template <test::metal::Readback Pixel = std::array<float, 4>>
     auto read(id<MTLTexture> _Nonnull output, std::span<const Step> steps, std::source_location source = std::source_location::current()) const -> std::vector<Pixel> {
-        return checked(gpu.run(steps).and_then([&](const test::metal::Commit_timing&) { return gpu.read_texture<Pixel>(output); }), source);
+        return checked(gpu.run(steps).and_then([&] { return gpu.read_texture<Pixel>(output); }), source);
     }
 
     auto pass(test::metal::Dispatch dispatch, std::vector<Step> leading = {}, std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
@@ -161,11 +161,11 @@ struct Image {
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         const auto uploaded = [&](std::span<const std::array<float, 4>> samples) { return plane(samples, extent.width, source); };
         const auto texture = input.visit(data::outcomes::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
-        return pass({.entry = "color_program",
+        return pass({.entry = "imaging_color_program",
                         .buffers = {{.buffer = steps}},
                         .textures = {{.index = 1U, .texture = texture}},
                         .indirect_resources = std::move(reads),
-                        .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(functions)}},
+                        .stitched = test::metal::Stitched_graph{.function_name = "imaging_color_steps", .steps = std::move(functions)}},
             {},
             source);
     }

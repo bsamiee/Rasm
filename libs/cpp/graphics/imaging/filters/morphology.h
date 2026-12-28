@@ -13,6 +13,10 @@ extern "C" {
 #endif
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { extremum_longest_side = 16384 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_extremum_role : uint32_t { imaging_extremum_role_picture, imaging_extremum_role_extreme } imaging_extremum_role;
@@ -29,14 +33,14 @@ typedef struct imaging_extremum {
     imaging_extremum_shape shape;
 } imaging_extremum;
 
-typedef struct Extremum {
+typedef struct imaging_extremum_line {
     float radius MEANING("Reach in steps along the axis. Above 0 takes the greatest value, below 0 the least, and a fraction blends the step it covers in part");
     int32_t across MEANING("Pixels one step moves right, 1, 0 or -1");
     int32_t down MEANING("Pixels one step moves down, 1 or 0");
-} Extremum;
+} imaging_extremum_line;
 
 static_assert(sizeof(imaging_extremum) == 8U && alignof(imaging_extremum) == 4U);
-static_assert(sizeof(Extremum) == 12U && alignof(Extremum) == 4U);
+static_assert(sizeof(imaging_extremum_line) == 12U && alignof(imaging_extremum_line) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

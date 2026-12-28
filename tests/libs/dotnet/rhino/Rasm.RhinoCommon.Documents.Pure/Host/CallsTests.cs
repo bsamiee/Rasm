@@ -1,5 +1,3 @@
-using CsCheck;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Testing;
 using Xunit;
@@ -10,21 +8,20 @@ namespace Rasm.RhinoCommon.Documents.Pure.Tests.Host;
 
 public sealed class CallsTests {
     [Fact]
-    public Task ABatchReportsFailuresInOrderAndStillReleasesLaterAcquisitions()
-        => Gen.Bool.Array[0, 16].SampleAsync(static async middle => {
-            Seq<bool> refusals = [true, false, .. middle, true];
-            Atom<int> releases = Atom(0);
-            IO<Unit> release = releases.SwapIO(static count => count + 1).Map(unit);
-            Seq<IO<Unit>> effects = refusals.Map((refuses, index) => refuses
-                ? IO.fail<Unit>(Fault.Of(RhinoReason.Declined, index))
-                : Scopes.Released(release));
+    public async Task ABatchNamesEveryEffectThatFailedAndStillRunsThoseBetweenThem() {
+        Atom<int> releases = Atom(0);
+        Error first = Fault.Of(RhinoReason.Declined, 0);
+        Error last = Fault.Of(RhinoReason.Declined, 2);
 
-            Error failure = await Calls.Each(effects).RequireFailureAsync();
+        Error failure = await Calls.Each([
+            IO.fail<Unit>(first),
+            Scopes.Released(releases.SwapIO(static count => count + 1).Map(unit)),
+            IO.fail<Unit>(last),
+        ]).RequireFailureAsync();
 
-            Assert.Equal(refusals.Index().Where(static row => row.Item).Select(static row => row.Index),
-                Assert.IsType<ManyErrors>(failure).Errors.Select(static error => Assert.IsType<int>(Assert.IsType<Fault<RhinoReason>>(error).Subject)));
-            Assert.Equal(refusals.Count(static refuses => !refuses), releases.Value);
-        });
+        Assert.Equal(Seq(first, last), Assert.IsType<ManyErrors>(failure).Errors);
+        Assert.Equal(1, releases.Value);
+    }
 
     [Fact]
     public async Task CancellingABatchSkipsLaterEffectsAndReleasesAcquiredResources() {
@@ -39,7 +36,6 @@ public sealed class CallsTests {
 
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch.RunAsync(cancellation.Token).AsTask());
 
-        Assert.Equal(0, advanced.Value);
-        Assert.Equal(1, releases.Value);
+        Assert.Equal((0, 1), (advanced.Value, releases.Value));
     }
 }

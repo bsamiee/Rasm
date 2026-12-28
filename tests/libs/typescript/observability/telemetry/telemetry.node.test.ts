@@ -5,7 +5,7 @@ import { assert, it } from '@effect/vitest';
 import { LogFile } from '@rasm/telemetry/logs/file';
 import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, ConfigProvider, Effect, Fiber, FileSystem, Formatter, Latch, Layer, Logger, Metric, Queue, References, Schema, Stream, Struct, Tracer } from 'effect';
+import { Array, Cause, ConfigProvider, Effect, Fiber, FileSystem, Function, Latch, Layer, Logger, Metric, Queue, Record, References, Schema, Stream, Struct, Tracer, TxDeferred } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess } from 'effect/process';
 import { collector } from '#/collector';
@@ -152,26 +152,52 @@ it.live.each([
 );
 
 it.live(
-    'names the fiber that stands still by its own span and what it waits for, and a defect nobody joined',
+    'reports each stalled fiber and its span without consuming a callback’s iterator',
     Effect.fnUntraced(function* () {
-        const logEntries = yield* Queue.unbounded<{ readonly message: string; readonly span: string | undefined; readonly waits: unknown }>();
-        const logger = Logger.make(({ message, fiber, cause }) => {
+        const logEntries = yield* Queue.unbounded<{ readonly message: unknown; readonly span: string | undefined; readonly waits: unknown; readonly id: unknown }>();
+        const logger = Logger.make(({ message, fiber }) => {
             const parent = fiber.cache.span;
-            return Queue.offerUnsafe(logEntries, { message: Formatter.format(message), span: parent?._tag === 'Span' ? parent.name : undefined, waits: fiber.getRef(References.CurrentLogAnnotations)['fiber.waits_on'] ?? cause.reasons.map(Struct.get('_tag')) });
+            const annotations = fiber.getRef(References.CurrentLogAnnotations);
+            return Queue.offerUnsafe(logEntries, { message, span: parent?._tag === 'Span' ? parent.name : undefined, waits: annotations['fiber.waits_on'], id: annotations['fiber.id'] });
         });
-        const latch = yield* Latch.make();
-        const stalledFiber = yield* Effect.gen(function* () {
-            yield* Effect.forkDetach(Effect.die(new Error('unseen')));
-            const importing = yield* Effect.forkChild(Effect.withSpan(latch.await, 'import'));
-            const first = yield* Stream.fromQueue(logEntries).pipe(
-                Stream.filter(({ span }) => span === 'import'),
-                Stream.runHead,
-            );
+        yield* Effect.gen(function* () {
+            const latch = yield* Latch.make();
+            const transaction = yield* TxDeferred.make<number>();
+            const importing = yield* Effect.forkScoped(Effect.withSpan(latch.await, 'import'));
+            const committing = yield* Effect.forkScoped(Effect.withSpan(TxDeferred.await(transaction), 'commit'));
+            const workers = [importing, committing];
+            const iterator = workers.values();
+            const mixed = [importing, latch, iterator, transaction.ref, Effect.never, committing];
+            const waits = `fiber #${importing.id}, Latch, TxRef, Effect.never, fiber #${committing.id}`;
+            const joining = yield* Effect.forkScoped(Effect.withSpan(Fiber.joinAll(workers), 'join'));
+            const callbacks = yield* Effect.all(Record.map({ array: mixed, set: new Set(mixed), iterator }, (blockedOn: object, span) => Effect.forkScoped(Effect.withSpan(Effect.callback(Function.constVoid, { blockedOn }), span))));
+            const expected = [
+                { id: importing.id, span: 'import', waits: 'Latch' },
+                { id: committing.id, span: 'commit', waits: 'TxRef' },
+                { id: joining.id, span: 'join', waits: `fiber #${importing.id}, fiber #${committing.id}` },
+                { id: callbacks.array.id, span: 'array', waits },
+                { id: callbacks.set.id, span: 'set', waits },
+                { id: callbacks.iterator.id, span: 'iterator', waits: 'blocked' },
+            ];
+            const stalled = yield* Queue.takeN(logEntries, expected.length);
             yield* latch.open;
-            yield* Fiber.await(importing);
-            return first;
-        }).pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [logger], quietFor: '20 millis', exporters: Layer.empty, metrics: Layer.empty })));
-        assert.deepStrictEqual(yield* Effect.fromOption(stalledFiber), { message: '["fiber stands still"]', span: 'import', waits: 'Latch' });
-        assert.deepInclude(yield* Queue.clear(logEntries), { message: '["defect of a fiber nobody joined"]', span: undefined, waits: ['Die'] });
+            yield* TxDeferred.succeed(transaction, 42);
+            assert.sameDeepMembers(
+                stalled,
+                expected.map((entry) => ({ ...entry, message: ['fiber stands still'] })),
+            );
+            assert.deepStrictEqual(yield* Fiber.joinAll(iterator), [undefined, 42]);
+        }).pipe(Effect.scoped, Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [logger], quietFor: '20 millis', exporters: Layer.empty, metrics: Layer.empty })));
+    }),
+);
+
+it.live(
+    'reports a detached fiber that dies as the telemetry scope closes',
+    Effect.fnUntraced(function* () {
+        const entries = yield* Queue.unbounded<{ readonly id: unknown; readonly message: unknown; readonly defect: unknown }>();
+        const logger = Logger.make(({ fiber, message, cause }) => Queue.offerUnsafe(entries, { id: fiber.getRef(References.CurrentLogAnnotations)['fiber.id'], message, defect: Cause.squash(cause) }));
+        const task = Effect.yieldNow.pipe(Effect.andThen(Effect.die('unseen')), Effect.forkDetach);
+        const { id } = yield* task.pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [logger], quietFor: '1 minute', exporters: Layer.empty, metrics: Layer.empty })));
+        assert.deepStrictEqual(yield* Queue.clear(entries), [{ id, message: ['defect of a fiber nobody joined'], defect: 'unseen' }]);
     }),
 );

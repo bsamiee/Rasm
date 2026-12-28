@@ -21,8 +21,6 @@ auto zeroed(std::size_t size) -> std::byte* {
 
 }
 
-// --- [LIFETIME] ------------------------------------------------------------------------
-
 Bytes::Bytes(std::size_t size)
     : first_{zeroed(size)}, size_{size} {
     held_bytes.fetch_add(size_, std::memory_order_relaxed);

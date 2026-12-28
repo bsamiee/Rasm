@@ -113,7 +113,7 @@ static_assert(sizeof(Glitch) == 456U && alignof(Glitch) == 8U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
     imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
     imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
     imaging_glitch_role_torn MEANING("The damaged picture"),
@@ -168,7 +168,7 @@ template <typename Read, typename Drag>
     };
     const auto scattered = [&] {
         const auto reach = [&](const float size, const float, const Scatter_lattice) { return size + 0.5F / metal::min(unit.x, unit.y); };
-        return scatter_fold(blocks, point / unit, reach, 0.0F, read, Damage{float4(0.0F), 0.0F}, [&](const Damage held, const Scattered block, const float2 offset, const Scatter_lattice) {
+        return Scatter(blocks).fold(point / unit, reach, 0.0F, read, Damage{float4(0.0F), 0.0F}, [&](const Damage held, const Scatter_element block, const float2 offset, const Scatter_lattice) {
             const float2 covered = metal::clamp(0.5F + (block.size - metal::abs(offset)) * unit, 0.0F, metal::min(2.0F * block.size * unit, 1.0F));
             const float share = metal::saturate(covered.x * covered.y * block.share);
             return share > 0.0F ? broken(held, block.draw, offset, block.gain, share) : held;
@@ -182,7 +182,7 @@ template <typename Read, typename Drag>
 
         const float2 at = point / unit;
         const uint stream = branch(seed, 4U);
-        const uint levels = scatter_levels(blocks);
+        const uint levels = metal::min(blocks.levels, uint(metal_scatter_levels));
         const auto draws = [&](const float size, const int lane) { return unit_draws(int4(int2(metal::floor(at / size)), int(metal::rint(metal::log2(size / blocks.spacing))), lane), stream); };
         const auto divided_once = [&](const uint, const Cell held) {
             const bool divides = draws(held.size, 0).x < divided;

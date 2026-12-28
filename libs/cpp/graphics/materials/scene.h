@@ -1,28 +1,54 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "texel.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/surfaces/flakes.h"
+#include "graphics/shading/surfaces/lit_surface.h"
+#else
 #include <stddef.h>
 
 #include "bake.h"
 #include "design.h"
-#include "geometry.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/fiber.h"
-#include "texel.h"
+#endif
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
-#pragma clang assume_nonnull begin
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_most_bounces = 64, material_most_scatterings = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_t {
+    material_form_plane,
+    material_form_sphere,
+    material_form_cube,
+    material_form_positions MEANING("Sheet through a texture of points"),
+    material_form_mesh MEANING("Triangles of a body with a material for each of its slots"),
+    material_form_strands MEANING("Catmull-Rom fibers, as hair, pile or grass")
+} material_form;
+
+typedef struct material_strand_point {
+    packed_float3 position;
+    float radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Half the width of the strand here");
+    packed_float2 place MEANING("Meters from the corner of the surface the maps cover, where the strand takes its color");
+} material_strand_point;
+
+static_assert(sizeof(material_strand_point) == 24U && alignof(material_strand_point) == 4U);
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
 
 typedef struct material_lighting material_lighting;
 
@@ -38,13 +64,16 @@ typedef struct SUBJECT(light) material_light_rig {
     metal_light_rows lights
         MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
     light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
-                                  "lights and surroundings alike, in shade and in "
-                                  "mirrors, and is itself not in the picture");
+                                  "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
     lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
     metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
-    packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the surroundings") USUAL(0.0F, 4.0F);
+    packed_float3 gain PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Factor on the radiance of the surroundings. Most outdoor maps are balanced for daylight of about 5,300 K and look too blue beside a computed sky or a lamp stated in kelvin, which 1.15, 1, "
+        "0.8 undoes") USUAL(0.0F, 4.0F);
     float sun PARAMETER(parameter_unit_one,
         0.0F,
         INFINITY,
@@ -62,7 +91,7 @@ typedef struct SUBJECT(light) material_surface {
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program");
     void* _Nullable rows MEANING("Array texture of baked rows, null for an even surface");
-    const material_environment* _Nullable environment MEANING("Surroundings of the program at the size of its bake, null for what the bake measures by itself");
+    const material_environment* _Nullable environment MEANING("Surroundings of the program, null for what the bake measures by itself");
     uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size the maps cover before they repeat. 0 for the size of the shape, then the width the program shows itself at");
     packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface the bake starts");
@@ -77,7 +106,9 @@ typedef struct SUBJECT(form) material_shape {
     uint32_t cells MEANING("Cells along the longer side of the relief, 0 for one on each texel up to 1,024");
     packed_float2 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the form on the maps");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Part of the surface the form shows, running right and down as seen from outside. 0 for the extent of the maps");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth of the body behind a plane, 0 for a sheet. Spheres and cubes are full, given positions a sheet") USUAL(0.0F, 0.1F);
+    float thickness PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Depth of the body behind a plane, 0 for a sheet, whose glass is as thick as its material states. Spheres and cubes are full, given positions a sheet")
+        USUAL(0.0F, 0.1F);
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of a cube's edges as a share of half its side, 0 for 0.1") USUAL(0.02F, 0.3F);
     packed_float3 center MEANING("Where the middle of a form, or the origin of a mesh, stands in the scene, in meters");
     metal_packed_quaternion turn MEANING("Rotation about that place, all 0 for none");
@@ -138,13 +169,11 @@ typedef struct material_shot {
 
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and any other in 16 or 32-bit float, both read and written by shaders. A "
-                           "denoised picture takes a "
-                           "format MetalFX writes");
+                           "denoised picture takes a format MetalFX writes");
     void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
                                       "kind. A denoised picture has none");
     void* _Nullable normals MEANING("Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, "
-                                    "through the middle of each pixel, "
-                                    "and are drawn as the picture starts anew");
+                                    "through the middle of each pixel, and are drawn as the picture starts anew");
     void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
     void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
     void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
@@ -157,8 +186,6 @@ typedef struct material_picture {
     void* _Nullable identities
         MEANING("Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
 } material_picture;
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [PRESETS]
 
@@ -182,8 +209,7 @@ PRESET material_sampling material_sampling_quick = {
         material_status, \
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
         MEANING("Null takes the usual rig, the first look the listing gives a rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A " \
-                "refusal names its place, as " \
-                "lights[2].picture")) \
+                "refusal names its place, as lights[2].picture")) \
     OPERATION(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
@@ -232,8 +258,8 @@ PRESET material_sampling material_sampling_quick = {
             const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the sample in flight"), \
             const material_error* _Nullable* _Nullable error), \
         MEANING("Returns once the picture is whole, or with material_status_cancelled and the whole samples it reached, which scene_samples_read counts and the next call goes on from. Shaded and " \
-                "traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them " \
-                "anew. A denoised picture carries its history through all of these. Where no shape stands the picture shows the surroundings with no coverage")) \
+                "traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them anew. A " \
+                "denoised picture carries its history through all of these. Where no shape stands the picture shows the surroundings with no coverage")) \
     OPERATION(scene_samples_read, uint32_t, (const material_scene* scene, void* radiance), MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew")) \
     OPERATION(scene_destroy, void, (material_scene* _Nullable scene))
 
@@ -241,6 +267,30 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION)
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
+#endif
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline auto lit_surface(
+    const thread material_texel& texel, const shading::Tangent_plane plane, const float3 toward, const shading::Glints glints = {}, const bool walks = false) -> shading::Lit_surface {
+    const shading::Surface_relief relief{
+        .base = {float2(texel.slope), texel.slope_variance, float2(texel.slope_covariance)},
+        .coat = {float2(texel.coat_slope), texel.coat_slope_variance, float2(texel.coat_slope_covariance)},
+        .spread_slope = float2(texel.spread_slope),
+        .sky = float3(texel.sky),
+        .visibility = texel.visibility,
+        .coat_depth = metal::fdim(texel.coat_height, texel.height),
+        .wall = float4(float2(texel.wall), texel.wall_lean, texel.wall_roughness),
+        .wall_depth = texel.wall_depth,
+        .wall_share = texel.wall_share,
+    };
+    return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
+}
+
 #endif

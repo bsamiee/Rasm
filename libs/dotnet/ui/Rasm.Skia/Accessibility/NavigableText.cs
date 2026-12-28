@@ -3,6 +3,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Skia.Accessibility;

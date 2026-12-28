@@ -12,6 +12,8 @@ use crate::{Document, PdfError, Scope, Subject};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [APPLICATION_DATA]
+
 pub fn fields_at<'pdf>(document: &'pdf Document, scope: Scope, application: &[u8]) -> Result<Option<&'pdf Dictionary>, PdfError> {
     let structure = document.structure()?;
     let owner = dictionary(structure.get_object(scope.resolve(document)?)?)?;
@@ -42,6 +44,27 @@ pub fn edit_fields<T>(
         Ok(result)
     })
 }
+
+fn write_fields(structure: &lopdf::Document, owner: &mut Dictionary, application: &[u8], fields: Option<Dictionary>, modified: Timestamp) -> Result<(), lopdf::Error> {
+    let mut pieces = nested(structure, owner, &[PIECE_INFO])?.cloned().unwrap_or_default();
+    let mut piece = nested(structure, &pieces, &[application])?.cloned().unwrap_or_default();
+    let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
+    place(&mut piece, PRIVATE, fields.map(Object::Dictionary));
+    place(&mut piece, LAST_MODIFIED, None);
+    place(
+        &mut pieces,
+        application,
+        (!piece.is_empty()).then(|| {
+            piece.set(LAST_MODIFIED, stamp.clone());
+            Object::Dictionary(piece)
+        }),
+    );
+    place(owner, PIECE_INFO, (!pieces.is_empty()).then_some(Object::Dictionary(pieces)));
+    owner.set(LAST_MODIFIED, stamp);
+    Ok(())
+}
+
+// --- [PAGE_FIELDS]
 
 pub fn fields(document: &Document, application: &str) -> Result<Vec<BTreeMap<Arc<str>, Arc<str>>>, PdfError> {
     let structure = document.structure()?;
@@ -97,23 +120,4 @@ pub(crate) fn edited_fields(
             Ok(updated)
         })
         .transpose()
-}
-
-fn write_fields(structure: &lopdf::Document, owner: &mut Dictionary, application: &[u8], fields: Option<Dictionary>, modified: Timestamp) -> Result<(), lopdf::Error> {
-    let mut pieces = nested(structure, owner, &[PIECE_INFO])?.cloned().unwrap_or_default();
-    let mut piece = nested(structure, &pieces, &[application])?.cloned().unwrap_or_default();
-    let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
-    place(&mut piece, PRIVATE, fields.map(Object::Dictionary));
-    place(&mut piece, LAST_MODIFIED, None);
-    place(
-        &mut pieces,
-        application,
-        (!piece.is_empty()).then(|| {
-            piece.set(LAST_MODIFIED, stamp.clone());
-            Object::Dictionary(piece)
-        }),
-    );
-    place(owner, PIECE_INFO, (!pieces.is_empty()).then_some(Object::Dictionary(pieces)));
-    owner.set(LAST_MODIFIED, stamp);
-    Ok(())
 }

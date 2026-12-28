@@ -8,6 +8,9 @@
 ) = context {
   if target() == "paged" {
     let scope = here()
+
+    // --- [RUNNING_MARKS]
+
     let indexed = marks.pairs().map(((name, selected)) => {
       let entries = query(selector(selected).within(scope))
         .map(mark => (mark.location().page(), mark))
@@ -35,6 +38,8 @@
         last: if on-page { entries.at(end - 1).last() },
       )
     }
+
+    // --- [REGION_PLACEMENT]
 
     let placed = regions.pairs().map(((name, region)) => {
       let content = if type(region) == function {

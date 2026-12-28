@@ -12,14 +12,12 @@
 #include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "region_mask.h"
 
 namespace graphics::imaging {
 
 namespace {
 
 using scheduling::as_role;
-using scheduling::constant;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Plan;
@@ -48,10 +46,11 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
     Plan plan{request, imaging_kuwahara_role_finished};
     return carried(kuwahara).transform([&] {
         const auto picture = plan.supplied(imaging_kuwahara_role_picture);
-        const auto regions = plan.supplied(imaging_kuwahara_role_regions);
+        const auto labels = plan.supplied(imaging_kuwahara_role_labels);
+        const auto numbers = plan.supplied(imaging_kuwahara_role_numbers);
         const auto finished = as_role(imaging_kuwahara_role_finished, plan.picture(scheduling_format_any));
         const auto full = plan.picture(scheduling_format_rgba16_float);
-        const auto steps = regions == Resource::none ? halvings(kuwahara, request) : 0U;
+        const auto steps = labels == Resource::none && numbers == Resource::none ? halvings(kuwahara, request) : 0U;
         const auto content = plane(scheduling_format_rgba16_float, pyramid_level_side(request.width, steps), pyramid_level_side(request.height, steps));
         const auto read = reduced(plan, picture, full, steps, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
         const auto given = plan.supplied(imaging_kuwahara_role_form);
@@ -60,12 +59,7 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
         const bool whole = steps == 0U && kuwahara.hold == 0.0F;
         const auto flat = plan.run({.function = "imaging_kuwahara_flatten"},
             whole ? finished : content,
-            {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), regions},
-                .records = {Record{kuwahara}},
-                .constants = {
-                    constant(region_constant_numbers, regions != Resource::none && kuwahara.labeled == 0U ? 1U : 0U),
-                    constant(region_constant_labels, regions != Resource::none && kuwahara.labeled != 0U ? 1U : 0U)
-                }});
+            {.resources = {read, along, plan.supplied(imaging_kuwahara_role_radii), labels, numbers}, .records = {Record{kuwahara}}});
         plan.output({.function = "imaging_kuwahara_widen"}, whole ? full : finished, {.resources = {picture, flat}, .records = {Record{kuwahara}}});
         return std::move(plan);
     });
@@ -73,10 +67,8 @@ auto planned(const imaging_kuwahara& kuwahara, const scheduling_request& request
 
 }
 
+extern "C" auto imaging_kuwahara_plan(const imaging_kuwahara* kuwahara, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*kuwahara, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_kuwahara_plan(const imaging_kuwahara* kuwahara, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*kuwahara, *request); }, storage, size, refusal);
 }

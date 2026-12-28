@@ -25,7 +25,7 @@ use super::show::language;
 use crate::files::UTF8_BOM;
 use crate::{Project, Sources};
 
-// --- [ORIGIN] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[ty]
 #[derive(Debug, Clone, Eq, PartialEq, Hash)]
@@ -37,12 +37,6 @@ pub(super) struct Origin {
 
 impl Repr for Origin {
     fn repr(&self) -> EcoString { Self::NAME.into() }
-}
-
-#[elem]
-struct Placement {
-    #[required]
-    origin: Origin,
 }
 
 impl Origin {
@@ -58,7 +52,15 @@ impl Origin {
     }
 }
 
-pub(super) fn without_bom(text: &str) -> &str { text.strip_prefix(UTF8_BOM).unwrap_or(text) }
+#[elem]
+struct Placement {
+    #[required]
+    origin: Origin,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SOURCE_BLOCKS]
 
 pub(super) fn raws(source: &Source) -> impl Iterator<Item = Raw<'_>> {
     let mut remaining = vec![source.root()];
@@ -73,11 +75,6 @@ pub(super) fn raws(source: &Source) -> impl Iterator<Item = Raw<'_>> {
 
 pub(super) fn placements(layout: &dyn Introspector) -> Vec<Origin> {
     layout.query(&Placement::ELEM.select()).into_iter().filter_map(|content| content.to_packed::<Placement>().map(|placement| placement.origin.clone())).collect()
-}
-
-fn readable<T, E>(file: FileId, value: Result<T, E>) -> Option<T>
-where E: Error {
-    value.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?file, "cannot locate Mermaid source")).ok()
 }
 
 pub(super) fn identify(world: &Project<Sources>, placed: Vec<Origin>) -> impl Iterator<Item = (BlockId, Origin)> {
@@ -121,6 +118,15 @@ pub(super) fn identify(world: &Project<Sources>, placed: Vec<Origin>) -> impl It
     });
     names.unique_by(|(block, _)| *block).sorted_by_cached_key(|(block, _)| (world.name(block.file), block.file.into_raw(), block.index))
 }
+
+fn readable<T, E>(file: FileId, value: Result<T, E>) -> Option<T>
+where E: Error {
+    value.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?file, "cannot locate Mermaid source")).ok()
+}
+
+pub(super) fn without_bom(text: &str) -> &str { text.strip_prefix(UTF8_BOM).unwrap_or(text) }
+
+// --- [DIAGNOSTICS]
 
 pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &RenderError) -> SourceDiagnostic {
     let details = match error {

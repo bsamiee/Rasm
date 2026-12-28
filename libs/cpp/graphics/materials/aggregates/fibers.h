@@ -68,9 +68,9 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
     const auto hanging = [&] {
         const Strand_sample fiber = strands.sampled(path);
         const auto held_fast = [&] {
-            const float2 ahead = metric_relief(held.site, fiber.run()).slope;
+            const float2 ahead = metric_relief(held.site, fiber.run).slope;
             const float climb = metal::dot(metric_relief(held.site, inside).slope, safe_normalize(ahead));
-            const Dual<2> middle = inside - fiber.run() * climb;
+            const Dual<2> middle = inside - fiber.run * climb;
             const Dual<2> anchored = fiber.element != 0U ? shape_coverage(-middle) : 0.5F * saturate(1.0F + inside * (2.0F / strands.length));
             const float gone = fiber.element != 0U ? float(unit_draws(fiber.element, strands.seed).y < shed) : 0.0F;
             return shown(held, fiber, anchored * (1.0F - gone), level);

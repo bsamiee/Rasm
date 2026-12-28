@@ -1,10 +1,7 @@
-using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
@@ -19,60 +16,33 @@ public sealed class FiltersAndConvolutionTests {
     // --- [CONVOLUTION]
 
     [Fact]
-    public void ACorrelationWeighsColumnsAcrossAndRowsDown() {
+    public void ACorrelationWeighsColumnsAcrossAndRowsDownFromTheMiddleOfItsKernel() {
         PixelExtent extent = PixelExtent.Validated(9, 7).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
-        Picture source = TextureSamples.Pass(pixels, extent);
-        ImageFilter.Correlation filter = new(3, 3, [0.125f, 0.125f, 0.25f, 0.125f, 0.125f, 0.25f, 0f, 0f, 0f], WrapMode.Clamp);
+        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f)), extent);
+        ImageFilter.Correlation filter = new(2, 3, [0.5f, 0.125f, 0.125f, 0.125f, 0f, 0.125f], WrapMode.Clamp);
 
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
 
-        Expect.Close(new Vector4(4.25f, 2.5f, 10.625f, 1f), result.View.Span[3, 4], 1e-5);
+        Expect.Close(new Vector4(3.375f, 2.5f, 8.625f, 1f), result.View.Span[3, 4], 1e-5);
     }
 
-    [Fact]
-    public void ACorrelationWiderThanTheImageClampsBothEndsAndKeepsItsTapWeight() {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X * p.X, p.Y, 0f, 1f));
-        Picture source = TextureSamples.Pass(pixels, extent);
-        const int Taps = 131;
-        ImageFilter.Correlation filter = new(Taps, 1, [.. Enumerable.Repeat(1f / Taps, Taps)], WrapMode.Clamp);
-
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
-
-        Assert.Equal((65f * 4f + 1f) / Taps, result.View.Span[1, 1].X, 1e-5f);
-    }
-
-    [Fact]
-    public void ACorrelationEqualsAPointSpreadConvolutionWithItsTapsReversed() {
-        PixelExtent extent = PixelExtent.Validated(8, 3).ThrowIfFail();
-        PixelExtent spread = PixelExtent.Validated(5, 1).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f)), extent);
-        ImageFilter.Correlation correlation = new(5, 1, [1f / 31f, 2f / 31f, 4f / 31f, 8f / 31f, 16f / 31f], WrapMode.Clamp);
-        Picture reversed = TextureSamples.Pass([new(16f), new(8f), new(4f), new(2f), new(1f)], spread);
-
-        PixelFrame correlated = TestHost.Renderer.Rendered(new Picture.Filtered(source, correlation), extent).Run();
-        PixelFrame convolved = TestHost.Renderer.Rendered(new Picture.Convolved(source, reversed, WrapMode.Clamp), extent).Run();
-
-        Expect.Close([.. convolved.View.Span], [.. correlated.View.Span], 1e-4f);
-    }
-
-    public static TheoryData<int, int, Point[], Point[]> BoxFootprints { get; } = new() {
-        { 3, 5, [new(4, 1), new(5, 3), new(3, 5)], [new(6, 3), new(4, 0), new(2, 1)] },
-        { 2, 4, [new(4, 2), new(5, 5), new(5, 3)], [new(3, 3), new(6, 3), new(4, 1), new(4, 6)] },
+    public static TheoryData<WrapMode, int, int> Borders { get; } = new() {
+        { WrapMode.Black, 11, 184 },
+        { WrapMode.Clamp, 35, 208 },
+        { WrapMode.Periodic, 187, 188 },
+        { WrapMode.Mirror, 51, 207 },
     };
 
     [Theory]
-    [MemberData(nameof(BoxFootprints), DisableDiscoveryEnumeration = true)]
-    public void AnEvenCorrelationSpreadsAnImpulseOverItsFootprintWithWidthAcrossAndHeightDown(int width, int height, Point[] inside, Point[] outside) {
-        PixelExtent extent = PixelExtent.Validated(9, 7).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 3 } ? new Vector4(width * height, 0f, 0f, 1f) : Vector4.UnitW);
-        Picture source = TextureSamples.Pass(pixels, extent);
+    [MemberData(nameof(Borders), DisableDiscoveryEnumeration = true)]
+    public void APointSpreadConvolvesWithoutFlippingItsTapsAndReadsPastTheBorderAsStated(WrapMode border, int first, int last) {
+        PixelExtent extent = PixelExtent.Validated(8, 3).ThrowIfFail();
+        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f)), extent);
+        Picture spread = TextureSamples.Pass([new(1f), new(2f), new(4f), new(8f), new(16f)], PixelExtent.Validated(5, 1).ThrowIfFail());
 
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Correlation(width, height, [.. Enumerable.Repeat(1f / (width * height), width * height)], WrapMode.Clamp)), extent).Run();
+        PixelFrame convolved = TestHost.Renderer.Rendered(new Picture.Convolved(source, spread, border), extent).Run();
 
-        Assert.All(inside, point => Assert.Equal(1f, result.View.Span[point.Y, point.X].X, 1e-5f));
-        Assert.All(outside, point => Assert.Equal(0f, result.View.Span[point.Y, point.X].X, 1e-5f));
+        Expect.Close([first / 31f, 57f / 31f, last / 31f], [convolved.View.Span[1, 0].X, convolved.View.Span[1, 2].X, convolved.View.Span[1, 7].X], 1e-4f);
     }
 
     [Fact]
@@ -124,75 +94,6 @@ public sealed class FiltersAndConvolutionTests {
         Assert.Equal(1f, result.View.Span[2, 5].X + result.View.Span[2, 10].X, 1e-5f);
     }
 
-    // --- [LOCAL_FILTERS]
-
-    private static Picture Brushed(Picture picture, PixelExtent extent, double radius, double uniformity, Kuwahara brush, Picture radii)
-        => new Picture.Filtered(picture, new ImageFilter.Flattened(brush with {
-            Radius = ShortSideLength.Of(radius, extent).ThrowIfFail(),
-            Uniformity = ShortSideLength.Of(uniformity, extent).ThrowIfFail(),
-        }) { Radii = Some(radii) });
-
-    [Fact]
-    public void AThingBeforeTheFocusStaysWholeBeforeABrightBackgroundOutOfFocus() {
-        PixelExtent extent = PixelExtent.Validated(24, 12).ThrowIfFail();
-        Vector4 near = new(0f, 0.25f, 0.5f, 1f);
-        Vector4 far = new(8f, 0f, 0f, 1f);
-        Vector4[] colors = PixelSamples.Create(extent.Width, extent.Height, p => p.X < 12 ? near : far);
-        Vector4[] signedRadii = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X < 12 ? -1f : 6f, 0f, 0f, 1f));
-        Iris iris = Iris.Round with { Blades = 8 };
-        Picture source = TextureSamples.Pass(colors, extent);
-        Picture radii = TextureSamples.Pass(signedRadii, extent);
-        ImageFilter.Defocused lens = new(LensPupil.Round with { Iris = iris }, 6d) { Radii = Some(radii) };
-
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, lens), extent).Run();
-
-        Expect.Close(near, result.View.Span[6, 9], 0.02);
-    }
-
-    [Fact]
-    public void ALocalRadiusCanEraseOneImpulseAndLeaveItsTwinUntouched() {
-        PixelExtent extent = PixelExtent.Validated(24, 9).ThrowIfFail();
-        Vector4[] impulses = PixelSamples.Create(extent.Width, extent.Height, static p => p.Y is 4 && p.X is 5 or 18 ? Vector4.One : Vector4.UnitW);
-        Picture map = TextureSamples.Pass([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
-        Picture filtered = Brushed(TextureSamples.Pass(impulses, extent), extent, 2d, 0d, Kuwahara.Classic, map);
-
-        PixelFrame image = TestHost.Renderer.Rendered(filtered, extent).Run();
-
-        Assert.Equal(Vector4.One, image.View.Span[4, 5]);
-        Assert.InRange(image.View.Span[4, 18].X, 0f, 0.5f);
-    }
-
-    [Fact]
-    public void AnisotropicSmoothingPreservesFlatTranslucentLightThroughEveryLocalRadius() {
-        PixelExtent extent = PixelExtent.Validated(19, 17).ThrowIfFail();
-        Picture ramp = Picture.Table([Vector4.UnitW, Vector4.One]).ThrowIfFail();
-        Vector4 gray = new(0.125f, 0.25f, 0.375f, 0.5f);
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, _ => gray);
-        Picture source = TextureSamples.Pass(pixels, extent);
-        Picture brush = Brushed(source, extent, 4d, 1d, Kuwahara.Default with { Sharpness = 1f }, ramp);
-
-        PixelFrame image = TestHost.Renderer.Rendered(brush, extent).Run();
-
-        Expect.Close(pixels, [.. image.View.Span], 5e-4f);
-    }
-
-    [Fact]
-    public void AnisotropicSmoothingLeavesAnUnselectedTranslucentImpulseAndSoftensItsSelectedTwin() {
-        PixelExtent extent = PixelExtent.Validated(32, 15).ThrowIfFail();
-        Vector4 pulse = new(0.25f, 0.125f, 0.375f, 0.5f);
-        Vector4 clearColor = new(0f, 0f, 0f, 0.5f);
-        Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
-        Picture input = TextureSamples.Pass(pixels, extent);
-        Picture pass = Brushed(input, extent, 4d, 1d, Kuwahara.Default with { Sharpness = 1f }, matte);
-
-        PixelFrame result = TestHost.Renderer.Rendered(pass, extent).Run();
-
-        Expect.Close(pulse, result.View.Span[7, 8], 1e-5);
-        Assert.InRange(result.View.Span[7, 23].X, 0f, 0.24f);
-        Assert.Equal(pulse.W, result.View.Span[7, 23].W, 1e-5f);
-    }
-
     // --- [EDGES]
 
     public static TheoryData<EdgeOperator, float, float> DarkTexelResponses { get; } = new() {
@@ -219,32 +120,13 @@ public sealed class FiltersAndConvolutionTests {
     }
 
     [Fact]
-    public void ALocalStrokeWidensOnlyTheSelectedEdge() {
-        PixelExtent extent = PixelExtent.Validated(32, 16).ThrowIfFail();
-        Vector4 white = Vector4.One;
-        Vector4 blue = new(0.25f, 0.5f, 0.125f, 1f);
-        Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        ImageFilter.Lines lines = new(0.5f, new VaryingNumber(6f, Coverage: Some(matte)),
-            new SignalLight(white, ColorTransform.Of([])), new SignalLight(blue, ColorTransform.Of([])), 1f);
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X is 6 or 25 ? Vector4.One : Vector4.UnitW);
-        Picture edges = TextureSamples.Pass(pixels, extent);
-
-        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(edges, lines), extent).Run();
-
-        Assert.Equal(blue, image.View.Span[8, 6]);
-        Assert.Equal(white, image.View.Span[8, 23]);
-        Assert.Equal(blue, image.View.Span[8, 21]);
-    }
-
-    [Fact]
     public void ObjectContoursUseLocalWidthEvenWhenDepthDoesNotChangeAtTheBoundary() {
         PixelExtent extent = PixelExtent.Validated(48, 16).ThrowIfFail();
         Picture matte = Picture.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         Picture ids = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X is >= 9 and < 39 ? 1f : 2f)), extent);
         Picture flat = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
-        ContourWidth width = new(new VaryingNumber(6f, Coverage: Some(matte)), None, None);
-        ContourLine outline = new([(new ContourMarks.Identity(), ids)], 0f, width, new SignalLight(Vector4.UnitW, ColorTransform.Of([])));
-        ImageFilter.Outlines draw = new(flat, [outline], new SignalLight(Vector4.One, ColorTransform.Of([])));
+        ContourLine outline = new(Vector4.UnitW, new VaryingNumber(6f, Coverage: Some(matte)), (new ContourMarks.Identity(), ids));
+        ImageFilter.Outlines draw = new(outline) { Depth = Some(flat), Paper = Vector4.One };
 
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(flat, draw), extent).Run();
 

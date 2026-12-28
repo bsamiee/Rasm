@@ -261,7 +261,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from submission in renderer.Submit(left,
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static guide => guide.Plane, guide => (FrameTexture)channels.Guides[guide.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
-                       Pace = frame.Rendering ? GpuPace.Shared : GpuPace.Frame, Settled = true,
+                       Pace = frame.Rendering ? WorkPace.Shared : WorkPace.Frame, Settled = true,
                    },
                    progress: Some<IProgress<double>>(frame))
                select Some(submission);

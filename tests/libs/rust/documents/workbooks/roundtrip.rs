@@ -4,7 +4,7 @@ use core::panic::Location;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
 
-use arrow_array::cast::AsArray;
+use arrow_array::cast::AsArray as _;
 use arrow_array::types::{Float64Type, Int64Type};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
 use chrono::NaiveDate;
@@ -73,9 +73,9 @@ fn source(second_result: &str, first_key: Option<&str>) -> Result<Arc<[u8]>, Fai
 fn raw(bytes: &[u8], part: &[u8]) -> Result<Vec<u8>, Failure> {
     let mut archive = ZipArchive::new(Cursor::new(bytes))?;
     let mut file = archive.get_raw_by_raw_name(part)?;
-    let mut bytes = Vec::new();
-    Read::read_to_end(&mut file, &mut bytes)?;
-    Ok(bytes)
+    let mut content = Vec::new();
+    Read::read_to_end(&mut file, &mut content)?;
+    Ok(content)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -85,12 +85,12 @@ fn selected_record_changes_revise_the_original_file_and_return_persisted_formula
     let mut workspace = orders()?;
     let sources = source("C5*D5+SUM($C$4:$C$5)", None)?;
     let view = View { sort: vec![Sort { field: CODE, descending: true, blanks_first: false }], ..View::default() };
-    let [selected, neighbor] = <[RecordId; 2]>::try_from(view.select(&workspace, ORDERS)?.rows.as_slice()).map_err(|_| Location::caller())?;
+    let [selected, neighbor] = *view.select(&workspace, ORDERS)?.rows.as_array().ok_or(Location::caller())?;
     assert_eq!([selected, neighbor], [SECOND, FIRST]);
 
     let mut binding = Binding { acknowledged: workspace.clone(), worksheet: "Quote", rows: 3..=5, key: (7, CODE), inputs: &[(4, SHIPPED), (2, QUANTITY)], outputs: &[(5, TOTAL)] };
     let edits = [(selected, QUANTITY, Int(9)), (neighbor, SHIPPED, Empty)];
-    let (revision, changes) = binding.revise(&mut workspace, Arc::clone(&sources), XlsxRecalculateOptions::workbook(), edits)?;
+    let (revision, changes) = binding.revise(&mut workspace, sources.clone(), XlsxRecalculateOptions::workbook(), edits)?;
     assert_eq!(revision.cache_cells_changed, 2);
     assert_eq!(changes.cells[&TOTAL].iter().copied().collect::<Vec<_>>(), [FIRST, SECOND]);
     assert_eq!(workspace.value(FIRST, TOTAL)?, &Number(42.0));
@@ -105,9 +105,9 @@ fn selected_record_changes_revise_the_original_file_and_return_persisted_formula
         Ok::<_, Failure>(())
     })?;
     let accepted: Arc<[u8]> = revision.bytes.into();
-    let (repeated, changes) = binding.revise(&mut workspace, Arc::clone(&accepted), XlsxRecalculateOptions::workbook(), [])?;
+    let (repeated, replay) = binding.revise(&mut workspace, accepted.clone(), XlsxRecalculateOptions::workbook(), [])?;
     assert_eq!(repeated.bytes, accepted.as_ref());
-    assert!(changes.cells.is_empty());
+    assert!(replay.cells.is_empty());
     let mut saved = open(repeated.bytes, None)?;
     let values = Reader::worksheet_range(&mut saved, "Quote")?;
     assert_eq!(values.get_value((3, 4)), Some(&Data::Empty));
@@ -210,8 +210,8 @@ fn returning_order_keeps_its_account_and_memo_when_repriced_in_a_sorted_sheet_an
     assert_eq!(workspace.snapshot(), before);
     assert_eq!(workspace.value(account, balance)?, &Number(30.0));
     assert_eq!(live.selection()?.rows, [FIRST, SECOND]);
-    let (retry, changes) = binding.revise(&mut workspace, restored_file.bytes.into(), XlsxRecalculateOptions::workbook(), request)?;
-    live.update(&workspace, &changes)?;
+    let (retry, retried) = binding.revise(&mut workspace, restored_file.bytes.into(), XlsxRecalculateOptions::workbook(), request)?;
+    live.update(&workspace, &retried)?;
     assert_eq!(workspace.snapshot(), approved);
     assert_eq!(live.selection()?.rows, [SECOND, FIRST]);
     assert_eq!(open(retry.bytes, None)?.worksheet_range("Quote")?, cells);
@@ -251,7 +251,7 @@ fn independent_quantities_merge_and_competing_changes_report_the_three_values() 
     let before = competing.snapshot();
     let request = [(SECOND, QUANTITY, Int(9))];
     assert_matches!(
-        binding.revise(&mut competing, Arc::clone(&external_bytes), XlsxRecalculateOptions::workbook(), request.clone()),
+        binding.revise(&mut competing, external_bytes.clone(), XlsxRecalculateOptions::workbook(), request.clone()),
         Err(RevisionError::Conflict { record: FIRST, field: QUANTITY, row: 3, column: 2, prior, proposed, observed })
             if *prior == Int(3) && *proposed == Int(6) && *observed == Int(8)
     );
@@ -260,7 +260,7 @@ fn independent_quantities_merge_and_competing_changes_report_the_three_values() 
     assert_eq!(binding.acknowledged.value(FIRST, QUANTITY)?, &Int(3));
 
     let mut independent = binding.clone();
-    let (merged, changes) = binding.revise(&mut workspace, Arc::clone(&external_bytes), XlsxRecalculateOptions::workbook(), request)?;
+    let (merged, changes) = binding.revise(&mut workspace, external_bytes.clone(), XlsxRecalculateOptions::workbook(), request)?;
     assert_eq!(binding.acknowledged.revision(), changes.after);
     [QUANTITY, TOTAL, price].into_iter().for_each(|field| assert_eq!(changes.cells[&field].iter().copied().collect::<Vec<_>>(), [FIRST, SECOND]));
     assert!(!changes.cells.contains_key(&MEMO));
@@ -308,13 +308,13 @@ fn readback_refusals_and_a_cancellation_discard_the_entire_record_revision() -> 
     let mut pending = workspace.clone();
     pending.edit(|draft| draft.set(FIRST, QUANTITY, Int(7)))?;
     let mut subset = Binding { rows: 4..=5, ..binding.clone() };
-    assert_matches!(subset.revise(&mut pending, Arc::clone(&file), XlsxRecalculateOptions::workbook(), []), Err(RevisionError::Record(FIRST)));
+    assert_matches!(subset.revise(&mut pending, file.clone(), XlsxRecalculateOptions::workbook(), []), Err(RevisionError::Record(FIRST)));
     assert_eq!(pending.value(FIRST, QUANTITY)?, &Int(7));
 
     let mut corrected = workspace.clone();
     corrected.edit(|draft| draft.set(SECOND, TOTAL, Number(40.0)))?;
     assert_matches!(
-        binding.revise(&mut corrected, Arc::clone(&file), XlsxRecalculateOptions::workbook(), []),
+        binding.revise(&mut corrected, file.clone(), XlsxRecalculateOptions::workbook(), []),
         Err(RevisionError::Conflict { record: SECOND, field: TOTAL, proposed, observed, .. })
             if *proposed == Number(40.0) && *observed == Number(25.0)
     );
@@ -322,15 +322,15 @@ fn readback_refusals_and_a_cancellation_discard_the_entire_record_revision() -> 
     assert_eq!(corrected.value(SECOND, TOTAL)?, &Number(40.0));
 
     assert_matches!(
-        binding.revise(&mut workspace, Arc::clone(&file), XlsxRecalculateOptions::workbook(), [(FIRST, QUANTITY, Int(i64::MAX))]),
-        Err(RevisionError::Model(ModelError::Invalid { record: FIRST, field: QUANTITY }))
+        binding.revise(&mut workspace, file.clone(), XlsxRecalculateOptions::workbook(), [(FIRST, QUANTITY, Int(i64::MAX))]),
+        Err(RevisionError::Model(ModelError::Cell { record: FIRST, field: QUANTITY, reason: rasm_workbooks::CellViolation::Invalid }))
     );
     assert_eq!(workspace.snapshot(), before);
 
     let bad_cache = source("C5/0", None)?;
     assert_matches!(
         binding.revise(&mut workspace, bad_cache, XlsxRecalculateOptions::workbook(), [(SECOND, QUANTITY, Int(9))]),
-        Err(RevisionError::Model(ModelError::Invalid { record: SECOND, field: TOTAL }))
+        Err(RevisionError::Model(ModelError::Cell { record: SECOND, field: TOTAL, reason: rasm_workbooks::CellViolation::Invalid }))
     );
     assert_eq!(workspace.snapshot(), before);
 
@@ -345,7 +345,7 @@ fn readback_refusals_and_a_cancellation_discard_the_entire_record_revision() -> 
     assert_matches!(binding.revise(&mut workspace, moving_key, XlsxRecalculateOptions::workbook(), [(FIRST, QUANTITY, Int(9))]), Err(RevisionError::KeyChanged { record: FIRST, row: 3 }));
     assert_eq!(workspace.snapshot(), before);
 
-    assert_matches!(binding.revise(&mut workspace, Arc::clone(&file), XlsxRecalculateOptions::workbook(), [(SECOND, QUANTITY, Int(11))]), Err(RevisionError::KeyChanged { record: FIRST, row: 5 }));
+    assert_matches!(binding.revise(&mut workspace, file.clone(), XlsxRecalculateOptions::workbook(), [(SECOND, QUANTITY, Int(11))]), Err(RevisionError::KeyChanged { record: FIRST, row: 5 }));
     assert_eq!(workspace.snapshot(), before);
 
     let cancel = CancelToken::new();

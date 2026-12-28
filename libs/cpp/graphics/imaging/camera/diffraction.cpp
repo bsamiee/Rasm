@@ -89,6 +89,7 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
     beside.vanes = 0U;
     return every(sized(request),
         within("radius", diffraction.radius, least_normal, greatest_finite),
+        within("scale", diffraction.scale, least_normal, greatest_finite),
         within("dispersion", diffraction.dispersion, 0.0, 1.0),
         within("bands", std::min({bands.x, bands.y, bands.z}), std::max({bands.x, bands.y, bands.z}) > 0.0F ? least_normal : 0.0, greatest_finite),
         within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite))
@@ -122,11 +123,9 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*diffraction, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*diffraction, *request); }, storage, size, refusal);
+}
+
 }

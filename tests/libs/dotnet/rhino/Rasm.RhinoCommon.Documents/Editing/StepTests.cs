@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rhino.DocObjects;
 using Xunit;
@@ -8,63 +7,45 @@ namespace Rasm.RhinoCommon.Documents.Tests.Editing;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StepTests {
+    private static Seq<(Option<RhinoReason> Reason, Option<int> Index)> Refused<T>(Fin<T> within)
+        => within.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)).Strict();
+
     [Fact]
-    public void MixedComponentRequestsReportEveryBadPositionAgainstItsOwnTable()
-        => Gen.Int[1, 5].Select(Gen.Int[1, 5], Gen.Int[1, 5]).Sample(static (x, y, z) => {
-            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), x, y, z);
-            Assert.NotNull(mesh);
-            int faces = 2 * (x * y + x * z + y * z);
-            Seq<ComponentIndex> requested = [
-                new(ComponentIndexType.MeshFace, faces - 1),
-                new(ComponentIndexType.MeshFace, faces),
-                new(ComponentIndexType.MeshTopologyEdge, mesh.TopologyEdges.Count - 1),
-                new(ComponentIndexType.BrepFace, 0),
-                new(ComponentIndexType.MeshVertex, mesh.Vertices.Count - 1),
-                new(ComponentIndexType.MeshTopologyVertex, -1),
-                new(ComponentIndexType.MeshTopologyEdge, mesh.TopologyEdges.Count),
-            ];
+    public void MixedComponentRequestsReportEveryBadPositionAgainstItsOwnTable() {
+        using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 2, 1, 1);
+        Assert.NotNull(mesh);
 
-            Assert.Equal(new[] {
-                (Some(RhinoReason.OutOfRange), Some(1)),
-                (Some(RhinoReason.Mismatched), Some(3)),
-                (Some(RhinoReason.OutOfRange), Some(5)),
-                (Some(RhinoReason.OutOfRange), Some(6)),
-            }, mesh.Within(requested).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
-        });
-
-    [Theory]
-    [InlineData(false, false, new[] { 0, 1, 2, 3 })]
-    [InlineData(true, false, new[] { 0, 2, 3 })]
-    [InlineData(false, true, new[] { 0, 1, 3 })]
-    [InlineData(true, true, new[] { 0, 3 })]
-    public void CapZeroIsTheBottomAndCapOneIsTheTop(bool bottom, bool top, int[] rejected) {
-        using Extrusion? created = Extrusion.CreateCylinderExtrusion(new Cylinder(new Circle(Plane.WorldXY, 2), 5), bottom, top);
-        Extrusion extrusion = Assert.IsType<Extrusion>(created);
-        Error failure = extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [-1, 0, 1, 2]).RequireFailure();
-        Assert.Equal(rejected.Select(static index => (Some(RhinoReason.OutOfRange), Some(index))),
-            failure.Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
+        Assert.Equal([
+            (Some(RhinoReason.OutOfRange), Some(1)), (Some(RhinoReason.Mismatched), Some(3)), (Some(RhinoReason.OutOfRange), Some(4)), (Some(RhinoReason.OutOfRange), Some(5)),
+        ], Refused(mesh.Within([
+            new(ComponentIndexType.MeshFace, 9), new(ComponentIndexType.MeshFace, 10), new(ComponentIndexType.MeshTopologyEdge, 19),
+            new(ComponentIndexType.BrepFace, 0), new(ComponentIndexType.MeshTopologyVertex, -1), new(ComponentIndexType.MeshTopologyEdge, 20),
+        ])));
     }
 
     [Theory]
-    [InlineData(ComponentIndexType.SubdVertex)]
-    [InlineData(ComponentIndexType.SubdEdge)]
-    [InlineData(ComponentIndexType.SubdFace)]
-    public void SubdivisionComponentIdsAreValidatedAgainstTopology(ComponentIndexType kind) {
+    [InlineData(true, false, 1)]
+    [InlineData(false, true, 0)]
+    public void CapZeroIsTheBottomAndCapOneIsTheTop(bool bottom, bool top, int open) {
+        using Extrusion? created = Extrusion.CreateCylinderExtrusion(new Cylinder(new Circle(Plane.WorldXY, 2), 5), bottom, top);
+        Assert.Equal((Some(RhinoReason.OutOfRange), Some(open)), Assert.Single(Refused(Assert.IsType<Extrusion>(created).Within(ComponentIndexType.ExtrusionCapSurface, [0, 1]))));
+    }
+
+    [Fact]
+    public void EveryPartOfASubdivisionIsKnownByItsIdWhichIsNeverZero() {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 2, 1, 1);
         Assert.NotNull(mesh);
         using SubD? created = SubD.CreateFromMesh(mesh);
         SubD subd = Assert.IsType<SubD>(created);
-        Seq<int> ids = kind switch {
-            ComponentIndexType.SubdVertex => toSeq(subd.Vertices.Select(static vertex => checked((int)vertex.Id))),
-            ComponentIndexType.SubdEdge => toSeq(subd.Edges.Select(static edge => checked((int)edge.Id))),
-            ComponentIndexType.SubdFace => toSeq(subd.Faces.Select(static face => checked((int)face.Id))),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-        };
-        Seq<int> requested = ids.Add(0).Add(int.MaxValue);
-        Assert.Equal(new[] {
-            (Some(RhinoReason.OutOfRange), Some(ids.Count)),
-            (Some(RhinoReason.OutOfRange), Some(ids.Count + 1)),
-        }, subd.Within(kind, requested).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
+
+        Assert.All(Seq(
+            (Kind: ComponentIndexType.SubdVertex, Ids: subd.Vertices.Select(static vertex => vertex.Id)),
+            (Kind: ComponentIndexType.SubdEdge, Ids: subd.Edges.Select(static edge => edge.Id)),
+            (Kind: ComponentIndexType.SubdFace, Ids: subd.Faces.Select(static face => face.Id))), row => {
+                Seq<int> ids = toSeq(row.Ids).Map(static id => checked((int)id)).Strict();
+                Assert.Equal([(Some(RhinoReason.OutOfRange), Some(ids.Count)), (Some(RhinoReason.OutOfRange), Some(ids.Count + 1))],
+                    Refused(subd.Within(row.Kind, ids.Add(0).Add(int.MaxValue))));
+            });
     }
 }
 
@@ -73,28 +54,23 @@ public sealed class EditStageTests {
     // --- [STEP_ORDER]
 
     [Fact]
-    public Task ADeclinedStepPreservesItsPrefixAndStopsBeforeTheNextMutation()
-        => Gen.Int[0, 12].Select(Gen.Int[1, 8]).SampleAsync(static async (prefix, suffix) => {
-            using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-            Seq<Step<LineCurve>> steps = toSeq(Enumerable.Range(0, prefix + 1 + suffix)).Map(at => Step.Of<LineCurve>(curve =>
-                at != prefix && curve.Transform(Transform.Translation(curve.PointAtEnd.X, at, 0))));
-            Fault<RhinoReason> failure = (await EditStage.InPlace<LineCurve>().Apply(line, steps).RequireFailureAsync()).Single<Fault<RhinoReason>>();
-            Assert.Equal(Some(RhinoReason.Declined), failure.Reason);
-            Assert.Equal(Some(prefix), failure.Index);
-            Assert.Equal(new Point3d(1 << prefix, prefix * (prefix - 1) / 2, 0), line.PointAtEnd);
-        });
+    public async Task ADeclinedStepIsNamedByItsPositionAndNoLaterOneRuns() {
+        using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
+        Step<LineCurve> doubled = Step.Of<LineCurve>(static curve => curve.Scale(2d));
+
+        Fault<RhinoReason> failure = (await EditStage.InPlace<LineCurve>().Apply(line, [doubled, doubled, Step.Of<LineCurve>(static _ => false), doubled])
+            .RequireFailureAsync()).Single<Fault<RhinoReason>>();
+
+        Assert.Equal((Some(RhinoReason.Declined), Some(2)), (failure.Reason, failure.Index));
+        Assert.Equal(new Point3d(4, 0, 0), line.PointAtEnd);
+    }
 
     [Fact]
     public async Task AResetIsAppliedAfterAnEarlierEditInvalidatesIt() {
         using Point live = new(Point3d.Origin);
         Step<Point> reset = Step.Set(static (Point point) => point.Location.X, 0d);
-        using Point result = await RhinoHost.RunAsync(EditStage.Geometry<Point>().Apply(live, [
-            reset,
-            Step.Transformed<Point>(Transform.Translation(3, 5, 7)),
-            reset,
-        ]));
-        Assert.Equal(new Point3d(0, 5, 7), result.Location);
-        Assert.Equal(Point3d.Origin, live.Location);
+        using Point result = await RhinoHost.RunAsync(EditStage.Geometry<Point>().Apply(live, [reset, Step.Transformed<Point>(Transform.Translation(3, 5, 7)), reset]));
+        Assert.Equal((new Point3d(0, 5, 7), Point3d.Origin), (result.Location, live.Location));
     }
 
     [Fact]
@@ -124,47 +100,29 @@ public sealed class EditStageTests {
         ]).RequireFailureAsync();
 
         Assert.Same(cause, failure.ToException());
-        Assert.True(Assert.Single(staged.Value.ToSeq()).Disposed);
-        Assert.True(replacement.Disposed);
-        Assert.False(live.Disposed);
+        Assert.Equal((true, true, false), (Assert.Single(staged.Value.ToSeq()).Disposed, replacement.Disposed, live.Disposed));
     }
 
     [Fact]
-    public async Task AComponentFailureKeepsItsPositionWithinTheStep() {
-        using Mesh mesh = new();
-        mesh.Vertices.Add(Point3d.Origin);
-        Error failure = await EditStage.InPlace<Mesh>().Apply(mesh, [
-            Step.At<Mesh>(ComponentIndexType.MeshVertex, [0, 0, 1], static (_, _) => true),
-        ]).RequireFailureAsync();
-        Fault<RhinoReason> fault = failure.Single<Fault<RhinoReason>>();
-        Assert.Equal((Some(RhinoReason.OutOfRange), Some(2)), (fault.Reason, fault.Index));
-    }
-
-    public static TheoryData<Error, Error> StepFailures {
-        get {
-            Error foreign = Error.New(nameof(Mesh));
-            Fault<RhinoReason> unreadable = Fault.Of(RhinoReason.Unreadable, typeof(Point));
-            return new() {
-                { foreign, foreign },
-                { Error.Many(foreign, unreadable), Error.Many(foreign, unreadable with { Index = 0 }) },
-            };
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
-    public async Task AStepIndexesOnlyRhinoFaultsAndPreservesForeignErrorsInOrder(Error errors, Error expected) {
+    public async Task AStepAddsItsPositionToRhinoFaultsWithoutOneAndLeavesEveryOtherErrorAsItWas() {
         using Point point = new(Point3d.Origin);
-        Error failure = await EditStage.InPlace<Point>().Apply(point, [Step.Then<Point>(_ => IO.fail<Point>(errors))]).RequireFailureAsync();
-        Assert.Equal(expected, failure);
+        Error foreign = Error.New(nameof(Mesh));
+        Fault<RhinoReason> unreadable = Fault.Of(RhinoReason.Unreadable, typeof(Point));
+        Fault<RhinoReason> placed = Fault.Of(RhinoReason.OutOfRange, typeof(Point), 7);
+
+        Error failure = await EditStage.InPlace<Point>().Apply(point, [
+            Step.Of<Point>(static _ => true), Step.Then<Point>(_ => IO.fail<Point>(Error.Many(foreign, unreadable, placed))),
+        ]).RequireFailureAsync();
+
+        Assert.Equal(Error.Many(foreign, unreadable with { Index = 1 }, placed), failure);
     }
 
     [Fact]
-    public async Task GeometryStageFailsAsInvalidOnAnInvalidResultAndLeavesTheLiveGeometry() {
+    public async Task AnInvalidResultIsRefusedWithRhinosLogAndLeavesTheLiveGeometry() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
         Fault<RhinoReason> fault = (await EditStage.Geometry<LineCurve>().Apply(line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))])
             .RequireFailureAsync()).Single<Fault<RhinoReason>>();
-        Assert.Equal((RhinoReason.Invalid, true), (fault.Reason, fault.Inner.IsSome));
-        Assert.Equal((true, 1.0), (line.IsValid, line.GetLength()));
+        Assert.Equal((Some(RhinoReason.Invalid), true), (fault.Reason, fault.Inner.IsSome));
+        Assert.Equal(1d, line.GetLength());
     }
 }

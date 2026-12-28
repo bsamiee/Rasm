@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
@@ -15,7 +16,7 @@ internal enum RunKind {
 public sealed record GlyphRun {
     private static readonly Comparer<int> s_descending = Comparer<int>.Create(static (first, second) => second.CompareTo(first));
 
-    internal GlyphRun(TextStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
+    internal GlyphRun(ResolvedStyle style, SKTypeface typeface) => (Style, Typeface) = (style, typeface);
 
     public SKTypeface Typeface { get; }
     public ReadOnlyMemory<ushort> Glyphs { get; internal init; }
@@ -29,7 +30,7 @@ public sealed record GlyphRun {
     internal RunKind Kind { get; init; }
     internal float Rise { get; init; }
     internal float Origin => Direction is TextDirection.RightToLeft ? Carets.Span[^1] : Carets.Span[0];
-    internal TextStyle Style { get; }
+    internal ResolvedStyle Style { get; }
     internal int Start { get; init; }
     internal int Length { get; init; }
     internal byte BidiLevel { get; init; }
@@ -54,15 +55,15 @@ public sealed record GlyphRun {
         return Optional(SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(Glyphs.Span), SKTextEncoding.GlyphId, font, Positions.Span));
     }
 
-    internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(TextFace face, SKTextBlob letters) {
+    internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(TextStyle style, SKTextBlob letters) {
         float end = Origin + Width;
         float hairline = float.Min(1f, Size / 10f);
         float thickness = float.Max(hairline, Metrics.UnderlineThickness ?? Size / 20f);
         float beneath = float.Max(thickness, Metrics.UnderlinePosition ?? 0f) - Rise;
         return (
-            face.StrikeThrough.IfNone(noneValue: false)
+            style.StrikeThrough.IfNone(noneValue: false)
                 ? [Stroke(Origin, end, (Metrics.StrikeoutPosition ?? -Metrics.XHeight / 2f) - Rise, float.Max(hairline, Metrics.StrikeoutThickness ?? thickness))] : [],
-            face.Underline.IfNone(UnderlineStyle.None) switch {
+            style.Underline.IfNone(UnderlineStyle.None) switch {
                 UnderlineStyle.None => [],
                 UnderlineStyle.Solid => [Stroke(Origin, end, beneath, thickness)],
                 UnderlineStyle.Thick => [Stroke(Origin, end, beneath, 2f * thickness)],

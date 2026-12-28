@@ -25,7 +25,7 @@ public static partial class TraceEnvironment {
     }
 
     public static Option<ActivityContext> Parent(Option<string> program = default) {
-        DistributedContextPropagator.Current.ExtractTraceIdAndState(program, static (object? carrier, string field, out string? value, out IEnumerable<string>? values) => {
+        DistributedContextPropagator.Current.ExtractTraceIdAndState(program, static (carrier, field, out value, out values) => {
             value = carrier is Option<string> name ? Environment.GetEnvironmentVariable(Key(name, field)) : null;
             values = null;
         }, out string? parent, out string? state);

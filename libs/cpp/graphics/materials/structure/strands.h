@@ -86,7 +86,7 @@ typedef struct SUBJECT(pattern) material_strands {
     template <uint Visits, typename Finish>
     auto strewn(const Strand_guide guide, const Finish finish) const -> struct Strand_sample;
 
-    auto mean(const Strand_guide guide, const struct Strand_shape shape, const float covering, const float shown) const -> struct Strand_mean;
+    auto mean(const Strand_guide guide, const struct Strand_shape shape, const float covering, const float shown, const Dual<2> left, const Dual<2> clear) const -> struct Strand_mean;
 #endif
 } material_strands;
 
@@ -110,14 +110,12 @@ struct Smooth_strand {
 struct Strand_sample {
     Dual<2> height = 0.0F;
     float clear = 1.0F;
-    float2 place = 0.0F;
-    metal::float2x2 gradient = metal::float2x2(0.0F);
+    Dual<2> run MEANING("From -1 at the near end of the strand in front to 1 at its far one") = 0.0F;
+    Dual<2> offset MEANING("Meters from its middle line") = 0.0F;
     float order = 0.0F;
     uint element = 0U;
     float2 edge = 0.0F;
     float half_length = 0.0F;
-    metal::float2x2 run_bend = metal::float2x2(0.0F);
-    metal::float2x2 offset_bend = metal::float2x2(0.0F);
     Dual<2> loft = 0.0F;
     Strand_texture texture;
 
@@ -125,14 +123,10 @@ struct Strand_sample {
 
     auto area() const -> Dual<2> { return {coverage(), edge}; }
 
-    auto run() const -> Dual<2> { return {place.x, gradient[0], run_bend}; }
-
-    auto offset() const -> Dual<2> { return {place.y, gradient[1], offset_bend}; }
-
     auto direction(const Surface_location at) const -> float2 {
-        const float2 across = metric_relief(at, offset()).slope;
+        const float2 across = metric_relief(at, offset).slope;
         const float2 axis = safe_normalize(float2(across.y, -across.x));
-        return metal::copysign(1.0F, metal::dot(axis, metric_relief(at, run()).slope)) * axis;
+        return metal::copysign(1.0F, metal::dot(axis, metric_relief(at, run).slope)) * axis;
     }
 
     [[gnu::always_inline]] friend auto operator+(const Strand_sample below, const Strand_sample above) -> Strand_sample {
@@ -264,8 +258,13 @@ struct Strand_weight {
 };
 
 struct Strand_mean {
-    Dual<2> hidden MEANING("Height and slopes of strands no pixel tells apart, about their mean");
-    float raised;
+    Strand_sample ground MEANING("Strands no pixel tells apart, their height and slopes about their mean");
+    Dual<2> raised MEANING("Meters that mean lies over what they rest on");
+
+    auto total(const Strand_sample sum) const -> Strand_sample {
+        const Dual<2> area = saturate(sum.area());
+        return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(sum, sum.height + raised, 1.0F - area.value, area.slope);
+    }
 };
 
 struct Crease_profile {
@@ -398,14 +397,12 @@ template <typename Finish>
         const Strand_sample own{
             height,
             1.0F - area.value,
-            float2(travel.value, offset.value),
-            metal::float2x2(travel.slope, offset.slope),
+            travel.without_unresolved_variance(),
+            offset.without_unresolved_variance(),
             weight.order,
             chord.key,
             area.slope,
             chord.half_length,
-            travel.curvature,
-            offset.curvature,
             area * squared(1.0F - squared(travel)),
             Strand_texture{}.over(texture, area)
         };
@@ -433,7 +430,7 @@ template <typename Finish>
     const bool raised = second.height.value > first.height.value;
     const Strand_sample front = raised ? second : first;
     const Strand_sample back = raised ? first : second;
-    const Dual<2> apart = smoothstep(0.0F, metal::max(parting, FLT_MIN), abs(first.offset() - second.offset()));
+    const Dual<2> apart = smoothstep(0.0F, metal::max(parting, FLT_MIN), abs(first.offset - second.offset));
     const Dual<2> reach = (0.5F * apart) * (first.height + second.height).without_unresolved_variance();
     const Dual<2> valley = (front.height - back.height).without_unresolved_variance();
     const Dual<2> web = valley.value < reach.value ? 0.25F * reach * squared(1.0F - valley / reach) : Dual<2>();
@@ -448,7 +445,8 @@ template <typename Finish>
 
 // --- [MANY_STRANDS]
 
-[[gnu::always_inline]] inline auto material_strands::mean(const Strand_guide guide, const Strand_shape shape, const float covering, const float shown) const -> Strand_mean {
+[[gnu::always_inline]] inline auto material_strands::mean(const Strand_guide guide, const Strand_shape shape, const float covering, const float shown, const Dual<2> left, const Dual<2> clear) const
+    -> Strand_mean {
     constexpr float squared_fullness = 13.0F / 35.0F;
     const auto outer = [](const float2 a, const float2 b) { return Dual<2>::outer(a, b); };
     const metal::float2x2 metric = guide.metric();
@@ -463,24 +461,11 @@ template <typename Finish>
     const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
     const auto slopes = lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + lie.z * (outer(metric[0], metric[1]) + outer(metric[1], metric[0]));
     const float variance = 0.5F * crowd * shape.reach * bounded_moment(2.0F * depth_spread + width_spread) * fullness * (depth * depth);
+    const float raised = covering * metal::sqrt(shown) * depth * (0.5F * shape.whole.x) * bounded_moment(depth_spread + width_spread) / mean_width * fullness;
     return {
-        Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), variance, slopes),
-        covering * metal::sqrt(shown) * depth * (0.5F * shape.whole.x) * bounded_moment(depth_spread + width_spread) / mean_width * fullness
+        {.height = Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), variance * left.value, slopes * left.value), .clear = clear.value, .edge = -clear.slope, .loft = (8.0F / 15.0F) * (1.0F - clear)},
+        raised * left
     };
-}
-
-static inline auto strand_ground(const Strand_mean blurred, const Dual<2> left, const Dual<2> clear) -> Strand_sample {
-    return {
-        .height = Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), blurred.hidden.variance * left.value, blurred.hidden.slope_covariance * left.value),
-        .clear = clear.value,
-        .edge = -clear.slope,
-        .loft = (8.0F / 15.0F) * (1.0F - clear)
-    };
-}
-
-static inline auto strand_total(const Strand_sample sum, const Dual<2> raised) -> Strand_sample {
-    const Dual<2> area = saturate(sum.area());
-    return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(sum, sum.height + raised, 1.0F - area.value, area.slope);
 }
 
 // --- [STRANDS_AT_A_PITCH]
@@ -503,7 +488,7 @@ template <typename Finish>
     const float covering = share * float(ways) * width * bounded_moment(width_spread) * length * bounded_moment(length_spread) * filling() / (pitch * least_stride);
     const Dual<2> seen = frequency_clamp(guide.footprint()[0] / (averaged * pitch));
     const Dual<2> left = 1.0F - seen;
-    const Strand_mean blurred = mean(guide, shape, covering, 1.0F);
+    const Strand_mean blurred = mean(guide, shape, covering, 1.0F, left, 1.0F - metal::min(covering, 1.0F) * left);
 
     const auto along_way = [&](const uint way, const Strand_sample held) __attribute__((always_inline)) -> Strand_sample {
         const float side = (float(way) - 0.5F * float(ways - 1U)) * crossing;
@@ -541,8 +526,7 @@ template <typename Finish>
         };
         return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / step.y) - first + 1.0F), held, met_on);
     };
-    const Strand_sample ground = strand_ground(blurred, left, 1.0F - metal::min(covering, 1.0F) * left);
-    return strand_total(seen.value > 0.0F ? fold(Steps<2U>(ways), ground, along_way) : ground, blurred.raised * left);
+    return blurred.total(seen.value > 0.0F ? fold(Steps<2U>(ways), blurred.ground, along_way) : blurred.ground);
 }
 
 // --- [STREWN_STRANDS]
@@ -588,7 +572,6 @@ template <uint Visits, typename Finish>
     const float cutting = shape.section.crossing();
     const float crossings = density * (1.0F - sparing * 2.0F * cutting * (1.0F - cutting));
     const float shown = metal::mix(1.0F, exprel(-crossings), effaced);
-    const Strand_mean blurred = mean(guide, shape, density, shown);
 
     struct Family {
         uint count;
@@ -781,9 +764,9 @@ template <uint Visits, typename Finish>
         };
         return {fold(Steps<2U>(uint(hit.x) + uint(hit.y)), laid.sum, candidate), bundle, odds};
     };
-    const Strand_sample ground = strand_ground(blurred, left, exp(-density * left));
-    const Laid laid = fold_groups(Steps<4U * Visits>(tiled ? 4U * Visits : Visits), retained.value > 0.0F ? families * copies : 0U, Laid{ground}, family, visited);
-    return strand_total(laid.sum, blurred.raised * left);
+    const Strand_mean blurred = mean(guide, shape, density, shown, left, exp(-density * left));
+    const Laid laid = fold_groups(Steps<4U * Visits>(tiled ? 4U * Visits : Visits), retained.value > 0.0F ? families * copies : 0U, Laid{blurred.ground}, family, visited);
+    return blurred.total(laid.sum);
 }
 
 // --- [SAMPLES]

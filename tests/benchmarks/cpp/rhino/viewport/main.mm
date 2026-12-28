@@ -3,7 +3,6 @@
 #include <rhinoSdkMeshObject.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -88,7 +87,7 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
     with_geometry_kernel(state, [&] {
         const auto width = static_cast<std::uint32_t>(state.range(0));
         const auto height = static_cast<std::uint32_t>(state.range(1));
-        const auto bands = static_cast<std::uint32_t>(state.range(2));
+        constexpr auto bands = 32U;
         const std::size_t pixels = std::size_t{width} * height;
         const double half_height = half_width * static_cast<double>(height) / static_cast<double>(width);
         auto projection = ON_Viewport::DefaultTopViewYUp;
@@ -117,7 +116,7 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             std::vector<double> depths(pixels);
             std::vector<std::uint32_t> ids(pixels);
             const auto boundaries =
-                std::views::indices(bands + 1U) | std::views::transform([height, bands](std::uint32_t index) { return static_cast<std::uint32_t>(std::uint64_t{height} * index / bands); });
+                std::views::indices(bands + 1U) | std::views::transform([height](std::uint32_t index) { return static_cast<std::uint32_t>(std::uint64_t{height} * index / bands); });
             const auto slices = boundaries | std::views::pairwise_transform([&](std::uint32_t top, std::uint32_t end) {
                 const auto start = std::size_t{width} * top;
                 const auto rows = end - top;
@@ -173,7 +172,6 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
             };
             record_digest(state, digest(ids));
             verify(state, mismatches.count == 0U, mismatches.count == 0U ? std::string{} : diagnosis());
-            processed(state, static_cast<std::int64_t>(pixels), pixels * (sizeof(double) + sizeof(std::uint32_t)));
         });
     });
 }
@@ -184,8 +182,7 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
 
 auto register_benchmarks() -> void {
     ON::Begin();
-    auto* const workload = benchmark::RegisterBenchmark("viewport/depth_scene_render", depth_scene_render)->ArgNames({"width", "height", "bands"});
-    std::ranges::for_each(std::array{ON_2iSize{1920, 1080}, ON_2iSize{3840, 2160}}, [workload](ON_2iSize extent) { workload->Args({extent.cx, extent.cy, 1})->Args({extent.cx, extent.cy, 32}); });
+    benchmark::RegisterBenchmark("viewport/depth_scene_render", depth_scene_render)->ArgNames({"width", "height"})->Args({3840, 2160});
 }
 
 }

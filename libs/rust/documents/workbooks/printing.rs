@@ -14,12 +14,6 @@ pub struct Page {
     pub scale_percent: u16,
 }
 
-#[derive(Debug)]
-pub struct Pagination {
-    page: Page,
-    breaks: Vec<u32>,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum PaginationError {
     #[error("print area {0:?} cannot be represented")]
@@ -42,7 +36,11 @@ pub enum PaginationError {
     Group(RangeInclusive<u32>),
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#[derive(Debug)]
+pub struct Pagination {
+    page: Page,
+    breaks: Vec<u32>,
+}
 
 impl Pagination {
     pub fn new(page: Page, heights: &[f64], groups: impl IntoIterator<Item = RangeInclusive<u32>>) -> Result<Self, PaginationError> {
@@ -56,7 +54,7 @@ impl Pagination {
         iter::zip(top..=bottom, heights).try_for_each(|(row, &points)| (points.is_finite() && points >= 0.0).then_some(()).ok_or(PaginationError::RowHeight { row, points }))?;
 
         let scale = f64::from(scale_percent) / 100.0;
-        let sum = |heights: &[f64]| heights.iter().map(|height| height * scale).fold((0.0, 0.0), add).0;
+        let sum = |points: &[f64]| points.iter().map(|height| height * scale).fold((0.0, 0.0), add).0;
         let titles = sum(&heights[..repeated_rows as usize]);
         fits(titles, printable_height_points).then_some(()).ok_or(PaginationError::TitlesTooTall)?;
         let fits_page = |height| fits(height, printable_height_points);
@@ -69,7 +67,10 @@ impl Pagination {
         groups.sort_unstable_by_key(|group| *group.start());
         let mut groups = groups
             .into_iter()
-            .coalesce(|left, right| if right.start() <= left.end() { Ok(*left.start()..=*left.end().max(right.end())) } else { Err((left, right)) })
+            .coalesce(|first, next| match next.start().cmp(first.end()) {
+                core::cmp::Ordering::Greater => Err((first, next)),
+                core::cmp::Ordering::Equal | core::cmp::Ordering::Less => Ok(*first.start()..=*first.end().max(next.end())),
+            })
             .peekable();
 
         let index = |row| (row - top) as usize;
@@ -133,19 +134,22 @@ impl Pagination {
         self.pages().map(|rows| spreadsheet_ods::CellRange::local(*rows.start(), left, *rows.end(), right)).for_each(|area| sheet.add_print_range(area));
         match self.title_rows() {
             Some(rows) => {
+                let empty = {
+                    let contents = &*sheet;
+                    iter::successors(Some(*rows.start()), |&row| row.checked_add(contents.row_repeat(row).max(1)))
+                        .take_while(|row| rows.contains(row))
+                        .filter(|&row| contents.range((row, 0)..=(row, u32::MAX)).next().is_none())
+                        .collect::<Vec<_>>()
+                };
                 sheet.set_header_rows(*rows.start(), *rows.end());
-                let mut row = *rows.start();
-                while row <= *rows.end() {
-                    let vacant = sheet.range((row, 0)..=(row, u32::MAX)).next().is_none();
-                    vacant.then(|| sheet.set_value(row, left, spreadsheet_ods::Value::Empty));
-                    let Some(next) = row.checked_add(sheet.row_repeat(row).max(1)) else { break };
-                    row = next;
-                }
+                empty.into_iter().for_each(|row| sheet.set_value(row, left, spreadsheet_ods::Value::Empty));
             }
             None => sheet.clear_header_rows(),
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fn add((sum, error): (f64, f64), value: f64) -> (f64, f64) {
     let corrected = value - error;

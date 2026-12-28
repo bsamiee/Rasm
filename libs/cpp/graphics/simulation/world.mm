@@ -8,6 +8,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/outcome.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -17,10 +18,13 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::reported;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
+using graphics::scheduling::valid;
 
 namespace graphics::simulation {
 
-// --- [STORAGE] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STORAGE]
 
 auto Pool::leased(const Kind& kind, const std::shared_ptr<Lease>& lease, std::invocable auto make) -> std::expected<id<MTLResource>, Failure> {
     auto& alike = entries_[kind];
@@ -54,7 +58,7 @@ auto Pool::trim(std::uint64_t rest) -> void {
     std::erase_if(entries_, [](const auto& alike) static { return alike.second.empty(); });
 }
 
-// --- [PLANS] ---------------------------------------------------------------------------
+// --- [PLANS]
 
 auto Step::run(scheduling::Operation operation) -> std::expected<std::shared_ptr<const Lease>, Failure> {
     Fresh fresh{pool};
@@ -67,7 +71,7 @@ auto Step::run(scheduling::Operation operation) -> std::expected<std::shared_ptr
         .and_then([&] { return fresh.lease(); });
 }
 
-// --- [MEMBERS] -------------------------------------------------------------------------
+// --- [MEMBERS]
 
 Member::~Member() = default;
 
@@ -128,8 +132,17 @@ auto Member::state(std::int64_t frame) const -> std::shared_ptr<const void> {
 
 auto Member::start(std::int64_t needed) const -> Start {
     const auto later = states_.upper_bound(needed);
-    const auto memory = scene_at(needed).and_then([](const Scene_entry& entry) static { return entry.needs->memory; });
-    const Start blank = memory ? Start{.frame = needed - 1 - *memory, .settled = needed} : Start{.frame = made_, .settled = made_};
+    const auto recalled = [&](this const auto& self, std::int64_t frame, double left) -> std::optional<std::int64_t> {
+        const auto next = scenes_.upper_bound(frame);
+        const auto opened = next != scenes_.begin() ? std::prev(next)->first : made_;
+        return scene_at(frame).and_then([](const Scene_entry& entry) static { return entry.needs->memory; }).and_then([&](std::int64_t memory) {
+            const auto wanted = left * static_cast<double>(memory);
+            const auto held = static_cast<double>(frame + 1 - opened);
+            return wanted > held && opened > made_ ? self(opened - 1, left - (held / static_cast<double>(memory))) : std::optional{frame - 1 - static_cast<std::int64_t>(std::ceil(wanted))};
+        });
+    };
+    const auto first = recalled(needed, 1.0);
+    const Start blank = first ? Start{.frame = *first, .settled = needed} : Start{.frame = made_, .settled = made_};
     const auto kept = later != states_.begin() ? std::optional{std::prev(later)->first} : std::nullopt;
     return kept > blank.frame ? Start{.frame = *kept, .settled = *kept} : blank;
 }
@@ -195,8 +208,6 @@ auto Member::keep() -> std::expected<void, Failure> {
         spent_ = passing ? std::max(spent_, frame) : spent_;
     });
 }
-
-// --- [WORLDS] --------------------------------------------------------------------------
 
 // --- [MEMBERSHIP]
 
@@ -405,10 +416,9 @@ auto World::frame() const -> std::shared_ptr<const Frame> {
 
 }
 
-using graphics::simulation::valid;
 using graphics::simulation::World;
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_world_create(simulation_library* library, const simulation_clock* clock, simulation_world** world, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {

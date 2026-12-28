@@ -10,7 +10,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -18,7 +18,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Controls.Forms;
@@ -51,11 +51,11 @@ internal static class ArchMenu {
 
     // --- [LAYOUT]
 
-    public static (Widget Drawing, Seq<SKRect> Trigger, Seq<ArchState> Targets) At(WidgetState<ArchState> state, RhinoViewport viewport, DetailViewport view) {
+    public static (Widget Drawing, Seq<SKRect> Trigger, Seq<ArchState> Targets) At(WidgetState<ArchState> state, RhinoViewport viewport, CalloutViewport view) {
         ArchState current = state.Value;
         Point3d top = Crown(current.Arch);
         bool open = OpenIn(current.Menu, viewport.Id);
-        DetailViewport layout = view.Scaled(state.Presence.EffectiveScale);
+        CalloutViewport layout = view.Scaled(state.Presence.EffectiveScale);
         return (from theme in state.Theme
                 where current.Primary.ForAll(primary => primary.Owner == current.Owner) && (open || viewport.IsVisible(top))
                 from screen in layout.Project(top)
@@ -135,7 +135,7 @@ internal static class ArchMenu {
 
     // --- [CHOICES]
 
-    private static (Widget Drawing, Seq<ArchState> Targets) Strip(WidgetState<ArchState> state, DetailViewport viewport, SolvedTheme theme, Point3d top, Point2d client,
+    private static (Widget Drawing, Seq<ArchState> Targets) Strip(WidgetState<ArchState> state, CalloutViewport viewport, SolvedTheme theme, Point3d top, Point2d client,
         SKRect trigger, Vector2d clearance) {
         ArchState current = state.Value;
         Arch arch = current.Arch;

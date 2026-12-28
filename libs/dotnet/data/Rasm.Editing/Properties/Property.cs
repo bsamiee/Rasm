@@ -19,6 +19,8 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract StateShape Shape { get; }
 
+    public abstract bool Settable { get; }
+
     public abstract Seq<TState> Across(TState state, int count);
 
     public abstract Bound In(Snapshot<TState> state, bool primary = false);
@@ -79,6 +81,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override StateShape Shape => ResolvedShape.IfNone(StateShape.Of<T>);
 
+    public override bool Settable => Write.IsSome;
+
     public override Bound<T> In(Snapshot<TState> state, bool primary = false) {
         Option<TState> first = state.Targets.Head;
         Seq<Option<T>> values = state.Targets.Map(Read).Strict();
@@ -133,7 +137,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
             return format.Listed([$"{Name} {domain.Written(format, value)}",
-                .. domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
+                .. domain.DetentAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq()]);
         }).IfNone(Name);
 
     public override Option<double> Number(TState state) => Read(state).Bind(Domain<T>.Number);

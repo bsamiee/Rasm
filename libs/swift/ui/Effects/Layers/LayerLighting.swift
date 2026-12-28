@@ -16,15 +16,15 @@ public enum LayerPosition: Equatable, Sendable {
 
 @MemberwiseInit(.public) public struct LayerLamp: Equatable, Sendable {
     public enum Shape: Equatable, Sendable {
-        case sphere(radius: CGFloat)
-        case disc(radius: CGFloat)
-        case panel(CGSize)
-        case tube(length: CGFloat, radius: CGFloat)
+        case sphere(radius: EffectLength)
+        case disc(radius: EffectLength)
+        case panel(width: EffectLength, height: EffectLength)
+        case tube(length: EffectLength, radius: EffectLength)
     }
 
     public enum Placement: Equatable, Sendable {
         case distant(toward: SIMD3<Float>, radius: Angle)
-        case near(Shape, at: LayerPosition, height: CGFloat, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
+        case near(Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
     }
 
     public static let key = Self(placement: .distant(toward: SIMD3(-0.42, -0.41, 0.81), radius: .radians(0.28)), intensity: 2.4)
@@ -48,7 +48,7 @@ public enum LayerPosition: Equatable, Sendable {
     public var ground: Float = metal_studio.photographic.ground
     public var intensity: Float = 0.36
     public var surroundings: Float = 0
-    public var reach: CGFloat = 24
+    public var reach: EffectLength = 24
 }
 
 @MemberwiseInit(.public) public struct LayerLighting: Equatable, Sendable {
@@ -62,10 +62,10 @@ public enum LayerPosition: Equatable, Sendable {
 // --- [LOOKS]
 
 extension LayerLighting {
-    public static let afternoonSun = falling(SIMD3(0.72, 0.67, 0.49), from: .sun(toward: SIMD3(-0.55, -0.45, 0.70)), room: SIMD3(0.30, 0.33, 0.47))
-    public static let highSun = falling(SIMD3(0.81, 0.79, 0.70), from: .sun(toward: SIMD3(-0.25, -0.80, 0.55)), room: SIMD3(0.21, 0.21, 0.24))
-    public static let softRoom = falling(SIMD3(0.62, 0.58, 0.45), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(0.38, 0.42, 0.55))
-    public static let hardSpot = falling(SIMD3(0.92, 0.89, 0.83), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(0.11, 0.11, 0.13))
+    public static let afternoonSun = falling(SIMD3(0.835, 0.755, 0.604), from: .sun(toward: SIMD3(-0.689, -0.578, 0.438)), room: SIMD3(0.165, 0.245, 0.396))
+    public static let highSun = falling(SIMD3(0.901, 0.855, 0.764), from: .sun(toward: SIMD3(-0.250, -0.360, 0.899)), room: SIMD3(0.099, 0.145, 0.236))
+    public static let softRoom = falling(SIMD3(repeating: 2 / 3), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(repeating: 1 / 3))
+    public static let hardSpot = falling(SIMD3(repeating: 7 / 8), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(repeating: 1 / 8))
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
         let color = { (light: SIMD3<Float>) in Color(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z)) }
@@ -121,7 +121,10 @@ extension LayerLamp {
         switch placement {
         case .distant: self
         case .near(let shape, let position, let height, let facing, let turn):
-            Self(placement: .near(shape, at: .at(position.point(in: size, following: interaction)), height: height, facing: facing, turn: turn), intensity: intensity, color: color, focus: focus)
+            Self(
+                placement: .near(
+                    shape.fixed(in: EffectFrame(size: size)), at: .at(position.point(in: size, following: interaction)), height: .points(EffectFrame(size: size).points(height)), facing: facing, turn: turn),
+                intensity: intensity, color: color, focus: focus)
         }
     }
 
@@ -138,11 +141,12 @@ extension LayerLamp {
 
     private func source(in size: CGSize, context: EffectContext) -> Source {
         switch placement {
-        case .distant(let toward, let radius): .distant(toward: Self.upright(toward), radius: min(max(Float(radius.radians), 0x1p-10), 1.5))
+        case .distant(let toward, let radius): return .distant(toward: Self.upright(toward), radius: min(max(Float(radius.radians), 0x1p-10), 1.5))
         case .near(let shape, let position, let height, let facing, let turn):
-            .near(
-                shape.extent(seenFrom: max(Float(height), Float(context.pixelLength))), above: position.point(in: size, following: context.interaction),
-                distance: max(Float(height), Float(context.pixelLength)), axis: Self.upright(facing), turn: turn)
+            let frame = EffectFrame(size: size)
+            let distance = max(Float(frame.points(height)), Float(context.pixelLength))
+            return .near(
+                shape.extent(in: frame, seenFrom: distance), above: position.point(in: size, following: context.interaction), distance: distance, axis: Self.upright(facing), turn: turn)
         }
     }
 
@@ -188,13 +192,32 @@ extension LayerLamp {
 }
 
 extension LayerLamp.Shape {
-    fileprivate func extent(seenFrom distance: Float) -> (shape: metal_light_shape, half: SIMD2<Float>, covered: Float) {
-        let square = distance * distance
+    fileprivate func fixed(in frame: EffectFrame) -> Self {
+        let fixed = { (length: EffectLength) in EffectLength.points(frame.points(length)) }
         return switch self {
-        case .sphere(let radius): (metal_light_shape_sphere, SIMD2(repeating: Float(radius)), .pi * min(Float(radius * radius) / square, 1))
-        case .disc(let radius): (metal_light_shape_ellipse, SIMD2(repeating: Float(radius)), .pi * Float(radius * radius) / (square + Float(radius * radius)))
-        case .panel(let size): (metal_light_shape_rectangle, SIMD2(Float(size.width), Float(size.height)) / 2, Self.panel(SIMD2(Float(size.width), Float(size.height)) / (2 * distance)))
-        case .tube(let length, let radius): (metal_light_shape_tube, SIMD2(Float(length) / 2, Float(radius)), Self.tube(Float(length) / 2, radius: Float(radius), seenFrom: distance))
+        case .sphere(let radius): .sphere(radius: fixed(radius))
+        case .disc(let radius): .disc(radius: fixed(radius))
+        case .panel(let width, let height): .panel(width: fixed(width), height: fixed(height))
+        case .tube(let length, let radius): .tube(length: fixed(length), radius: fixed(radius))
+        }
+    }
+
+    fileprivate func extent(in frame: EffectFrame, seenFrom distance: Float) -> (shape: metal_light_shape, half: SIMD2<Float>, covered: Float) {
+        let square = distance * distance
+        let measured = { (length: EffectLength) in Float(frame.points(length)) }
+        switch self {
+        case .sphere(let radius):
+            let half = measured(radius)
+            return (metal_light_shape_sphere, SIMD2(repeating: half), .pi * min(half * half / square, 1))
+        case .disc(let radius):
+            let half = measured(radius)
+            return (metal_light_shape_ellipse, SIMD2(repeating: half), .pi * half * half / (square + half * half))
+        case .panel(let width, let height):
+            let half = SIMD2(measured(width), measured(height)) / 2
+            return (metal_light_shape_rectangle, half, Self.panel(half / distance))
+        case .tube(let length, let radius):
+            let half = SIMD2(measured(length) / 2, measured(radius))
+            return (metal_light_shape_tube, half, Self.tube(half.x, radius: half.y, seenFrom: distance))
         }
     }
 
@@ -248,5 +271,10 @@ extension LayerLighting {
 
     internal var colors: Set<Color> { Set(lamps.map(\.color) + [room.sky, room.horizon, room.strip]) }
 
-    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self { Self(lamps: lamps.map { lamp in lamp.placed(in: size, following: interaction) }, room: room, white: white) }
+    internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
+        var placed = self
+        placed.lamps = lamps.map { lamp in lamp.placed(in: size, following: interaction) }
+        placed.room.reach = .points(EffectFrame(size: size).points(room.reach))
+        return placed
+    }
 }

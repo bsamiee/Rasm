@@ -187,7 +187,7 @@ public:
             const Drag& held = *state_->drag;
             Evaluation& evaluation = evaluation_of(*list_, pipeline, now);
             const Reader reader{*list_, evaluation, part};
-            auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->landmark; });
+            auto visible = std::ranges::ref_view{held.snap} | std::views::filter([](const Held_snap& snap) { return !snap.magnet || !snap.magnet->detent; });
             std::ranges::for_each(visible, [&](const Held_snap& snap) { show(pipeline, reader, held.sampled, snap, now); });
             const auto fault = held.clamped ? std::optional{resolved_style_of(reader, reader.row().style, rhino_style_state_faulted, now).stroke} : std::nullopt;
             std::ranges::for_each(fault, [&](const ON_Color& color) { draw_tracking_line(pipeline, reader.placement().frame.origin, held.sampled, color); });
@@ -219,7 +219,7 @@ private:
         std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
             const Resolved_style style = resolved_style_of(reader, now);
             const double dpi = dpi_of(pipeline);
-            const Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
+            Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
             label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi), style, false, *list_->rows);
         });
     }
@@ -755,7 +755,7 @@ auto steer(Holding& held, const rhino_motion& motion, const CRhinoViewport& view
         const auto scale = [&](std::uint32_t slot) { return (motion.axes & (1U << slot)) != 0U ? factor : 1.0; };
         ON_Plane plane = frame;
         const bool placed = rotate ? plane.Rotate(radians, axis, turns_about_origin(motion) ? place_of(pressed, motion.origin) : frame.origin)
-                                   : plane.Transform(ON_Xform::ScaleTransformation(frame_at(pressed, motion.plane, motion.origin), scale(0U), scale(1U), scale(2U)));
+                                   : plane.Transform(ON_Xform::ScaleTransformation(frame_at(pressed, motion), scale(0U), scale(1U), scale(2U)));
         return values::require(placed, values::Rhino_error::declined).and_then([&] {
             return apply(std::array{plane.origin.x, plane.origin.y, plane.origin.z, plane.xaxis.x, plane.xaxis.y, plane.xaxis.z, plane.yaxis.x, plane.yaxis.y, plane.yaxis.z});
         });

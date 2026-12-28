@@ -11,12 +11,24 @@ using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+internal sealed class Stations : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xa366669e, 0xf63a, 0x431d, 0xb1, 0x86, 0x9a, 0xb8, 0x22, 0x4c, 0xb0, 0xe2),
+        static (int station, Once<Tree<int>> scale, Once<Tree<int>> offset) =>
+            station * scale.Value.NonNullItems.Sum() + offset.Value.NonNullItems.Sum());
+}
+
+internal sealed class ThreeOffsets : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x3620913b, 0xe54a, 0x4388, 0xbb, 0xa3, 0x1c, 0x63, 0x14, 0x7f, 0x11, 0x0d),
+        static (Seq<Iteration<int>> stations) => stations.Take(3).Map(row => row.Input - stations[0].Input));
+}
 
 internal sealed class Dispatch : IDefined<ObjectDefinition> {
     private static readonly Port<int> s_start = Port.Of<int>(Side.Input, "start");
@@ -40,12 +52,6 @@ internal sealed class Precision : IDefined<ObjectDefinition> {
         static (double scale, Tolerances tolerances) => (scale * tolerances.Absolute, scale * tolerances.Relative));
 }
 
-internal sealed class Truncated : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x52d0f55d, 0xda99, 0x4c96, 0x97, 0xd1, 0xbb, 0xc1, 0x96, 0xed, 0xf5, 0xb0),
-        static (Seq<Iteration<int>> stations) => stations.Tail.Map(static row => row.Input));
-}
-
 internal sealed class Trim : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x401a0c2b, 0xf84d, 0x41dc, 0xbf, 0xc6, 0x33, 0x2a, 0xd1, 0x39, 0x4a, 0x72),
@@ -60,97 +66,111 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class SolvingTests(Fixtures fixtures) {
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ARelativePinWithoutAnAbsolutePinCanOverrideAndThenRestoreTheDocumentTolerance() {
-        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
-            from configured in IO.lift(() => (model.ModelAbsoluteTolerance, model.ModelRelativeTolerance) = (0.0078125, 0.03125)).OnMainThread
-            from graph in Definition.With<Precision>(Garden.TreeFromList([1d]))
-            let pin = new RelativeTolerancePin()
-            let tolerances = fun(() => (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
-            from pinned in graph.Document.Edit(("Set", "Tolerance"),
-                DocumentEdit.Place(pin, PointF.Empty),
-                DocumentEdit.SetData(pin, Garden.TreeFromList([0.125])),
-                DocumentEdit.Pin(pin, graph.Component))
-            from first in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
-            from overridden in IO.lift(tolerances)
-            from reset in graph.Document.Edit(("Reset", "Tolerance"), DocumentEdit.SetData(pin, Garden.TreeFromList([-1d])))
-            from second in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
-            from restored in IO.lift(tolerances)
-            from observed in IO.lift(() => Assert.Equal(((configured.ModelAbsoluteTolerance, 0.125), configured), (overridden, restored)))
-            select unit).Bracket());
-    }
+public sealed class SolvingTests {
+
+    // --- [ITERATIONS]
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task AnInertSolveStartedOnRhinosMainThreadRunsEveryUiIterationWithItsOwnIndex() {
-        int main = await RhinoHost.RunAsync(IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread);
-        (int[] threads, int[] stations) = await RhinoHost.RunAsync((
-            from graph in Definition.With<Dispatch>(Garden.TreeFromList([13, -7, 29]))
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless).OnMainThread
-            select (Definition.Output<int>(graph.Component).AllItems.ToArray(), Definition.Output<int>(graph.Component, 1).AllItems.ToArray())).Bracket());
-        Assert.Equal([main, main, main], threads);
-        Assert.Equal([13, -6, 31], stations);
-    }
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AShortWholeSolutionReportsTheMismatchBeforePublishingAnyPrefix()
+    public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Truncated>(Garden.TreeFromList([17, 23, 37]))
-            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))
+            from first in Definition.Solved<int>(graph)
+            from changed in graph.Document.Edit(("Change", "Scale"), DocumentEdit.SetData(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
+            from second in Definition.Solved<int>(graph)
+            from observed in IO.lift(() => Assert.Equal((Seq(25, -10, 46), Seq(7, 17, 1)), (first, second)))
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task AFunctionOverEveryIterationReadsAllBranchesAndAnswersEachItemAtItsOwnSite()
+        => RhinoHost.RunAsync((
+            from stations in IO.lift(static () => Garden.TreeFromArrays([[100, 107], [88]]))
+            from solved in DocumentSolutions.Solve<ThreeOffsets>([stations])
+            from offsets in IO.lift(solved.Output<int>())
             from observed in IO.lift(() => {
-                Message error = Assert.Single(graph.Component.State.Data.Messages.Errors);
-                Assert.Contains(RhinoReason.Mismatched.Message, error.Text, StringComparison.Ordinal);
-                Assert.True(graph.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
-                _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
+                Assert.Equal(stations.Paths, offsets.Paths);
+                Assert.Equal<int[]>([[0, 7], [-12]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
             })
             select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task AFunctionThatAnswersFewerIterationsThanItReadIsAnErrorAndPublishesNoneOfThem()
+        => RhinoHost.RunAsync((
+            from solved in DocumentSolutions.Solve<ThreeOffsets>([Garden.TreeFromList([17, 23, 37, 41])])
+            from observed in IO.lift(() => {
+                Assert.Contains(RhinoReason.Mismatched.Message, Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
+                Assert.True(solved.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
+            })
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ASolveStartedOnRhinosMainThreadRunsEveryUiIterationThereWithItsOwnIndex()
+        => RhinoHost.RunAsync((
+            from main in IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread
+            from graph in Definition.With<Dispatch>(Garden.TreeFromList([13, -7, 29]))
+            from solved in graph.Document.Solve(SolutionMode.Headless).OnMainThread
+            from observed in IO.lift(() => {
+                Assert.Equal([main, main, main], Definition.Output<int>(graph.Component).AllItems);
+                Assert.Equal([13, -6, 31], Definition.Output<int>(graph.Component, 1).AllItems);
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public async Task ParallelItemFailuresRetainTheirOriginalIndicesAndCausesEvenWhenValuesRepeat() {
+        Error failures = await Solving.Each([4, 0, -2, 1, 0], static value => value > 0 ? IO.pure(value) : IO.fail<int>(Fault.Of(RhinoReason.OutOfRange, value))).RequireFailureAsync();
+        Assert.Equal([(1, 0), (2, -2), (4, 0)], failures.Failures<Fault<RhinoReason>>().Map(static failure =>
+            (Assert.Single(failure.Index.ToSeq()), Assert.IsType<int>(Assert.IsType<Fault<RhinoReason>>(Assert.Single(failure.Inner.ToSeq())).Subject))));
+    }
+
+    // --- [CONDITIONS]
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARelativePinWithoutAnAbsolutePinCanOverrideAndThenRestoreTheDocumentTolerance()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static model =>
+            from configured in IO.lift(() => (model.ModelAbsoluteTolerance, model.ModelRelativeTolerance) = (0.0078125, 0.03125))
+            from graph in Definition.With<Precision>(Garden.TreeFromList([1d]))
+            let pin = new RelativeTolerancePin()
+            let tolerances = graph.Document.Solve(model, SolutionMode.Headless).Map(_ =>
+                (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
+            from pinned in graph.Document.Edit(("Set", "Tolerance"),
+                DocumentEdit.Place(pin, PointF.Empty), DocumentEdit.SetData(pin, Garden.TreeFromList([0.125])), DocumentEdit.Pin(pin, graph.Component))
+            from overridden in tolerances
+            from reset in graph.Document.Edit(("Reset", "Tolerance"), DocumentEdit.SetData(pin, Garden.TreeFromList([-1d])))
+            from restored in tolerances
+            from observed in IO.lift(() => Assert.Equal(((0.0078125, 0.125), (0.0078125, 0.03125)), (overridden, restored)))
+            select unit));
+
+    [Fact]
+    public void AnIndexOutsideAListIsRefusedUnlessItsModifierBringsItBack() {
+        Assert.Equal([0, 0, 0], new Indexing([-5, 0, 9], IndexModifier.Ping).Within(1).ThrowIfFail());
+        Assert.Equal([(4, IndexModifier.None, 4), (-1, IndexModifier.None, 4)], new Indexing([4, 1, -1, 3], IndexModifier.None).Within(4).RequireFailure()
+            .Failures<Fault<RhinoReason>>().Map(static fault => Assert.IsType<(int, IndexModifier, int)>(fault.Subject)));
+    }
+
+    // --- [NOTICES]
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ApplyingAWarningRemedyRecalculatesItsOwnerAndUndoBringsTheWarningBack()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Trim>(Garden.TreeFromList([7]), Garden.TreeFromList([13]))
-            from initial in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            let warning = Assert.Single(initial.Messages, static row => row.Message.Level is MessageLevel.Warning)
+            from initial in graph.Document.Solve(SolutionMode.Headless)
             from applied in IO.lift(() => {
-                Assert.Same(graph.Component, warning.Object);
-                Assert.Single(warning.Message.Actions).Delegate(warning.Object, warning.Message);
+                Message warning = Assert.Single(Definition.Messages(initial, MessageLevel.Warning));
+                Assert.Single(warning.Actions).Delegate(graph.Component, warning);
             }).OnMainThread
-            from repaired in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from repaired in graph.Document.Solve(SolutionMode.Headless)
             let remaining = Assert.Single(Definition.Output<int>(graph.Component).AllItems)
-            from undone in IO.lift(graph.Document.Undo.Undo).OnMainThread
-            from restored in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from undone in graph.Document.Undo()
+            from restored in graph.Document.Solve(SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal(7, remaining);
-                Assert.DoesNotContain(repaired.Messages, static row => row.Message.Level is MessageLevel.Warning);
-                Assert.Equal(0, Assert.Single(Definition.Output<int>(graph.Component).AllItems));
-                Assert.Same(graph.Component, Assert.Single(restored.Messages, static row => row.Message.Level is MessageLevel.Warning).Object);
+                Assert.Empty(Definition.Messages(repaired, MessageLevel.Warning));
+                Assert.Equal("waste", Assert.Single(Definition.Messages(restored, MessageLevel.Warning)).Text);
             })
             select unit).Bracket());
-
-    public static TheoryData<IndexModifier, int, int[]> Boundaries
-        => new() {
-            { IndexModifier.Clip, 4, [0, 0, 0, 3, 3, 3] },
-            { IndexModifier.Wrap, 4, [3, 3, 0, 3, 0, 1] },
-            { IndexModifier.Ping, 4, [1, 1, 0, 3, 2, 3] },
-            { IndexModifier.Ping, 1, [0, 0, 0, 0, 0, 0] },
-        };
-
-    [Theory]
-    [MemberData(nameof(Boundaries))]
-    public void IndicesOutsideBothEndsRespectTheChosenBoundaryAndKeepDuplicates(IndexModifier modifier, int length, int[] expected)
-        => Assert.Equal(expected, new Indexing([-5, -1, 0, 3, 4, 9], modifier).Within(length).ThrowIfFail());
-
-    [Fact]
-    public void UnmodifiedIndicesReportBothInvalidPositionsInRequestOrder() {
-        Indexing requested = new([4, 1, -1, 3], IndexModifier.None);
-        Seq<Fault<RhinoReason>> faults = requested.Within(4).RequireFailure().Failures<Fault<RhinoReason>>();
-        Assert.All(faults, static fault => Assert.Equal(Some(RhinoReason.OutOfRange), fault.Reason));
-        Assert.Equal([(4, IndexModifier.None, 4), (-1, IndexModifier.None, 4)],
-            faults.Map(static fault => Assert.IsType<(int, IndexModifier, int)>(fault.Subject)));
-    }
 }

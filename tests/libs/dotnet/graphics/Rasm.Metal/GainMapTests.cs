@@ -53,8 +53,8 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
     [Theory]
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
-    public async Task ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes(ImageFormat container) {
-        string path = await fixtures.PathAsync(nameof(ExportedHighlightsStayVisibleInBothStandardAndExpandedDecodes) + container.Extension);
+    public async Task ExportedHighlightsStayVisibleInAStandardDecodeAndExpandInOthersAndInItsOwn(ImageFormat container) {
+        string path = await fixtures.PathAsync("light" + container.Extension);
         await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
         using NSUrl address = NSUrl.FromFilename(path);
         using CGImageSource? source = CGImageSource.FromUrl(address);
@@ -67,30 +67,17 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         using NSMutableDictionary expand = new() { [expandToHdr] = NSNumber.FromBoolean(value: true) };
         using CIImage? expanded = CIImage.FromUrl(address, expand);
         Assert.NotNull(expanded);
+        (int dark, int bright, int middle) = (s_extent.Width / 4, 3 * s_extent.Width / 4, s_extent.Height / 2);
 
-        Vector4 baseShadow = reader.Sample(standard, s_extent.Width / 4, s_extent.Height / 2);
-        Vector4 baseHighlight = reader.Sample(standard, 3 * s_extent.Width / 4, s_extent.Height / 2);
-        Vector4 hdrShadow = reader.Sample(expanded, s_extent.Width / 4, s_extent.Height / 2);
-        Vector4 hdrHighlight = reader.Sample(expanded, 3 * s_extent.Width / 4, s_extent.Height / 2);
+        float baseHighlight = reader.Sample(standard, bright, middle).X;
+        PixelFrame own = await ImageFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.InRange(baseHighlight.X - baseShadow.X, 0.1f, 1f);
-        Assert.InRange(baseHighlight.X, 0.5f, 1.02f);
-        Expect.Close(s_shadow, hdrShadow, 0.08f);
-        Expect.Close(s_highlight, hdrHighlight, 0.7f);
-    }
-
-    [Theory]
-    [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
-    public async Task GainMapReopenExpandsLightInTheDeclaredLinearEncoding(ImageFormat container) {
-        string path = await fixtures.PathAsync(nameof(GainMapReopenExpandsLightInTheDeclaredLinearEncoding) + container.Extension);
-        await WriteAsync(path, new ImageFile.GainMap(s_scene, container, 100), FileMetadata.Empty with { Software = Some("Studio") });
-
-        PixelFrame decoded = await ImageFile.Read(path).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(s_extent, decoded.Extent);
-        Assert.Equal(Some(s_linearSrgb), decoded.Content.Encoding);
-        Vector4 bright = decoded.View.Span[s_extent.Height / 2, 3 * s_extent.Width / 4];
-        Expect.Close(s_highlight, bright, 0.7f);
+        Assert.InRange(baseHighlight - reader.Sample(standard, dark, middle).X, 0.1f, 1f);
+        Assert.InRange(baseHighlight, 0.5f, 1.02f);
+        Expect.Close(s_shadow, reader.Sample(expanded, dark, middle), 0.08f);
+        Expect.Close(s_highlight, reader.Sample(expanded, bright, middle), 0.7f);
+        Assert.Equal((s_extent, Some(s_linearSrgb)), (own.Extent, own.Content.Encoding));
+        Expect.Close(s_highlight, own.View.Span[middle, bright], 0.7f);
     }
 
     [Fact]

@@ -1,18 +1,16 @@
 using System.ComponentModel;
 using System.Drawing;
-using System.Text;
+using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
-using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
@@ -90,12 +88,11 @@ public sealed class FrameArchive : IRenderedFrame {
                from picture in IO.lift(light.Reduced(target))
                from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Sampling.Linear)
                    .Map(plane => new ExrLayer<PixelStream>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
-               from fields in IO.lift(Seq(
+               let fields = toMap(Seq(
                    Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),
                    Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
                    Encoded(nameof(RenderOwnerId), Some(owners)), Encoded(nameof(DocumentStamp), stamp),
-                   Encoded(nameof(StackRun.PreviousCamera), view.PreviousCamera), Encoded(nameof(StackRun.Time), view.Time))
-                   .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
+                   Encoded(nameof(StackRun.PreviousCamera), view.PreviousCamera), Encoded(nameof(StackRun.Time), view.Time)).Somes())
                let layered = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
                    OutputDepth.Float32, ExrCompression.Zip, Multipart: !layers.IsEmpty)
                from written in FilePublication.Write(file.Layers, stream => layered.Write(new FileMetadata(software, clock.GetUtcNow(), density, fields), stream))
@@ -110,6 +107,5 @@ public sealed class FrameArchive : IRenderedFrame {
             (int)((long)window.Left * size.Width / extent.Width), (int)((long)window.Top * size.Height / extent.Height),
             (int)(((long)window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)window.Bottom * size.Height + extent.Height - 1) / extent.Height));
 
-    private static Fin<Option<(string, string)>> Encoded<T>(string name, Option<T> value)
-        => value.Traverse(held => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(held).Map(encoded => (name, Encoding.UTF8.GetString(encoded.Bytes.Span)))).As();
+    private static Option<(string, string)> Encoded<T>(string name, Option<T> value) => value.Map(held => (name, JsonSerializer.Serialize(held, RhinoJson.Options)));
 }

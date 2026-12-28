@@ -152,11 +152,10 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public Option<ShortSideLength> Feather { get; init; }
     public Option<ShortSideLength> Roughness { get; init; }
 
-    [Description("Cycles of roughness across the short side of the picture")]
-    public float RoughnessFrequency { get; init; } = 2.5f;
-
-    public NoiseBasis EdgeNoise { get; init; } =
-        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f, default), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f));
+    [Description("Noise the roughness tears the edge by. It stands still")]
+    public NoiseSource EdgeNoise { get; init; } = new(new Perlin { Fractal = Fractal.RidgedMultifractal, Gain = 5.84f }, ShortSideLength.Create(0.4f), ShortSideLength.Create(0.4f)) {
+        Octaves = new Octaves { Detail = 15f, Roughness = 0.9f }, Distortion = 0.532f,
+    };
 
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 

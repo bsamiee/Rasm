@@ -95,7 +95,7 @@ internal sealed class AppKitPaneLayer : IDisposable {
     internal bool HasLink => _link.IsSome && !RasterFallback && _visible();
 
     internal bool Stale
-        => _dirty && !_presenting && Latest.IsSome && _visible() && Layer.DrawableSize is { Width: >= 1, Height: >= 1 };
+        => _dirty && !_presenting && Latest.IsSome && _visible() && Layer.DrawableSize is { Width: var width, Height: var height } && width >= 1 && height >= 1;
 
     private Option<(Painting Painting, ResourceLease Lease)> Latest => _pending || _current;
 

@@ -12,10 +12,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
-        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/glare.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/stocks.h;$(NativeSources)imaging/video/signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/video/displays.h;$(NativeSources)imaging/video/presets.h" MethodClassName="DisplayTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/frame.h" MethodClassName="FilmTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/grain.h;$(NativeSources)imaging/film/stocks.h" MethodClassName="FilmTypes" />
         <ImageRecord Include="$(NativeSources)imaging/print/processes.h" MethodClassName="PlateTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/patterns/shapes.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
@@ -24,18 +23,18 @@
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
+        <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/diffraction.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/flares.h;$(NativeSources)imaging/camera/glare.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
         <RecordHeader Include="$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/kuwahara.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/painting/paint.h;$(NativeSources)imaging/painting/stippling.h;$(NativeSources)imaging/print/sheet_light.h;$(NativeSources)shading/color/pigment.h;$(NativeSources)shading/fields/paper.h" Namespace="Rasm.Imaging.Painting" />
         <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/light_leaks.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
-        <RecordHeader Include="$(NativeSources)imaging/video/codecs.h" Namespace="Rasm.Imaging.Video" />
-        <RecordHeader Include="$(NativeSources)shading/fields/section.h" Namespace="Rasm.Imaging.Patterns" />
-        <RecordHeader Include="$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)effects/water/drops.h;$(NativeSources)effects/water/precipitation.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/weather.h" Namespace="Rasm.Imaging.Skies" />
+        <RecordHeader Include="$(NativeSources)imaging/video/codecs.h;$(NativeSources)imaging/video/displays.h;$(NativeSources)imaging/video/signals.h" Namespace="Rasm.Imaging.Video" />
+        <RecordHeader Include="$(NativeSources)imaging/analysis/reference_lighting.h" Namespace="Rasm.Imaging.Analysis" />
+        <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)shading/fields/noise.h;$(NativeSources)shading/fields/section.h" Namespace="Rasm.Imaging.Patterns" />
+        <RecordHeader Include="$(NativeSources)effects/ground/weather.h;$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/lightning.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)effects/water/drops.h;$(NativeSources)effects/water/precipitation.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/fields/paths.h;$(NativeSources)shading/weather.h" Namespace="Rasm.Imaging.Skies" />
         <RecordHeader Include="$(NativeSources)effects/volumes/fire.h;$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/volumes/scene.h;$(NativeSources)shading/light/media.h;$(NativeSources)shading/light/transport.h;$(NativeSources)shading/visibility.h" Namespace="Rasm.Imaging.Volumes" />
-        <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="metal_noise_source_parameters" />
-        <RecordType Include="Rasm.Imaging.Patterns.Octaves" Declaration="metal_octaves_parameters" />
+        <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">
-        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/comparison.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h" />
+        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h" />
     </ItemGroup>
 </Project>

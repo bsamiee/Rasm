@@ -3,8 +3,6 @@ using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Fields;

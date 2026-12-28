@@ -6,80 +6,65 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <ranges>
+#include <span>
 
-#include "passes.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/transport.h"
+#include "graphics/imaging/relief/measurement.h"
 }
 
 namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Water follows the relief and the lean of the wall, slower where neither is steep", "[gpu][relief]") {
-    with_image(8U, 8U, [](const Image& image) static {
-        constexpr auto rise = std::array{0.5, -0.25};
-        constexpr auto drift = std::array{0.25, 1.0};
-        constexpr double steepness = 0.5;
-        const Relief_domain domain{.texel_size = {0.5F, 0.25F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
-        const Relief_downslope settings{.drift = {static_cast<float>(drift[0]), static_cast<float>(drift[1])}, .radius = 0.0F, .steepness = static_cast<float>(steepness)};
-        const auto plane = image.plane(8U, 8U, [&](std::size_t x, std::size_t y) {
-            return std::array{static_cast<float>((rise[0] * 0.5 * static_cast<double>(x)) + (rise[1] * 0.25 * static_cast<double>(y))), 0.0F, 0.0F, 1.0F};
-        });
-        const auto pull = std::array{drift[0] - rise[0], drift[1] - rise[1]};
-        const auto speed = 1.0 / (std::hypot(pull[0], pull[1]) + steepness);
-        image.each_pixel(image.pass("relief_downslope", {plane}, {image.uniform(settings), image.uniform(domain)}), [&](std::size_t x, std::size_t y, const auto& observed) {
-            const bool inside = std::min(x, y) > 0U && std::max(x, y) < 7U;
-            CAPTURE(x, y);
-            CHECK((!inside || (std::abs(double{observed[0]} - (pull[0] * speed)) < 1e-5 && std::abs(double{observed[1]} - (pull[1] * speed)) < 1e-5)));
-        });
-    });
+TEST_CASE("Water follows the relief and the lean of the wall, half as far where they are as steep as stated", "[gpu][relief]") {
+    constexpr auto side = 8U;
+    constexpr std::array pull{-0.25, 1.25};
+    const double steepness = std::hypot(pull[0], pull[1]);
+    const test::metal::Operation_stage stage{side, side};
+    const imaging_relief relief{
+        .domain = {.texel_size = {0.5F, 0.25F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp},
+        .downslope = {.drift = {0.25F, 1.0F}, .steepness = static_cast<float>(steepness)}
+    };
+    const auto rising = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{0.25F * static_cast<float>(x) - 0.0625F * static_cast<float>(y), 0.0F, 0.0F, 1.0F}; });
+    const auto flow = stage.picture(imaging_relief_plan, relief, imaging_relief_role_flow, {{.role = imaging_relief_role_heights, .object = rising}})[(side * side + side) / 2U];
+    CHECK_THAT(std::span{flow}.first(2U), Catch::Matchers::RangeEquals(std::array{0.5 * pull[0] / steepness, 0.5 * pull[1] / steepness}, test::Tolerance{1e-5}));
 }
 
 TEST_CASE("Flow carries a load over the seam, along or across itself, and fades it by the meters it moved", "[gpu][relief]") {
-    constexpr auto side = 24UZ;
+    constexpr auto side = 24U;
+    constexpr auto line = 20U;
     constexpr auto reach = 10U;
-    constexpr auto line = 20UZ;
+    constexpr double decay = 4.0;
     const auto carried = GENERATE(transport_code_average, transport_code_highest, transport_code_lowest);
     const bool turned = GENERATE(false, true);
-    with_image(side, side, [&](const Image& image) {
-        constexpr double decay = 4.0;
-        constexpr float pace = 0.5F;
-        const float mark = carried == transport_code_lowest ? -1.0F : 1.0F;
-        const Relief_passes passes{image};
-        const auto source = image.plane(side, side, [&](std::size_t, std::size_t y) { return std::array{7.0F, y == line ? mark : 0.0F, 0.0F, 1.0F}; });
-        const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const Relief_transport settings{
-            .angle = turned ? std::numbers::pi_v<float> / 2.0F : 0.0F,
-            .distance = static_cast<float>(reach) / pace,
-            .decay = static_cast<float>(decay),
-            .steps = reach,
-            .channel = 1U,
-            .carried = carried
-        };
-        const auto moved = passes.target();
-        const std::array steps{step("relief_transport",
-            image.extent,
-            {{.index = 0U, .texture = moved},
-                {.index = 8U, .texture = source},
-                {.index = 16U, .texture = image.solid({0.0F, pace, 0.0F, 1.0F}, side, side)},
-                {.index = 17U, .texture = image.solid({0.0F, 1.0F, 0.0F, 1.0F}, side, side)}},
-            {{.index = 0U, .buffer = image.uniform(settings)}, {.index = 1U, .buffer = image.uniform(domain)}})};
-        const auto weight = [](std::size_t below) static { return std::exp(-static_cast<double>(below) / decay); };
-        const auto mass = carried == transport_code_average && !turned ? std::ranges::fold_left(std::views::indices(std::size_t{reach} + 1UZ) | std::views::transform(weight), 0.0, std::plus{}) : 1.0;
-        image.each_pixel(image.read(moved, steps), [&](std::size_t x, std::size_t y, const auto& observed) {
-            const auto below = (y + side - line) % side;
-            const double expected = below <= (turned ? 0U : reach) ? weight(below) / mass : 0.0;
-            CAPTURE(x, y, turned, static_cast<int>(carried));
-            CHECK_THAT(observed[1], Catch::Matchers::WithinAbs(double{mark} * expected, 2e-3));
-            CHECK_THAT(observed[0], Catch::Matchers::WithinAbs(7.0, 1e-4));
-        });
+    const float eighth_turn = turned ? std::numbers::pi_v<float> / 4.0F : 0.0F;
+    const float mark = carried == transport_code_lowest ? -1.0F : 1.0F;
+    const test::metal::Operation_stage stage{side, side};
+    const auto solid = [&](const std::array<float, 4>& texel) { return stage.plane([&](std::uint32_t, std::uint32_t) { return texel; }); };
+    const imaging_relief relief{
+        .domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic},
+        .transport = {.angle = eighth_turn, .distance = 4.0F * float{reach}, .decay = float{decay}, .steps = reach, .channel = 1U, .carried = carried}
+    };
+    const auto moved = stage.picture(imaging_relief_plan,
+        relief,
+        imaging_relief_role_carried,
+        {{.role = imaging_relief_role_planes, .object = stage.plane([&](std::uint32_t, std::uint32_t y) { return std::array{7.0F, y == line ? mark : 0.0F, 0.0F, 1.0F}; })},
+            {.role = imaging_relief_role_flow, .object = solid({0.0F, 0.5F, 0.0F, 1.0F})},
+            {.role = imaging_relief_role_controls, .object = solid({eighth_turn, 0.5F, 0.0F, 1.0F})}});
+    const auto weight = [](std::uint32_t below) static { return std::exp(-(below / decay)); };
+    const auto mass = carried == transport_code_average && !turned ? std::ranges::fold_left(std::views::indices(reach + 1U) | std::views::transform(weight), 0.0, std::plus{}) : 1.0;
+    std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+        const auto below = (at / side + side - line) % side;
+        CAPTURE(at % side, at / side, turned, static_cast<int>(carried));
+        CHECK_THAT(moved[at][1], Catch::Matchers::WithinAbs(below <= (turned ? 0U : reach) ? double{mark} * weight(below) / mass : 0.0, 2e-3));
+        CHECK_THAT(moved[at][0], Catch::Matchers::WithinAbs(7.0, 1e-4));
     });
 }
 

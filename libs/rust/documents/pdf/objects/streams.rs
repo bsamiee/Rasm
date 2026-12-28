@@ -9,22 +9,7 @@ use super::resolved;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) fn page(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = Result<(Option<ObjectId>, &Stream), lopdf::Error>>, lopdf::Error> {
-    let contents = structure.get_dictionary(page)?.as_hashmap().get(CONTENTS).map(|value| structure.dereference(value)).transpose()?;
-    Ok(match contents {
-        None | Some((_, Object::Null)) => Either::Left(None.into_iter()),
-        Some((id, Object::Stream(stream))) => Either::Left(Some(Ok((id, stream))).into_iter()),
-        Some((_, array)) => Either::Right(array.as_array()?.iter().map(move |item| page_stream(structure, item)).filter_map(Result::transpose)),
-    })
-}
-
-fn page_stream<'document>(structure: &'document lopdf::Document, item: &'document Object) -> Result<Option<(Option<ObjectId>, &'document Stream)>, lopdf::Error> {
-    let (id, object) = structure.dereference(item)?;
-    match object {
-        Object::Null => Ok(None),
-        _ => Ok(Some((id, object.as_stream()?))),
-    }
-}
+// --- [PAGE_CONTENTS]
 
 pub(crate) fn joined(structure: &lopdf::Document, index: ObjectId) -> Result<Option<Cow<'_, [u8]>>, lopdf::Error> {
     let mut streams = page(structure, index)?;
@@ -48,6 +33,25 @@ pub(crate) fn joined(structure: &lopdf::Document, index: ObjectId) -> Result<Opt
         })
         .transpose()
 }
+
+pub(crate) fn page(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = Result<(Option<ObjectId>, &Stream), lopdf::Error>>, lopdf::Error> {
+    let contents = structure.get_dictionary(page)?.as_hashmap().get(CONTENTS).map(|value| structure.dereference(value)).transpose()?;
+    Ok(match contents {
+        None | Some((_, Object::Null)) => Either::Left(None.into_iter()),
+        Some((id, Object::Stream(stream))) => Either::Left(Some(Ok((id, stream))).into_iter()),
+        Some((_, array)) => Either::Right(array.as_array()?.iter().map(move |item| page_stream(structure, item)).filter_map(Result::transpose)),
+    })
+}
+
+fn page_stream<'document>(structure: &'document lopdf::Document, item: &'document Object) -> Result<Option<(Option<ObjectId>, &'document Stream)>, lopdf::Error> {
+    let (id, object) = structure.dereference(item)?;
+    match object {
+        Object::Null => Ok(None),
+        _ => Ok(Some((id, object.as_stream()?))),
+    }
+}
+
+// --- [STREAM_DECODING]
 
 pub(crate) fn content<'held>(structure: &lopdf::Document, stream: &'held Stream) -> Result<Cow<'held, [u8]>, lopdf::Error> {
     let raw = stream.dict.as_hashmap().get(FILTER);

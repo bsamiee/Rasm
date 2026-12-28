@@ -3,55 +3,14 @@ import { once } from 'node:events';
 import { dirname } from 'node:path';
 import process from 'node:process';
 import { emitPluginWorkerLog, FileLock, killChildOnHostExit } from '@nx/devkit/internal';
-import {
-    Array,
-    Cause,
-    ConfigProvider,
-    Context,
-    Deferred,
-    Effect,
-    Fiber,
-    FiberDiagnostics,
-    FileSystem,
-    Formatter,
-    Inspectable,
-    Latch,
-    Layer,
-    Logger,
-    ManagedRuntime,
-    Match,
-    Option,
-    PartitionedSemaphore,
-    Pool,
-    type Predicate,
-    PubSub,
-    Queue,
-    RcRef,
-    Record,
-    References,
-    type Scope,
-    Semaphore,
-    Stream,
-    Supervisor,
-    TxRef,
-} from 'effect';
+import { fiberWaits } from '@rasm/telemetry/fiber-waits';
+import { Array, Cause, ConfigProvider, Context, Effect, Fiber, FiberDiagnostics, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Option, RcRef, References, type Scope, Stream, Supervisor } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const QUIET = '5 seconds';
-const PRIMITIVES: Record.ReadonlyRecord<string, Predicate.Predicate<unknown>> = {
-    Deferred: Deferred.isDeferred,
-    Latch: Latch.isLatch,
-    PartitionedSemaphore: PartitionedSemaphore.isPartitionedSemaphore,
-    Pool: Pool.isPool,
-    PubSub: PubSub.isPubSub,
-    Queue: Queue.isQueue,
-    Semaphore: Semaphore.isSemaphore,
-    Subscription: PubSub.isSubscription,
-    TxRef: TxRef.isTxRef,
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -77,11 +36,11 @@ const describe = (state: FiberDiagnostics.FiberState): string => {
         Pending: () => 'waits outside the program',
         Blocked: ({ blockedOn }) =>
             Array.match(
-                (blockedOn instanceof Set ? [...blockedOn] : Array.ensure<unknown>(blockedOn)).flatMap((each) => (Fiber.isFiber(each) ? [`#${each.id}`] : Record.keys(Record.filter(PRIMITIVES, (isPrimitive) => isPrimitive(each))))),
-                { onEmpty: () => 'waits inside the program', onNonEmpty: (awaited) => `waits for ${awaited.join(', ')}` },
+                fiberWaits(blockedOn, (id) => `#${id}`),
+                { onEmpty: () => 'waits inside the program', onNonEmpty: (targets) => `waits for ${targets.join(', ')}` },
             ),
     });
-    return `#${state.fiber.id} ${Context.get(state.fiber.context, References.CurrentStackFrame)?.name ?? 'unnamed'}: ${waits}`;
+    return `#${state.fiber.id} ${state.fiber.getRef(References.CurrentStackFrame)?.name ?? 'unnamed'}: ${waits}`;
 };
 const diagnostics = Effect.tap(FiberDiagnostics.make(), FiberDiagnostics.watch({ quietFor: QUIET, onStall: (states) => emitPluginWorkerLog('warn', states.map(describe).join('\n')) })).pipe(Effect.when(Effect.sync(() => process.env['NX_VERBOSE_LOGGING'] === 'true')));
 
@@ -118,31 +77,30 @@ const baseServices = Effect.promise(() => Promise.all([import('@effect/platform-
 const services = trackedSpawner.pipe(Layer.provideMerge(baseServices));
 
 const managed = ManagedRuntime.make(Layer.merge(services, Layer.effect(Cancellation, Cancellation.make)));
-const cancelled = Cancellation.use(RcRef.get).pipe(Effect.map((signal) => Effect.flatMap(Fiber.join(signal), (name) => new Cause.UnknownError(name, `task cancelled by ${name}`))));
-const provide = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => managed.contextEffect.pipe(Effect.flatMap((context) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideContext(context))));
+const execution = Effect.gen(function* () {
+    const signal = yield* Cancellation.use(RcRef.get);
+    const cancelled = Effect.flatMap(Fiber.join(signal), (name) => new Cause.UnknownError(name, `task cancelled by ${name}`));
+    return { cancelled, watching: yield* diagnostics };
+});
+const task = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
 const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>): ReadableStream<A> =>
     Stream.toReadableStream(
-        managed.contextEffect.pipe(
-            Effect.flatMap((context) =>
-                Effect.all([cancelled, diagnostics]).pipe(
-                    Effect.map(([signal, watching]) =>
-                        stream.pipe(Stream.mapError(normalizeError), Stream.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Stream.provideService(Supervisor.Supervisor, Option.getOrUndefined(watching)), Stream.interruptWhen(signal), Stream.provideContext(context)),
-                    ),
-                    Effect.provideContext(context),
-                ),
-            ),
-            Stream.unwrap,
-        ),
+        Effect.gen(function* () {
+            const context = Context.add(yield* managed.contextEffect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv());
+            const { cancelled, watching } = yield* Effect.provideContext(execution, context);
+            const tasks = stream.pipe(Stream.mapError(normalizeError), Stream.interruptWhen(cancelled));
+            return Stream.provideContext(Option.match(watching, { onNone: () => tasks, onSome: (supervisor) => Stream.provide(tasks, Supervisor.layer(supervisor)) }), context);
+        }).pipe(Stream.unwrap),
     );
 const run = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) =>
-    Effect.all([cancelled, diagnostics]).pipe(
-        Effect.flatMap(([signal, watching]) => Effect.raceFirst(Option.match(watching, { onNone: () => provide(effect), onSome: (supervisor) => Effect.withSupervisor(provide(effect), supervisor) }), signal)),
-        Effect.scoped,
-        managed.runPromise,
-    );
+    Effect.gen(function* () {
+        const { cancelled, watching } = yield* execution;
+        const work = task(effect);
+        return yield* Effect.raceFirst(Option.match(watching, { onNone: () => work, onSome: (supervisor) => Effect.withSupervisor(work, supervisor) }), cancelled);
+    }).pipe(Effect.scoped, managed.runPromise);
 const NxRuntime = Object.assign(run, {
     layer: services,
-    provide,
+    provide: <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => Effect.flatMap(managed.contextEffect, (context) => Effect.provideContext(task(effect), context)),
     batch,
     lock: Effect.fnUntraced(function* (path: string) {
         yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));

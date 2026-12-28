@@ -2,15 +2,15 @@
 
 #include "control.h"
 #include "field.h"
+#include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
-#include "ornament.h"
 #include "pictures.h"
 #include "scatter.h"
 #include "section.h"
-#include "shapes.h"
 #include "values.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -335,7 +335,7 @@ struct Scatter_fields {
 
     auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
-    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
+    [[gnu::always_inline]] auto operator()(const metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
         static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(float));
         const float4 plain(scatter.density, scatter.size, scatter.gain, scatter.attractor);
         const float4 found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);

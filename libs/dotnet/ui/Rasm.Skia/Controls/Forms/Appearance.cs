@@ -73,47 +73,31 @@ public sealed partial class ControlKind {
         => shape is StateShape.Record { Members: var members } && members.Count >= least && members.Count <= most && members.ForAll(static member => Measured(member.Shape));
 }
 
-public abstract record IconAppearance : Appearance {
+[Description("What this package shows of a row or an item, which hands it on when a choice makes rows of its items")]
+internal sealed record DrawnAppearance : Appearance {
     public Option<Option<Icon>> Icon { get; init; }
-}
-
-public sealed record RowAppearance : IconAppearance {
+    public Option<ItemPicture> Picture { get; init; }
+    public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
     public Option<Shortcut> Keys { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
-    internal Option<FieldControl> Control { get; init; }
-    internal Option<(int Count, StateProjection<ItemPicture> Picture)> Samples { get; init; }
+    public Option<FieldControl> Control { get; init; }
+    public Option<(int Count, StateProjection<ItemPicture> Picture)> Samples { get; init; }
     [Description("What a button of the row shows, in place of its icon and name")]
-    internal Option<StateProjection<View>> Face { get; init; }
+    public Option<StateProjection<View>> Face { get; init; }
     [Description("Changes to the row a form makes for this field, after those of the form's own style")]
     public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
     [Description("Changes to the list a row of items shows, each taking the list the one before it left")]
-    internal Seq<ListChange> Lists { get; init; }
+    public Seq<StateProjection<Delegate>> Lists { get; init; }
 
-    public static RowAppearance Of(Row row)
-        => row.Appearance.Map(static held => held switch {
-            RowAppearance own => own,
-            IconAppearance { Icon: var icon } => new RowAppearance { Icon = icon },
-            _ => new RowAppearance(),
-        }).IfNone(static () => new RowAppearance());
+    internal static DrawnAppearance Of(Option<Appearance> stated)
+        => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(static () => new DrawnAppearance());
 
-    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
+    public override DrawnAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
         => this with {
             Samples = Samples.Map(held => (held.Count, held.Picture.Under(scope))),
             Face = Face.Map(held => held.Under(scope)),
             Lists = Lists.Map(held => held.Under(scope)).Strict(),
         };
-}
-
-public sealed record ItemAppearance : IconAppearance {
-    public Option<ItemPicture> Picture { get; init; }
-    public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
-
-    public static ItemAppearance Of<T>(Item<T> item) where T : notnull
-        => item.Appearance.Map(static held => held switch {
-            ItemAppearance own => own,
-            IconAppearance { Icon: var icon } => new ItemAppearance { Icon = icon },
-            _ => new ItemAppearance(),
-        }).IfNone(static () => new ItemAppearance());
 }
 
 internal abstract record FieldControl {
@@ -136,17 +120,6 @@ internal sealed record StateProjection<TState, TResult>(Func<TState, Option<TRes
         => scope is StateScope<TOuter, TState> held ? new StateProjection<TOuter, TResult>(outer => held.Read(outer).Bind(Read)) : this;
 }
 
-internal abstract record ListChange {
-    private protected ListChange() { }
-
-    internal abstract ListChange Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
-}
-
-internal sealed record ListChange<TState, T>(Func<TState, CollectionView<T>, CollectionView<T>> Change) : ListChange where TState : notnull where T : notnull {
-    internal override ListChange Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
-        => scope is StateScope<TOuter, TState> held ? new ListChange<TOuter, T>((outer, list) => held.Read(outer).Fold(list, (made, state) => Change(state, made))) : this;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Appearances {
@@ -161,19 +134,19 @@ public static class Appearances {
 
     extension(Row row) {
         public Option<Icon> Icon
-            => row.Appearance.Bind(static held => held is IconAppearance { Icon: var icon } ? icon : None)
-                .IfNone(() => row.Resource.Bind(static held => Embedded(held.Assembly, held.Name)));
+            => DrawnAppearance.Of(row.Appearance).Icon.IfNone(() => row.Resource.Bind(static held => Embedded(held.Assembly, held.Name)));
 
-        public Option<Shortcut> Keys => RowAppearance.Of(row).Keys;
-        public Option<Arrangement> Arrangement => RowAppearance.Of(row).Arrangement;
-        public Option<ControlKind> Kind => RowAppearance.Of(row).Control.Bind(static control => control is StandardControl { Kind: var kind } ? Some(kind) : None);
-        internal Option<(int Count, StateProjection<ItemPicture> Picture)> Samples => RowAppearance.Of(row).Samples;
+        public Option<Shortcut> Keys => DrawnAppearance.Of(row.Appearance).Keys;
+        public Option<Arrangement> Arrangement => DrawnAppearance.Of(row.Appearance).Arrangement;
+        public Option<ControlKind> Kind => DrawnAppearance.Of(row.Appearance).Control.Bind(static control => control is StandardControl { Kind: var kind } ? Some(kind) : None);
+        internal Option<ItemPicture> Picture => DrawnAppearance.Of(row.Appearance).Picture;
+        internal Option<(int Count, StateProjection<ItemPicture> Picture)> Samples => DrawnAppearance.Of(row.Appearance).Samples;
     }
 
     extension<TRow>(TRow styled) where TRow : Row {
         public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default,
             Func<FieldRow, FieldRow>? row = null) {
-            RowAppearance held = RowAppearance.Of(styled);
+            DrawnAppearance held = DrawnAppearance.Of(styled.Appearance);
             return styled with {
                 Appearance = held with {
                     Icon = icon.IsSome ? Some(icon) : held.Icon,
@@ -188,16 +161,16 @@ public static class Appearances {
 
     extension<TState, T>(Field<TState, T> row) where TState : notnull where T : notnull {
         internal Option<Func<Bound<T>, View>> Drawing
-            => RowAppearance.Of(row).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
+            => DrawnAppearance.Of(row.Appearance).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
 
         public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
-            => row with { Appearance = RowAppearance.Of(row) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
+            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
     }
 
     extension<TRow, TState>(TRow row) where TRow : Field<TState> where TState : notnull {
         public TRow Sampled(Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> samples)
             => row with {
-                Appearance = RowAppearance.Of(row) with {
+                Appearance = DrawnAppearance.Of(row.Appearance) with {
                     Samples = samples.Map<(int Count, StateProjection<ItemPicture> Picture)>(static held => (held.Count, new StateProjection<TState, ItemPicture>(held.Picture))),
                 },
             };
@@ -205,27 +178,31 @@ public static class Appearances {
 
     extension<TRow, TState>(TRow row) where TRow : Row<TState> where TState : notnull {
         public TRow Faced(Func<TState, View> face)
-            => row with { Appearance = RowAppearance.Of(row) with { Face = Some<StateProjection<View>>(new StateProjection<TState, View>(state => Some(face(state)))) } };
+            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Face = Some<StateProjection<View>>(new StateProjection<TState, View>(state => Some(face(state)))) } };
     }
 
     extension<TState, T>(Items<TState, T> row) where TState : notnull where T : notnull {
         [Description("Changes the list the row shows, as the space its tiles cover, what it hands to a drag and what it takes from one")]
         public Items<TState, T> Styled(Func<TState, CollectionView<T>, CollectionView<T>> list) {
-            RowAppearance held = RowAppearance.Of(row);
-            return row with { Appearance = held with { Lists = held.Lists.Add(new ListChange<TState, T>(list)) } };
+            DrawnAppearance held = DrawnAppearance.Of(row.Appearance);
+            return row with {
+                Appearance = held with {
+                    Lists = held.Lists.Add(new StateProjection<TState, Delegate>(state => Some<Delegate>((CollectionView<T> made) => list(state, made)))),
+                },
+            };
         }
     }
 
     // --- [ITEMS]
 
     extension<T>(Item<T> item) where T : notnull {
-        public Option<Icon> Icon => ItemAppearance.Of(item).Icon.Flatten();
-        public Option<ItemPicture> Picture => ItemAppearance.Of(item).Picture;
-        public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation => ItemAppearance.Of(item).Presentation;
+        public Option<Icon> Icon => DrawnAppearance.Of(item.Appearance).Icon.Flatten();
+        public Option<ItemPicture> Picture => DrawnAppearance.Of(item.Appearance).Picture;
+        public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation => DrawnAppearance.Of(item.Appearance).Presentation;
 
         public Item<T> Styled(Option<Icon> icon = default, Option<ItemPicture> picture = default,
             Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> presentation = default) {
-            ItemAppearance held = ItemAppearance.Of(item);
+            DrawnAppearance held = DrawnAppearance.Of(item.Appearance);
             return item with {
                 Appearance = held with {
                     Icon = icon.IsSome ? Some(icon) : held.Icon,

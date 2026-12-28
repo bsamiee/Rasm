@@ -102,6 +102,7 @@ pub(super) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             ColorType::CMYK(_) | ColorType::CMYKA(_) => Ok((ImageColorspace::Cmyk, 4)),
             other => Err(TiffUnsupportedError::UnsupportedColorType(other)),
         }?;
+
         let layout = reader.image_buffer_layout()?;
         (layout.sample_format == SampleFormat::Uint).ok_or_else(|| TiffUnsupportedError::UnsupportedSampleFormat(vec![layout.sample_format]))?;
         let depth = color.bit_depth();
@@ -110,6 +111,7 @@ pub(super) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             16 => Ok(BitsPerComponent::Sixteen),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
         }?;
+
         let mut bytes = vec![0; layout.complete_len];
         reader.read_image_bytes(&mut bytes)?;
         let channels = usize::from(color.num_samples());
@@ -132,6 +134,7 @@ pub(super) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             16 => big_endian(bytes),
             _ => bytes,
         };
+
         let sample = usize::from(depth.div_ceil(8));
         let painted = usize::from(components) * sample;
         let (color_channel, alpha_channel) = match (layout.planes, channels * sample) {
@@ -155,6 +158,16 @@ pub(super) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
     Ok(nonempty_collections::iter::once(first).chain(iter::from_fn(move || reader.more_images().then(|| reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from)))))
 }
 
+fn big_endian(bytes: Vec<u8>) -> Vec<u8> {
+    #[cfg(target_endian = "little")]
+    let bytes = {
+        let mut payload = bytes;
+        payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
+        payload
+    };
+    bytes
+}
+
 fn interleaved(samples: &[u8], stride: usize, width: usize) -> Vec<u8> {
     (0..stride).step_by(width).flat_map(|offset| samples.chunks_exact(stride).flat_map(move |plane| plane[offset..offset + width].iter().copied())).collect()
 }
@@ -173,16 +186,6 @@ pub(super) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> 
         let limited = |pixels: u32, paper: f64| (paper * scale).ceil().to_int_saturating::<u32>().clamp(1, pixels.max(1));
         (limited(width, placed.width), limited(height, placed.height))
     })
-}
-
-fn big_endian(bytes: Vec<u8>) -> Vec<u8> {
-    #[cfg(target_endian = "little")]
-    let bytes = {
-        let mut payload = bytes;
-        payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
-        payload
-    };
-    bytes
 }
 
 pub(super) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut Resizer) -> Result<Image, PdfError> {

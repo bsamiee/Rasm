@@ -62,11 +62,9 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_motion_blur_plan(const imaging_motion_blur_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*scene, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
+}
+
 }

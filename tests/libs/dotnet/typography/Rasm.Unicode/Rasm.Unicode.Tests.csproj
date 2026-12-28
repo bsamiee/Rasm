@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Rasm.Unicode lines in the order they are drawn, and words and lines cut in scripts without spaces</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup>
+        <ProjectReference Include="../../../../../libs/dotnet/typography/Rasm.Unicode/Rasm.Unicode.csproj" />
+    </ItemGroup>
+</Project>

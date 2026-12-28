@@ -12,7 +12,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect {
+@MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect {
     @MemberwiseInit(.public) public struct Sides: Equatable, Sendable {
         public static let open = Self()
         public static let floor = Self(bottom: .closed)
@@ -164,7 +164,11 @@ extension ParticleSystem {
         return Int(min(max(1, births.reduce(0, +).rounded(.up) + Double(sources.count)), Double(Self.mostParticles)))
     }
 
-    public var drivers: EffectDriver { EffectDriver(animation?.isEmpty == true ? [] : [.clock]).union(pointer == nil ? [] : [.hover, .drag]) }
+    public var drivers: EffectDriver {
+        let asked = EffectDriver(sources.map(\.row.record.drivers) + forces.map(\.record.drivers) + looks.map(\.drivers))
+        let touched: EffectDriver = pointer == nil ? [] : [.hover, .drag]
+        return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
+    }
 
     public var authoredColors: Set<Color> { Set(looks.compactMap(\.colors).joined().joined()) }
 
@@ -179,7 +183,7 @@ extension ParticleSystem {
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let isShown = animationWindows(in: EffectFrame(size: .zero, budget: budget)).map { windows in windows.contains { window in window.contains(context.time) } } ?? true
         return isShown
-            ? [.surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try encode(textures, in: frame, into: &graph) }] : []
+            ? [.drawn(by: self)] : []
     }
 
     // --- [ENCODING]
@@ -191,17 +195,28 @@ extension ParticleSystem {
         try RenderingError.require(!looks.isEmpty && (lead ?? 0) >= 0 && (lead ?? 0).isFinite && shutter >= 0, .parameters)
         let space = context.working(for: target)
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
-        let design = try design(over: SIMD2(Float(target.width), Float(target.height)), in: context, as: space)
+        let bounds = SIMD2(Float(target.width), Float(target.height)) / Float(min(target.width, target.height))
+        let rows = rows(over: bounds, in: context, as: space)
+        let framed = rows.joined().flatMap { row in row.record.fields + row.record.controls.map(\.following.field) }.framed(over: bounds)
+        let design = try design(of: rows, over: bounds)
+        func placed(at moment: Double, into graph: inout PassGraph) throws(RenderingError) -> ParticleDesign {
+            let laid = try framed.map { field throws(RenderingError) in
+                (field, Self.laid(try graph.picture(of: field, over: textures, format: .rgba16Float, in: frame.at(moment)), over: bounds))
+            }
+            return try laid.isEmpty ? design : self.design(of: rows, laying: Dictionary(uniqueKeysWithValues: laid), over: bounds)
+        }
         let (states, last, share) = try textures.session.evolve(
             Self.self, for: (design.capacity, seed), clock: clock, to: context.time, into: &graph,
             make: { allocator throws(RenderingError) in try (0..<2).map { _ throws(RenderingError) in try Self.state(of: design.capacity, by: allocator) } },
             step: { states, moment, graph throws(RenderingError) in
                 let (before, after) = moment.states(in: states)
-                _ = try graph.encode(design.plan(from: moment.index == 0 ? nil : before, into: after, at: moment))
+                let step = try placed(at: moment.time, into: &graph).plan(from: moment.index == 0 ? nil : before, into: after, at: moment)
+                _ = try graph.encode(step)
             })
         let state = last.states(in: states).after
         let sight = sight(over: target, in: design.domain, behind: (1 - share) * last.seconds, since: last.seconds)
-        let sprites = try graph.encode(design.sprites(of: state, seen: sight, at: last))[ParticleRole(.sprites)]
+        let shown = try placed(at: context.time, into: &graph).sprites(of: state, seen: sight, at: last)
+        let sprites = try graph.encode(shown)[ParticleRole(.sprites)]
         let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
         let picture = try graph.effectTexture(like: target, format: .rgba16Float, label: "Effects.Particles")
         var painting = effect_sprites.standard
@@ -221,20 +236,26 @@ extension ParticleSystem {
             store: try allocator.buffer(of: simulation_particle_store.self, count: 1, label: "Effects.ParticleStore"))
     }
 
-    private func design(over extent: SIMD2<Float>, in context: EffectContext, as space: PixelColorSpace) throws(RenderingError) -> ParticleDesign {
-        let bounds = extent / extent.min()
-        let lead = lead ?? longest
+    private func rows(over bounds: SIMD2<Float>, in context: EffectContext, as space: PixelColorSpace) -> [[(type: UInt32, record: AuthoredRecord)]] {
         let pull = pointer.map { row in followed(row, by: context, over: bounds) }
         let moved = ([pull].compactMap(\.self) + forces).map { row in (type: row.type, record: row.record) }
-        let conditions = FieldConditions(extent: bounds)
-        let lists = [sources.map { source in source.placed(over: bounds, after: lead) }, moved, looks.map { look in (type: UInt32(0), record: look.drawn(in: context, as: space)) }]
-        let stated = try Result { () throws(FieldRefusal) in try FieldLists(lists, under: conditions, types: .particles) }.mapError { refusal in RenderingError(refusal) }.get()
+        return [sources.map { source in source.placed(over: bounds, after: lead ?? longest) }, moved, looks.map { look in (type: UInt32(0), record: look.drawn(in: context, as: space)) }]
+    }
+
+    private static func laid(_ picture: any MTLTexture, over bounds: SIMD2<Float>) -> Field {
+        let corner = field_placement(basis: .site, origin: .init(x: -bounds.x / 2, y: -bounds.y / 2, z: 0), turn: .init())
+        return .picture(.texture(picture), at: corner, extent: SIMD3(bounds, 0))
+    }
+
+    private func design(of rows: [[(type: UInt32, record: AuthoredRecord)]], laying prepared: [Field: Field] = [:], over bounds: SIMD2<Float>) throws(RenderingError) -> ParticleDesign {
+        let conditions = FieldConditions(extent: bounds, prepared: prepared)
+        let stated = try Result { () throws(FieldRefusal) in try FieldLists(rows, under: conditions, types: .particles) }.mapError { refusal in RenderingError(refusal) }.get()
         let (left, top) = (sides.left == .open ? Self.margin : 0, sides.top == .open ? Self.margin : 0)
         let (right, bottom) = (sides.right == .open ? Self.margin : 0, sides.bottom == .open ? Self.margin : 0)
         let domain = simulation_domain(
             origin: packed_float3(SIMD3(-bounds.x / 2 - left, -bounds.y / 2 - top, -0.5)), size: packed_float3(SIMD3(bounds.x + left + right, bounds.y + top + bottom, 1)), lower: (sides.left, sides.top, .open),
             upper: (sides.right, sides.bottom, .open))
-        return ParticleDesign(lists: stated, system: self, domain: domain, capacity: min(max(1, capacity ?? most), Self.mostParticles), lead: lead)
+        return ParticleDesign(lists: stated, system: self, domain: domain, capacity: min(max(1, capacity ?? most), Self.mostParticles), lead: lead ?? longest)
     }
 
     private func followed(_ row: ParticleRow<simulation_particle_force>, by context: EffectContext, over bounds: SIMD2<Float>) -> ParticleRow<simulation_particle_force> {
@@ -250,13 +271,7 @@ extension ParticleSystem {
     }
 
     private func sight(over picture: any MTLTexture, in domain: simulation_domain, behind ahead: Double, since interval: Double) -> simulation_particle_sight {
-        let extent = SIMD2(Float(picture.width), Float(picture.height))
-        let bounds = extent / extent.min()
-        var view = shading_camera_view()
-        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
-        (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
-        view.camera.lens.size = bounds
-        view.depth = shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0)
+        let view = shading_camera_view.flat(over: picture)
         var sight = simulation_particle_sight()
         (sight.domain, sight.view, sight.opened, sight.up) = (domain, view, view, packed_float3(SIMD3(0, -1, 0)))
         (sight.shutter, sight.ahead, sight.interval) = (Float(shutter), Float(ahead), Float(interval))
@@ -305,6 +320,17 @@ extension ParticleSystem {
             }
         }
         return sheet
+    }
+}
+
+extension shading_camera_view {
+    internal static func flat(over picture: any MTLTexture) -> Self {
+        let extent = SIMD2(Float(picture.width), Float(picture.height))
+        var view = Self()
+        view.camera.view_to_world.rows = (SIMD4(1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, -1, 0), SIMD4(0, 0, -1, 1))
+        (view.camera.lens.kind, view.camera.lens.width, view.camera.lens.height) = (.orthographic, UInt32(picture.width), UInt32(picture.height))
+        (view.camera.lens.size, view.depth) = (extent / extent.min(), shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0))
+        return view
     }
 }
 

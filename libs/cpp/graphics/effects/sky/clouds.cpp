@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -14,7 +13,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -90,7 +88,7 @@ auto following_of(const Cloud_sky& sky, std::size_t deck) -> std::optional<effec
 template <typename Item>
 auto read_at(std::span<const std::byte> bytes, std::size_t offset) -> Item {
     Item item{};
-    std::memcpy(&item, bytes.subspan(offset, sizeof(Item)).data(), sizeof(Item));
+    std::ranges::copy(bytes.subspan(offset, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
     return item;
 }
 
@@ -185,7 +183,7 @@ auto answered(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, sc
 
 auto supplied(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_request& request, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const auto& deck = sky.decks()[row - 1U];
-    const auto named = [&](std::string_view control, std::uint32_t number) { return within(control, given(request, roles, number) ? 1.0 : 0.0, 1.0, 1.0, row); };
+    const auto named = [&](scheduling::Control_name control, std::uint32_t number) { return within(control, given(request, roles, number) ? 1.0 : 0.0, 1.0, 1.0, row); };
     const auto pictures = following_of(sky, row - 1U).transform([](const effect_cloud_following& held) static { return data::outcomes::borrowed(held.pictures, held.picture_count); });
     const auto grid = deck.body == effect_cloud_body_volume ? named("clouds.decks.volume.grid", deck.volume.grid) : std::expected<void, scheduling_refusal>{};
     return grid.and_then([&] { return data::outcomes::each(pictures.value_or(std::span<const std::uint32_t>{}), [&](std::uint32_t number) { return named("clouds.following.pictures", number); }); });

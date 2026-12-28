@@ -11,12 +11,13 @@ public struct SimulationStep: Hashable, Sendable {
     public func states<State>(in pair: [State]) -> (before: State, after: State) { (pair[index == 0 ? 0 : (index + 1) % 2], pair[index % 2]) }
 }
 
-@MemberwiseInit(.public) public struct SimulationClock: Hashable, Sendable {
+@MemberwiseInit(.public) public struct SimulationClock: Codable, Hashable, Sendable {
     public var stepsPerSecond: Double = 60
     public var mostSteps: Int = 4
     public var mostLag: Double = 2
+    public var loopOverlap: Double = 1
 
-    internal var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 }
+    internal var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 }
 
     // --- [TICKS]
 

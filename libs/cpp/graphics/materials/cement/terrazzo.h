@@ -104,8 +104,7 @@ struct Terrazzo_floor {
         const Surface_state opened = bed.with<&Surface_state::stock, &Surface_state::surroundings>(face, with<&Surface_surroundings::worn>(bed.surroundings, worn + exposure.cut));
         const Particle_bed paste = with<&material_matrix::body>(matrix, matrix.body.pigmented(pigments)).formed(opened, {.diameter = chips.packing.grading.diameter(), .lost = washed});
         const Packed bubbles = air.volume > 0.0F ? air.pores(face) : Packed{};
-        const Dual<2> pores = mix(paste.state.pores, 1.0F, bubbles.occupied_share());
-        const Surface_state porous = paste.state.with<&Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth>(0U, pores, safe_div(max(-bubbles.front.relief, 0.0F), pores));
+        const Surface_state porous = hollowed(paste.state, bubbles.occupied_share(), max(-bubbles.front.relief, 0.0F)).with<&Surface_state::constituent>(0U);
         return chips(with<&Particle_bed::state, &Particle_bed::grains>(paste, porous, paste.grains + bubbles.front.relief),
             {.settings = with<&material_exposure::cut>(exposure, 0.0F), .depth = washed, .clearance = -bed.edge})
             .with<&Surface_state::surroundings>(bed.surroundings);
@@ -113,7 +112,7 @@ struct Terrazzo_floor {
     const auto cloven = [&] {
         const uint index = chips.mineral(bed.element);
         const material_particle_kind rock = chips.parts.first[index].kind;
-        const Particle_mineral stone = chips.surface({.edge = bed.edge, .share = 1.0F, .stock = bed.stock, .element = bed.element}, rock);
+        const Particle_mineral stone = chips.surface({.stock = bed.stock, .element = bed.element}, rock);
         const float2 half_extent = float3(bed.unit.half_extent).xy;
         return bed
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::hardness>(

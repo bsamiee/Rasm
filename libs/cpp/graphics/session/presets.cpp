@@ -18,23 +18,19 @@ namespace {
 
 constexpr auto record_of = [](const graphics_preset& held) static { return std::string_view{held.record}; };
 
-auto shipped() -> std::span<const graphics_preset> {
-#define GRAPHICS_PRESET(type, called, shown, evidence, constant) graphics_preset{.record = #type, .name = #called, .title = shown, .source = evidence, .value = &constant, .size = sizeof(constant)},
-    static const auto held = [] static {
-        std::array rows{GRAPHICS_EFFECTS_PRESETS(GRAPHICS_PRESET) GRAPHICS_IMAGING_PRESETS(GRAPHICS_PRESET) GRAPHICS_SHADING_PRESETS(GRAPHICS_PRESET) GRAPHICS_VECTOR_PRESETS(GRAPHICS_PRESET)};
-        std::ranges::stable_sort(rows, {}, record_of);
-        return rows;
-    }();
-#undef GRAPHICS_PRESET
-    return held;
-}
-
 }
 
 // --- [INTERFACE]
 
 auto graphics_presets_read(const char* _Nullable record, const graphics_preset* _Nullable* _Nonnull presets) noexcept -> size_t {
-    const auto every = shipped();
+#define GRAPHICS_PRESET(type, called, shown, evidence, constant) graphics_preset{.record = #type, .name = #called, .title = shown, .source = evidence, .value = &constant, .size = sizeof(constant)},
+    [[clang::no_destroy]] static const auto shipped = [] static {
+        std::array rows{GRAPHICS_EFFECTS_PRESETS(GRAPHICS_PRESET) GRAPHICS_IMAGING_PRESETS(GRAPHICS_PRESET) GRAPHICS_SHADING_PRESETS(GRAPHICS_PRESET) GRAPHICS_VECTOR_PRESETS(GRAPHICS_PRESET)};
+        std::ranges::stable_sort(rows, {}, record_of);
+        return rows;
+    }();
+#undef GRAPHICS_PRESET
+    const std::span<const graphics_preset> every{shipped};
     const auto found = record != nullptr ? std::span{std::ranges::equal_range(every, std::string_view{record}, {}, record_of)} : every;
     *presets = found.data();
     return found.size();

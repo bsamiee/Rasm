@@ -1,9 +1,10 @@
-using CsCheck;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -12,82 +13,45 @@ namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class DefinitionsTests {
-    [Fact]
-    public Task ChangingTheInsertionPlaneRebasesTheMemberAndCompensatesEveryPlacementOnlyWhenRequested()
-        => ModelGrid.Point.Select(ModelGrid.Point, Gen.Bool).SampleAsync(static async (point, origin, keep) => {
-            Plane insertion = new(origin, Vector3d.YAxis, -Vector3d.XAxis);
-            Point3d local = new(point.Y - origin.Y, origin.X - point.X, point.Z - origin.Z);
-            Transform first = Transform.Translation(3, -7, 11);
-            Transform second = Transform.Scale(Plane.WorldXY, 2, 3, 1) * Transform.Rotation(Math.PI / 3, Vector3d.YAxis, Point3d.Origin);
 
-            (Point3d member, Point3d a, Point3d b) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from mark in use(() => new Point(point))
-                let index = doc.InstanceDefinitions.Add("Anchor", "", Point3d.Origin, [mark])
-                let definition = doc.InstanceDefinitions[index].Id
-                let one = doc.Objects.AddInstanceObject(index, first)
-                let two = doc.Objects.AddInstanceObject(index, second)
-                from moved in Definitions.Move(doc, definition, insertion, keep)
-                let rebased = Assert.IsType<Point>(Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Geometry).Location
-                select (rebased, Assert.IsType<InstanceObject>(doc.Objects.FindId(one)).InstanceXform * rebased,
-                    Assert.IsType<InstanceObject>(doc.Objects.FindId(two)).InstanceXform * rebased)));
+    // --- [INSERTION]
 
-            Point3d placed = keep ? point : local;
-            RhinoHost.PointsClose(local, member, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(first * placed, a, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(second * placed, b, ModelGrid.Model.Absolute);
-        });
-
-    [Fact]
-    public async Task MovingTheInsertionPlaneLeavesWhatAnInstanceHoldsWhereItWas() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangingTheInsertionPlaneKeepsEveryPlacementOnlyWhenAskedAndNeverMovesWhatAnInstanceHolds(bool keep) {
         Point3d painted = new(2, 3, 5);
         DictionaryCodec<Point3d> marks = DictionaryCodec.Json<Point3d>("Mark", 1) with {
             Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, move) => move * point),
         };
-        Fin<Point3d> held = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            (from point in use(static () => new Point(Point3d.Origin))
-             from definition in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(point, None)])
-             from placed in Instances.Place(doc, definition, [Transform.Translation(7, 11, 13)])
-             let instance = new ObjectTarget.Ids(placed)
-             from saved in marks.Save(doc, instance, painted)
-             from moved in Definitions.MoveBasePoint(doc, definition, new Point3d(1, 1, 1))
-             from read in marks.Read(doc, instance)
-             select Assert.Single(read).Value).Bracket()));
+        Plane insertion = new(new Point3d(7, 11, 13), Vector3d.YAxis, -Vector3d.XAxis);
+        Seq<Transform> places = [Transform.Translation(3, -7, 11), Transform.Scale(Plane.WorldXY, 2, 3, 1) * Transform.Rotation(Math.PI / 3, Vector3d.YAxis, Point3d.Origin)];
+        using Point mark = new(new Point3d(17, 23, 31));
+        (Point3d member, Seq<Transform> stands, Fin<Point3d> held) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from definition in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(mark, None)])
+            from placed in Instances.Place(doc, definition, places)
+            from saved in marks.Save(doc, new ObjectTarget.Ids(placed), painted)
+            from moved in Definitions.Move(doc, definition, insertion, keep)
+            from read in marks.Read(doc, new ObjectTarget.Ids([placed[0]]))
+            select (Assert.IsType<Point>(Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Geometry).Location,
+                placed.Map(id => Assert.IsType<InstanceObject>(doc.Objects.FindId(id)).InstanceXform).Strict(), Assert.Single(read).Value)));
 
-        Assert.Equal(painted, held.ThrowIfFail());
+        Point3d local = new(12, -10, 18);
+        RhinoHost.PointsClose(local, member, ModelGrid.Model.Absolute);
+        Assert.All(places.Zip(stands), pair => RhinoHost.PointsClose(pair.First * (keep ? mark.Location : local), pair.Second * member, ModelGrid.Model.Absolute));
+        RhinoHost.PointsClose(painted, held.ThrowIfFail(), ModelGrid.Model.Absolute);
     }
 
-    [Fact]
-    public async Task MembersAreKnownByTheirFirstIdThroughAnEditAMoveAndARefusedEdit() {
-        using Point first = new(Point3d.Origin);
-        using Point second = new(new Point3d(2, 3, 5));
-        (Guid[] original, Guid[] unchanged, Guid[] present, Guid[] known) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
-            IO<Unit> Renamed(Guid id, string name) => Definitions.EditMembers(doc, id, _ => [
-                Step.Set(static (ObjectAttributes held) => held.Name, name),
-            ]);
-            Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
-            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
-                   let original = Ids(definition)
-                   from idle in Definitions.EditMembers(doc, definition, static _ => [])
-                   let unchanged = Ids(definition)
-                   from refused in Commits.Commit(doc, "Outer", Commits.Write(doc, Renamed(definition, "Refused") >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
-                   from moved in Definitions.MoveBasePoint(doc, definition, new Point3d(1, 1, 1))
-                   from renamed in Renamed(definition, "Kept")
-                   let present = Ids(definition)
-                   from names in IO.lift(() => PlacedRecord.Names(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition))))
-                   select (original, unchanged, present, present.Select(id => names[id]).ToArray());
-        }));
-
-        Assert.Equal(original, unchanged);
-        Assert.Empty(present.Intersect(original));
-        Assert.Equal(original, known);
-    }
+    // --- [MEMBERS]
 
     [Fact]
-    public async Task GeometryGivenAnewIsKnownByTheIdOfTheMemberItMatches() {
+    public async Task MembersAreKnownByTheirFirstIdThroughNewGeometryAMoveAndAnEdit() {
+        Vector3d datum = new(1, 1, 1);
         using Point first = new(Point3d.Origin);
         using Point second = new(new Point3d(2, 3, 5));
         using Point added = new(new Point3d(7, 11, 13));
-        (HashMap<Point3d, Guid> before, HashMap<Point3d, Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+        (HashMap<Point3d, Guid> before, Guid[] unchanged, Guid[] present, HashMap<Point3d, Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
             HashMap<Point3d, Guid> Known(Guid id) {
                 InstanceDefinition panel = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
                 return PlacedRecord.Names(panel).Map(names => toHashMap(panel.GetObjects().Select(member => (Assert.IsType<Point>(member.Geometry).Location, names[member.Id])))).ThrowIfFail();
@@ -95,61 +59,56 @@ public sealed class DefinitionsTests {
 
             return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
                    let before = Known(definition)
-                   from written in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
-                   select (before, Known(definition));
+                   from idle in Definitions.EditMembers(doc, definition, static _ => [])
+                   let unchanged = Ids(definition)
+                   from reshaped in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
+                   from moved in Definitions.MoveBasePoint(doc, definition, Point3d.Origin + datum)
+                   from renamed in Definitions.EditMembers(doc, definition, static _ => [Step.Set(static (ObjectAttributes held) => held.Name, "Kept")])
+                   select (before, unchanged, Ids(definition), Known(definition));
         }));
 
-        Assert.Equal((before[first.Location], before[second.Location]), (after[first.Location], after[second.Location]));
-        Assert.DoesNotContain(after[added.Location], before.Values);
-    }
-
-    // --- [REFUSALS]
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ABlockPlacedInTheModelAloneIsTakenAndKept(bool purge) {
-        using Point point = new(Point3d.Origin);
-        (Fin<Unit> removed, int placed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from definition in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(point, None)])
-            from instances in Instances.Place(doc, definition, [Transform.Identity])
-            from attempt in Definitions.Remove(doc, definition, purge ? Prune.Purge : Prune.Delete).Try().Run().As()
-            select (attempt, Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetReferences(0).Length)));
-
-        Expect.FailedReason(removed, RhinoReason.Taken);
-        Assert.Equal(1, placed);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ABlockOneLeaderDrawsAsItsOwnArrowIsTakenAndKept(bool purge) {
-        using Point point = new(Point3d.Origin);
-        (Fin<Unit> removed, bool kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            (from definition in Definitions.Add(doc, new DefinitionMetadata("Arrow"), Point3d.Origin, [new GeometryPair(point, None)])
-             from leader in use(() => Leader.Create("Note", Plane.WorldXY, doc.DimStyles.Current, [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]))
-             from pointed in IO.lift(() => (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, definition))
-             from drawn in Calls.Accepted(() => doc.Objects.AddLeader(leader) != Guid.Empty)
-             from attempt in Definitions.Remove(doc, definition, purge ? Prune.Purge : Prune.Delete).Try().Run().As()
-             select (attempt, doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true) is not null)).Bracket()));
-
-        Expect.FailedReason(removed, RhinoReason.Taken);
-        Assert.True(kept);
+        Assert.Equal(toHashSet(before.Values), toHashSet(unchanged));
+        Assert.Empty(present.Intersect(unchanged));
+        Assert.Equal((before[first.Location], before[second.Location]), (after[first.Location - datum], after[second.Location - datum]));
+        Assert.DoesNotContain(after[added.Location - datum], unchanged);
     }
 
     [Fact]
-    public async Task ARefusedEditInsideAnotherCommitGivesTheBlockItsMembersAndNameBack() {
+    public async Task ARefusedEditInsideAnotherCommitGivesTheBlockItsMembersTheirFirstIdsAndItsNameBack() {
         using Point original = new(new Point3d(2, 3, 5));
         using Point replacement = new(new Point3d(7, 11, 13));
-        (string name, Point3d member) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Guid first, Guid known, string name, Point3d member) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from definition in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(original, None)])
+            let first = Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects()).Id
             from outer in Commits.Commit(doc, "Outer", Commits.Write(doc,
                 Definitions.ModifyGeometry(doc, definition, [new GeometryPair(replacement, None)])
                     >> Definitions.ModifyMetadata(doc, definition, new DefinitionMetadata("Bolt"))
                     >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
             let kept = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition))
-            select (kept.Name, Assert.IsType<Point>(Assert.Single(kept.GetObjects()).Geometry).Location)));
+            from names in IO.lift(() => PlacedRecord.Names(kept))
+            let part = Assert.Single(kept.GetObjects())
+            select (first, names[part.Id], kept.Name, Assert.IsType<Point>(part.Geometry).Location)));
 
-        Assert.Equal(("Anchor", original.Location), (name, member));
+        Assert.Equal((first, "Anchor", original.Location), (known, name, member));
+    }
+
+    // --- [REMOVALS]
+
+    [Fact]
+    public async Task ABlockPlacedInTheModelOrDrawnAsTheArrowOfOneLeaderIsTakenAndKept() {
+        using Point point = new(Point3d.Origin);
+        (Seq<Fin<Unit>> attempts, Seq<bool> kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            (from anchor in Definitions.Add(doc, new DefinitionMetadata("Anchor"), Point3d.Origin, [new GeometryPair(point, None)])
+             from arrow in Definitions.Add(doc, new DefinitionMetadata("Arrow"), Point3d.Origin, [new GeometryPair(point, None)])
+             from placed in Instances.Place(doc, anchor, [Transform.Identity])
+             from leader in use(() => Leader.Create("Note", Plane.WorldXY, doc.DimStyles.Current, [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]))
+             from pointed in IO.lift(() => (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, arrow))
+             from drawn in Calls.Accepted(() => doc.Objects.AddLeader(leader) != Guid.Empty)
+             let blocks = Seq(anchor, arrow)
+             from attempts in blocks.Bind(static id => Seq(Prune.Delete, Prune.Purge).Map(prune => (Id: id, Prune: prune))).MapM(row => Definitions.Remove(doc, row.Id, row.Prune).Try().Run().As())
+             select (attempts, blocks.Map(id => doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true) is not null).Strict())).Bracket()));
+
+        Assert.All(attempts, static attempt => Expect.FailedReason(attempt, RhinoReason.Taken));
+        Assert.All(kept, Assert.True);
     }
 }

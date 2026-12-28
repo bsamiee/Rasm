@@ -56,7 +56,8 @@ fn inventory(selected: Relation) -> Result<Workspace, ModelError> {
         (WorkbookId(Uuid::from_u128(1)), Workbook::new("Inventory", [(BINS, bins), (PRODUCTS, products)])),
         (WorkbookId(Uuid::from_u128(2)), Workbook::new("Fulfillment", [(LINES, lines)])),
     ])?;
-    workbook.edit(|edit| BIN_IDS.map(|id| edit.insert(BINS, record(BINS, id), [])).collect())?;
+    let mut identifiers = BIN_IDS;
+    workbook.edit(|edit| identifiers.try_for_each(|id| edit.insert(BINS, record(BINS, id), [])))?;
     Ok(workbook)
 }
 
@@ -94,19 +95,20 @@ struct Ledger {
 
 impl Ledger {
     fn apply(&mut self, step: Step, workbook: &mut Workspace) -> Result<Changes, ModelError> {
-        let present = |sheet, row| match sheet == PRODUCTS {
-            true => self.products.contains_key(&row).then_some(self.products.len()),
-            false => self.lines.contains_key(&row).then_some(self.lines.len()),
+        let present = |sheet, row| match sheet {
+            PRODUCTS => self.products.contains_key(&row).then_some(self.products.len()),
+            LINES => self.lines.contains_key(&row).then_some(self.lines.len()),
+            _ => None,
         };
         let changes = workbook.edit(|edit| match step {
             Step::Link(row, bin) => {
                 present(PRODUCTS, row).is_none().then(|| edit.insert(PRODUCTS, record(PRODUCTS, row), [])).transpose()?;
                 edit.set_links(record(PRODUCTS, row), STOCK_BIN, bin.map(|id| record(BINS, id)))
             }
-            Step::Code(row, value) => cell(edit, PRODUCTS, row, present(PRODUCTS, row).is_some(), SKU, integer(value)),
-            Step::Scan(row, value) => cell(edit, LINES, row, present(LINES, row).is_some(), SCAN, integer(value)),
-            Step::Units(row, value) => cell(edit, LINES, row, present(LINES, row).is_some(), UNITS, integer(value)),
-            Step::Membership(row, labels) => cell(edit, LINES, row, present(LINES, row).is_some(), STATUS, labels.map_or(Empty, membership)),
+            Step::Code(row, value) => cell(edit, PRODUCTS, row, present(PRODUCTS, row), SKU, integer(value)),
+            Step::Scan(row, value) => cell(edit, LINES, row, present(LINES, row), SCAN, integer(value)),
+            Step::Units(row, value) => cell(edit, LINES, row, present(LINES, row), UNITS, integer(value)),
+            Step::Membership(row, labels) => cell(edit, LINES, row, present(LINES, row), STATUS, labels.map_or(Empty, membership)),
             Step::Move(sheet, row, position) => present(sheet, row).map_or(Ok(()), |len| edit.move_to(record(sheet, row), position % len)),
             Step::Remove(sheet, row) => present(sheet, row).map_or(Ok(()), |_| edit.remove(record(sheet, row))),
         })?;
@@ -118,14 +120,8 @@ impl Ledger {
             Step::Membership(row, labels) => self.lines.entry(row).or_default().labels = labels,
             Step::Move(sheet, row, position) if sheet == PRODUCTS => move_row(&mut self.products, row, position),
             Step::Move(_, row, position) => move_row(&mut self.lines, row, position),
-            Step::Remove(sheet, row) => match sheet == PRODUCTS {
-                true => {
-                    let _ = self.products.shift_remove(&row);
-                }
-                false => {
-                    let _ = self.lines.shift_remove(&row);
-                }
-            },
+            Step::Remove(PRODUCTS, row) => _ = self.products.shift_remove(&row),
+            Step::Remove(_, row) => _ = self.lines.shift_remove(&row),
         }
         Ok(changes)
     }
@@ -139,7 +135,7 @@ impl Ledger {
         products
             .iter()
             .filter_map(|row| self.products[row].sku)
-            .filter(|code| seen.insert(*code))
+            .filter(|&code| seen.insert(code))
             .flat_map(|code| self.scanned(code))
             .filter_map(|(row, line)| line.labels.is_some_and(|labels| labels & 2 != 0).then_some((row, packed(line))))
             .collect()
@@ -148,11 +144,11 @@ impl Ledger {
 
 fn move_row<T>(rows: &mut IndexMap<u8, T>, row: u8, destination: usize) { rows.get_index_of(&row).into_iter().for_each(|source| rows.move_index(source, destination % rows.len())); }
 
-fn cell(edit: &mut Edit<'_>, sheet: SheetId, row: u8, present: bool, field: FieldId, value: LiteralValue) -> Result<(), ModelError> {
+fn cell(edit: &mut Edit<'_>, sheet: SheetId, row: u8, present: Option<usize>, field: FieldId, value: LiteralValue) -> Result<(), ModelError> {
     let id = record(sheet, row);
     match present {
-        true => edit.set(id, field, value),
-        false => edit.insert(sheet, id, [(field, value)]),
+        Some(_) => edit.set(id, field, value),
+        None => edit.insert(sheet, id, [(field, value)]),
     }
 }
 
@@ -160,28 +156,31 @@ fn integer(value: Option<u8>) -> LiteralValue { value.map_or(Empty, |value| Int(
 
 fn packed(line: &Line) -> i32 { i32::from(line.units.unwrap_or_default()) * 2 }
 
-fn membership(bits: u8) -> LiteralValue { Array(LABELS.iter().enumerate().filter_map(|(bit, &label)| (bits & (1 << bit) != 0).then(|| vec![Text(label.to_owned())])).collect()) }
+fn membership(bits: u8) -> LiteralValue { Array(LABELS.iter().enumerate().filter(|(bit, _)| bits & (1 << bit) != 0).map(|(_, &label)| vec![Text(label.to_owned())]).collect()) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 fn compare(book: &Workspace, model: &Ledger, selected: &Relation, stage: &str) -> Result<(), TestCaseError> {
     prop_assert_eq!(book.rows(PRODUCTS)?.collect::<Vec<_>>(), model.products.keys().map(|&row| record(PRODUCTS, row)).collect::<Vec<_>>(), "{}", stage);
     prop_assert_eq!(book.rows(LINES)?.collect::<Vec<_>>(), model.lines.keys().map(|&row| record(LINES, row)).collect::<Vec<_>>(), "{}", stage);
-    for (&row, product) in &model.products {
+    model.products.iter().try_for_each(|(&row, product)| {
         let id = record(PRODUCTS, row);
         prop_assert_eq!(book.value(id, SKU)?, &integer(product.sku), "{} product {} code", stage, row);
         prop_assert_eq!(book.related(id, &Link::Forward(STOCK_BIN).into())?, product.bin.map(|bin| record(BINS, bin)).into_iter().collect::<Vec<_>>(), "{} product {} bin", stage, row);
-        let scanned = product.sku.into_iter().flat_map(|code| model.scanned(code)).map(|(id, _)| record(LINES, id)).collect::<Vec<_>>();
+        let scanned = product.sku.into_iter().flat_map(|code| model.scanned(code)).map(|(line, _)| record(LINES, line)).collect::<Vec<_>>();
         prop_assert_eq!(book.related(id, &Link::Match { from: SKU, to: SCAN }.into())?, scanned, "{} product {} scans", stage, row);
-    }
-    for (&row, line) in &model.lines {
+        Ok::<_, TestCaseError>(())
+    })?;
+    model.lines.iter().try_for_each(|(&row, line)| {
         let id = record(LINES, row);
         prop_assert_eq!(book.value(id, SCAN)?, &integer(line.scan), "{} line {} scan", stage, row);
         prop_assert_eq!(book.value(id, UNITS)?, &integer(line.units), "{} line {} units", stage, row);
         prop_assert_eq!(book.value(id, STATUS)?, &line.labels.map_or(Empty, membership), "{} line {} membership", stage, row);
         prop_assert_eq!(book.value(id, PACKED)?.as_serial_number(), Some(f64::from(packed(line))), "{} line {} packed", stage, row);
-    }
-    for bin in BIN_IDS {
+        Ok::<_, TestCaseError>(())
+    })?;
+    let mut bins = BIN_IDS;
+    bins.try_for_each(|bin| {
         let id = record(BINS, bin);
         let products = model.stocked(bin);
         let lines = model.released(&products);
@@ -190,15 +189,15 @@ fn compare(book: &Workspace, model: &Ledger, selected: &Relation, stage: &str) -
         let count = i32::try_from(lines.len())?;
         let total = lines.iter().map(|&(_, units)| units).sum::<i32>();
         let lookup = match book.value(id, MATCHED)? {
-            Array(rows) => rows.iter().map(|row| row.iter().map(LiteralValue::as_serial_number).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            value => return Err(TestCaseError::fail(format!("{stage} bin {bin} lookup returned {value:?}"))),
-        };
+            Array(rows) => Ok(rows.iter().map(|row| row.iter().map(LiteralValue::as_serial_number).collect::<Vec<_>>()).collect::<Vec<_>>()),
+            value => Err(TestCaseError::fail(format!("{stage} bin {bin} lookup returned {value:?}"))),
+        }?;
         let numbers = |field| book.value(id, field).map(LiteralValue::as_serial_number);
         prop_assert_eq!(lookup, lines.iter().map(|&(_, units)| vec![Some(f64::from(units))]).collect::<Vec<_>>(), "{} bin {} lookup", stage, bin);
         prop_assert_eq!(book.value(id, COUNT)?, &Int(i64::from(count)), "{} bin {} count", stage, bin);
         prop_assert_eq!([numbers(TOTAL)?, numbers(SCORE)?], [Some(f64::from(total)), Some(f64::from(total + count))], "{} bin {} rollup and downstream formula", stage, bin);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn replay(initial: impl IntoIterator<Item = Step>, steps: impl IntoIterator<Item = Step>) -> Result<(), TestCaseError> {
@@ -211,27 +210,30 @@ fn replay(initial: impl IntoIterator<Item = Step>, steps: impl IntoIterator<Item
     let mut workbook = inventory(selected.clone())?;
     initial.into_iter().try_for_each(|step| model.apply(step, &mut workbook).map(drop))?;
     compare(&workbook, &model, &selected, "initial inventory")?;
-    for (index, step) in steps.into_iter().enumerate() {
+    steps.into_iter().enumerate().try_for_each(|(index, step)| {
         let stage = format!("step {index} {step:?}");
         let previous = BIN_IDS.map(|bin| model.released(&model.stocked(bin))).collect::<Vec<_>>();
         let changes = model.apply(step, &mut workbook).map_err(|error| TestCaseError::fail(format!("{stage} failed with {error}")))?;
-        for (bin, before) in BIN_IDS.zip(previous) {
+        let affected = |field, id| changes.cells.get(&field).is_some_and(|rows| rows.contains(&id));
+        BIN_IDS.zip(previous).try_for_each(|(bin, before)| {
             let after = model.released(&model.stocked(bin));
             let value = |&(_, units): &(u8, i32)| units;
             let id = record(BINS, bin);
-            for (field, expected) in [
+            [
                 (MATCHED, before.iter().map(value).ne(after.iter().map(value))),
                 (COUNT, before.len() != after.len()),
                 (TOTAL, before.iter().map(value).sum::<i32>() != after.iter().map(value).sum::<i32>()),
-            ] {
-                prop_assert_eq!(changes.cells.get(&field).is_some_and(|rows| rows.contains(&id)), expected, "{} bin {} changed field {}", stage, bin, field);
-            }
-        }
+            ]
+            .into_iter()
+            .try_for_each(|(field, expected)| {
+                prop_assert_eq!(affected(field, id), expected, "{} bin {} changed field {}", stage, bin, field);
+                Ok::<_, TestCaseError>(())
+            })
+        })?;
         compare(&workbook, &model, &selected, &stage)?;
         let rebuilt = Workspace::try_from(workbook.snapshot()).map_err(|error| TestCaseError::fail(format!("{stage} restoration failed with {error}")))?;
-        compare(&rebuilt, &model, &selected, &format!("{stage} after restoration"))?;
-    }
-    Ok(())
+        compare(&rebuilt, &model, &selected, &format!("{stage} after restoration"))
+    })
 }
 
 #[test]

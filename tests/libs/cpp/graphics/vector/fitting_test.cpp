@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -65,6 +66,24 @@ auto fitted(const Hand_record& hand, const vector_smoothing& smoothing) -> Store
     return Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_fit(hand.points.data(), hand.samples.data(), hand.points.size(), &smoothing, storage, size, nullptr); });
 }
 
+auto drawn_by_hand(std::span<const vector_verb> verbs, std::span<const packed_float2> points, std::span<const float> weights, vector_hand hand) -> Stored_paths {
+    hand.unit = 1;
+    hand.pressure = 0.8F;
+    std::ranges::copy(std::array{0.14F, 0.47F, 0.75F, 0.9F, 0.82F, 0.43F}, std::begin(hand.pace));
+    const vector_path path{.verb_count = static_cast<std::uint32_t>(verbs.size()), .seed = 7U};
+    const vector_paths stated{
+        .paths = &path,
+        .path_count = 1U,
+        .verbs = verbs.data(),
+        .verb_count = verbs.size(),
+        .points = points.data(),
+        .point_count = points.size(),
+        .weights = weights.data(),
+        .weight_count = weights.size()
+    };
+    return Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_draw_by_hand(&stated, &hand, storage, size, nullptr); });
+}
+
 auto turn_at(const vector_curve& before, const vector_curve& after) -> double {
     const auto arriving = simd_double(simd_float2(before.end) - simd_float2(before.end_control));
     const auto leaving = simd_double(simd_float2(after.start_control) - simd_float2(after.start));
@@ -102,17 +121,12 @@ TEST_CASE("Samples of a fitted circle keep their time and pressure and lie at th
     CHECK_THAT(samples[count / 2U].distance, Catch::Matchers::WithinRel(std::numbers::pi * radius, 0.01));
 }
 
-TEST_CASE("A path drawn by hand presses as the time since it landed says, whatever its length", "[vector]") {
+TEST_CASE("A line drawn by hand presses as the time since the pen landed says, whatever its length", "[vector]") {
     const auto length = GENERATE(0.01F, 0.1F);
     CAPTURE(length);
     const std::array verbs{vector_verb_move, vector_verb_line};
     const std::array<packed_float2, 2> points{{{0, 0}, {length, 0}}};
-    const vector_path path{.verb_count = 2U, .sample_count = 0U, .seed = 7U, .revision = 0U};
-    const vector_paths line{.paths = &path, .path_count = 1U, .verbs = verbs.data(), .verb_count = 2U, .points = points.data(), .point_count = 2U};
-    const vector_hand hand{
-        .unit = 1, .duration = 0.7F, .lengthening = 0.27F, .pace = {0.14F, 0.47F, 0.75F, 0.9F, 0.82F, 0.43F}, .pressure = 0.8F, .landing = 0.19F, .settling = 0.2F, .lifting = 0.45F, .release = 0.02F
-    };
-    const auto made = Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_draw_by_hand(&line, &hand, storage, size, nullptr); });
+    const auto made = drawn_by_hand(verbs, points, {}, {.duration = 0.7F, .lengthening = 0.27F, .landing = 0.19F, .settling = 0.2F, .lifting = 0.45F, .release = 0.02F});
     const auto samples = made.samples();
     CHECK_THAT(samples.back().time, Catch::Matchers::WithinRel(0.7 * std::pow(static_cast<double>(length) / 0.1, 0.27), 1e-4));
     CHECK_THAT(samples.back().distance, Catch::Matchers::WithinRel(static_cast<double>(length), 1e-4));
@@ -129,10 +143,6 @@ TEST_CASE("A circle drawn by hand takes the time people take for it", "[vector]"
     constexpr auto weight = std::numbers::sqrt2_v<float> / 2;
     const std::array verbs{vector_verb_move, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_close};
     const std::array<packed_float2, 9> points{{{radius, 0}, {radius, radius}, {0, radius}, {-radius, radius}, {-radius, 0}, {-radius, -radius}, {0, -radius}, {radius, -radius}, {radius, 0}}};
-    const std::array weights{weight, weight, weight, weight};
-    const vector_path path{.verb_count = 6U, .sample_count = 0U, .seed = 7U, .revision = 0U};
-    const vector_paths circle{.paths = &path, .path_count = 1U, .verbs = verbs.data(), .verb_count = 6U, .points = points.data(), .point_count = 9U, .weights = weights.data(), .weight_count = 4U};
-    const vector_hand hand{.unit = 1, .duration = 0.305F, .lengthening = 0.37F, .bending = 0.028F, .pace = {0.14F, 0.47F, 0.75F, 0.9F, 0.82F, 0.43F}, .pressure = 0.8F};
-    const auto made = Stored_paths::of([&](void* storage, std::size_t size) { return vector_paths_draw_by_hand(&circle, &hand, storage, size, nullptr); });
+    const auto made = drawn_by_hand(verbs, points, std::array{weight, weight, weight, weight}, {.duration = 0.305F, .lengthening = 0.37F, .bending = 0.028F});
     CHECK_THAT(made.samples().back().time, Catch::Matchers::WithinRel(seconds, 0.2));
 }

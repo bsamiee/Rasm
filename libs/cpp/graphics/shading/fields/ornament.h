@@ -31,7 +31,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_form :
     shading_ornament_form_sides MEANING("Bands run along the sides of the tiles, as in grids, bricks and lattice windows"),
     shading_ornament_form_contact MEANING("Straps leave the middle of each side at the contact angle, as in girih"),
     shading_ornament_form_joins MEANING("Bands join the sides of a tile, as in plaits, knots and Truchet tiles"),
-    shading_ornament_form_drawn MEANING("Bands are listed one by one, straight or bent")
+    shading_ornament_form_drawn MEANING("Bands are listed one by one, straight or bent. Without a list a dot as wide as the strap stands in the middle of each tile")
 } shading_ornament_form;
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_choosing : uint32_t {
@@ -76,12 +76,22 @@ ROWS(shading_ornament_join);
 ROWS(shading_ornament_arc);
 ROWS(shading_ornament_choice);
 
+typedef struct SUBJECT(pattern) shading_ornament_courses {
+    float length PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Length of a tile over the height of its row, 0 for listed tiles") USUAL(1.0F, 4.0F);
+    float offset PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of its length a shifted row starts earlier by");
+    uint32_t offset_every PARAMETER(parameter_unit_one, 0, 16, "Rows from one shifted row to the next, 0 for none");
+    float squash PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Length of a tile in a squashed row over that in the others, met within a half percent") USUAL(0.5F, 2.0F);
+    uint32_t squash_every PARAMETER(parameter_unit_one, 0, 16, "Rows from one squashed row to the next, 0 for none");
+    uint32_t alternating PARAMETER(parameter_unit_one, 0, 1, "1 to give neighbors two kinds, as in a checker");
+} shading_ornament_courses;
+
 typedef struct SUBJECT(pattern) shading_ornament_design {
     shading_ornament_corner_rows corners;
     shading_ornament_tile_rows tiles;
     shading_ornament_join_rows joins;
     shading_ornament_arc_rows arcs;
-    shading_ornament_choice_rows choices MEANING("Drawing of the panel, for listed choices: 0 leaves a tile out, and a strap turns back at its side. 1 and up take the choice of joins one lower");
+    shading_ornament_choice_rows choices MEANING("Drawing of the panel, for listed choices: 0 leaves a tile out, and a strap turns back at its side. 1 and up take the choice of joins one lower, or "
+                                                 "raise the kind of a tile by one less");
     shading_symmetry symmetry MEANING("Turns and mirrors that make one repeat out of what is listed");
     packed_float2 along PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "First step after which it repeats, 0 for a single figure");
     packed_float2 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Second step, 0 for a single figure or a border");
@@ -95,6 +105,8 @@ typedef struct SUBJECT(pattern) shading_ornament_design {
     uint32_t second MEANING("First choice of a second group, which the look takes at a share of its own. 0 for one group");
     uint32_t single PARAMETER(parameter_unit_one, 0, 1, "1 to draw the panel once, as a frame or a letter, 0 to repeat it");
     float split PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Distance from the middle of a side at which a strap meets it, over the side. Two straps then meet each side at two points. 0 for one");
+    uint32_t merged PARAMETER(parameter_unit_one, 0, 1, "1 to leave out the line between two tiles of one kind, so that squares of a drawing run together into letters");
+    shading_ornament_courses courses MEANING("Rows of oblongs in place of listed tiles and of both steps");
 } shading_ornament_design;
 
 // --- [LOOK]
@@ -182,22 +194,24 @@ typedef struct shading_ornament_rows {
     float freed MEANING("The same, weighed by how far it lies from a crossing too");
     float overlap MEANING("Area the bands share where they meet, less what round ends add, for straps of width 1 in a unit of area");
     float crossings MEANING("Part of it where one passes over another");
+    packed_float2 kinds MEANING("Mean of the kinds of its pieces by area, and of their squares");
 } shading_ornament_rows;
 
 ROWS(shading_ornament_rows);
 
-static_assert(sizeof(shading_ornament_design) == 152U && alignof(shading_ornament_design) == 8U && __builtin_offsetof(shading_ornament_design, symmetry) == 80U);
+static_assert(sizeof(shading_ornament_design) == 184U && alignof(shading_ornament_design) == 8U && __builtin_offsetof(shading_ornament_design, symmetry) == 80U);
+static_assert(sizeof(shading_ornament_courses) == 24U && __builtin_offsetof(shading_ornament_design, courses) == 156U);
 static_assert(sizeof(shading_ornament_strap) == 80U && alignof(shading_ornament_strap) == 4U);
 static_assert(sizeof(shading_ornament_end) == 52U && sizeof(shading_ornament_band) == 124U && alignof(shading_ornament_band) == 4U);
 static_assert(sizeof(shading_ornament_piece) == 16U && sizeof(shading_ornament_bucket) == 8U);
-static_assert(sizeof(shading_ornament_rows) == 88U && alignof(shading_ornament_rows) == 4U);
+static_assert(sizeof(shading_ornament_rows) == 96U && alignof(shading_ornament_rows) == 4U);
 
 // --- [FIELD]
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_reading : uint32_t {
     shading_ornament_reading_strap MEANING("Share a strap covers, its height from 0 to 1, the share its inlay covers, and the way along it in joints"),
-    shading_ornament_reading_piece
-    MEANING("Distance to the edge of the strap around the piece, below 0 on the strap, then the kind of the piece, a draw of its own from 0 to 1, and 1 where the strap passes over")
+    shading_ornament_reading_piece MEANING("Distance to the edge of the strap around the piece, below 0 on the strap, then the kind of the piece, a draw of its own from 0 to 1, and 1 where the strap "
+                                           "passes over. Seen from afar each gives its mean and spread")
 } shading_ornament_reading;
 
 typedef struct SUBJECT(pattern) field_ornament {
@@ -207,13 +221,14 @@ typedef struct SUBJECT(pattern) field_ornament {
     field_placement place SUBJECT(pattern);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of the side of a tile, in the lengths of its basis") SUBJECT(pattern);
     shading_ornament_reading reading;
+    shading_border border MEANING("Outline the design runs along, standing in the middle of its width with whole repeats from corner to corner. A width of 0 spreads it over the plane");
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
 #endif
 } field_ornament;
 
-static_assert(sizeof(field_ornament) == 288U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 168U);
+static_assert(sizeof(field_ornament) == 344U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 200U && __builtin_offsetof(field_ornament, border) == 316U);
 
 #ifndef __METAL_VERSION__
 
@@ -290,24 +305,26 @@ shading_ornament_cell_build(const shading_ornament_design* design, const shading
 
 #ifdef __METAL_VERSION__
 
+struct Ornament_place {
+    Dual_vector<2, 2> at MEANING("In sides of a tile, y up");
+    Pattern_period period = {};
+    float reversed MEANING("-1 to pass under where the design passes over, as in a mirror image of it") = 1.0F;
+    int2 part MEANING("Repeats already taken out of the place, or the number of a copy, so that the pieces of each draw their own") = 0;
+};
+
 struct Ornament_sample {
     Dual<2> band MEANING("Share of the pixel a strap covers");
     Dual<2> height MEANING("0 at the ground, 1 at the crown of a strap that passes over");
     Dual<2> inlay MEANING("Share the line along the middle of a strap covers");
     Dual<2> edge MEANING("Distance to the nearest edge of a strap, below 0 inside it, in sides of a tile");
-    float breadth MEANING("Width of the nearest strap, 0 where pieces touch");
+    Dual<2> kind MEANING("Kind of the piece the place lies in, or lies nearest to on a strap");
+    Dual<2> draw MEANING("Draw of that piece from 0 to 1");
+    Dual<2> over MEANING("1 where a strap passes above another");
     float across MEANING("Place across the strap on top, from -1 on its right to 1");
     float along MEANING("Way along it, in joints");
     float2 heading MEANING("Its direction, for brushing and grain");
     uint strand;
-    bool over MEANING("It passes above another here");
-    uint piece MEANING("Piece the place lies in, or lies nearest to on a strap. shading_ornament_no_piece outside every one");
-    uint kind;
     float2 middle MEANING("Middle of that piece, on the tile");
-    int2 address MEANING("Repeat it lies in, the same one tile on");
-    float seen MEANING("Share of the pattern the pixel resolves");
-
-    auto draws(const uint field) const -> float4 { return unit_draws(pcg(uint4(as_type<uint2>(address), piece, field))); }
 };
 
 struct Ornament_line {
@@ -340,31 +357,33 @@ struct Ornament {
         return {static_cast<const device uchar*>(block), block != nullptr ? *static_cast<const device shading_ornament_rows*>(block) : shading_ornament_rows{}};
     }
 
-    [[gnu::always_inline]] auto operator()(
-        const shading_ornament_strap strap, const Dual_vector<2, 2> at, const Pattern_period period = {}, const float angle = 0.0F, const float reversed = 1.0F) const -> Ornament_sample {
+    [[gnu::always_inline]] auto operator()(const shading_ornament_strap strap, const Ornament_place place) const -> Ornament_sample {
         const bool2 open((rows.open & 1U) != 0U, (rows.open & 2U) != 0U);
         const metal::float2x2 cell(float2(rows.along), float2(rows.up));
-        const Repeating_pattern pattern = repeating(shading_symmetry{.turns = 1U}, metal::float2x2(open.x ? float2(0.0F) : cell[0], open.y ? float2(0.0F) : cell[1]), period, angle);
+        const Repeating_pattern pattern = repeating(shading_symmetry{.turns = 1U}, metal::float2x2(open.x ? float2(0.0F) : cell[0], open.y ? float2(0.0F) : cell[1]), place.period);
         const Pattern_copy laid = pattern.copy(pattern.stated(), int2(0));
-        const Dual_vector<2, 2> own = laid.within(at);
+        const Dual_vector<2, 2> own = laid.within(place.at);
         const float2 tiled = pattern.steps * metal::select(float2(0.0F), metal::rint(inverted(pattern.steps) * own.value()), open && !pattern.open);
         const Dual_vector<2, 2> drawn = own - tiled;
-        const float2 share = inverted(cell) * drawn.value();
-        const int2 site = int2(metal::select(metal::floor(share), float2(0.0F), open));
+        const auto shares = inverted(cell) * drawn;
+        const int2 site = int2(metal::select(metal::floor(shares.value()), float2(0.0F), open));
         const float2 moved = cell * float2(site);
-        const float2 within = (share - float2(site) - float2(rows.low)) / float2(rows.span) * float(rows.side);
-        const float2 place = metal::select(metal::clamp(within, 0.0F, float(rows.side) - 0.5F), within, open);
-        const bool held = block != nullptr && metal::all(place >= 0.0F && place < float(rows.side));
-        const View view{strap, bearing(metal::clamp(strap.contact, rows.contact.x, rows.contact.y)), pixel(drawn), reversed};
-        const auto found = [&]() __attribute__((always_inline)) { return walked(pattern, view, drawn.value() - moved, site, uint2(place)); };
+        const auto within = (shares - (float2(site) + float2(rows.low))) * (float(rows.side) / float2(rows.span));
+        const float2 bucket = metal::select(metal::clamp(within.value(), 0.0F, float(rows.side) - 0.5F), within.value(), open);
+        const bool held = block != nullptr && metal::all(bucket >= 0.0F && bucket < float(rows.side));
+        const View view{strap, bearing(metal::clamp(strap.contact, rows.contact.x, rows.contact.y)), pixel(drawn), place.reversed};
+        const auto found = [&]() __attribute__((always_inline)) { return walked(pattern, view, drawn.value() - moved, site + place.part, uint2(bucket)); };
         const auto strayed = [&] {
             const metal_octaves_parameters spectrum{.detail = 8.0F, .roughness = strap.raggedness, .lacunarity = 2.0F};
-            return strap.wander * fbm(strap.seed, spectrum).repeating(period.length, strap.wander_reach)(placed(at.value(), pixel(at))).value;
+            return strap.wander * fbm(strap.seed, spectrum).repeating(place.period.length, strap.wander_reach)(placed(place.at.value(), pixel(place.at))).value;
         };
-        const float2 base = tiled + moved;
-        const auto middle = [&](const int2 step, const float2 inside) { return laid.placed(base + cell * float2(step) + inside); };
-        const auto named = [&](const int2 step) { return pattern.lattice.wrapped(site + step); };
-        return seen(view, drawn - moved, held ? found() : Met{}, strap.wander > 0.0F ? strayed() : 0.0F, laid.axes, middle, named);
+        const auto spanned = [&](const int axis) { return open[axis] ? outline_coverage(within[axis] - 0.5F * float(rows.side), float(rows.side)) : Dual<2>(1.0F); };
+        const auto copied = [&](const int2 step, const shading_ornament_piece piece) {
+            const bool closed = piece.area >= 0.0F;
+            const int2 address = closed ? pattern.lattice.wrapped(site + place.part + step) : int2(0);
+            return Laid_piece{closed ? laid.placed(tiled + moved + cell * float2(step) + float2(piece.middle)) : float2(0.0F), address};
+        };
+        return seen(view, drawn - moved, held ? found() : Met{}, strap.wander > 0.0F ? strayed() : 0.0F, laid.axes, spanned(0) * spanned(1), copied);
     }
 
 private:
@@ -405,6 +424,16 @@ private:
     struct Edges {
         Dual<2> left;
         Dual<2> right;
+    };
+
+    struct Laid_piece {
+        float2 middle;
+        int2 address;
+    };
+
+    struct Told {
+        float2 middle;
+        float2 kind_and_draw;
     };
 
     template <typename Row>
@@ -559,11 +588,12 @@ private:
 
     static auto section_mean(const shading_ornament_strap strap) -> float { return 1.0F - strap.rim / (strap.crown + 1.0F); }
 
-    template <typename Middle, typename Named>
-    [[gnu::always_inline]] auto seen(const View view, const Dual_vector<2, 2> at, const Met met, const float shift, const metal::float2x2 axes, const Middle middle, const Named address) const
+    template <typename Copied>
+    [[gnu::always_inline]] auto seen(const View view, const Dual_vector<2, 2> at, const Met met, const float shift, const metal::float2x2 axes, const Dual<2> area, const Copied copied) const
         -> Ornament_sample {
         const shading_ornament_strap strap = view.strap;
         const float resolved = 1.0F - metal::smoothstep(0.5F, 1.0F, view.footprint * rows.length);
+        const float crossing = metal::saturate(strap.width * strap.width * rows.crossings);
         const float mean = metal::saturate(strap.width * (rows.length + strap.swell * rows.freed - strap.width * rows.overlap - 2.0F * strap.gap * strap.weave * rows.crossings));
         const bool topped = met.top_rank > -INFINITY;
         const bool crossed = met.under_rank > -INFINITY;
@@ -580,51 +610,77 @@ private:
         const float beads = strap.beads > 0U ? 1.0F - 0.5F * strap.contrast : 1.0F;
         const float level_mean = mean * section_mean(strap) * (1.0F - 0.5F * strap.dip) * beads;
 
-        const auto named = [&] {
-            const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
-            return unpacked(met.left ? band.left : band.right);
-        };
         const bool reached = met.near_distance < INFINITY;
-        const Entry side = reached ? named() : Entry{shading_ornament_no_piece, int2(0)};
-        const bool enclosed = side.band != shading_ornament_no_piece;
-        const int2 step = met.near.step + side.step;
-        const shading_ornament_piece piece = enclosed ? shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)) : shading_ornament_piece{};
         const Laid beside = reached ? laid_at(met.near, view, at, shift) : Laid{};
+        const auto named = [&](const bool left) {
+            const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
+            const Entry side = unpacked(left ? band.left : band.right);
+            const auto listed = [&] { return shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)); };
+            const shading_ornament_piece piece = side.band != shading_ornament_no_piece ? listed() : shading_ornament_piece{.area = -1.0F};
+            const Laid_piece own = copied(met.near.step + side.step, piece);
+            return Told{own.middle, float2(float(piece.kind), unit_draws(pcg(uint4(as_type<uint2>(own.address), side.band, strap.seed))).x)};
+        };
+        const Told here = reached ? named(met.left) : Told{};
+        const Told beyond = reached ? named(!met.left) : Told{};
+        const Dual<2> kept = reached ? shape_coverage(-abs(beside.across)) : Dual<2>(1.0F);
+        const auto afar = [&](const Dual<2> near, const float middle, const float spread) {
+            const float drift = near.value - middle;
+            return with<&Dual<2>::variance>(mix(Dual<2>(middle), near, resolved), metal::mix(spread, near.variance, resolved) + resolved * (1.0F - resolved) * drift * drift);
+        };
+        const auto told = [&](const int lane, const float middle, const float spread) {
+            const float change = here.kind_and_draw[lane] - beyond.kind_and_draw[lane];
+            const Dual<2> near = with<&Dual<2>::variance>(kept * change + beyond.kind_and_draw[lane], kept.value * (1.0F - kept.value) * change * change);
+            return afar(beyond_slope(near), middle, spread);
+        };
+        const float spacing = safe_div(1.0F, rows.length);
         return {
-            .band = mix(Dual<2>(mean), upper + lower, resolved),
-            .height = mix(Dual<2>(level_mean), height, resolved),
-            .inlay = mix(Dual<2>(mean * strap.inlay), strap.inlay > 0.0F ? inlay : Dual<2>(), resolved),
-            .edge = reached ? beside.edge : Dual<2>(INFINITY),
-            .breadth = 2.0F * metal::max(beside.half_width, 0.0F),
+            .band = mix(area * mean, upper + lower, resolved),
+            .height = mix(area * level_mean, height, resolved),
+            .inlay = mix(area * (mean * strap.inlay), strap.inlay > 0.0F ? inlay : Dual<2>(), resolved),
+            .edge = reached ? afar(beside.edge, 0.25F * spacing * (1.0F - 2.0F * mean), spacing * spacing / 48.0F) : Dual<2>(INFINITY),
+            .kind = told(0, rows.kinds.x, metal::fdim(rows.kinds.y, rows.kinds.x * rows.kinds.x)),
+            .draw = told(1, 0.5F, 1.0F / 12.0F),
+            .over = afar(Dual<2>(float(crossed && apart > 0.0F)), crossing, crossing * (1.0F - crossing)),
             .across = topped ? top.across.value * safe_div(1.0F, top.half_width) : 0.0F,
             .along = top.along.value,
             .heading = safe_normalize(axes * top.heading),
             .strand = top.strand,
-            .over = crossed && apart > 0.0F,
-            .piece = side.band,
-            .kind = piece.kind,
-            .middle = piece.area >= 0.0F ? middle(step, float2(piece.middle)) : float2(0.0F),
-            .address = piece.area >= 0.0F ? address(step) : int2(0),
-            .seen = resolved
+            .middle = here.middle
         };
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::noinline]] static inline auto ornament_answer(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, const device void* const rows) -> Field_sample {
-    const Ornament_sample found = Ornament::in(rows)(ornament.strap, at);
-    const auto strapped = [&] { return Field_sample(found.band, found.height, found.inlay, Dual<2>(found.along)); };
-    const auto pieced = [&] { return Field_sample(found.edge * ornament.size, Dual<2>(float(found.kind)), Dual<2>(found.draws(ornament.strap.seed).x), Dual<2>(float(found.over))); };
+[[gnu::noinline]] static inline auto ornament_answer(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, const float2 period, const device void* const block) -> Field_sample {
+    constexpr float nowhere = 0x1p20F;
+    const Ornament drawn = Ornament::in(block);
+    const shading_ornament_rows rows = drawn.rows;
+    const float scale = safe_div(1.0F, ornament.size);
+    const float step = metal::length(float2(rows.along));
+    const bool framed = ornament.border.width > 0.0F;
+    const Border_place<2> run = framed ? ornament.border(at, step * ornament.size) : Border_place<2>{};
+    const Dual<2> beside = (0.5F - run.across) * ornament.border.width;
+    const auto bordered = [&] {
+        const auto axes = rotation(float2(rows.along) / step);
+        const float middle = metal::dot(axes[1], float2(rows.up)) * (rows.low.y + 0.5F * rows.span.y);
+        const Dual_vector<2, 2> own{{{run.along * step, run.corner ? Dual<2>(nowhere) : beside * scale + middle}}};
+        return Ornament_place{axes * own, {}, run.mirrored, int2(0, int(2U * run.side) + int(run.mirrored < 0.0F))};
+    };
+    const auto spread = [&] { return Ornament_place{at * scale, Pattern_period(period * scale)}; };
+    const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : spread());
+    const Dual<2> kept = framed ? outline_coverage(beside, float(ornament.border.width)) : Dual<2>(1.0F);
+    const auto strapped = [&] { return Field_sample(found.band * kept, found.height * kept, found.inlay * kept, Dual<2>(found.along)); };
+    const auto pieced = [&] { return Field_sample(found.edge * ornament.size, found.kind, found.draw, found.over); };
     return ornament.reading == shading_ornament_reading_strap ? strapped() : pieced();
 }
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_ornament::operator()(const Field_site at, const Read read) const -> Field_sample {
     const field_ornament own = *this;
-    const auto offset = place_duals(place(read.placed(at, place.basis)));
-    const float scale = safe_div(1.0F, size);
-    return ornament_answer(own, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
+    const Field_site laid = place(read.placed(at, place.basis));
+    const auto offset = place_duals(laid);
+    return ornament_answer(own, Dual_vector<2, 2>{{{offset[0], -offset[1]}}}, laid.period().xy, read.rows(made));
 }
 
 #endif

@@ -24,8 +24,8 @@ namespace Darkroom.Output.Formats;
 internal static class ReferenceSetups {
     private static PresetLibrary<ReferenceLighting> Saved { get; } =
         new(nameof(ReferenceSetups), ReferenceLighting.Json, PlugInSettings.Locations, IO.lift(static () => DarkroomPlugIn.Now)) {
-            Stock = ReferencePreset.Items.Map(static preset =>
-                new Preset<ReferenceLighting>(ContentKeys.Of(nameof(ReferencePreset), hash => hash.Text(preset.Title)).Id, preset.Title, preset.Lighting)).Strict(),
+            Stock = ReferenceLighting.Presets.Map(static preset =>
+                new Preset<ReferenceLighting>(ContentKeys.Of("reference-setup", hash => hash.Text(preset.Key)).Id, preset.Title, preset.Value)).Strict(),
         };
 
     internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
@@ -57,9 +57,9 @@ internal static class ReferenceSetups {
            select kept;
 
     private static IO<Unit> Drawn(CommandRun run)
-        => from held in GradeCommands.Chosen(run.Document, "Reference.Distribution", ReferenceDistribution.Items, static row => row.Title)
+        => from held in GradeCommands.Chosen(run.Document, "Reference.Distribution", ReferenceDistribution.Presets, static preset => preset.Title)
            from seed in Counted(run.Document, "Reference.Seed", int.MaxValue, 0)
-           from kept in Added(run.Document, $"{held.Title} {seed}", held.Ranges.Drawn((uint)seed))
+           from kept in Added(run.Document, $"{held.Title} {seed}", held.Value.Drawn((uint)seed))
            select kept;
 
     private static IO<Unit> Added(RhinoDoc doc, string suggested, ReferenceLighting lighting)

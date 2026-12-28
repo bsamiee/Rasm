@@ -296,11 +296,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                select parameters;
     }
 
-    public sealed record Smooth(Smoothing Smoothing) : MeshEdit {
-        public int Iterations { get; init; } = 1;
-        public Seq<int> Vertices { get; init; }
-    }
-
     public sealed record Displace(Relief Relief) : MeshEdit;
 
     public sealed record SoftenEdges(double Radius) : MeshEdit {
@@ -422,7 +417,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 select made),
             Refine refine => Step.Then<Mesh>(mesh => refine.Scheme.Refined(mesh, refine.Level, refine.NakedEdges, track: false).Map(static made => made.Mesh)),
             Reduce reduce => Step.Write<Mesh>(mesh => reduce.Applied(conditions, mesh).Map(static _ => unit)),
-            Smooth smooth => smooth.Smoothing.Meshes(smooth.Iterations, smooth.Vertices),
             Displace { Relief: MeshDisplacementInfo texture } => Modified(mesh => mesh.WithDisplacement(texture)),
             Displace displace => Step.Write<Mesh>(displace.Relief.Raise),
             SoftenEdges soften => Modified(mesh => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force,

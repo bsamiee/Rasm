@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 typedef struct SUBJECT(light) effect_aurora_electrons {
-    float flux PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, 10.0F, "Energy they bring down, which sets the light") USUAL(0.001F, 0.1F);
+    float flux PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, __FLT_MAX__, "Energy they bring down, which sets the light") USUAL(0.001F, 0.1F);
     float energy PARAMETER(
         parameter_unit_one, 0.1F, 100.0F, "Energy of one of them in keV, which sets how deep they reach. 1 ends the curtain at 137 km, 5 at 107 km and 20 at 94 km, where its hem turns violet")
         USUAL(0.1F, 20.0F);
@@ -33,20 +33,20 @@ typedef struct SUBJECT(light) effect_aurora_electrons {
 
 typedef struct SUBJECT(motion) effect_aurora_sway {
     float depth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far the curtain sways, over the distance from one fold to the next") USUAL(0.0F, 0.5F);
-    float length PARAMETER(parameter_unit_meter, 1.0F, 1.0e+7F, "Distance from one fold to the next") USUAL(2000.0F, 300000.0F);
+    float length PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Distance from one fold to the next") USUAL(2000.0F, 300000.0F);
     float life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which the folds pass from one shape to another, 0 to hold them still") USUAL(1.0F, 300.0F);
 } effect_aurora_sway;
 
 typedef struct SUBJECT(form) effect_aurora_curtains {
     float thickness PARAMETER(parameter_unit_meter, 1.0F, 1.0e+6F, "Thickness of a curtain at half its light wherever its way states no width") USUAL(100.0F, 5000.0F);
     uint32_t count PARAMETER(parameter_unit_one, 1, effect_aurora_curtain_limit, "Curtains side by side along the way") USUAL(1, 5);
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance from one of them to the next") USUAL(5000.0F, 50000.0F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance from one of them to the next") USUAL(5000.0F, 50000.0F);
     effect_aurora_electrons fast MEANING("Electrons that reach deep and glow green");
     effect_aurora_electrons slow MEANING("Electrons that stop high up and glow red");
     effect_aurora_sway folds MEANING("Wide folds");
     effect_aurora_sway curls MEANING("Narrow curls along the folds");
     float ray_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the gaps between rays lose") USUAL(0.0F, 0.9F);
-    float ray_length PARAMETER(parameter_unit_meter, 1.0F, 1.0e+6F, "Distance from one ray to the next along the curtain") USUAL(300.0F, 5000.0F);
+    float ray_length PARAMETER(parameter_unit_meter, 1.0F, __FLT_MAX__, "Distance from one ray to the next along the curtain") USUAL(300.0F, 5000.0F);
     float ray_speed PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Speed at which the rays run along it") USUAL(-10000.0F, 10000.0F);
 } effect_aurora_curtains;
 

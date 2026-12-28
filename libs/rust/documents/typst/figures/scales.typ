@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let finite(value) = value != none and (type(value) != float or not (value.is-nan() or value.is-infinite()))
 
 #let scale(values, extent, domain: auto, count: 5, ticks: auto, kind: auto, base: 10, format: auto) = {
@@ -25,6 +27,9 @@
   let wide-integer = type(low) == int and type(high) == int and calc.max(calc.abs(float(low)), calc.abs(float(high))) >= calc.pow(2, 53)
   let exact = not (custom or logarithmic or temporal) and (wide-integer or decimal in (type(low), type(high)))
   let anchor = if exact and not (low < 0 and high > 0) { decimal(low) } else { decimal(0) }
+
+  // --- [PROJECTION]
+
   let (read, write) = if custom { kind } else if temporal {
     (value => (value - epoch).seconds(), value => {
       let seconds = quantum * int(calc.round(value / quantum))
@@ -56,6 +61,8 @@
     if low < 0 and high > 0 { start * (1 - weight) + end * weight } else { start + (end - start) * weight }
   } else { write((first / unit + delta * fraction) * unit) }
 
+  // --- [TICK_SPACING]
+
   let order(value) = calc.max(-323, calc.floor(calc.log(value)))
   let power(exponent) = calc.pow(10.0, float(exponent))
   let increment(step, minimum: -323) = {
@@ -76,6 +83,9 @@
     } else { () }
   }
   let spacing(low, high) = if high - low == float.inf { high / intervals - low / intervals } else { (high - low) / intervals }
+
+  // --- [TICK_GENERATORS]
+
   let linear(low, high) = {
     let desired = spacing(low, high)
     let step = if desired > 0 and finite(desired) { nice(desired) }
@@ -90,6 +100,7 @@
       range(calc.ceil(index(low)), calc.floor(index(high)) + 1).map(n => anchor + (n * step - phase))
     } else { () }
   }
+
   let calendar() = {
     let minute = int(duration(minutes: 1).seconds())
     let hour = int(duration(hours: 1).seconds())
@@ -112,6 +123,7 @@
     let pattern = if months >= 12 { "[year]" } else if dated and spacing >= day { date } else if dated and civil(low) != civil(high) { date + " " + time } else { time }
     (ticks, pattern)
   }
+
   let logarithms() = {
     let powers = lattice(lower, upper, calc.max(1, nice((upper - lower) / intervals))).map(write)
     let subdivisions = if base == 10 and upper - lower <= intervals {
@@ -124,6 +136,9 @@
       .filter(value => float(low) <= value and value <= float(high)).dedup()
     if candidates.len() >= 2 { candidates } else { linear(float(low), float(high)) }
   }
+
+  // --- [TICK_SELECTION]
+
   let (marks, pattern) = if type(ticks) == function { (ticks((start, end), count), auto) }
     else if ticks != auto { (ticks, auto) }
     else if not usable or count < 1 { ((), auto) }
@@ -137,6 +152,9 @@
   let endpoints = ticks == auto and count > 1 and delta != 0 and marks.len() < 2
   let marks = if endpoints { (low, high) } else { marks }
   let marks = if ticks == auto and start > end { marks.rev() } else { marks }
+
+  // --- [LABELS]
+
   let gaps = if temporal or exact { () } else {
     marks.filter(finite).windows(2).map(((a, b)) => calc.abs(float(b) - float(a))).filter(gap => gap > 0 and finite(gap))
   }
@@ -153,6 +171,7 @@
       [#str(calc.round(number / power(exponent), digits: digits)) × 10#super(str(exponent))]
     }
   } else { [#str(if place == none or endpoints or ticks != auto { value } else { calc.round(float(value), digits: calc.max(0, -place)) })] }
+
   (
     domain: (start, end),
     map: value => {

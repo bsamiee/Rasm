@@ -88,7 +88,6 @@ template <auto Transfer>
             };
             record_digest(state, digest(data));
             verify(state, wrong == indices.end(), wrong == indices.end() ? "" : message());
-            processed(state, static_cast<std::int64_t>(indices.size()), block.length);
         });
     });
 }
@@ -102,7 +101,7 @@ auto register_benchmarks() -> void {
     std::ranges::for_each(
         std::array{std::pair{"render/channel_write", channels<rhino_channel_write>}, std::pair{"render/channel_read", channels<rhino_channel_read>}}, [](const auto& workload) static {
             const auto& [name, run] = workload;
-            benchmark::RegisterBenchmark(name, run)->ArgNames({"width", "height"})->Args({1920, 1080})->Args({3840, 2160});
+            benchmark::RegisterBenchmark(name, run)->ArgNames({"width", "height"})->Args({3840, 2160});
         });
 }
 

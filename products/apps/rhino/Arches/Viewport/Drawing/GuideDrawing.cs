@@ -1,7 +1,7 @@
 using System.Numerics;
 using Arches.Placement;
 using Rasm.Geometry.Curves;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;

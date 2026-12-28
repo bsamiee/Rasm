@@ -286,8 +286,13 @@ public closed partial record StateShape {
         => this switch {
             Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).Map(static item => item.Name),
             Cases cased => cased.Unmarshal(value).Bind(row => cased.Variants.At(row.Index)).Map(static held => held.Name),
-            Value or Record or Sequence or Mapping or Maybe => None,
+            Maybe { Inner: var inner } => inner.Read(new Held(value)).Match(Some: inner.Named, None: static () => Some(nameof(None))),
+            Value or Record or Sequence or Mapping => None,
         };
+
+    private sealed record Held(object Value) : IShapeReader<Option<object>> {
+        public Option<object> Read<T>() where T : notnull => Value is Option<T> option ? option.Map(static object (inner) => inner) : Some(Value);
+    }
 
     internal static Option<TAttribute> Stated<TAttribute>(Seq<IGenericCustomAttributeProvider> sources) where TAttribute : Attribute
         => sources.Choose(static source => Optional(source.GetCustomAttribute<TAttribute>(inherit: true))).Head;

@@ -17,7 +17,7 @@ constant bool draws_color [[function_constant(vector_result_constant_color)]];
 constant bool draws_coverage [[function_constant(vector_result_constant_coverage)]];
 constant bool draws_identity [[function_constant(vector_result_constant_identity)]];
 
-// --- [RESOURCES] -----------------------------------------------------------------------
+// --- [RESOURCES]
 
 const device uchar* constant drawing_bytes [[buffer(0)]];
 const device vector_level* constant levels [[buffer(1)]];
@@ -79,14 +79,14 @@ struct Pixel_progress {
     uint open MEANING("Level the walk is in");
     uint hidden MEANING("Level whose clip leaves this region out");
     uint depth;
-    uint top MEANING("Name of the topmost node of this region");
+    uint top MEANING("Name of the topmost node of this region, 0 for the page");
     packed_float4 color MEANING("Of the regions finished, weighed by area");
     float shape;
     float widest MEANING("Area of the largest region so far");
     uint identity;
     bool finished;
 
-    static auto start() -> Pixel_progress { return {Pixel_region::whole(), 0U, vector_none, vector_none, 0U, vector_none, packed_float4(0.0F), 0.0F, 0.0F, vector_none, false}; }
+    static auto start() -> Pixel_progress { return {Pixel_region::whole(), 0U, vector_none, vector_none, 0U, 0U, packed_float4(0.0F), 0.0F, 0.0F, 0U, false}; }
 };
 
 static_assert(sizeof(Held_level) == vector_held_bytes && sizeof(Pixel_progress) == vector_progress_bytes);
@@ -97,77 +97,52 @@ struct Ramp_rows {
     const device packed_float4* boxes;
 };
 
-struct Window_rows {
-    constant vector_window& window;
-    constant vector_batch* batches;
-    Drawing_block drawing;
-    const device vector_level* levels;
-    const device vector_placed* placed;
-    const device vector_strip* strips;
-    const device vector_reference* references;
-    Ramp_rows ramps;
-    Tile_outlines outlines;
-};
-
 template <typename Levels>
 struct Pixel_compositor {
-    Window_rows rows;
-    vector_tile_list list;
+    Tile_region region;
+    constant vector_batch* batches;
+    Ramp_rows ramps;
     uint2 pixel;
     Levels held;
 
     // --- [LEVELS]
 
-    auto inside(const uint level, const uint around) const -> bool { return level != vector_none && level >= around && level < rows.levels[around].last; }
+    auto inside(const uint level, const uint around) const -> bool { return level != vector_none && level >= around && level < region.levels[around].last; }
 
-    auto flagged(const uint level, const vector_level_flags flag) const -> bool { return level != vector_none && (rows.levels[level].flags & flag) != 0; }
+    auto flagged(const uint level, const vector_level_flags flag) const -> bool { return level != vector_none && (region.levels[level].flags & flag) != 0; }
 
-    auto level_at(const uint reference) const -> uint { return reference < list.count ? uint(rows.placed[rows.references[list.first + reference].placed].level) : uint(vector_none); }
-
-    auto mask_value(const device vector_level& level, const thread Held_level& drawn) const -> float {
-        const float4 color(drawn.color);
-        const float3 over = color.rgb + (1.0F - color.a) * float4(level.backdrop).rgb;
-        const float read = (level.flags & vector_level_flags_luminosity) != 0 ? metal::dot(over, float3(0.3F, 0.59F, 0.11F)) : color.a;
-        const float value = (level.flags & vector_level_flags_inverted) != 0 ? 1.0F - read : read;
-        const auto curved = [&] {
-            const device float* const values = rows.drawing.values() + level.first_value;
-            const float at = metal::saturate(value) * float(level.value_count - 1U);
-            const uint below = metal::min(uint(at), level.value_count - 1U);
-            return metal::mix(values[below], values[metal::min(below + 1U, level.value_count - 1U)], at - float(below));
-        };
-        return level.value_count > 0U ? curved() : value;
-    }
+    auto level_at(const uint reference) const -> uint { return reference < region.list.count ? uint(region.placed[region.references[region.list.first + reference].placed].level) : uint(vector_none); }
 
     // --- [COVERAGE]
 
-    [[gnu::noinline]] auto share_inside(const uint tile, const vector_fill_rule rule, const bool linear, thread Pixel_region& region) const -> float {
+    [[gnu::noinline]] auto share_inside(const uint tile, const vector_fill_rule rule, const bool linear, thread Pixel_region& seen) const -> float {
         const auto sampled = [&] {
-            const Pixel_samples drawn = rows.outlines.samples(tile, rule, pixel);
-            const bool within = drawn.holds(region.sample);
-            region.own = within ? region.own.shared(drawn) : region.own.without(drawn);
+            const Pixel_samples drawn = region.outlines.samples(tile, rule, pixel);
+            const bool within = drawn.holds(seen.sample);
+            seen.own = within ? seen.own.shared(drawn) : seen.own.without(drawn);
             return float(within);
         };
         const auto exact = [&] {
-            const float area = rows.outlines.area(tile, rule, pixel);
+            const float area = region.outlines.area(tile, rule, pixel);
             const auto edged = [&] {
-                region.divided = region.edge != vector_none && region.edge != tile;
-                region.blended = region.blended || (linear && region.taken == 0U);
-                region.edge = tile;
-                region.area = area;
-                return region.blended ? area : float(region.taken == 0U);
+                seen.divided = seen.edge != vector_none && seen.edge != tile;
+                seen.blended = seen.blended || (linear && seen.taken == 0U);
+                seen.edge = tile;
+                seen.area = area;
+                return seen.blended ? area : float(seen.taken == 0U);
             };
             return area > 0.0F && area < 1.0F ? edged() : area;
         };
-        return tile == vector_none ? 1.0F : region.sample != vector_none ? sampled() : exact();
+        return tile == vector_none ? 1.0F : seen.sample != vector_none ? sampled() : exact();
     }
 
     // --- [PAINT]
 
     [[gnu::noinline]] auto ink(const device vector_placed& shape, const device vector_item& item) const -> float4 {
-        constant vector_window& window = rows.window;
+        constant vector_window& window = region.outlines.window;
         const metal::float3x3 view = transform(window.matrix);
         const auto copies = [&] {
-            const metal::float3x2 around = transform(rows.batches[shape.batch].transform);
+            const metal::float3x2 around = transform(batches[shape.batch].transform);
             return view * metal::float3x3(float3(around[0], 0.0F), float3(around[1], 0.0F), float3(around[2], 1.0F));
         };
         const auto framed = [&]() -> metal::float3x3 {
@@ -183,20 +158,20 @@ struct Pixel_compositor {
         const metal::float3x3 matrix = framed();
         const metal::float3x3 inverse = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
-        const float4 color =
-            paint_color(rows.drawing.paints()[item.paint], rows.ramps.stops, rows.ramps.points, rows.ramps.boxes, window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
+        const float4 color = paint_color(region.drawing.paints()[item.paint], ramps.stops, ramps.points, ramps.boxes, window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
         return color * premultiply(float4(shape.tint));
     }
 
     auto dissolved(const Blending_mode_code mode, const float4 color, const uint seed) const -> float4 {
-        const uint2 page = pixel + uint2(rows.window.origin[0], rows.window.origin[1]);
+        constant vector_window& window = region.outlines.window;
+        const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
         return mode == blending_mode_code_dissolve ? packed_layer(color).dissolved(dissolve_threshold(page, seed)).packed() : color;
     }
 
     // --- [STEPS]
 
     auto closed(thread Pixel_progress& at) const -> void {
-        const device vector_level& level = rows.levels[at.open];
+        const device vector_level& level = region.levels[at.open];
         const auto joined = [&] {
             const Held_level top = held[at.depth];
             const Held_level below = held[at.depth - 1U];
@@ -204,9 +179,10 @@ struct Pixel_compositor {
                 const float share = level.opacity * top.mask;
                 const float shape = (level.flags & vector_level_flags_shaped) != 0 ? top.shape * share : top.shape;
                 const auto mode = static_cast<Blending_mode_code>(level.blend_mode);
-                return below.under(flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), at.open), shape);
+                return below.under(flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), level.id), shape);
             };
-            held[at.depth - 1U] = (level.flags & vector_level_flags_mask) != 0 ? below.masked(mask_value(level, top)) : composited();
+            held[at.depth - 1U] =
+                (level.flags & vector_level_flags_mask) != 0 ? below.masked(mask_value(level, region.drawing.values(), region.outlines.window.encoding, float4(top.color))) : composited();
             at.depth -= 1U;
         };
         (level.flags & vector_level_flags_held) != 0 ? joined() : void();
@@ -217,19 +193,12 @@ struct Pixel_compositor {
         const uint child = fold(
             Steps<vector_nesting_limit>(),
             target,
-            [&](const uint, const uint level) { return uint(rows.levels[level].parent); },
-            [&](const uint level) { return rows.levels[level].parent != at.open; });
-        const device vector_level& level = rows.levels[child];
+            [&](const uint, const uint level) { return uint(region.levels[level].parent); },
+            [&](const uint level) { return region.levels[level].parent != at.open; });
+        const device vector_level& level = region.levels[child];
         const auto clipped = [&] {
-            const uint clip = level.clip;
-            const Strip_place place = clip != vector_none ? strip_at(rows.placed[clip], pixel / vector_tile_side) : Strip_place{vector_none, 0U};
-            const auto crossed = [&] {
-                const vector_strip strip = rows.strips[place.strip];
-                const bool edge = (strip.crossed & place.bit()) != 0U;
-                const vector_fill_rule rule = rows.drawing.items()[rows.placed[clip].item].fill_rule;
-                return edge || (strip.covered & place.bit()) != 0U ? share_inside(edge ? place.row_in(strip) : uint(vector_none), rule, false, at.region) : 0.0F;
-            };
-            return place.strip != vector_none ? crossed() : 0.0F;
+            const Shape_tile clip = region.clip_of(child);
+            return clip.met() ? share_inside(clip.row, region.drawing.items()[region.placed[level.clip].item].fill_rule, false, at.region) : 0.0F;
         };
         const bool shown = (level.flags & vector_level_flags_clipped) == 0 || clipped() > 0.0F;
         const auto entered = [&] {
@@ -244,15 +213,15 @@ struct Pixel_compositor {
     }
 
     auto painted(thread Pixel_progress& at) const -> void {
-        const vector_reference reference = rows.references[list.first + at.reference];
-        const device vector_placed& shape = rows.placed[reference.placed];
-        const device vector_item& item = rows.drawing.items()[shape.item];
+        const vector_reference reference = region.references[region.list.first + at.reference];
+        const device vector_placed& shape = region.placed[reference.placed];
+        const device vector_item& item = region.drawing.items()[shape.item];
         const auto mode = static_cast<Blending_mode_code>(item.blend_mode);
-        const float share = share_inside(reference.tile, item.fill_rule, at.reference + 1U >= list.linear, at.region);
+        const float share = share_inside(reference.tile, item.fill_rule, at.reference + 1U >= region.list.linear, at.region);
         const auto laid = [&] {
             const Held_level below = held[at.depth];
             held[at.depth] = below.under(flagged(at.open, vector_level_flags_knockout), mode, share * dissolved(mode, ink(shape, item), item.id), share);
-            at.top = flagged(at.open, vector_level_flags_unseen) ? at.top : uint(item.id);
+            at.top = share < 0.5F || flagged(at.open, vector_level_flags_unseen) ? at.top : uint(item.id);
         };
         share > 0.0F && !at.region.divided ? laid() : void();
         at.reference += 1U;
@@ -263,17 +232,17 @@ struct Pixel_compositor {
         at.open = vector_none;
         at.hidden = vector_none;
         at.depth = 0U;
-        at.top = vector_none;
+        at.top = 0U;
         held[0] = Held_level::on(page, 1.0F);
     }
 
     auto gathered(thread Pixel_progress& at, const float4 page) const -> void {
-        const thread Pixel_region& region = at.region;
-        const bool sampled = region.sample != vector_none;
-        const bool last = sampled ? region.taken + 1U >= rows.window.regions : region.edge == vector_none || region.blended || region.taken > 0U;
-        const float exact = region.edge == vector_none || region.blended ? 1.0F : region.taken == 0U ? region.area : 1.0F - region.area;
-        const float weight = !sampled ? exact : last ? region.left.area() : region.own.area();
-        const Pixel_samples left = region.left.without(region.own);
+        const thread Pixel_region& seen = at.region;
+        const bool sampled = seen.sample != vector_none;
+        const bool last = sampled ? seen.taken + 1U >= region.outlines.window.regions : seen.edge == vector_none || seen.blended || seen.taken > 0U;
+        const float exact = seen.edge == vector_none || seen.blended ? 1.0F : seen.taken == 0U ? seen.area : 1.0F - seen.area;
+        const float weight = !sampled ? exact : last ? seen.left.area() : seen.own.area();
+        const Pixel_samples left = seen.left.without(seen.own);
         const Held_level drawn = held[0];
         at.color = packed_float4(float4(at.color) + weight * float4(drawn.color));
         at.shape += weight * drawn.shape;
@@ -281,7 +250,7 @@ struct Pixel_compositor {
         at.widest = metal::max(at.widest, weight);
         at.finished = last || (sampled && !left.any());
         at.region.taken += 1U;
-        sampled && !at.finished ? void(at.region = Pixel_region::around(left, region.taken)) : void();
+        sampled && !at.finished ? void(at.region = Pixel_region::around(left, seen.taken)) : void();
         restarted(at, page);
     }
 
@@ -294,7 +263,7 @@ struct Pixel_compositor {
             at.region = Pixel_region::around(Pixel_samples::whole(), 0U);
             restarted(at, page);
         };
-        leaves ? closed(at) : skips ? void(at.reference += 1U) : target != at.open ? opened(at, target) : at.reference < list.count ? painted(at) : gathered(at, page);
+        leaves ? closed(at) : skips ? void(at.reference += 1U) : target != at.open ? opened(at, target) : at.reference < region.list.count ? painted(at) : gathered(at, page);
         at.region.divided ? divided() : void();
     }
 
@@ -330,27 +299,34 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto window_rows() -> Window_rows {
-    return {*drawn_window, batches, {drawing_bytes}, levels, placed_shapes, strips, references, {ramp_stops, mesh_points, mesh_boxes}, {*drawn_window, tiles, segments, areas}};
+template <typename Levels>
+[[gnu::always_inline]] auto compositor(const uint2 pixel, const Levels held) -> Pixel_compositor<Levels> {
+    constant vector_window& window = *drawn_window;
+    const uint2 tile = pixel / vector_tile_side;
+    return {
+        {levels, placed_shapes, strips, references, {drawing_bytes}, {window, tiles, segments, areas}, lists[tile_index(window, tile)], tile},
+        batches,
+        {ramp_stops, mesh_points, mesh_boxes},
+        pixel,
+        held
+    };
 }
 
 auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uint2(drawn_window->place[0], drawn_window->place[1]) + uint2(drawn_window->first[0], drawn_window->first[1]); }
 
-auto composited(const uint tile, const uint2 pixel, const float4 page) -> Pixel_progress {
+auto composited(const uint2 pixel, const float4 page) -> Pixel_progress {
     metal::array<Held_level, vector_held_levels + 1U> held;
     held[0] = Held_level::on(page, 1.0F);
     Pixel_progress progress = Pixel_progress::start();
-    const Pixel_compositor<thread Held_level*> compositor{window_rows(), lists[tile], pixel, &held[0]};
-    compositor(progress, page);
+    compositor<thread Held_level*>(pixel, &held[0])(progress, page);
     return progress;
 }
 
-auto continued(constant vector_deep_request& request, device Pixel_progress& saved, device Held_level* const held, const uint tile, const uint2 pixel, const float4 page) -> Pixel_progress {
+auto continued(constant vector_deep_request& request, device Pixel_progress& saved, device Held_level* const held, const uint2 pixel, const float4 page) -> Pixel_progress {
     const bool begins = request.round == 0U;
     begins ? void(held[0] = Held_level::on(page, 1.0F)) : void();
     Pixel_progress progress = begins ? Pixel_progress::start() : Pixel_progress(saved);
-    const Pixel_compositor<device Held_level*> compositor{window_rows(), lists[tile], pixel, held};
-    compositor(progress, page);
+    compositor<device Held_level*>(pixel, held)(progress, page);
     saved = progress;
     return progress;
 }
@@ -362,10 +338,8 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
 [[kernel]] void vector_composite(const Picture_results results) {
     constant vector_window& window = *drawn_window;
     const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
-    const uint2 tile = pixel / vector_tile_side;
-    const uint at = tile.y * window_grid(window).x + tile.x;
-    const auto drawn = [&] { results.write(window, pixel, composited(at, pixel, float4(window.background))); };
-    window_drawn(window, pixel) && lists[at].deep == vector_none ? drawn() : void();
+    const auto drawn = [&] { results.write(window, pixel, composited(pixel, float4(window.background))); };
+    window_drawn(window, pixel) && lists[tile_index(window, pixel / vector_tile_side)].deep == vector_none ? drawn() : void();
 }
 
 [[kernel]] void vector_composite_deep(const Picture_results results,
@@ -380,7 +354,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     const uint2 pixel = uint2(tile % across, tile / across) * vector_tile_side + uint2(position.x % vector_tile_side, position.x / vector_tile_side);
     const size_t index = size_t(position.y) * vector_tile_pixels + position.x;
     const auto drawn = [&] {
-        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, tile, pixel, float4(window.background));
+        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, pixel, float4(window.background));
         progress.finished ? results.write(window, pixel, progress) : void();
     };
     const bool unfinished = request.round == 0U || !saved[index].finished;
@@ -402,9 +376,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     return {float4(metal::fma(float2(pixel) / float2(request.page), float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), tile};
 }
 
-[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 {
-    return float4(composited(in.tile, window_pixel(in.position.xy), backdrop).color);
-}
+[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 { return float4(composited(window_pixel(in.position.xy), backdrop).color); }
 
 [[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]],
     const float4 backdrop [[color(0)]],
@@ -415,7 +387,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     const uint2 within = pixel % vector_tile_side;
     const size_t index = size_t(lists[in.tile].deep - request.first) * vector_tile_pixels + within.y * vector_tile_side + within.x;
     const auto drawn = [&] {
-        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, in.tile, pixel, backdrop);
+        const Pixel_progress progress = continued(request, saved[index], held + index * request.held, pixel, backdrop);
         return progress.finished ? float4(progress.color) : backdrop;
     };
     return request.round == 0U || !saved[index].finished ? drawn() : backdrop;

@@ -138,7 +138,7 @@ public sealed class ThemeTests {
             using FontCollection fonts = CanvasAppearance.Typography();
             HostAppearance platform = new(
                 new(new Unicolour(ColourSpace.Rgb, 0, 0, 0), new Unicolour(ColourSpace.Rgb, 1, 1, 1), new Unicolour(ColourSpace.Rgb, 0, 0, 1)),
-                TextFace.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), fonts);
+                TextStyle.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), fonts);
             HostAppearance normal = CanvasAppearance.Of(platform, Skin.DefaultDim, ShadeState.Normal);
             HostAppearance disabled = CanvasAppearance.Of(platform, Skin.DefaultDim, new ShadeState(Disabled: true));
             Assert.True(disabled.ColorScheme.Ground.RelativeLuminance > normal.ColorScheme.Ground.RelativeLuminance);

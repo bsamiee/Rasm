@@ -1,7 +1,9 @@
-#![feature(float_conversions, integer_casts, mut_restriction, never_type, nonpoison_rwlock, sync_nonpoison)]
+#![feature(deref_patterns, float_conversions, integer_casts, mut_restriction, nonpoison_rwlock, sync_nonpoison)]
 #![cfg_attr(feature = "interchange", feature(convert_float_to_int))]
 
 // --- [MODULES] -------------------------------------------------------------------------
+
+// --- [WORKSPACE]
 
 pub mod formulas;
 pub mod grid;
@@ -35,5 +37,5 @@ pub mod xlsx;
 
 #[cfg(feature = "interchange")]
 pub use errors::{RowError, WorkbooksError};
-pub use schema::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
+pub use schema::{CellViolation, Field, FieldId, FieldKind, FieldViolation, Link, ModelError, RecordId, Relation, Sheet, SheetId, Workbook, WorkbookId};
 pub use workspace::{Changes, Content, Edit, Output, Record, Snapshot, Workspace};

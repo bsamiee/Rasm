@@ -70,9 +70,9 @@ struct Layout_record {
     std::vector<Address> choices;
     std::vector<material_set_corner> edges;
 
-    std::vector<const char* _Nullable> kinds;
+    std::map<std::uint32_t, const char* _Nullable> kinds;
     std::map<std::uint32_t, const char* _Nullable> lots;
-    std::vector<std::uint32_t> joints;
+    std::vector<std::pair<std::uint32_t, const char* _Nullable>> joints;
 };
 
 struct Unit_search {
@@ -515,7 +515,7 @@ auto reason_of(material_unit_listing listing) -> std::string_view {
     case material_unit_listing_arched:
         return "a pattern with an arch in it is not listed yet";
     case material_unit_listing_drawn:
-        return "random ashlar and setts in fans are not listed yet";
+        return "setts laid in rings are not listed yet";
     }
     __builtin_verbose_trap("material_unit_listing", "the listing is no enumerator");
 }
@@ -545,7 +545,10 @@ auto layout_record(const material_design& design, std::span<const material_node>
             const auto places = [&](std::string_view record) {
                 return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
             };
-            const auto number = [&](const Address& at) { return got<material_lot>(made.at(at)).name; };
+            const auto numbered = [&](std::string_view record, auto number) {
+                return std::views::zip(places(record) | std::views::transform(number), named(design, surface - 1U, inner, record)) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>();
+            };
+
             const auto objects = places("material_unit_object");
             const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
             return Layout_record{
@@ -556,10 +559,10 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 .objects = objects,
                 .choices = places("material_unit_choice"),
                 .edges = edges_of(made, objects, object),
-                .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
-                .kinds = named(design, surface - 1U, inner, "material_unit_kind"),
-                .lots = std::views::zip(places("material_lot") | std::views::transform(number), named(design, surface - 1U, inner, "material_lot"))
-                        | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
+                .joints = std::views::zip(places("material_joint_width") | std::views::transform(joint), named(design, surface - 1U, inner, "material_joint_width"))
+                          | std::ranges::to<std::vector<std::pair<std::uint32_t, const char* _Nullable>>>(),
+                .kinds = numbered("material_unit_kind", [&](const Address& at) { return got<material_unit_kind>(made.at(at)).name; }),
+                .lots = numbered("material_lot", [&](const Address& at) { return got<material_lot>(made.at(at)).name; }),
             };
         };
         return layout != parts.end() ? std::optional{found()} : std::nullopt;
@@ -695,9 +698,10 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         const auto corners = std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count);
         const auto shapes = parted(corners, std::abs(face.facing.z) > 0.0F ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
         const auto held = [&](const Shape& shape) {
+            constexpr auto inward = 0x1p-13;
             const auto extents = cavc::getExtents(shape.outline);
-            const auto x = std::clamp(double{unit.middle.x}, extents.xMin, extents.xMax);
-            const auto y = std::clamp(double{unit.middle.y}, extents.yMin, extents.yMax);
+            const auto x = std::clamp(double{unit.middle.x}, extents.xMin, std::max(extents.xMin, extents.xMax - inward));
+            const auto y = std::clamp(double{unit.middle.y}, extents.yMin, std::max(extents.yMin, extents.yMax - inward));
             return std::abs(face.facing.z) == 0.0F || (x >= double{face.low.x} && x < double{face.high.x} && y >= double{face.low.y} && y < double{face.high.y});
         };
         return std::ranges::fold_left(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, const auto& entry) {
@@ -747,7 +751,22 @@ auto joint_sides(const Set_units& found) -> std::vector<Joint_side> {
     return sides;
 }
 
-auto facing(std::span<const Joint_side> sides, const Set_units& found, double widest) -> std::vector<Joint_pair> {
+auto repeated(const std::vector<Joint_side>& own, simd_double2 repeat) -> std::vector<Joint_side> {
+    constexpr std::array<simd_double2, 5U> steps{{{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {1.0, -1.0}}};
+    const auto stands = [&](simd_double2 step) { return (step.x == 0.0 || repeat.x > 0.0) && (step.y == 0.0 || repeat.y > 0.0); };
+    const auto moved = [&](const auto& entry) {
+        const auto& [copy, step] = entry;
+        return own | std::views::transform([first = static_cast<std::size_t>(copy) * own.size(), shift = step * repeat](Joint_side side) {
+            side.from += shift;
+            side.before += first;
+            side.after += first;
+            return side;
+        });
+    };
+    return std::views::enumerate(steps | std::views::filter(stands) | std::ranges::to<std::vector>()) | std::views::transform(moved) | std::views::join | std::ranges::to<std::vector>();
+}
+
+auto facing(std::span<const Joint_side> sides, std::size_t own, const Set_units& found, double widest) -> std::vector<Joint_pair> {
     constexpr auto touching = 1e-6;
     constexpr auto shortest = 1e-5;
     constexpr auto opposite = -0.9999;
@@ -761,7 +780,7 @@ auto facing(std::span<const Joint_side> sides, const Set_units& found, double wi
     index.finish();
     std::vector<Joint_pair> pairs{};
     std::vector<std::size_t> stack{};
-    std::ranges::for_each(std::views::indices(sides.size()), [&](std::size_t first) {
+    std::ranges::for_each(std::views::indices(own), [&](std::size_t first) {
         const auto& side = sides[first];
         const auto [low, high] = box(side);
         const auto met = [&](std::size_t second) {
@@ -771,7 +790,7 @@ auto facing(std::span<const Joint_side> sides, const Set_units& found, double wi
             const auto end = simd_dot(across, side.along);
             const Joint_pair pair{.first = first, .second = second, .gap = std::max(gap, 0.0), .low = std::max(end - other.length, 0.0), .high = std::min(end, side.length)};
             const bool straight = side.bulge == 0.0 && other.bulge == 0.0 && simd_dot(side.along, other.along) < opposite;
-            const bool apart = side.unit != other.unit && found.units[side.unit].region == found.units[other.unit].region;
+            const bool apart = (side.unit != other.unit || second >= own) && found.units[side.unit].region == found.units[other.unit].region;
             pairs.append_range(std::views::repeat(pair, first < second && straight && apart && gap >= -touching && gap <= reach && pair.high - pair.low > shortest ? 1 : 0));
             return true;
         };
@@ -780,13 +799,16 @@ auto facing(std::span<const Joint_side> sides, const Set_units& found, double wi
     return pairs;
 }
 
-auto joints_of(const Set_units& found, std::span<const std::uint32_t> names, double widest) -> std::vector<material_set_joint> {
-    auto sides = joint_sides(found);
-    const auto pairs = sides.empty() ? std::vector<Joint_pair>{} : facing(sides, found, widest);
+auto joints_of(const Set_units& found, std::span<const std::pair<std::uint32_t, const char* _Nullable>> names, simd_double2 repeat, double widest) -> std::vector<material_set_joint> {
+    const auto own = joint_sides(found);
+    auto sides = repeated(own, repeat);
+    const auto pairs = own.empty() ? std::vector<Joint_pair>{} : facing(sides, own.size(), found, widest);
     std::ranges::for_each(pairs, [&](const Joint_pair& pair) {
+        auto& other = sides[pair.second % own.size()];
         sides[pair.first].gap = std::min(sides[pair.first].gap, pair.gap);
-        sides[pair.second].gap = std::min(sides[pair.second].gap, pair.gap);
+        other.gap = std::min(other.gap, pair.gap);
     });
+    std::ranges::for_each(std::views::iota(own.size(), sides.size()), [&](std::size_t copy) { sides[copy].gap = sides[copy % own.size()].gap; });
     const auto middle = [&](const Joint_pair& pair) {
         constexpr auto touching = 1e-6;
         const auto& side = sides[pair.first];
@@ -813,12 +835,14 @@ auto joints_of(const Set_units& found, std::span<const std::uint32_t> names, dou
             return packed_float2{static_cast<float>(point.x), static_cast<float>(point.y)};
         };
         const auto entry = std::size_t{std::max(side.joint, other.joint)};
+        const auto [number, name] = entry > 0U && entry <= names.size() ? names[entry - 1U] : std::pair<std::uint32_t, const char* _Nullable>{};
         return material_set_joint{
+            .joint_name = name,
             .from = place(low),
             .to = place(high),
             .bulge = 0.0F,
             .width = static_cast<float>(pair.gap),
-            .joint = entry > 0U && entry <= names.size() ? names[entry - 1U] : 0U,
+            .joint = number,
             .region = found.units[side.unit].region,
             .units = {static_cast<std::uint32_t>(side.unit), static_cast<std::uint32_t>(other.unit)}
         };
@@ -857,9 +881,12 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
 
 auto write(const Layout_record& record, const Set_units& found, Unit_count count, material_unit_list& list) -> void {
     const auto name = [&](auto& row) {
-        const auto lot = record.lots.find(row.lot);
-        row.kind_name = row.kind > 0U && row.kind <= record.kinds.size() ? record.kinds[row.kind - 1U] : nullptr;
-        row.lot_name = lot != record.lots.end() ? lot->second : nullptr;
+        const auto called = [](const auto& names, std::uint32_t number) static {
+            const auto found = names.find(number);
+            return found != names.end() ? found->second : nullptr;
+        };
+        row.kind_name = called(record.kinds, row.kind);
+        row.lot_name = called(record.lots, row.lot);
     };
     std::ranges::for_each(count.tallies, name);
     std::ranges::for_each(count.orders, name);
@@ -952,7 +979,10 @@ auto set_out(const Library& library, const Layout_record& record, const material
                     .transform([&](const Set_units& found) {
                         auto cut = cut_out(record, found, regions, measure);
                         cut.repeat = measure.repeat;
-                        cut.joints = joints_of(cut, record.joints, double{measure.widest});
+                        const bool once = request.region_count == 0U && record.edges.empty();
+                        const auto across = [&](float limit, float repeat) { return once && !std::isfinite(limit) ? double{repeat} : 0.0; };
+                        const simd_double2 repeat{across(measure.low.x, measure.repeat.x), across(measure.low.y, measure.repeat.y)};
+                        cut.joints = joints_of(cut, record.joints, repeat, double{measure.widest});
                         return cut;
                     });
             });
@@ -973,44 +1003,43 @@ auto prepared(const material_design& design, std::optional<const material_instan
 }
 
 }
-}
 
 // --- [INTERFACE]
 
-auto material_design_units_read(const material_design* design,
+extern "C" auto material_design_units_read(const material_design* design,
     const material_instance* _Nullable instance,
     const material_unit_request* request,
     material_unit_list* list,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto stated = data::outcomes::borrowed(instance);
-        return graphics::materials::prepared(*design, stated, *request).and_then([&](const auto& held) {
+        return prepared(*design, stated, *request).and_then([&](const auto& held) {
             const auto& [library, record] = held;
-            return graphics::materials::set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const graphics::materials::Set_units& found) {
-                graphics::materials::write(record, found, graphics::materials::counted(found.units, found.corners, request->saw), *list);
+            return set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
+                write(record, found, counted(found.units, found.corners, request->saw), *list);
             });
         });
     }));
 }
 
-auto material_design_starts_read(const material_design* design,
+extern "C" auto material_design_starts_read(const material_design* design,
     const material_instance* _Nullable instance,
     const material_unit_request* request,
     material_unit_start* _Nullable starts,
     size_t capacity,
     size_t* count,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
+    return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         constexpr std::array landings{material_landing_ends, material_landing_joint, material_landing_middle};
         const auto stated = data::outcomes::borrowed(instance);
         const auto measured = [&](const auto& held) {
             const auto& [library, record] = held;
-            return data::outcomes::traverse(std::views::cartesian_product(landings, landings), [&](const auto& landing) {
+            const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
+            return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
-                return graphics::materials::set_out(library, graphics::materials::landed(record, along, up), *request, stated ? stated->object : 0U)
-                    .transform([&](const graphics::materials::Set_units& found) {
-                        return graphics::materials::start_of(found, graphics::materials::counted(found.units, found.corners, request->saw), along, up);
-                    });
+                return set_out(library, landed(record, along, up), *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
+                    return start_of(found, counted(found.units, found.corners, request->saw), along, up);
+                });
             });
         };
         const auto walled = [&](const auto& held) {
@@ -1020,8 +1049,10 @@ auto material_design_starts_read(const material_design* design,
             std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), viewed(starts, capacity).begin());
             *count = found.size();
         };
-        return graphics::materials::prepared(*design, stated, *request).and_then(walled).transform(give);
+        return prepared(*design, stated, *request).and_then(walled).transform(give);
     }));
+}
+
 }
 
 #pragma clang assume_nonnull end

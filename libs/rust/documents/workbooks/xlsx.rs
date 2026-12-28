@@ -18,13 +18,15 @@ pub mod printing;
 pub mod records;
 mod tables;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CELLS]
 
 impl IntoExcelData for Value<'_> {
-    fn write(self, sheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(sheet, (row, col), None) }
+    fn write(self, worksheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(worksheet, (row, col), None) }
 
-    fn write_with_format<'sheet>(self, sheet: &'sheet mut Worksheet, row: RowNum, col: ColNum, format: &Format) -> Result<&'sheet mut Worksheet, XlsxError> {
-        self.writable()?.put(sheet, (row, col), Some(format))
+    fn write_with_format<'sheet>(self, worksheet: &'sheet mut Worksheet, row: RowNum, col: ColNum, format: &Format) -> Result<&'sheet mut Worksheet, XlsxError> {
+        self.writable()?.put(worksheet, (row, col), Some(format))
     }
 }
 
@@ -32,13 +34,13 @@ impl Value<'_> {
     fn writable(self) -> Result<Self, XlsxError> {
         match self.excel()? {
             Self::Integer(value) => excel_integer(value).map(Self::Number),
-            Self::Date(value) => excel_date(value).map(|_| self),
-            Self::DateTime(value) => excel_date(value).map(|_| self),
+            Self::Date(value) => excel_date(&value).map(|_| self),
+            Self::DateTime(value) => excel_date(&value).map(|_| self),
             Self::Error(
                 CellErrorType::Div0 | CellErrorType::NA | CellErrorType::Name | CellErrorType::Null | CellErrorType::Num | CellErrorType::Ref | CellErrorType::Value | CellErrorType::GettingData,
             ) => Ok(self),
             Self::Error(error) => Err(XlsxError::ParameterError(format!("XLSX writer cannot encode the cell error {error}"))),
-            value => Ok(value),
+            value @ (Self::Number(_) | Self::Text(_) | Self::Boolean(_) | Self::Time(_) | Self::Duration(_) | Self::Empty) => Ok(value),
         }
     }
 
@@ -69,7 +71,14 @@ impl Value<'_> {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+fn put<'sheet>(sheet: &'sheet mut Worksheet, (row, col): (RowNum, ColNum), value: impl IntoExcelData, format: Option<&Format>) -> Result<&'sheet mut Worksheet, XlsxError> {
+    match format {
+        None => sheet.write(row, col, value),
+        Some(format) => sheet.write_with_format(row, col, value, format),
+    }
+}
+
+// --- [PLACEMENT]
 
 pub fn block<D>(worksheet: &mut Worksheet, origin: (RowNum, ColNum), block: &Range<D>) -> Result<(), WorkbooksError>
 where D: CellType + DataType {
@@ -82,14 +91,12 @@ where D: CellType + DataType {
     cells.into_iter().try_for_each(|(at, value)| value.put(worksheet, at, None).map(drop).map_err(|source| refused(at, source)))
 }
 
-fn put<'sheet>(sheet: &'sheet mut Worksheet, (row, col): (RowNum, ColNum), value: impl IntoExcelData, format: Option<&Format>) -> Result<&'sheet mut Worksheet, XlsxError> {
-    match format {
-        None => sheet.write(row, col, value),
-        Some(format) => sheet.write_with_format(row, col, value, format),
-    }
+fn position(at @ (row, column): (RowNum, ColNum)) -> Result<(), WorkbooksError> {
+    CellRef::new(row, column).map(drop).map_err(|error| match error.kind() {
+        xlsx_intact::ErrorKind::InvalidInput(_) => refused(at, XlsxError::RowColumnLimitError),
+        _ => WorkbooksError::from(error),
+    })
 }
-
-fn position(at @ (row, column): (RowNum, ColNum)) -> Result<(), WorkbooksError> { CellRef::new(row, column).map(drop).map_err(|_| refused(at, XlsxError::RowColumnLimitError)) }
 
 fn refused((row, column): (RowNum, ColNum), source: XlsxError) -> WorkbooksError { WorkbooksError::Write { cell: (row, u32::from(column)), source } }
 

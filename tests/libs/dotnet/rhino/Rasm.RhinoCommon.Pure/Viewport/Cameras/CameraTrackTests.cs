@@ -8,7 +8,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CameraTrackTests {
-
     private static CameraView Standing(double depth)
         => new(new CameraPose(Plane.WorldXY, new Point3d(0, 0, -depth), new CameraLens.Perspective(Math.PI / 4)), new FrustumWindow(-1, 1, -1, 1, 1, 50), new(4, 4), default);
 
@@ -25,6 +24,7 @@ public sealed class CameraTrackTests {
             Assert.Equal(Seq(shot.cut, shot.frames - 1), sequence.Cuts);
             Assert.Equal(Standing(10), sequence.Frame(shot.cut - 1).ThrowIfFail());
             Assert.Equal(Standing(20), sequence.Frame(shot.cut).ThrowIfFail());
+            Assert.Equal(Standing(30), sequence.Frame(shot.frames - 1).ThrowIfFail());
         });
 
     [Fact]

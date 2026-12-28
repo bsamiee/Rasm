@@ -37,18 +37,20 @@ public import SwiftUI
     public var drivers: EffectDriver { [Varying(1, follows: from), Varying(1, follows: cause.depth), dirt].reduce([]) { held, number in held.union(number.drivers) } }
     public var authoredColors: Set<Color> { [tint] }
 
-    private func record(in frame: EffectFrame, stored encoding: shading_color_encoding = .init()) -> (glare: imaging_glare, reach: Double) {
+    private func record(in frame: EffectFrame, stored encoding: shading_color_encoding = .init()) -> (glare: imaging_glare, causes: [imaging_glare_cause], reach: Double) {
         let light = frame.context.resolveLinearSRGB(tint)
-        let (spread, air, reach) = cause.spread(in: frame)
+        let (causes, air, radian, reach) = cause.stated(in: frame)
+        let side = Float(max(1, min(frame.bounds.width, frame.bounds.height)) / frame.context.pixelLength)
         let glare = imaging_glare(
-            spread, through: air, above: max(threshold, 0), knee: max(knee, 0), tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1,
-            occlusion: min(max(veil, 0), 1), restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
+            causes.first.map { cause in imaging_glare_caused(cause, side, radian) } ?? .init(), through: air, radian: radian, above: max(threshold, 0), knee: max(knee, 0),
+            tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1, occlusion: min(max(veil, 0), 1), restraint: UInt32(clamping: restraint),
+            from: encoding, to: encoding)
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
-        return (glare, min(reach ?? longest, longest))
+        return (glare, causes, min(reach ?? longest, longest))
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (glare, reach) = record(in: frame)
+        let (glare, _, reach) = record(in: frame)
         let depth = Varying(1, follows: cause.depth).members(at: \effect_glare.meters, reach: .element)
         let members = Varying(1, follows: from).members(at: \effect_glare.from, reach: .element) + dirt.members(at: \effect_glare.glare.dirt) + depth
         return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true)
@@ -56,10 +58,11 @@ public import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let glare = record(in: frame, stored: frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding).glare
-        let read = try [from, cause.depth, dirt.follows].map { field throws(RenderingError) in try field.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) } }
+        let (glare, causes, _) = record(in: frame, stored: frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding)
+        let read = try [from, cause.depth, dirt.follows].map { field throws(RenderingError) in try field.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) }
+        }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(glare.plan(of: input, from: read[0], distance: read[1], dirt: read[2], into: output))]
+            input, output, _ throws(RenderingError) in [.plan(glare.plan(of: input, by: causes, from: read[0], distance: read[1], dirt: read[2], into: output))]
         }
     }
 }
@@ -67,35 +70,35 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Glare {
-    public static var bloom: Self { Self() }
-    public static var halation: Self {
-        Self(cause: .soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35)), threshold: 0.65, knee: 0.15)
-    }
-    public static func glare(_ cause: Glare.Cause) -> Self { Self(cause: cause) }
+    public static var halation: Self { Self(cause: .soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35)), threshold: 0.65, knee: 0.15) }
 }
 
 extension Glare.Cause {
-    fileprivate func spread(in frame: EffectFrame) -> (spread: imaging_glare_spread, air: imaging_glare_air, reach: Double?) {
-        let pixel = frame.context.pixelLength
-        let scale = Float(1 / pixel)
-        let least = Float(pixel) / 1024
-        let points = { (length: EffectLength) in max(Float(frame.points(length)), least) }
-        let sizes = { (length: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(points(length) * channels, SIMD3(repeating: least))) }
+    fileprivate func stated(in frame: EffectFrame) -> (causes: [imaging_glare_cause], air: imaging_glare_air, radian: Float, reach: Double?) {
+        let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
+        let pixels = Float(1 / frame.context.pixelLength)
+        let least = Float(frame.context.pixelLength / side) / 1024
+        let length = { (length: EffectLength) in max(Float(frame.points(length) / side), least) }
+        let lengths = { (size: EffectLength, channels: SIMD3<Float>) in packed_float3(pointwiseMax(length(size) * channels, SIMD3(repeating: least))) }
         let shares = { (share: SIMD3<Float>) in packed_float3(share.clamped(lowerBound: .zero, upperBound: .one)) }
-        return switch self {
+        let radians = { (radian: EffectLength) in max(Float(frame.points(radian)), .leastNormalMagnitude) * pixels }
+        var cause = imaging_glare_cause()
+        switch self {
         case .halo(let share, let reach, let core, let falloff, let channels):
-            (imaging_glare_halo(shares(share), sizes(reach, channels), points(core), min(max(falloff, -2), 62), scale), .clear, frame.points(reach) * Double(channels.max()))
+            (cause.kind, cause.halo) = (.halo, imaging_glare_halo(share: shares(share), reach: lengths(reach, channels), core: length(core), falloff: min(max(falloff, -2), 62)))
+            return ([cause], .clear, 1, frame.points(reach) * Double(channels.max()))
         case .soft(let share, let deviation, let channels):
-            (imaging_glare_soft_halo(shares(share), sizes(deviation, channels), scale), .clear, 4 * frame.points(deviation) * Double(channels.max()))
-        case .film(let share, let base, let index): (imaging_glare_behind_film(shares(share), points(base), max(index, 1.01), scale), .clear, nil)
-        case .eye(let years, let radian): (imaging_glare_in_eye(min(max(years, 0), 120), points(radian) * scale), .clear, nil)
+            (cause.kind, cause.soft) = (.soft, imaging_glare_soft(share: shares(share), deviation: lengths(deviation, channels)))
+            return ([cause], .clear, 1, 4 * frame.points(deviation) * Double(channels.max()))
+        case .film(let share, let base, let index):
+            (cause.kind, cause.film) = (.film, imaging_glare_film(share: shares(share), thickness: length(base), index: max(index, 1.01), side: 1))
+            return ([cause], .clear, 1, nil)
+        case .eye(let years, let radian):
+            (cause.kind, cause.eye) = (.eye, imaging_glare_eye(years: min(max(years, 0), 120)))
+            return ([cause], .clear, radians(radian), nil)
         case .air(let extinction, let meters, _, let asymmetry, let radian):
-            (
-                .init(),
-                imaging_glare_air(
-                    extinction: .init(pointwiseMax(extinction, SIMD3(repeating: .leastNormalMagnitude))), distance: max(meters, 0), asymmetry: min(max(asymmetry, 0.05), 0.999), scale: points(radian) * scale),
-                nil
-            )
+            let air = imaging_glare_air(extinction: .init(pointwiseMax(extinction, SIMD3(repeating: .leastNormalMagnitude))), distance: max(meters, 0), asymmetry: min(max(asymmetry, 0.05), 0.999))
+            return ([], air, radians(radian), nil)
         }
     }
 }

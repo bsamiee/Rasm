@@ -24,7 +24,6 @@ enum AccessibilitySwitch: Sendable {
 
     init() { self = .available }
 
-    var isSettled: Bool { isServed || self == .refused }
     var isOwed: Bool { self == .enabled || self == .unconfirmed }
     var isServed: Bool { self == .enabled || self == .alreadyEnabled }
 

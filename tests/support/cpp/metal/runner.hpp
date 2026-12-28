@@ -10,17 +10,12 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
 #include <functional>
 #include <memory>
-#include <numeric>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -29,12 +24,10 @@
 #include <variant>
 #include <vector>
 
-#include "bench/results.hpp"
-#include "bench/runner.hpp"
-#include "compute.hpp"
-#include "data/outcomes/overloaded.hpp"
-#include "data/outcomes/traversal.hpp"
-#include "pipeline_metrics.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.h"
+
+#pragma clang assume_nonnull begin
 
 namespace bench {
 
@@ -45,8 +38,6 @@ struct Extent {
     std::uint32_t height;
 
     constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
-
-    auto size() const noexcept -> MTLSize { return MTLSizeMake(width, height, 1); }
 };
 
 struct Parameter {
@@ -54,51 +45,66 @@ struct Parameter {
     std::span<const std::int64_t> values;
 };
 
-struct Gpu_workload {
-    std::vector<std::vector<test::metal::Step>> frames;
-    std::variant<id<MTLBuffer>, id<MTLTexture>> output;
-    test::metal::Commit_mode mode{test::metal::Commit_mode::unmeasured};
+struct Texel {
+    std::array<_Float16, 4> lanes;
+
+    static constexpr auto of(float red, float green, float blue) -> Texel { return {{static_cast<_Float16>(red), static_cast<_Float16>(green), static_cast<_Float16>(blue), _Float16{1}}}; }
 };
 
-struct Bench_context {
-    test::metal::Compute_harness harness;
-    test::metal::Pipeline_inspector inspector;
+struct Plan {
+    std::function<std::size_t(const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)> states;
+
+    template <typename Record>
+    Plan(std::size_t (*planner)(const Record*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), std::shared_ptr<const Record> record)
+        : states{[planner, record = std::move(record)](auto... asked) { return planner(record.get(), asked...); }} {}
+
+    template <typename Record>
+    Plan(std::size_t (*planner)(const Record*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), const Record& record)
+        : Plan{planner, std::make_shared<const Record>(record)} {}
+};
+
+struct Given {
+    std::uint32_t role;
+    std::variant<std::function<Texel(std::uint32_t, std::uint32_t)>, std::vector<std::uint32_t>> content;
+};
+
+struct Work {
+    Plan plan;
+    std::vector<Given> given;
+    std::uint32_t wanted;
+    std::variant<std::function<bool(std::span<const Texel>)>, std::vector<std::uint32_t>> expected;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto described(const test::metal::Compute_error& error) -> std::string { return error.detail; }
-
-auto settle(Gpu_submission auto&& submit) -> std::expected<double, std::string> {
-    constexpr std::size_t warm_windows = 64U;
-    constexpr double warm_agreement = 0.05;
-    const auto window = [&submit] {
-        constexpr std::size_t warm_window = 8U;
-        const auto times = std::views::indices(warm_window) | std::views::transform([&submit](std::size_t) {
-            return std::invoke(submit).and_then([](double elapsed) -> std::expected<double, std::string> {
-                return std::isfinite(elapsed) && elapsed > 0.0 ? std::expected<double, std::string>{elapsed} : std::unexpected{std::string{"GPU warmup returned an invalid interval"}};
-            });
-        });
-        return data::outcomes::traverse(times).transform([](std::vector<double> samples) {
-            const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2U);
-            std::ranges::nth_element(samples, middle);
-            return std::midpoint(*std::ranges::max_element(samples.begin(), middle), *middle);
-        });
-    };
-    const auto from = [&window](const auto& self, std::optional<double> previous, std::size_t left) -> std::expected<double, std::string> {
-        return left == 0U ? std::expected<double, std::string>{std::unexpect, "GPU time never settled within the warmup windows"} : window().and_then([&](double current) {
-            return previous && std::abs(current - *previous) <= warm_agreement * *previous ? std::expected<double, std::string>{current} : self(self, current, left - 1U);
-        });
-    };
-    return from(from, std::nullopt, warm_windows);
-}
-
 auto record_gpu_context() -> void;
 
-auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, std::filesystem::path (*scratch)(), const std::filesystem::path& metallib = test::metal::companion_library())
-    -> std::expected<std::shared_ptr<Bench_context>, std::string>;
+template <auto Operation>
+auto call(auto&&... arguments) -> std::expected<void, std::string> {
+    void* error = nullptr;
+    const auto status = Operation(std::forward<decltype(arguments)>(arguments)..., &error);
+    NSError* const reason = (__bridge_transfer NSError*)error;
+    return status == scheduling_status_done ? std::expected<void, std::string>{}
+                                            : std::unexpected{std::string{[NSString stringWithFormat:@"status %u: %@", status, reason.localizedDescription].UTF8String}};
+}
+
+// --- [PICTURES]
 
 auto extent_of(const benchmark::State& state) -> Extent;
+
+auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable;
+
+auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable;
+
+auto texels_of(id<MTLTexture> picture) -> std::vector<Texel>;
+
+// --- [MEASUREMENT]
+
+auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit) -> std::expected<void, std::string>;
+
+auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <std::same_as<Parameter>... Axes>
 auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, const Axes&... axes) -> void {
@@ -107,21 +113,10 @@ auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, cons
     registered.ArgNames({"width", "height", std::string{axes.name}...})->UseManualTime()->Unit(benchmark::kMicrosecond);
 }
 
-template <typename... Values>
-auto lift(std::invocable<Values...> auto transform, std::expected<Values, test::metal::Compute_error>... parts) {
-    constexpr data::outcomes::Overloaded outcome{
-        [](data::outcomes::Outcome auto made) static { return made; }, [](auto made) static { return std::expected<decltype(made), test::metal::Compute_error>{std::move(made)}; }
-    };
-    return data::outcomes::each(std::array{parts.transform([](const auto&) static {})...}, std::identity{}).and_then([&] { return outcome(std::invoke(std::move(transform), *std::move(parts)...)); });
-}
-
-auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string>;
-
-auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::invocable<const test::metal::Compute_harness&> auto build) -> void {
-    const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
-        return build(held->harness).transform_error(described).and_then([&](const Gpu_workload& workload) { return measure_frames(state, *held, workload); });
-    });
-    verify(state, measured.has_value(), measured.error_or(""));
+auto register_plan(const std::string& name, std::function<Work(const benchmark::State&)> stated, std::span<const Extent> sizes, const std::same_as<Parameter> auto&... axes) -> void {
+    sized(*benchmark::RegisterBenchmark(name, [stated = std::move(stated)](benchmark::State& state) { run_plan(state, extent_of(state), stated(state)); }), sizes, axes...);
 }
 
 }
+
+#pragma clang assume_nonnull end

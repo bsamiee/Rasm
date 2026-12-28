@@ -25,14 +25,6 @@ internal import simd
             case .motion(let vectors, _): vectors.isWhole ? .zero : nil
             }
         }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            switch (lhs, rhs) {
-            case (.line(let left), .line(let right)): left == right
-            case (.motion(let left, let first), .motion(let right, let second)): left == right && identical(first, second)
-            case (.line, _), (.motion, _): false
-            }
-        }
     }
 
     private final class Runs: Sendable {
@@ -63,7 +55,7 @@ internal import simd
     public var share: Float = 1
     public var margin: Float = 0
     public var hold: Double = 0
-    public var seed: Int32 = 0
+    public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { hold > 0 ? .clock : [] }
@@ -89,13 +81,13 @@ internal import simd
             let heading = simd_abs(angle.direction)
             let along = (heading.y > heading.x ? extent.y : extent.x).rounded(.up)
             let run = record.length == 0 ? along : min(along, length + 2 * (0.5 * length * record.raggedness).rounded(.up))
-            return (heading * run + 1, run)
+            return (heading / heading.max() * run + 1, run)
         case .motion: return (SIMD2(repeating: 0.5 * (record.length == 0 ? Float(Spans_parameters.walkTaps) : length) + 1), 0)
         }
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: InlinePass.Requirement?) =
+        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
             switch path {
             case .line: ([], 0, nil)
             case .motion(.texture, _): ([], 0, .textureInputs)
@@ -146,7 +138,3 @@ internal import simd
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == PixelSort { public static var pixelSort: Self { Self() } }

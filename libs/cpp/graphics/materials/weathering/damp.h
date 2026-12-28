@@ -131,7 +131,7 @@ struct Risen_damp {
     const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
     const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
     const float salted = salinity * wall.evaporation.x * wall.open.x / Risen_damp::crystal_density;
-    const auto strayed = [&](const uint lane) { return ground_noise(at, held.period.length, reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
+    const auto strayed = [&](const uint lane) { return rough(at, patch_wavelength * reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
     return {
         .damp = *this,
         .wet = wet,

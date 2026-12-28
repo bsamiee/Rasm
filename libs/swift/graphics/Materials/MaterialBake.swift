@@ -8,31 +8,39 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum MaterialLanes: Sendable {
+    case every(material_property, in: ClosedRange<Float> = 0...0)
+    case each([material_lane])
+
+    var record: (lanes: (material_lane, material_lane, material_lane, material_lane), count: UInt32) {
+        get throws(RenderingError) {
+            let (stated, count) =
+                switch self {
+                case .every(let property, let range): ([material_lane(property: property, lane: 0, least: range.lowerBound, most: range.upperBound)], 0)
+                case .each(let lanes): (lanes, lanes.count)
+                }
+            try RenderingError.require((1...4).contains(stated.count), .capacity(stated.count, limit: 4))
+            let lane = { index in stated[min(index, stated.count - 1)] }
+            return ((lane(0), lane(1), lane(2), lane(3)), UInt32(count))
+        }
+    }
+}
+
 @safe public final class MaterialBake: Sendable {
     public struct Plane: Sendable {
         public var texture: any MTLTexture
-        public var lanes: [material_lane]
+        public var lanes: MaterialLanes
         public var light: Viewing_lamp?
-        private let isWhole: Bool
+
+        public init(_ lanes: MaterialLanes, into texture: any MTLTexture, under light: Viewing_lamp? = nil) { (self.texture, self.lanes, self.light) = (texture, lanes, light) }
 
         public init(_ property: material_property, into texture: any MTLTexture, range: ClosedRange<Float> = 0...0, under light: Viewing_lamp? = nil) {
-            (self.texture, self.light, isWhole) = (texture, light, true)
-            lanes = [material_lane(property: property, lane: 0, least: range.lowerBound, most: range.upperBound)]
-        }
-
-        public init(_ lanes: [material_lane], into texture: any MTLTexture, under light: Viewing_lamp? = nil) {
-            (self.texture, self.lanes, self.light, isWhole) = (texture, lanes, light, false)
+            self.init(.every(property, in: range), into: texture, under: light)
         }
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_plane {
-            var plane = unsafe material_plane()
-            let limit = MemoryLayout.size(ofValue: unsafe plane.lanes) / MemoryLayout<material_lane>.stride
-            try RenderingError.require((1...limit).contains(lanes.count), .capacity(lanes.count, limit: limit))
-            unsafe withUnsafeMutableBytes(of: &plane.lanes) { held in lanes.withUnsafeBytes { stated in unsafe held.copyMemory(from: stated) } }
-            unsafe plane.texture = try library.opaque(texture)
-            unsafe plane.lane_count = isWhole ? 0 : UInt32(lanes.count)
-            unsafe plane.light = arena.stored(light)
-            return unsafe plane
+            let stated = try lanes.record
+            return try unsafe material_plane(texture: library.opaque(texture), lanes: stated.lanes, lane_count: stated.count, reserved: 0, light: arena.stored(light))
         }
     }
 
@@ -86,7 +94,7 @@ public import ShadingLayout
         defer { withExtendedLifetime((program, domain, instance, environment, arena)) {} }
         let given = try unsafe arena.stored(instance.map { instance throws(RenderingError) in try unsafe instance.record(in: library, arena: arena) })
         let surroundings = try unsafe arena.stored(environment.map { environment throws(RenderingError) in try unsafe environment.record(in: library, arena: arena) })
-        let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library)))
+        let grid = try unsafe arena.copy(CollectionOfOne(domain.record(in: library, arena: arena)))
         (self.library, self.domain) = (library, domain)
         unsafe handle = try library.runtime.made { bake, error in unsafe library.runtime.bake_create(program.handle, given, grid, surroundings, memory, pace, bake, error) }
     }

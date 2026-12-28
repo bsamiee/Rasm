@@ -28,7 +28,7 @@ public delegate rhino_status NativeRegistration(rhino_session* session, void* co
 public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
 
 internal sealed record HostArchive(
-    [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] uint OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
+    [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] int OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
 internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
     public static Fin<NativeSession> Open(Guid product)
@@ -194,7 +194,7 @@ public static unsafe class Native {
                 .Bind(static json => Optional(JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)))
                 .ToFin(Fault.Of(RhinoReason.Unreadable, held.GetType()))
                 .Map(archive => Pinned<byte, T>(archive.Data, data =>
-                    call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
+                    call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = unchecked((uint)archive.OpenNurbs) }))),
             None: () => call(default));
 
     public static Fin<T> Unarchived<T>(rhino_archive archive) where T : CommonObject

@@ -29,8 +29,8 @@ public import ShadingLayout
         let target = try graph.effectTexture(like: dry, format: .rgba16Float, label: "Effects.GroundWeather")
         let views = try scene.views(of: target)
         let fields: [effect_ground_weather_role: (any MTLTexture)?] = [
-            .scene: dry, .depth: scene.depth, .whole: scene.whole?.light, .whole_depth: scene.whole?.depth, .normals: normals, .sky: openness, .sunlight: sunlight, .cover: share.picture,
-            .shelter: storm.shelter?.depth, .surroundings: scene.surroundings?.radiance
+            .scene: dry, .depth: scene.depth, .whole: try textures.leveled(scene.whole?.light, into: &graph), .whole_depth: scene.whole?.depth, .normals: normals, .sky: openness,
+            .sunlight: sunlight, .cover: share.picture, .shelter: storm.shelter?.depth, .surroundings: scene.surroundings?.radiance
         ]
         let written: [effect_ground_weather_role: (any MTLTexture)?] = [.picture: target, .settled: settled]
         var record = effect_ground_weather_scene()

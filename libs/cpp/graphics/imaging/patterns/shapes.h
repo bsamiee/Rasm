@@ -24,8 +24,8 @@ typedef struct Shape_layer {
     uint32_t inverted;
 } Shape_layer;
 
-static_assert(sizeof(Shape_layer) == 224U && alignof(Shape_layer) == 4U);
-static_assert(__builtin_offsetof(Shape_layer, edge) == 24U && __builtin_offsetof(Shape_layer, band) == 204U);
+static_assert(sizeof(Shape_layer) == sizeof(field_noise) + 44U && alignof(Shape_layer) == 4U && __builtin_offsetof(Shape_layer, edge) == 24U
+              && __builtin_offsetof(Shape_layer, band) == sizeof(field_noise) + 24U);
 
 #ifdef __METAL_VERSION__
 

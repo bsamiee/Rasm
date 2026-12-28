@@ -18,39 +18,32 @@ namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_units> Units) {
+internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<material_units> Units) {
     private const double Smallest = 0.004;
     private const float Lengths = 4f;
     private const float Weight = 1f / 96f;
 
     private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
-    private static readonly Seq<MaterialPreset> s_bonds = Presets(nameof(material_bond));
+    private static readonly Seq<MaterialPreset> s_bonds = MaterialListing.Current.Presets<material_bond>().Strict();
     private static readonly Seq<MaterialPreset> s_patterns = (s_bonds
-        + Presets(nameof(material_cell)).Filter(static cell => !s_bonds.Exists(bond => string.Equals(bond.Name, cell.Name, StringComparison.Ordinal)))).Strict();
+        + MaterialListing.Current.Presets<material_cell>().Filter(static cell => !s_bonds.Exists(bond => string.Equals(bond.Name, cell.Name, StringComparison.Ordinal)))).Strict();
 
-    private static readonly Seq<MaterialPreset<material_joint_width>> s_joints = [
-        MaterialPresets.material_joint_width_perpend, MaterialPresets.material_joint_width_bed, MaterialPresets.material_joint_width_collar, MaterialPresets.material_joint_width_tight,
-    ];
-
-    private readonly MaterialRows _joints = Units.Rows(static (ref material_units units) => ref units.joints);
-    private readonly MaterialPart<material_bond> _bond = Units.Part(static (ref material_units units) => ref units.bond);
-    private readonly MaterialPart<material_cell> _cell = Units.Part(static (ref material_units units) => ref units.cell);
+    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
+    private readonly MaterialControl<material_cell> _cell = Units.Control(static (ref material_units units) => ref units.cell);
 
     internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
-        design.Parts<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
-
-    private static Seq<MaterialPreset> Presets(string record) => MaterialListing.Current.Record(record).ToSeq().Bind(static held => held.Presets).Strict();
+        design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
 
     // --- [SIZES]
 
     private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
 
     private Option<int> Bed
-        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.In(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
+        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
 
-    internal Field<MaterialDesign, double> Length => Sized("Length", static (ref material_units units) => ref units.size.X);
+    internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, Units.Control(static (ref material_units units) => ref units.size.X));
 
-    internal Field<MaterialDesign, double> Height => Sized("Height", static (ref material_units units) => ref units.size.Y);
+    internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, Units.Control(static (ref material_units units) => ref units.size.Y));
 
     internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref material_units units) => ref units.joint.X);
 
@@ -64,30 +57,13 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
         }
     }
 
-    private Field<MaterialDesign, double> Sized(string name, MaterialMember<material_units, float> side) {
-        MaterialControl<float> control = Units.Control(side);
-        return Measured(name, control, Smallest, (design, length) => design.Edit(control.Set((float)length)));
-    }
-
     private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
-        => row.Map(static number => $"[{number}]").Match(
-            Some: entry => {
-                MaterialPart<material_joint_width> joint = _joints.Row<material_joint_width>(entry);
-                return Measured(name, _joints.Control(entry, static (ref material_joint_width held) => ref held.width), 0d, (design, width) =>
-                    joint.In(design).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(held => joint.Property.Written(design, held with {
-                        width = (float)width,
-                        least = float.Min(held.least, (float)width),
-                        most = float.Max(held.most, (float)width),
-                    })));
-            },
-            None: () => {
-                MaterialControl<float> control = Units.Control(gap);
-                return Measured(name, control, 0d, (design, width) => design.Edit(control.Set((float)width)));
-            });
+        => Sized(name, 0d, row.Map(entry => _bond.Rows(static (ref material_bond bond) => ref bond.joints).Row<material_joint_width>($"[{entry}]").Control(static (ref material_joint_width joint) => ref joint.width))
+            .Filter(own => own.Read(Design).Exists(static width => width > 0f)).IfNone(() => Units.Control(gap)));
 
-    private Field<MaterialDesign, double> Measured(string name, MaterialControl<float> control, double least, Func<MaterialDesign, double, Fin<MaterialDesign>> write) {
+    private Field<MaterialDesign, double> Sized(string name, double least, MaterialControl<float> control) {
         Option<Field<MaterialDesign>> listed = control.Field(Design);
-        return Row.Of<MaterialDesign, double>(name, design => control.In(design).Map(static held => (double)held.Value), write,
+        return Row.Of<MaterialDesign, double>(name, design => control.Read(design).Map(static held => (double)held), (design, meters) => design.Edit(control.Set((float)meters)),
             design => new Domain<double>.Measured(listed.Bind(field => field.Property.Measure(design)).IfNone(Scale.Length).Above(least)),
             Some(new Key.Named(name).Under(Units.Property.Key))) with {
             Help = listed.Bind(static field => field.Help),
@@ -96,12 +72,12 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
 
     // --- [DRAWINGS]
 
-    internal Option<MaterialPart<material_bond_drawing>> Drawing
+    internal Option<MaterialControl<material_bond_drawing>> Drawing
         => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref material_bond bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
 
     internal float Proportion(material_bond_drawing drawing) {
         (double length, double height, double beside, double above) = Numbers;
-        double breadth = Units.In(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
+        double breadth = Units.Read(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
         Vector3 unit = new((float)length, (float)height, (float)breadth);
         return (Vector3.Dot(drawing.across, unit) + (float)beside) / (Vector3.Dot(drawing.rise, unit) + (float)above);
     }
@@ -125,33 +101,22 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialPart<material_u
         }
     }
 
-    private Fin<MaterialDesign> Laid(MaterialPreset pattern) {
-        (_, _, double beside, double above) = Numbers;
-        return from laid in Design.Edit(s_bonds.Exists(bond => bond == pattern)
-                   ? (_joints.In<material_joint_width>(Design).IsEmpty ? s_joints : []).Fold(MaterialEdit.Empty, (held, joint) => held + _joints.Add(joint.Name, joint))
-                       + _bond.Set(new MaterialPreset<material_bond>(pattern.Name))
-                   : _bond.Set(default(material_bond)) + _cell.Set(new MaterialPreset<material_cell>(pattern.Name))
-                       + Units.Control(static (ref material_units units) => ref units.tessellation).Set(material_tessellation.cell))
-               let next = new UnitLayout(laid, Units)
-               from spaced in next.Beside.Member.Written(laid, beside)
-               from bedded in next.Above.Member.Written(spaced, above)
-               select bedded;
-    }
+    private Fin<MaterialDesign> Laid(MaterialPreset pattern)
+        => Design.Edit(s_bonds.Exists(bond => bond == pattern) ? _bond.Set(new MaterialPreset<material_bond>(pattern.Name))
+            : _bond.Set(default(material_bond)) + _cell.Set(new MaterialPreset<material_cell>(pattern.Name)) + Units.Control(static (ref material_units units) => ref units.tessellation).Set(material_tessellation.cell));
 
-    private IO<SKImage> Drawn(MaterialPreset pattern, SKSizeI size) {
-        (double length, _, double beside, double above) = Numbers;
-        float unit = (float)(length + beside);
-        float scale = size.Width / (Lengths * unit);
-        return (from held in IO.lift(Units.In(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
-                from plain in IO.lift(() => MaterialDesign.Of(nameof(material_units), new material_units { size = held.size, breadth = held.breadth, joint = new((float)beside, (float)above) }))
-                from layout in IO.lift(Of(plain).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
-                from laid in IO.lift(() => layout.Laid(pattern))
-                from read in MaterialPieces.Of(laid, new LayoutRequest(new LayoutFace(new(-unit, -unit, 0f), new((Lengths + 1f) * unit, size.Height / scale + unit, 0f))))
-                from surface in Scopes.Acquired(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
-                from outlines in Scopes.Acquired(Calls.Of(() => SKPath.ParseSvgPathData(read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).To())))
-                from pen in use(() => new SKPaint { Color = s_ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Weight * size.Width })
-                from stroked in IO.lift(() => surface.Canvas.DrawPath(outlines, pen))
-                from image in Calls.Of(() => surface.Snapshot())
-                select image).Bracket();
-    }
+    private IO<SKImage> Drawn(MaterialPreset pattern, SKSizeI size)
+        => (from held in IO.lift(Units.Read(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
+            let unit = held.size.X + held.joint.X
+            let scale = size.Width / (Lengths * unit)
+            from plain in IO.lift(() => MaterialDesign.Of(nameof(material_units), new material_units { size = held.size, breadth = held.breadth, joint = held.joint }))
+            from layout in IO.lift(Of(plain).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
+            from laid in IO.lift(() => layout.Laid(pattern))
+            from read in MaterialPieces.Of(laid, new LayoutRequest(new LayoutFace(new(-unit, -unit, 0f), new((Lengths + 1f) * unit, size.Height / scale + unit, 0f))))
+            from surface in Scopes.Acquired(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
+            from outlines in Scopes.Acquired(Calls.Of(() => SKPath.ParseSvgPathData(read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).To())))
+            from pen in use(() => new SKPaint { Color = s_ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Weight * size.Width })
+            from stroked in IO.lift(() => surface.Canvas.DrawPath(outlines, pen))
+            from image in Calls.Of(() => surface.Snapshot())
+            select image).Bracket();
 }

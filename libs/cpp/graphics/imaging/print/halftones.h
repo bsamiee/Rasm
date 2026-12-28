@@ -147,33 +147,28 @@ static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offseto
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
 
 static inline Stripes screen_stripes(const Print_screen screen, const float texel_size, const uint32_t lane) {
-    const float turned = (float)(screen.run * screen.run + screen.rise * screen.rise);
+    const float turned = STATIC_CAST(float, screen.run* screen.run + screen.rise * screen.rise);
     const float marks = screen.ruling * texel_size / 0.0254F;
     const Stripes rows = {
         .spacing = screen.lattice.aspect * __builtin_sqrtf(turned > 0.0F ? turned : 1.0F) / marks,
         .pitch = 1.0F / screen.lattice.aspect,
         .stagger = screen.lattice.stagger,
         .angle = screen.angle,
-        .hand = 0.0F,
-        .following = 1.0F,
         .crowding = screen.crowding,
         .middle = 0.5F,
         .reach = 4.0F,
         .tone = {lane == 0U ? 1.0F : 0.0F, lane == 1U ? 1.0F : 0.0F, lane == 2U ? 1.0F : 0.0F, lane == 3U ? 1.0F : 0.0F},
         .ground = 0.0F,
-        .slack = 0.0F,
-        .interval = 0.0F,
+        .course = {.following = 1.0F, .faint = imaging_structure_faint},
         .level = 0U
     };
     return rows;
 }
 
 static inline packed_float2 screen_wave(const Print_screen screen, const uint32_t which) {
-    const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f((float)screen.rise, (float)screen.run) : 0.0F);
+    const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f(STATIC_CAST(float, screen.rise), STATIC_CAST(float, screen.run)) : 0.0F);
     const float marks = screen.ruling / 0.0254F;
     const float rows = marks / screen.lattice.aspect;
     const float lean = screen.lattice.stagger * rows;
@@ -206,7 +201,6 @@ MEANING("Angle between two screens of one ruling whose figure repeats after so m
     return 2.0F * __builtin_asinf(__builtin_fminf(0.0127F / (ruling * figure), 1.0F));
 }
 
-#pragma clang diagnostic pop
 #endif
 
 #ifdef __METAL_VERSION__

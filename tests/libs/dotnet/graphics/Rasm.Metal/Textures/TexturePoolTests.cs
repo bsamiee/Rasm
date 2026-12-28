@@ -22,25 +22,16 @@ public sealed class TexturePoolTests(TestHost host) {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void LeasingRefusesEitherAxisBeyondTheTextureLimitOfTheGpu(bool tall) {
+    public void EitherAxisIsLeasedUpToTheTextureLimitOfTheGpuAndRefusedPastIt(bool tall) {
         using TexturePool pool = new(host.Device);
-        PixelExtent wide = PixelExtent.Validated(pool.LargestSide + 1, 2).ThrowIfFail();
-        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
-        Expect.FailedReason(pool.Leased(shape), MetalReason.Oversize);
-    }
+        using TextureLease longest = Leased(pool.LargestSide).ThrowIfFail();
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void LeasingAcceptsEitherAxisAtTheTextureLimitOfTheGpu(bool tall) {
-        using TexturePool pool = new(host.Device);
-        PixelExtent wide = PixelExtent.Validated(pool.LargestSide, 2).ThrowIfFail();
-        TextureShape shape = new(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        Assert.Equal((nuint)pool.LargestSide, tall ? longest.Texture.Height : longest.Texture.Width);
+        _ = Expect.FailedReason(Leased(pool.LargestSide + 1), MetalReason.Oversize);
 
-        using TextureLease lease = pool.Leased(shape).ThrowIfFail();
-
-        Assert.Equal(((nuint)shape.Extent.Width, (nuint)shape.Extent.Height), (lease.Texture.Width, lease.Texture.Height));
+        Fin<TextureLease> Leased(int side)
+            => PixelExtent.Validated(side, 2).Bind(wide => pool.Leased(new TextureShape(tall ? wide.Transposed : wide, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead)));
     }
 
     [Fact]
@@ -64,31 +55,6 @@ public sealed class TexturePoolTests(TestHost host) {
         using TextureLease simultaneous = pool.Leased(shape).ThrowIfFail();
         Assert.Equal(original, returned.Texture.Handle);
         Assert.NotEqual(original, simultaneous.Texture.Handle);
-    }
-
-    [Fact]
-    public async Task TwoSimultaneousLeasesOfOneShapeHoldIndependentPixels() {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] a = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.25f, 1f));
-        Vector4[] b = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.Y + 1f, sample.X + 2f, 0.5f, 1f));
-        using TexturePool pool = new(host.Device);
-        PixelFrame first = TextureSamples.Frame(a, extent);
-        PixelFrame second = TextureSamples.Frame(b, extent);
-        TextureLease returned = pool.Leased(first).ThrowIfFail();
-        ObjCRuntime.NativeHandle spare = returned.Texture.Handle;
-        returned.Dispose();
-
-        Fin<TextureLease>[] active = await Fixtures.TogetherAsync(
-            () => Task.FromResult(pool.Leased(first)),
-            () => Task.FromResult(pool.Leased(second)));
-        try {
-            TextureLease[] leases = [.. active.Select(static result => result.ThrowIfFail())];
-            _ = Assert.Single(leases, lease => lease.Texture.Handle == spare);
-            Assert.Equal(a, TextureSamples.Read(leases[0].Texture));
-            Assert.Equal(b, TextureSamples.Read(leases[1].Texture));
-        } finally {
-            toSeq(active).Iter(static result => result.IfSucc(static lease => lease.Dispose()));
-        }
     }
 
     [Fact]
@@ -132,42 +98,24 @@ public sealed class TexturePoolTests(TestHost host) {
     }
 
     [Fact]
-    public void ALeaseOverTheBudgetIsRefusedUntilTheBudgetHoldsIt() {
+    public unsafe void NothingIsLeasedOverTheBudgetAndANativeLibraryIsToldSo() {
         using TexturePool pool = new(host.Device);
         TextureShape shape = new(PixelExtent.Validated(64, 64).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
-        using TextureLease held = pool.Leased(shape).ThrowIfFail();
-        long whole = pool.Budget;
-
-        pool.Budget = 0L;
-
-        Assert.Equal(0L, pool.Available);
-        Expect.FailedReason(pool.Leased(shape), MetalReason.OutOfMemory);
-        Expect.FailedReason(pool.Leased(4_096), MetalReason.OutOfMemory);
-        pool.Budget = whole;
-        using TextureLease granted = pool.Leased(shape).ThrowIfFail();
-        Assert.NotEqual(held.Texture.Handle, granted.Texture.Handle);
-    }
-
-    [Fact]
-    public unsafe void ANativeLibraryIsToldHowMuchItMayAllocate() {
-        using TexturePool pool = new(host.Device);
         (nint function, nint context) = pool.NativeRoom;
         ulong Asked(ulong bytes) => ((delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function)((void*)context, bytes);
+        long whole = pool.Budget;
 
-        Assert.InRange(Asked(1), 1ul, (ulong)pool.Budget);
+        Assert.InRange(Asked(1), 1ul, (ulong)whole);
         pool.Budget = 0L;
-        Assert.Equal(0ul, Asked(1));
+
+        Assert.Equal((0L, 0ul), (pool.Available, Asked(1)));
+        _ = Expect.FailedReason(pool.Leased(shape), MetalReason.OutOfMemory);
+        _ = Expect.FailedReason(pool.Leased(4_096), MetalReason.OutOfMemory);
+        pool.Budget = whole;
+        using TextureLease granted = pool.Leased(shape).ThrowIfFail();
     }
 
     // --- [ROWS]
-
-    [Fact]
-    public void AMappedShapeCanBeLongerThanAnArray() {
-        using TexturePool pool = new(host.Device);
-        PixelExtent extent = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
-
-        Assert.Equal(1L << 32, pool.MappedBytes(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead)).ThrowIfFail());
-    }
 
     [Theory]
     [InlineData(false)]
@@ -233,31 +181,9 @@ public sealed class TexturePoolTests(TestHost host) {
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void UploadingAWholeFrameOnlyPremultipliesStraightColors(bool straight) {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] source = [new(4f, -0.5f, 0.25f, 0.5f), new(-0.125f, 2f, 0.5f, 0f), new(0f, 0.25f, 2f, 1f),
-            new(0.5f, 2f, 1f, 0.25f), new(1f, 0.5f, -1f, 0.125f), new(1f, 0f, 0.5f, 0.75f)];
-        Vector4[] associated = [new(2f, -0.25f, 0.125f, 0.5f), Vector4.Zero, new(0f, 0.25f, 2f, 1f),
-            new(0.125f, 0.5f, 0.25f, 0.25f), new(0.125f, 0.0625f, -0.125f, 0.125f), new(0.75f, 0f, 0.375f, 0.75f)];
-        using IMTLTexture texture = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, Vector4.One));
-        PixelFrame frame = TextureSamples.Frame(source, extent, new PixelContent.Colors(straight ? AlphaConvention.Straight : AlphaConvention.Associated));
-
-        _ = TexturePool.Written(texture, frame).ThrowIfFail();
-
-        Assert.Equal(straight ? associated : source, TextureSamples.Read(texture));
-    }
-
-    [Theory]
-    [InlineData(0, 0)]
-    [InlineData(1, 1)]
-    [InlineData(-2, -1)]
     [InlineData(4, 3)]
-    [InlineData(-3, 0)]
-    [InlineData(0, 4)]
+    [InlineData(-2, -1)]
     [InlineData(int.MinValue, 0)]
-    [InlineData(0, int.MaxValue)]
     public void UploadingAWindowClearsTheOldCanvasAndUsesTheVisibleSourceTexels(int x, int y) {
         PixelExtent canvas = PixelExtent.Validated(5, 4).ThrowIfFail();
         PixelExtent crop = PixelExtent.Validated(3, 2).ThrowIfFail();

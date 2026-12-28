@@ -280,32 +280,30 @@ template <typename Laws>
 
 static inline auto signal_blending(const Blending_mode_code mode, const float white = 1.0F) -> Blending_parameters { return {.mode = mode, .space = blending_space_code_signal, .white = white}; }
 
-template <bool Encode>
-static inline auto working_level(const Blending_parameters blending, const float3 level) -> float3 {
-    switch (blending.space) {
-    case blending_space_code_scene_linear:
-    case blending_space_code_signal:
-        return level;
-    case blending_space_code_logarithmic: {
-        const float range = metal::max(metal::exp2(blending.latitude) - 2.0F, 0x1p-10F);
-        const float slope = range / blending.grey;
-        const float octaves = 2.0F * metal::log2(1.0F + range);
-        const float3 magnitude = metal::abs(level);
-        return metal::copysign(Encode ? metal::log2(1.0F + magnitude * slope) / octaves : (metal::exp2(magnitude * octaves) - 1.0F) / slope, level);
-    }
-    case blending_space_code_display:
-        return Encode ? srgb_encoded(level) : srgb_decoded(level);
-    }
-}
-
 static inline auto blend(const Blending_parameters blending, const float3 backdrop, const float3 source) -> float3 {
     constexpr float brightest = 0x1p48F;
-    const auto entered = [&](const float3 light) { return working_level<true>(blending, metal::clamp(light / blending.white, -brightest, brightest)); };
+    const auto curved = [&](const float3 level, const bool encodes) -> float3 {
+        switch (blending.space) {
+        case blending_space_code_scene_linear:
+        case blending_space_code_signal:
+            return level;
+        case blending_space_code_logarithmic: {
+            const float range = metal::max(metal::exp2(blending.latitude) - 2.0F, 0x1p-10F);
+            const float slope = range / blending.grey;
+            const float octaves = 2.0F * metal::log2(1.0F + range);
+            const float3 magnitude = metal::abs(level);
+            return metal::copysign(encodes ? metal::log2(1.0F + magnitude * slope) / octaves : (metal::exp2(magnitude * octaves) - 1.0F) / slope, level);
+        }
+        case blending_space_code_display:
+            return encodes ? srgb_encoded(level) : srgb_decoded(level);
+        }
+    };
+    const auto entered = [&](const float3 light) { return curved(metal::clamp(light / blending.white, -brightest, brightest), true); };
     const float3 under = entered(backdrop);
     const float3 over = entered(source);
     const float3 joined = blending.space == blending_space_code_scene_linear ? blend(blending.mode, Light_laws{blending.grey, float3(blending.luminance)}, under, over)
                                                                              : blend(blending.mode, Signal_laws{}, under, over);
-    return blending.white * working_level<false>(blending, joined);
+    return blending.white * curved(joined, false);
 }
 
 static inline auto replaces(const Blending_mode_code mode) -> bool { return mode == blending_mode_code_normal || mode == blending_mode_code_dissolve; }

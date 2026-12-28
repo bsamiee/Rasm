@@ -106,10 +106,6 @@ static_assert(__builtin_offsetof(shading_camera_view, depth) == 136U && __builti
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wfloat-equal"
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 // --- [DISTORTION]
 
 typedef struct shading_camera_bend {
@@ -198,7 +194,7 @@ MEANING("The same bend with the radius where it folds") static inline shading_ca
 // --- [LENS]
 
 static inline packed_float2 shading_camera_plane(const shading_camera_lens lens, const packed_float2 pixel) {
-    const packed_float2 point = {lens.center.x + (pixel.x / (float)lens.width - 0.5F) * lens.size.x, lens.center.y + (0.5F - pixel.y / (float)lens.height) * lens.size.y};
+    const packed_float2 point = {lens.center.x + (pixel.x / STATIC_CAST(float, lens.width) - 0.5F) * lens.size.x, lens.center.y + (0.5F - pixel.y / STATIC_CAST(float, lens.height)) * lens.size.y};
     return point;
 }
 
@@ -309,7 +305,7 @@ MEANING("Pixel in which the lens shows a point of view space, or a direction of 
     const packed_float2 plane = shading_camera_point(lens, view);
     const packed_float2 bare = {plane.x, -plane.y};
     const packed_float2 bent = shading_camera_distorted(lens.distortion, bare);
-    const packed_float2 pixel = {((bent.x - lens.center.x) / lens.size.x + 0.5F) * (float)lens.width, (0.5F + (bent.y + lens.center.y) / lens.size.y) * (float)lens.height};
+    const packed_float2 pixel = {((bent.x - lens.center.x) / lens.size.x + 0.5F) * STATIC_CAST(float, lens.width), (0.5F + (bent.y + lens.center.y) / lens.size.y) * STATIC_CAST(float, lens.height)};
     const float length = PRECISE(sqrt)(view.x * view.x + view.y * view.y + view.z * view.z);
     const bool parallel = lens.kind == shading_camera_projection_orthographic;
     const packed_float2 none = {UNSEEN, UNSEEN};
@@ -321,17 +317,17 @@ MEANING("Pixel in which the lens shows a point of view space, or a direction of 
 MEANING("The view of a part of a picture, drawn this many pixels wide and high. The part is its first pixel and its size in pixels of the view, all 0 for the whole. Every pixel keeps its ray, so "
         "parts drawn apart meet") static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
     const shading_camera_lens lens = view.camera.lens;
-    const float across = part.z > 0.0F && part.w > 0.0F ? part.z : (float)lens.width;
-    const float down = part.z > 0.0F && part.w > 0.0F ? part.w : (float)lens.height;
+    const float across = part.z > 0.0F && part.w > 0.0F ? part.z : STATIC_CAST(float, lens.width);
+    const float down = part.z > 0.0F && part.w > 0.0F ? part.w : STATIC_CAST(float, lens.height);
     const packed_float2 middle = {part.x + 0.5F * across, part.y + 0.5F * down};
     shading_camera_view seen = view;
     seen.camera.lens.width = width;
     seen.camera.lens.height = height;
     seen.camera.lens.center = shading_camera_plane(lens, middle);
-    seen.camera.lens.size.x = lens.size.x * (across / (float)lens.width);
-    seen.camera.lens.size.y = lens.size.y * (down / (float)lens.height);
-    seen.jitter.x = view.jitter.x * ((float)width / across);
-    seen.jitter.y = view.jitter.y * ((float)height / down);
+    seen.camera.lens.size.x = lens.size.x * (across / STATIC_CAST(float, lens.width));
+    seen.camera.lens.size.y = lens.size.y * (down / STATIC_CAST(float, lens.height));
+    seen.jitter.x = view.jitter.x * (STATIC_CAST(float, width) / across);
+    seen.jitter.y = view.jitter.y * (STATIC_CAST(float, height) / down);
     return seen;
 }
 
@@ -352,8 +348,8 @@ MEANING("The same lens with a window in which this many pixels span an angle, ce
     centered.center.x = 0.0F;
     centered.center.y = 0.0F;
     const float share = 2.0F * __builtin_fabsf(shading_camera_point(centered, edge).x) / pixels;
-    centered.size.x = share * (float)lens.width;
-    centered.size.y = share * (float)lens.height;
+    centered.size.x = share * STATIC_CAST(float, lens.width);
+    centered.size.y = share * STATIC_CAST(float, lens.height);
     return centered;
 }
 
@@ -366,8 +362,17 @@ shading_camera_straightened(const shading_camera_lens lens, const float whole) {
     packed_float2 highest = low;
     for (uint32_t sample = 0U; sample < 4U * samples; sample++) {
         const uint32_t side = sample / samples;
-        const float along = (float)(sample % samples) / (float)(samples - 1U);
-        const packed_float2 pixel = {(side == 0U ? 0.0F : side == 1U ? 1.0F : along) * (float)lens.width, (side < 2U ? along : side == 2U ? 0.0F : 1.0F) * (float)lens.height};
+        const float along = STATIC_CAST(float, sample % samples) / STATIC_CAST(float, samples - 1U);
+        const packed_float2 pixel = {
+            (side == 0U      ? 0.0F
+                : side == 1U ? 1.0F
+                             : along)
+                * STATIC_CAST(float, lens.width),
+            (side < 2U       ? along
+                : side == 2U ? 0.0F
+                             : 1.0F)
+                * STATIC_CAST(float, lens.height)
+        };
         const packed_float2 plane = shading_camera_plane(lens, pixel);
         const packed_float2 bent = {plane.x, -plane.y};
         const packed_float2 at = shading_camera_undistorted(lens.distortion, bent);
@@ -450,20 +455,22 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
 #endif
 #endif
 
-#pragma clang diagnostic pop
 #undef UNSEEN
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
-// --- [SHADER_OPERATIONS] ---------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Projected {
     float2 point;
     float depth;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace shading {
 

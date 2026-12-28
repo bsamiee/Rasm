@@ -50,7 +50,7 @@ public import SwiftUI
             shown = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
             try graph.encode(plan(into: shown))
         case let clock?:
-            shown = try textures.streamed(Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, in: frame, into: &graph) { step, picture, stream in
+            shown = try textures.streamed(Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, in: frame, into: &graph) { step, picture, stream, _ in
                 plan(into: picture, on: stream, step: step.index)
             }.picture
         }

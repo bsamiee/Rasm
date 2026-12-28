@@ -1,6 +1,7 @@
 internal import ChartsLayout
 internal import MemberwiseInit
 internal import ShadingLayout
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,7 +10,7 @@ internal import ShadingLayout
         public var count: Int
         public var length: Double
         public var width: Double = 0.01
-        public var color: SIMD4<Float>
+        public var color: LayerColor
     }
 
     @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
@@ -21,10 +22,10 @@ internal import ShadingLayout
     @Init(label: "_") public var value: Double
     public var range: ClosedRange<Double> = 0...1
     public var width: Double
-    public var ramp: [SIMD4<Float>]
-    public var start: Double = -.pi / 2
-    public var sweep: Double = 2 * .pi
-    public var track: SIMD4<Float> = .zero
+    public var ramp: [LayerColor]
+    public var start: Angle = .degrees(-90)
+    public var sweep: Angle = .degrees(360)
+    public var track: LayerColor = .light(.zero)
     public var ticks: Ticks? = nil
     public var glow: Glow? = nil
     public var margin: Double = 0
@@ -71,7 +72,7 @@ extension RadialGauge {
     private func colored(_ lap: Int, of done: Double, over parts: Double) -> ChartChannel {
         let whole = max(done, 1)
         let last = Float(max(ramp.count - 1, 1))
-        let stops = (ramp.isEmpty ? [.zero] : ramp).enumerated().map { index, color in ColorScale.Stop(share: Float(index) / last, color: color) }
+        let stops = (ramp.isEmpty ? [.light(.zero)] : ramp).enumerated().map { index, color in ColorScale.Stop(share: Float(index) / last, color: color) }
         return ChartChannel(.number(0), scale: value_scale(from: Float(-Double(lap) * parts), to: Float((whole - Double(lap)) * parts)), stops: stops)
     }
 }

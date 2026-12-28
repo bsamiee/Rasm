@@ -73,8 +73,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == WornFilm { public static var wornFilm: Self { Self() } }
-
 extension WornFilm {
     public var drivers: EffectDriver { gauge.rate != 0 && isVisible ? .clock : [] }
     public var authoredColors: Set<Color> { Set(leaks.lazy.map(\.tint)) }
@@ -123,7 +121,7 @@ extension WornFilm {
         let placed = self.frame ?? CGRect(origin: .zero, size: frame.bounds.size)
         let size = SIMD2(max(Float(placed.width), .leastNormalMagnitude), max(Float(placed.height), .leastNormalMagnitude))
         let shown = Film_frame(
-            gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x, origin: .init())
+            gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x, origin: .init(), motion: .init())
         let exposed = leaks.prefix(Int(light_leak_limit_leaks.rawValue))
         let lists = [
             Data(elements: exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip) ?? Data(), print?.marks.rows(at: .strip) ?? Data(), gate?.marks.rows(at: .gate) ?? Data()
@@ -213,20 +211,20 @@ extension Film_frame {
 
 // --- [EQUALITY]
 
-extension Film_damage: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_damage: NativeRecord {}
 
-extension Film_event: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_event: NativeRecord {}
 
-extension Film_gate: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_gate: NativeRecord {}
 
-extension Film_gauge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_gauge: NativeRecord {}
 
-extension Film_marks: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_marks: NativeRecord {}
 
-extension Film_point: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_point: NativeRecord {}
 
-extension Film_stage: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_stage: NativeRecord {}
 
-extension Light_leak: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Light_leak: NativeRecord {}
 
-extension imaging_film_stop: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension imaging_film_stop: NativeRecord {}

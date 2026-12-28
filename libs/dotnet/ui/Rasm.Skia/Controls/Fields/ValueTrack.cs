@@ -65,7 +65,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
 }
 
 public closed record ValueTrack {
-    public sealed record Line(PhysicalAxis Along) : ValueTrack;
+    public sealed record Line(PhysicalAxis Axis) : ValueTrack;
 
     public sealed record Arc(Fraction Sweep) : ValueTrack {
         internal double Start => 0.25d + (float)Sweep / 2d;
@@ -81,7 +81,7 @@ public closed record ValueTrack {
 
     public AxisRange Band => this switch { Line => AxisRange.Unit, Arc => s_rim };
 
-    public PhysicalAxis Along => this switch { Line { Along: var along } => along, Arc => PhysicalAxis.Horizontal };
+    public PhysicalAxis Along => this switch { Line { Axis: var axis } => axis, Arc => PhysicalAxis.Horizontal };
 
     // --- [PLACES]
 

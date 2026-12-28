@@ -141,6 +141,19 @@ extension Field {
     }
 }
 
+extension Field {
+    @unsafe package func made(by build: (UnsafeRawPointer, UnsafeMutableRawPointer?) -> field_made) -> Data? {
+        let writer = RecordWriter(numbers: [:], pictures: [])
+        return withExtendedLifetime(writer) {
+            let written = unsafe writer.written(record, numbers: [:])
+            let needed = unsafe build(written, nil)
+            var rows = Data(count: needed.reason == 0 ? needed.bytes : 0)
+            _ = rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { first in unsafe build(written, first) } }
+            return needed.reason == 0 ? rows : nil
+        }
+    }
+}
+
 extension AuthoredRecord {
     package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
         try conditions.shown(heading.followed(by: self)).lowered(from: RecordArena.aligned(heading.bytes.count), under: conditions, types: types)

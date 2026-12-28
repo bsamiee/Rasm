@@ -21,11 +21,10 @@ public enum ZonePart: Equatable, Sendable {
     case drop(Direction?, isChosen: Bool)
 }
 
-@MemberwiseInit(.public) public struct OverlayLooks: Sendable {
-    public static let standard = Self()
-
-    public var zone: @Sendable (ZonePart, ZonePreviewConfiguration) -> [RegionStyle] = { part, configuration in configuration.standardLook(of: part) }
-    public var menu: @Sendable (RadialMenuPart, RadialMenuConfiguration) -> [RegionStyle] = { part, configuration in configuration.standardLook(of: part) }
+public enum ZoneAppearance: String, CaseIterable, Codable, Sendable {
+    case system
+    case glass
+    case custom
 }
 
 public enum ZonePreviewOrigin: Codable, Equatable, Sendable {
@@ -143,18 +142,17 @@ struct ZonePreviewEntrance {
 @MainActor public final class ZonePreviewOverlayController: SnapPreview {
     public var configuration: ZonePreviewConfiguration { didSet { refresh() } }
     private let looks: OverlayLooks
-    private let host: PanelHost
-    private var panels: [Display.ID: SurfacePanel<ZonePreviewOverlayView>] = [:]
+    private let panels: OverlayPanels<ZonePreviewOverlayView>
     private var preview: (snapshot: ZonePreviewSnapshot, cursor: CGPoint?, accent: AdaptiveColor?)?
     private var entrance: ZonePreviewEntrance?
 
     public init(configuration: ZonePreviewConfiguration = ZonePreviewConfiguration(), looks: OverlayLooks = .standard, host: PanelHost = .live) {
         self.configuration = configuration
         self.looks = looks
-        self.host = host
+        panels = OverlayPanels { SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, host: host) }
     }
 
-    public var isVisible: Bool { panels.values.contains(where: \.isPresented) }
+    public var isVisible: Bool { panels.isPresented }
 
     public func show(_ snap: EdgeSnap, at frame: CGRect, for window: NSWindow?, cursor: CGPoint) {
         let zone = frame.applying(.quartzToAppKit)
@@ -199,29 +197,19 @@ struct ZonePreviewEntrance {
                 }
             entrance = current
             let padding = max(style.padding, snapshot.spread(style, looks: looks) + 2 / (NSScreen.screens.map(\.backingScaleFactor).min() ?? 1))
-            let surfaces = snapshot.surfaces(from: current.frame, padding: padding)
-            let visible = Set(surfaces.map(\.0))
-            panels.filter { !visible.contains($0.key) }.values.forEach { panel in panel.dismiss(animated: false) }
-            surfaces.forEach { id, canvas in
-                let panel = panels[id] ?? SurfacePanel(profile: .hudOverlay(), transitionConfiguration: .reduced, host: host)
-                panels[id] = panel
-                let screen = NSScreen.screens.first { $0.cgDirectDisplayID == id.rawValue }
-                let scale = screen?.backingScaleFactor ?? 1
-                let bounds = canvas.pixelAligned(scale: scale)
-                panel.show(at: .frame(bounds.applying(.quartzToAppKit)), referenceScreen: screen) {
-                    ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, looks: looks, entrance: current, accent: accent)
-                }
+            panels.show(snapshot.surfaces(from: current.frame, padding: padding)) { bounds in
+                ZonePreviewOverlayView(snapshot: snapshot, canvas: bounds, configuration: style, looks: looks, entrance: current, accent: accent)
             }
         case nil:
             entrance = nil
-            panels.values.forEach { panel in panel.dismiss(animated: false) }
+            panels.dismiss(animated: false)
         }
     }
 
     public func dismiss(animated: Bool = false) {
         preview = nil
         entrance = nil
-        panels.values.forEach { panel in panel.dismiss(animated: animated) }
+        panels.dismiss(animated: animated)
     }
 }
 
@@ -304,31 +292,5 @@ extension DragDropTarget {
         ]
         let middle = SurfaceRegion(frame.insetBy(dx: frame.width * (1 - hole) / 2, dy: frame.height * (1 - hole) / 2), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
         return arcs.map { edge, arc in (edge, chosen == edge, SurfaceRegion(frame, radii: outer, hole: hole, arc: arc)) } + [(nil, chosen == nil, middle)]
-    }
-}
-
-extension BezelRadii {
-    var rectangle: RectangleCornerRadii { rectangle(insetBy: 0) }
-
-    func rectangle(insetBy inset: CGFloat, scaledBy scale: CGFloat = 1) -> RectangleCornerRadii {
-        let kept = { (radius: Double) in max(CGFloat(radius) - inset, 0) * scale }
-        return RectangleCornerRadii(topLeading: kept(topLeading), bottomLeading: kept(bottomLeading), bottomTrailing: kept(bottomTrailing), topTrailing: kept(topTrailing))
-    }
-}
-
-// --- [LIGHT]
-
-extension OverlayLighting {
-    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
-
-    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
-
-    func glass(thickness: Float, strength: Float) -> LayerSurface? {
-        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
-        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
-        return thickness > 0
-            ? LayerSurface(
-                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
-                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
     }
 }

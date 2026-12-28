@@ -103,7 +103,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const Dual<2> depth = laid * max(max(level - hung.height, heaped), 0.0F);
     const Dual<2> worn = max(hung.surroundings.worn, 0.0F);
     const Dual<2> cover = worn.value > 0.0F ? laid * shape_coverage(worn - depth) : laid;
-    const auto beneath = with<&Surface_surroundings::worn>(hung.surroundings, max(worn - depth, 0.0F));
+    const auto beneath = hung.surroundings.worn_by(hung.surroundings.wear().under(depth));
     const Surface_state papered = face(hung.with<&Surface_state::surroundings>(beneath)).with<&Surface_state::surroundings, &Surface_state::constituent>(hung.surroundings, 0U);
     const auto filled = [&] {
         const Surface_state filler = compound(hung.with<&Surface_state::height, &Surface_state::coat>(level, level));

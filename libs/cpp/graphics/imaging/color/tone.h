@@ -1,14 +1,14 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "luts.h"
+#include "measures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Tone_curve_white : uint
 typedef struct Tone_curve_parameters {
     float preserve_hue MEANING("Share of the hue of the light a curve on each channel keeps");
     float peak MEANING("Brightest light of the display, where 1 is paper white");
-    float middle_gray MEANING("Scene light of middle gray, which a brighter display shows as paper white does");
+    float middle_gray MEANING("Scene light of middle gray, which a brighter display shows as paper white does. The logarithmic curve lifts it with the peak");
     uint32_t mirrored MEANING("1 to bend light below zero as light above it, 0 to show it as black");
     uint32_t inverted MEANING("1 to return the light a curve took");
 } Tone_curve_parameters;
@@ -80,6 +80,15 @@ typedef struct Photoreceptor_parameters {
     metal_table_texture mean_color;
 } Photoreceptor_parameters;
 
+typedef struct SUBJECT(tone) Night_sight {
+    float candela PARAMETER(parameter_unit_one, 1.0e-6F, 1.0e+5F, "Luminance light 1 of the picture stands for, in candela for each square meter") USUAL(0.01F, 100.0F);
+    float rods_alone PARAMETER(parameter_unit_one, 1.0e-6F, 1.0F, "Luminance below which the eye sees by its rods alone, without color") USUAL(0.005F, 0.01F);
+    float cones_alone PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Luminance above which it sees by its cones alone, as by day") USUAL(3.0F, 6.0F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change the picture takes");
+    packed_float2 cast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Chromaticity the light of the rods is shown in") LANES("x", "y");
+    metal_working_gamut working MEANING("Primaries of the picture");
+} Night_sight;
+
 static_assert(sizeof(Tone_curve_white) == 4U && alignof(Tone_curve_white) == 4U);
 static_assert(sizeof(Tone_curve_parameters) == 20U && alignof(Tone_curve_parameters) == 4U);
 static_assert(sizeof(Tone_curve_sigmoid_parameters) == 36U && alignof(Tone_curve_sigmoid_parameters) == 4U);
@@ -88,6 +97,7 @@ static_assert(sizeof(Tone_curve_logarithmic_parameters) == 40U && alignof(Tone_c
 static_assert(sizeof(Tone_curve_rational_parameters) == 64U && alignof(Tone_curve_rational_parameters) == 8U);
 static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
 static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
+static_assert(sizeof(Night_sight) == 96U && alignof(Night_sight) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -449,7 +459,7 @@ inline auto tone_curve_color(const Curve curve, const Tone_curve_parameters disp
     }
 }
 
-inline auto pbr_neutral_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_color(tone_curve_of(parameters), parameters, color); }
+inline auto tone_curve_neutral_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_color(tone_curve_of(parameters), parameters, color); }
 
 template <typename Parameters>
 [[gnu::always_inline]] inline auto tone_curve_applied(const float3 color, const Parameters parameters) -> float3 {
@@ -461,32 +471,24 @@ template <typename Parameters>
 inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -> float3 {
     const bool mirrored = parameters.black <= 0.0F;
     const float fitted = metal::min(parameters.peak, parameters.source);
-    const float black = metal::powr(st2084_c1, st2084_m2);
-    const float3 levels = pq_encoded(float3(parameters.source, fitted, parameters.black * fitted) / st2084_peak) - black;
+    const Perceptual_quantizer absolute;
+    const Perceptual_quantizer signal{parameters.signal.white};
+    const float black = absolute.encoded(float3(0.0F)).x;
+    const float3 levels = absolute.encoded(float3(parameters.source, fitted, parameters.black * fitted)) - black;
     const float ceiling = levels.x;
     const float peak = metal::saturate(safe_div(levels.y, ceiling));
     const float floor = metal::clamp(safe_div(levels.z, ceiling), 0.0F, peak);
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
     const float power = floor > 0.25F ? 1.0F / floor : 4.0F;
     const float gain = 1.0F / (1.0F + safe_div(floor, peak) * metal::powr(1.0F - peak, power));
-    const float3 code = metal::saturate(safe_div(pq_encoded(mirrored ? metal::abs(color) : color, parameters.signal) - black, float3(ceiling)));
-    const float3 t = start < 1.0F ? metal::saturate((code - start) / (1.0F - start)) : float3(0.0F);
+    const float3 code = metal::saturate(safe_div(signal.encoded(mirrored ? metal::abs(color) : color) - black, float3(ceiling)));
+    const float3 t = linearstep(float3(start), float3(1.0F), code);
     const float3 rolled = metal::mix(float3(start), float3(peak), metal::smoothstep(0.0F, 1.0F, t)) + (1.0F - start) * t * (1.0F - t) * (1.0F - t);
     const float3 knee = metal::select(code, rolled, code > start);
     const float3 toe = metal::fast::powr(metal::max(1.0F - knee, 0.0F), power);
     const float3 adjusted = metal::clamp(gain * (knee + floor * toe - floor) + floor, floor, peak);
-    const float3 shown = pq_decoded(metal::fma(adjusted, float3(ceiling), float3(black)), parameters.signal);
+    const float3 shown = signal.decoded(metal::fma(adjusted, float3(ceiling), float3(black)));
     return mirrored ? metal::copysign(shown, color) : shown;
-}
-
-inline auto negative_desaturation_applied(const float3 color) -> float3 {
-    const float least = metal::min3(color.r, color.g, color.b);
-    const auto neutralized = [&] {
-        const float average = metal::max(metal::dot(color, float3(1.0F / 3.0F)), 0.0F);
-        const float gain = linearstep(average, least, 0.0F);
-        return metal::max(gain * color - gain * least, 0.0F);
-    };
-    return least < 0.0F ? neutralized() : color;
 }
 
 inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parameters parameters) -> float3 {
@@ -507,5 +509,18 @@ inline auto photoreceptor_applied(const float3 color, const Photoreceptor_parame
     const float3 ratio = metal::exp(-metal::abs(difference));
     const float3 compressed = metal::select(float3(1.0F), ratio, difference > 0.0F) / (1.0F + ratio);
     return metal::copysign(metal::select(compressed, float3(0.0F), magnitude == 0.0F), color);
+}
+
+// --- [EYE]
+
+inline auto night_sight_applied(const float3 color, const Night_sight sight) -> float3 {
+    const metal::float3x3 basis = transform(sight.working.to_xyz);
+    const float3 light = metal::max(basis * color, 0.0F);
+    const auto scotopic = [](const float3 xyz) { return xyz.y * (1.33F * (1.0F + (xyz.y + xyz.z) / metal::max(xyz.x, FLT_MIN)) - 1.68F); };
+    const float rods = scotopic(light) / scotopic(basis * float3(1.0F));
+    const float level = metal::log2(metal::max(light.y * sight.candela, FLT_MIN));
+    const float dark = 1.0F - metal::smoothstep(metal::log2(sight.rods_alone), metal::log2(sight.cones_alone), level);
+    const float3 seen = transform(sight.working.from_xyz) * (tristimulus(float2(sight.cast)) * rods);
+    return metal::mix(color, seen, sight.share * dark);
 }
 #endif

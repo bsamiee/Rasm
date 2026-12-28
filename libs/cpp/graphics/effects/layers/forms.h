@@ -13,7 +13,9 @@
 #include "regions.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/warping/maps.h"
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,17 +59,35 @@ typedef struct effect_layer_relief {
     float softness MEANING("Points between the reads that measure its slope, a pixel at least");
 } effect_layer_relief;
 
+typedef struct effect_layer_beading {
+    float size MEANING("Points across the largest drop, 0 for none");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face under drops, as much under each size") USUAL(0.1F, 0.6F);
+    uint32_t grades PARAMETER(parameter_unit_one, 1U, 10U, "Sizes of drops, each half as wide as the one before") USUAL(1U, 5U);
+    float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small where the face is wetted and wide where it is waxed") USUAL(0.5F, 1.4F);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How close drops stand to an even lattice");
+    float flow MEANING("Points of height over which drops that touch run together");
+    float bare PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body missing between the drops of its front: 0 for a body that carries drops, 1 for drops alone");
+    packed_float2 passing MEANING("Shares of its life in which a drop grows and dries up, 0 for drops that stand");
+    float age PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a life gone by. Every drop is at a place of its own in it");
+    uint32_t lives MEANING("Whole lives gone by, each with other sizes");
+    uint32_t round MEANING("Lives after which the same sizes come again, 0 for never");
+    uint32_t seed;
+} effect_layer_beading;
+
 typedef struct effect_layer_face {
     field_pressing pressing MEANING("Ribs, flutes and blocks, in points from the corner of the layer. The offset of drawn corners counts from the first row after the record");
     effect_layer_swell swell MEANING("Folds and waves");
     effect_layer_brushing brushing MEANING("Grooves of a brush, or grain");
     effect_layer_relief relief MEANING("Height that follows a picture");
+    effect_layer_beading beading MEANING("Drops that stand on it");
 } effect_layer_face;
 
 static_assert(sizeof(effect_layer_swell) == 52U && alignof(effect_layer_swell) == 4U);
 static_assert(sizeof(effect_layer_brushing) == 44U && alignof(effect_layer_brushing) == 4U);
 static_assert(sizeof(effect_layer_relief) == 12U && alignof(effect_layer_relief) == 4U);
-static_assert(alignof(effect_layer_face) == 8U && sizeof(effect_layer_face) == sizeof(field_pressing) + sizeof(effect_layer_swell) + sizeof(effect_layer_brushing) + sizeof(effect_layer_relief) + 4U);
+static_assert(sizeof(effect_layer_beading) == 52U && alignof(effect_layer_beading) == 4U);
+static_assert(alignof(effect_layer_face) == 8U
+              && sizeof(effect_layer_face) == sizeof(field_pressing) + sizeof(effect_layer_swell) + sizeof(effect_layer_brushing) + sizeof(effect_layer_relief) + sizeof(effect_layer_beading));
 
 // --- [OUTLINES]
 
@@ -113,7 +133,8 @@ static inline float effect_layer_face_height(const effect_layer_face face) {
     const float swollen = face.swell.pitch.x > 0.0F ? __builtin_fabsf(face.swell.depth) : 0.0F;
     const float brushed = face.brushing.pitch.x > 0.0F && face.brushing.pitch.y > 0.0F ? __builtin_fabsf(face.brushing.depth) : 0.0F;
     const float embossed = face.relief.source != effect_layer_relief_source_none ? __builtin_fabsf(face.relief.depth) : 0.0F;
-    return pressed + swollen + brushed + embossed;
+    const float beaded = face.beading.size > 0.0F && face.beading.share > 0.0F ? 0.5F * face.beading.size * __builtin_tanf(0.5F * face.beading.contact) + 0.25F * face.beading.flow : 0.0F;
+    return pressed + swollen + brushed + embossed + beaded;
 }
 #else
 
@@ -165,8 +186,15 @@ struct Layer_plate {
 struct Layer_form {
     Dual<2> front;
     Dual<2> back;
+    float shown MEANING("Share of the body that is there") = 1.0F;
 
     auto depth() const -> float { return metal::max(front.value + back.value, 0.0F); }
+};
+
+struct Layer_drops {
+    Dual<2> height;
+    float cover MEANING("Share of the face under them") = 0.0F;
+    float hidden MEANING("Squared slope of those finer than a pixel") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -218,6 +246,46 @@ template <typename Read>
     return relief.source != effect_layer_relief_source_none && relief.depth != 0.0F ? embossed() : Dual<2>();
 }
 
+static inline auto beaded(const effect_layer_beading beading, const Place<2, 2, true>& at) -> Layer_drops {
+    constexpr float least = 0.5F;
+    constexpr float mean_square = (1.0F + least + least * least) / 3.0F;
+    const auto strewn = [&] {
+        const Cap_shape cap = Cap_shape::meeting(beading.contact);
+        const uint grades = metal::max(beading.grades, 1U);
+        const float share = beading.share / float(grades);
+        const auto joined = [&](const Dual<2>& first, const Dual<2>& second) { return smooth_maximum(first, second, metal::min3(beading.flow, first.value, second.value)); };
+        const auto stood = [&](const Layer_drops drawn, const Boolean_element<2> place) {
+            const float lived = beading.age + place.draw.w;
+            const float gone = metal::fract(lived);
+            const uint life = beading.lives + uint(lived);
+            const float2 passed = metal::saturate(safe_div(float2(gone, 1.0F - gone), float2(beading.passing), float2(1.0F)));
+            const float half_width = place.radius * metal::min(passed.x, passed.y) * metal::mix(least, 1.0F, unit_draws(pcg(place.words + (beading.round > 0U ? life % beading.round : life))).x);
+            const auto grown = [&] {
+                const auto lying = place.local * (place.radius / half_width);
+                const float cover = shape_coverage(sqrt(length_squared(lying)) - 1.0F).value;
+                const Dual<2> inside = 1.0F - length_squared(lying * metal::rsqrt(metal::max(metal::length_squared(lying.value()), 1.0F)));
+                const Dual<2> height = mix(Dual<2>(), cap(inside) * half_width, Dual<2>(cover, 0.0F, metal::float2x2(0.0F), cover * (1.0F - cover)));
+                return Layer_drops{joined(drawn.height, height), metal::max(drawn.cover, cover)};
+            };
+            return half_width > 0.0F ? grown() : drawn;
+        };
+        const auto laid = [&](const Layer_drops held, const Layer_drops drawn, const Boolean_level sieve) {
+            const float cover = metal::mix(share, drawn.cover, sieve.seen);
+            return Layer_drops{joined(held.height, drawn.height * sieve.seen), held.cover + cover - held.cover * cover, held.hidden + share * sieve.hidden() * cap.steepness()};
+        };
+        const Layer_drops found =
+            boolean_fold<2, 128U>(Boolean_model{.share = beading.share / mean_square, .size = beading.size, .levels = grades, .staggered = true, .scatter = 1.0F - beading.evenness},
+                at.at.value(),
+                at.pixel,
+                beading.seed,
+                Layer_drops{},
+                stood,
+                laid);
+        return Layer_drops{found.height.pulled_back(metal::float2x2(1.0F / at.pixel[0].x)) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, found.hidden), found.cover};
+    };
+    return beading.size > 0.0F && beading.share > 0.0F ? strewn() : Layer_drops{};
+}
+
 template <typename Read>
 [[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true>& at, const Read read, const device uchar* const rows) -> Dual<2> {
     return raised(face.pressing, at, rows) + raised(face.swell, at) + raised(face.brushing, at) + raised(face.relief, at, read);
@@ -260,7 +328,12 @@ template <typename Read>
     const Place<2, 2, true>& at,
     const Read read,
     const device uchar* const rows) -> Layer_form {
-    return {thickness + beveled(outline, contour, corner, at, rows) + domed(outline, plate, at) + raised(front, at, read, rows), raised(back, at, read, rows)};
+    const Layer_drops drops = beaded(front.beading, at);
+    return {
+        thickness + beveled(outline, contour, corner, at, rows) + domed(outline, plate, at) + raised(front, at, read, rows) + drops.height,
+        raised(back, at, read, rows) + beaded(back.beading, at).height,
+        1.0F - front.beading.bare * (1.0F - drops.cover)
+    };
 }
 
 #endif

@@ -221,7 +221,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             let expected = (1..page_count).map(|page| (page, ORIGINAL)).chain([(page_count, last)]);
             Refused::unless(records.iter().map(|record| record.value).eq(expected), "every section and its revision reach the layout")?;
             Refused::unless(
-                records.iter().zip(1..).all(|(record, page)| matches!(record.position, Some(DocumentPosition::Paged(position)) if position.page.get() == page)),
+                iter::zip(&records, 1..).all(|(record, page)| matches!(record.position, Some(DocumentPosition::Paged(position)) if position.page.get() == page)),
                 "each section is located on its page",
             )?;
             Refused::unless(
@@ -277,7 +277,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                         (diagrams::BlockId { file, index: 0 }, source)
                     })
                     .collect::<Vec<_>>();
-                let sections = blocks.iter().zip(1..).map(|((block, source), diagram)| (block.file, Bytes::from_string(format!("= Bay {diagram}\n```mermaid\n{source}\n```\n")))).collect();
+                let sections = iter::zip(&blocks, 1..).map(|((block, source), diagram)| (block.file, Bytes::from_string(format!("= Bay {diagram}\n```mermaid\n{source}\n```\n")))).collect();
                 let files = paginated("#show: sys.mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n", sections);
                 let control = OperationControl::new();
                 Chart {

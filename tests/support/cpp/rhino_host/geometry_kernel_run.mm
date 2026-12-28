@@ -1,6 +1,7 @@
 #include <catch2/catch_test_spec.hpp>
 #include <catch2/interfaces/catch_interfaces_tag_alias_registry.hpp>
 #include <catch2/internal/catch_enforce.hpp>
+#include <catch2/internal/catch_stdstreams.hpp>
 #include <catch2/internal/catch_test_spec_parser.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -9,6 +10,7 @@
 #include <expected>
 #include <format>
 #include <optional>
+#include <ostream>
 #include <utility>
 
 #include "rhino_host/geometry_kernel.hpp"
@@ -21,6 +23,8 @@ namespace {
 class Geometry_kernel_run final : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
+
+    auto testRunStarting(const Catch::TestRunInfo&) -> void override { Catch::cout() << (test::claim_rhino() ? "Rhino is free\n" : "Rhino could not be claimed\n") << std::flush; }
 
     auto testCaseStarting(const Catch::TestCaseInfo& info) -> void override { documents_.matches(info) ? kernel_.reset() : acquire(); }
 

@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -68,9 +69,7 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension effect_foil_relief {
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-
+extension effect_foil_relief: NativeRecord {
     fileprivate func deepened(_ depth: Float) -> Self {
         var relief = self
         (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
@@ -78,7 +77,7 @@ extension effect_foil_relief {
     }
 }
 
-extension metal_grating { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension metal_grating: NativeRecord {}
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)
@@ -122,5 +121,3 @@ extension LayerFlakes {
             spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
     }
 }
-
-extension SurfaceEffect where Self == SpecularSweep { public static var specularSweep: Self { Self() } }

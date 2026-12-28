@@ -246,15 +246,36 @@ public sealed record Positioned(Vector2 At, View View) {
 }
 
 public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
-    internal sealed class Measurement(LayoutPass pass, Seq<Key> path, Atom<HashMap<MethodInfo, object>> memory) {
+    [Description("What the components at one place made, by the function that made it: all of the newest build, and of the build before it until the newest asks again")]
+    internal sealed class BuildMemory {
         private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);
 
+        private readonly Atom<HashMap<MethodInfo, (object Build, Seq<object> Held, Seq<object> Prior)>> _slots
+            = Atom(HashMap<MethodInfo, (object Build, Seq<object> Held, Seq<object> Prior)>());
+
+        internal TValue Recalled<TInputs, TValue>(object current, TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull {
+            (Seq<object> held, Seq<object> prior) = _slots.Value.Find(build.Method).Match(
+                Some: slot => ReferenceEquals(slot.Build, current) ? (slot.Held, slot.Prior) : (Seq<object>(), slot.Held),
+                None: static () => (Seq<object>(), Seq<object>()));
+            return Found(held).IfNone(() => {
+                Kept<TInputs, TValue> kept = Found(prior).IfNone(() => new Kept<TInputs, TValue>(inputs, build(inputs)));
+                _ = _slots.Swap(slots => slots.AddOrUpdate(build.Method, (current, held.Add(kept), prior)));
+                return kept;
+            }).Value;
+
+            Option<Kept<TInputs, TValue>> Found(Seq<object> values)
+                => values.Choose(static value => value is Kept<TInputs, TValue> kept ? Some(kept) : None).Find(kept => EqDefault<TInputs>.Equals(kept.Inputs, inputs));
+        }
+    }
+
+    internal sealed class Measurement(LayoutPass pass, Seq<Key> path, BuildMemory memory) {
+        private readonly object _build = new();
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
         private readonly Atom<bool> _readsLayout = Atom(false);
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
-        internal Atom<HashMap<MethodInfo, object>> Memory => memory;
+        internal BuildMemory Memory => memory;
         internal bool ReadsLayout => _readsLayout.Value;
 
         internal View Drawn(View.Component component, BuildContext context) {
@@ -279,13 +300,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
             => _read.Value.Exists(along => along.Of(room).CompareTo(along.Of(new SKSize(Pass.Width, Pass.Height))) is not 0);
 
         internal TValue Recalled<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
-            => memory.Value.Find(build.Method)
-                .Bind(held => held is Kept<TInputs, TValue> kept && EqDefault<TInputs>.Equals(kept.Inputs, inputs) ? Some(kept.Value) : None)
-                .IfNone(() => {
-                    TValue made = build(inputs);
-                    _ = memory.Swap(slots => slots.AddOrUpdate(build.Method, new Kept<TInputs, TValue>(inputs, made)));
-                    return made;
-                });
+            => memory.Recalled(_build, inputs, build);
     }
 
     public StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
@@ -310,7 +325,7 @@ public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, Qua
 
     internal float Length(StyleRole role, LengthProperty length) => Cascade.Resolve(role, [])[length];
 
-    [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place")]
+    [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place and asks again in each build. One build can ask a function for several inputs")]
     public TValue Remembered<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
         => Scope.Map(scope => scope.Recalled(inputs, build)).IfNone(() => build(inputs));
 

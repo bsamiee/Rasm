@@ -15,7 +15,7 @@ namespace Rasm.Skia.AppKit;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitAppearance {
-    private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextFace Face, TextFace Code, float ControlHeight);
+    private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextStyle TextStyle, TextStyle Code, float ControlHeight);
 
     private sealed record CachedAppearance(Option<string> Name, MeasuredMetrics Metrics, HostAppearance Value);
 
@@ -39,7 +39,7 @@ public static class AppKitAppearance {
 
     private static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
 
-    private static TextFace CodeFace(NFloat size)
+    private static TextStyle CodeStyle(NFloat size)
         => new() { Family = Optional(NSFont.UserFixedPitchFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) };
 
     internal static Unit Invalidate() {
@@ -77,14 +77,14 @@ public static class AppKitAppearance {
             .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
         return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(
             colors,
-            metrics.Face,
+            metrics.TextStyle,
             (float)metrics.FontSize,
             metrics.ControlHeight,
             Rounding.Standard.Share,
             Repeat,
             new QuantityFormat(culture),
             fonts) {
-            CodeFace = metrics.Code,
+            CodeStyle = metrics.Code,
             Headroom = headroom,
             Choices = choices,
             Modifiers = ModifierConvention.Apple,
@@ -100,8 +100,8 @@ public static class AppKitAppearance {
                     size,
                     culture,
                     version,
-                    new TextFace { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
-                    CodeFace(size),
+                    new TextStyle { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
+                    CodeStyle(size),
                     (float)probe.FittingSize.Height);
                 _ = s_metrics.Swap(_ => Some(measured));
                 return measured;

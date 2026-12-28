@@ -9,7 +9,7 @@ display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
 env {
-  ["UV_NO_CACHE"] = "false"
+  ["UV_NO_CACHE"] = "false" // Shells that sync a uv root turn the cache off, and each script here syncs an environment of its own
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

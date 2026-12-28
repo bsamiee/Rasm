@@ -5,9 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Grade renders, compare looks, render every view in a queue, and export finished images for print and screen</Description>
-        <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <PlugInId>b5bac151-510d-4dc3-9f2d-14526e39d793</PlugInId>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

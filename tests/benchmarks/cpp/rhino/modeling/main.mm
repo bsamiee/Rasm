@@ -1,6 +1,5 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
-#include <benchmark/statistics.h>
 
 #include <algorithm>
 #include <array>
@@ -141,7 +140,6 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
             });
     });
     verify(state, static_cast<std::ptrdiff_t>(count), matched);
-    processed(state, state.range(0), 2U * count * sizeof(rhino_point));
 }
 
 [[gnu::aligned(128)]] auto morph_mesh(benchmark::State& state) -> void {
@@ -163,7 +161,6 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
             .transform([&] { return std::ranges::count_if(std::views::indices(count), [&](int index) { return caged.places(flat.Vertex(index), moved.Vertex(index)); }); });
     });
     verify(state, static_cast<std::ptrdiff_t>(count), matched);
-    processed(state, count, static_cast<std::size_t>(count) * (sizeof(ON_3dPoint) + sizeof(ON_3fPoint) + sizeof(ON_3fVector)));
 }
 
 [[gnu::aligned(128)]] auto mesh_difference(benchmark::State& state) -> void {
@@ -208,7 +205,6 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         return mesh != nullptr && mesh->VolumeMassProperties(volume) && std::abs(std::abs(volume.m_mass) - remaining) <= 1.0e-6 * remaining;
     });
     verify(state, static_cast<std::ptrdiff_t>(piece_count), whole);
-    processed(state, piece_count, 0);
 }
 
 [[gnu::aligned(128)]] auto subd_copies(benchmark::State& state) -> void {
@@ -243,7 +239,6 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         verify(state, rhino_status_done, across_pieces(state, copy));
         const auto symmetric = std::ranges::count_if(copies, [](const std::unique_ptr<ON_SubD>& subd) static { return subd->Symmetry().IsSet(); });
         verify(state, static_cast<std::ptrdiff_t>(piece_count), symmetric);
-        processed(state, piece_count, 0);
     };
     made ? run() : state.SkipWithError("openNURBS refused the SubD box");
 }
@@ -261,8 +256,8 @@ auto bench::register_benchmarks() -> void {
             with_geometry_kernel(state, [&] { operation(state, arguments...); });
         }
     };
-    benchmark::RegisterBenchmark("modeling/morph_points", run, morph_points)->ArgName("points")->RangeMultiplier(8)->Range(512, 262'144)->Complexity(benchmark::oAuto);
-    benchmark::RegisterBenchmark("modeling/morph_mesh", run, morph_mesh)->ArgName("side")->RangeMultiplier(4)->Range(16, 256)->Complexity(benchmark::oAuto);
+    benchmark::RegisterBenchmark("modeling/morph_points", run, morph_points)->ArgName("points")->Arg(262'144);
+    benchmark::RegisterBenchmark("modeling/morph_mesh", run, morph_mesh)->ArgName("side")->Arg(256);
     benchmark::RegisterBenchmark("modeling/mesh_difference", run, mesh_difference)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
     benchmark::RegisterBenchmark("modeling/subd_copies", run, subd_copies)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
 }

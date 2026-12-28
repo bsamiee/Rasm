@@ -34,8 +34,6 @@ struct CompletionCatalog<'catalog, F> {
     packages: &'catalog [(PackageSpec, Option<EcoString>)],
 }
 
-// --- [STORAGE] -------------------------------------------------------------------------
-
 impl<F> Storage for CompletionCatalog<'_, F>
 where F: Storage
 {
@@ -45,8 +43,6 @@ where F: Storage
 
     fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { self.base.source_file(id) }
 }
-
-// --- [CATALOGS] ------------------------------------------------------------------------
 
 impl<F> Catalog for CompletionCatalog<'_, F>
 where F: Catalog
@@ -59,6 +55,10 @@ where F: Catalog
 
     fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] { self.packages }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CATALOGS]
 
 impl<F> Catalog for &F
 where F: Catalog + ?Sized
@@ -90,14 +90,7 @@ impl Catalog for Sources {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const fn observed(source: Option<&FileResult<Source>>) -> Option<&Source> {
-    match source {
-        Some(Ok(source)) => Some(source),
-        Some(Err(_)) | None => None,
-    }
-}
+// --- [PROJECTS]
 
 impl<F> Project<F>
 where F: Catalog
@@ -126,7 +119,14 @@ where F: Catalog
     fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] { self.files.packages() }
 }
 
-// --- [FORMATTING] ----------------------------------------------------------------------
+const fn observed(source: Option<&FileResult<Source>>) -> Option<&Source> {
+    match source {
+        Some(Ok(source)) => Some(source),
+        Some(Err(_)) | None => None,
+    }
+}
+
+// --- [FORMATTING]
 
 pub(crate) fn format_utf16(files: &impl Storage, file: FileId, selection: Option<Range<usize>>, style: &typstyle_core::Typstyle) -> Result<Option<Change<'static>>, TypstError> {
     let source = files.source(file).map_err(|source| TypstError::Edit { file, source })?;

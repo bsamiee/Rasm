@@ -61,19 +61,24 @@ public abstract class Table<T> where T : ModelComponent {
     protected static (Func<T, object?> Read, Func<T, Step<T>> Take) Nested<TNested>(Func<T, TNested?> read, Action<T, TNested?> write) where TNested : ModelComponent
         => (row => {
             using TNested? held = read(row);
-            return Optional(held).Map(static own => ComponentContent.Hash(own));
+            return held is null ? null : ComponentContent.Hash(held);
         },
             prior => Step.Write<T>(row => IO.lift(() => {
                 using TNested? held = read(prior);
                 write(row, held);
             }), nameof(Nested)));
 
+    internal Seq<object?> Content(T row)
+        => _settings.Value.Map(setting => setting.Read(row)).Add(ComponentContent.UserData(row)).Add(ComponentContent.Digest(row).ToNullable()).Strict();
+
+    private static bool Same(Seq<object?> left, Seq<object?> right) => left.Zip(right).ForAll(static pair => Conversions.Same(pair.First, pair.Second));
+
     private bool Same(T live, T staged) {
-        return ReferenceEquals(live, staged) || (ComponentContent.Same(live, staged) && Alike());
+        return ReferenceEquals(live, staged) || Alike();
 
         bool Alike() {
             using T held = Copy(live);
-            return _settings.Value.ForAll(setting => Conversions.Same(setting.Read(held), setting.Read(staged)));
+            return Same(Content(held), Content(staged));
         }
     }
 
@@ -148,15 +153,16 @@ public abstract class Table<T> where T : ModelComponent {
 
     private IO<Unit> Stored(RhinoDoc doc, T live, T staged) {
         (Guid id, int index) = (live.Id, live.Index);
-        return (from left in atomIO(Option<(UInt128 Content, Seq<object?> Settings)>.None)
+        return (from left in atomIO(Seq<object?>())
                 from written in EditTransaction.Recorded(Scopes.Acquired(IO.lift(() => Copy(live))), Written(staged),
-                    (prior, _) => TryFind(doc, id).Bind(found => found.Traverse(row => left.Value.Filter(held => held.Content != ComponentContent.Hash(row))
-                        .Match(Some: held => Restored(prior, row, held.Settings), None: () => Written(prior))).As()).Map(unit))
+                    (prior, _) => TryFind(doc, id).Bind(found => found.Traverse(row => Held(row).Bind(now =>
+                        left.Value.IsEmpty || Same(left.Value, now) ? Written(prior) : Restored(prior, row, left.Value))).As()).Map(unit))
                 from row in Find(doc, id)
-                from copy in use(() => Copy(row))
-                let held = (ComponentContent.Hash(row), _settings.Value.Map(setting => setting.Read(copy)).Strict())
-                from kept in left.SwapIO(_ => Some(held))
+                from now in Held(row)
+                from kept in left.SwapIO(_ => now)
                 select unit).Bracket();
+
+        IO<Seq<object?>> Held(T row) => use(() => Copy(row)).Map(Content).Bracket();
 
         IO<Unit> Written(T next) => IO.lift(() => Fault.Unless(Write(doc, next, index), RhinoReason.Declined, id));
 

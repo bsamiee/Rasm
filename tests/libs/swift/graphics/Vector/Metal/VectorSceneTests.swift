@@ -62,6 +62,29 @@ private func drawn(_ nodes: [VectorNode], width: Int, height: Int) async throws 
         expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
     }
 
+    @Test func aClickNamesTheNodesUnderItAndAMoveDrawsItsPlaceAlone() async throws {
+        let device = try GPU.current.device
+        let library = try PipelineLibrary(device: device, bundle: VectorScene.shaders)
+        let ring = try FrameRing(device: device)
+        func nodes(at x: Float) -> [VectorNode] {
+            [
+                .fill(VectorPath(rectangle(x: 0, y: 0, width: 20, height: 16)), with: VectorPaint(SIMD4(0, 1, 0, 1)), id: 1),
+                .fill(VectorPath(rectangle(x: x, y: 4, width: 8, height: 8)), with: VectorPaint(SIMD4(1, 0, 0, 1)), id: 2)
+            ]
+        }
+        let view = VectorView(extent: SIMD2(64, 16))
+        let before = try VectorDrawing(nodes(at: 8))
+        let found = try await VectorScene(before, view: view).prepared(on: ring, using: library).hits(at: [SIMD2(12, 8), SIMD2(4, 8), SIMD2(40, 8)], upTo: 2, on: ring)
+        #expect(found.map { hits in hits.map(\.id) } == [[2, 1], [1], []])
+        let after = try VectorDrawing(nodes(at: 12), after: before)
+        let part = try #require(view.showing(after.changed))
+        #expect(part.extent.x < 20)
+        let target = try device.output(.rgba16, 64, 16, usage: [.shaderRead, .shaderWrite])
+        _ = try await Renderer.shared(for: device).run([.vector(VectorScene(before, view: view), into: target), .vector(VectorScene(after, view: part), into: target)])
+        let expected = Raster<SIMD4<Float16>>(width: 64, height: 16) { x, y in x >= 20 ? .zero : (12..<20).contains(x) && (4..<12).contains(y) ? SIMD4(1, 0, 0, 1) : SIMD4(0, 1, 0, 1) }
+        expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
+    }
+
     @Test func aDashedStrokeFarFromTheOriginShowsItsImageOnBothRoutes() async throws {
         let device = try GPU.current.device
         let origin = CGFloat(1 << 25)

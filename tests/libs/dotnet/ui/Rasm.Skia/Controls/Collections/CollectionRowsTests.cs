@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Navigation;
 using Xunit;
 
 namespace Rasm.Skia.Tests.Controls.Collections;
@@ -18,7 +17,7 @@ public sealed class CollectionRowsTests {
             static (node, _) => node.Name is "root" or "branch-1", Some<Func<TreeItem, bool>>(static node => node.Name is "b" or "c"));
 
         Assert.Equal(
-            Seq(("root", 0, DisclosureState.Open), ("branch-1", 1, DisclosureState.Open), ("b", 2, DisclosureState.Leaf), ("branch-2", 1, DisclosureState.Closed)),
-            rows.Map(static row => (row.Item.Name, row.Depth, row.Disclosure)));
+            Seq(("root", 0, Some(true)), ("branch-1", 1, Some(true)), ("b", 2, Option<bool>.None), ("branch-2", 1, Some(false))),
+            rows.Map(static row => (row.Item.Name, row.Depth, row.Expanded)));
     }
 }

@@ -1,4 +1,5 @@
 <Project>
+    <Import Project="Directory.Solution.props" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
@@ -11,15 +12,17 @@
         <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
         <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum>
         <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
-        <RepoTargetFramework>net10.0</RepoTargetFramework>
-        <TargetFramework>$(RepoTargetFramework)</TargetFramework>
+        <RuntimeTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeLineMinimum.Split(`-`)[0])).ToString(2))</RuntimeTargetFramework>
+        <TargetFramework>$(RuntimeTargetFramework)</TargetFramework>
         <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
+        <SharedTargetFrameworks>$(RuntimeTargetFramework);$(ToolTargetFramework)</SharedTargetFrameworks>
         <RhinoSdkLine>[9.4.26357.22001-daily, 9.5)</RhinoSdkLine>
         <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>
         <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
     </PropertyGroup>
 
     <PropertyGroup Label="Native Build">
+        <AddressSanitizerPreset>xcode-asan</AddressSanitizerPreset>
         <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
         <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
         <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
@@ -35,7 +38,7 @@
         <UseRoslynCompilerCache>true</UseRoslynCompilerCache>
     </PropertyGroup>
 
-    <PropertyGroup Label="Address Sanitizer" Condition="'$(Configuration)' == 'xcode-asan' and $([MSBuild]::IsOSPlatform(`OSX`))">
+    <PropertyGroup Label="Address Sanitizer" Condition="'$(Configuration)' == '$(AddressSanitizerPreset)' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <NativePreset>$(Configuration)</NativePreset>
         <DebugSymbols>true</DebugSymbols>
     </PropertyGroup>
@@ -77,7 +80,6 @@
         <RestoreFallbackFolders Condition="Exists('$(RepositoryRoot).cache/nuget-local')">$(RepositoryRoot).cache/nuget-local</RestoreFallbackFolders>
         <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
     </PropertyGroup>
 
     <PropertyGroup Label="Packaging and Publishing">

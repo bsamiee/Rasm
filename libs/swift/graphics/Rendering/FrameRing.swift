@@ -159,7 +159,7 @@ public final class FrameRing: Sendable {
         let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
         try await GPUSubmission.awaitSuccess(of: producers)
         try await waitForEvents(waitingFor)
-        return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
+        return try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
             let turn = try await clock.enter(pace)
             return try await inTurn { () async throws(RenderingError) in
                 try await submit(request, in: turn) { graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) } }

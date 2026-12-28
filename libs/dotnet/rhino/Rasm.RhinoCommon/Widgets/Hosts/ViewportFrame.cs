@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -542,10 +542,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private Unit Ruled(DisplayPipeline pipeline, Placement row, Primitive.Ruler ruler, WidgetAppearance appearance, bool labeled) {
         ScalarScope evaluated = appearance.Scope;
         Transform moved = row.Model;
-        (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Rail.Domain);
+        (Scalar from, Scalar to) = ruler.Drawn.IfNone(() => ruler.Track.Domain);
         return (from.Value(evaluated), to.Value(evaluated)) switch {
-            var (start, end) when double.IsFinite(start) && double.IsFinite(end) => ruler.Rail.OnCurve(evaluated, curve => Shares(Samples)
-                .Map(share => ruler.Rail.Located(evaluated, curve, double.Lerp(start, end, share)).Map(frame => moved * frame.Origin))
+            var (start, end) when double.IsFinite(start) && double.IsFinite(end) => ruler.Track.OnCurve(evaluated, curve => Shares(Samples)
+                .Map(share => ruler.Track.Located(evaluated, curve, double.Lerp(start, end, share)).Map(frame => moved * frame.Origin))
                 .Traverse(static at => at).As()
                 .Map(rail => Stroke(pipeline, rail, appearance).Map(_ => Ticked(pipeline, row, ruler, appearance, (start, end), rail, curve, labeled)).IfFail(unit)))
                 .IfFail(unit),
@@ -595,7 +595,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             ? Stepped(graduation.Step, span)
             : graduation.Marks.Map(mark => mark.Value(evaluated)).Filter(value => value >= low && value <= high);
         return marks.Map(value => (Value: value, Major: labelsIndex.Exists(index => index == ticksIndex || Carries(ruler.Graduations[index], value, evaluated))))
-            .Iter(mark => ignore(ruler.Rail.Located(evaluated, curve, mark.Value)
+            .Iter(mark => ignore(ruler.Track.Located(evaluated, curve, mark.Value)
                 .Map(frame => (Frame: frame, At: moved * frame.Origin, Across: Across(pipeline, moved, frame, ruler.Facing)))
                 .Map(tick => appearance.Stroke.Filter(static stroke => stroke.A > 0).Iter(stroke => {
                     double length = mark.Major ? ruler.Major : between.Exists(rung => Carries(rung, mark.Value, evaluated)) ? ruler.Medium : ruler.Minor;

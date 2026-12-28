@@ -9,7 +9,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
@@ -71,7 +71,7 @@ internal static class Construction {
         Scalar unit = new Scalar.PointAt(center);
         Scalar near = new Scalar.Proximity(center) < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
-        Scalar caught = scale.Landmarks.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
+        Scalar caught = scale.Detents.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
         (double edge, double top) = s_extents.GetValue(arch, static geometry => new(() => Extent(geometry))).Value;
         double margin = 0.18d * span;
         double extent = edge + margin;
@@ -88,10 +88,8 @@ internal static class Construction {
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Readout follows = state.Held ? proportions + " · " + precision
             : crown.Grip.Click.IsSome ? proportions + " · Click for profiles" : proportions;
-        Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) }) with {
-            Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
-            Follows = follows,
-        };
+        Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) })
+            .RuledAlong(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)) with { Follows = follows };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchParameters.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
             .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));
         (Property<ArchState, double> spanProperty, double anchor) = spanEdit.IfNone(() => held.Draft.Exists(static draft => draft.Centered)
@@ -151,14 +149,14 @@ internal static class Construction {
         Primitive.Ruler Lines(Primitive.Path path, Point3d start, Point3d zero, Vector3d dir, double pace, double length, Interval across, Bound snap) {
             Option<Line> lattice = aids.Bind(visible => visible.Lattice(dir));
             double offset = lattice.Match(line => line.ClosestParameter(start) * line.Length * pace, () => (start - zero) * dir * pace);
-            Rail rail = new(path, offset, offset + pace * length);
+            Track track = new(path, offset, offset + pace * length);
             Seq<Graduation> ticks = lattice.Map(line => {
                 double step = line.Length * double.Abs(pace);
                 double reach = 2d * (extent + top);
                 return step > 0d && step <= reach ? ArchSnap.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step))
                     .Filter(tick => tick.Step <= reach) : [];
             }).IfNone(divisions);
-            return new(rail, ticks) {
+            return new(track, ticks) {
                 Facing = new RulerFacing.In(plane) { Grid = Some((across, 0.75d, 320d, 252d)) },
                 Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = lattice.IsNone ? Some(snap) : None,
             };
@@ -196,7 +194,7 @@ internal static class Construction {
     private static Widget Levels(ArchState held, Scale scale, Bound<double> rise) {
         double current = double.Abs(held.Rise);
         double factor = ArchGuides.CrownRay(held.Arch).Factor;
-        Seq<(Landmark Mark, int Index)> marks = toSeq(scale.Landmarks
+        Seq<(Detent Mark, int Index)> marks = toSeq(scale.Detents
             .Map(static (mark, index) => (Mark: mark, Index: index))
             .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
             .OrderBy(row => double.Abs(row.Mark.At - current)).ThenBy(static row => row.Mark.Of.IsSome).DistinctBy(static row => row.Mark.At)).Strict();
@@ -205,7 +203,7 @@ internal static class Construction {
             .Map(row => Level(held, rise, row.Mark, row.Index, row.Rank)));
     }
 
-    private static Widget Level(ArchState held, Bound<double> rise, Landmark mark, int index, int rank) {
+    private static Widget Level(ArchState held, Bound<double> rise, Detent mark, int index, int rank) {
         Arch arch = held.Arch;
         double span = arch.Length;
         double current = double.Abs(held.Rise);
@@ -289,7 +287,7 @@ internal static class Construction {
     private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = s_centers.GetOrAdd((arch.Shape, scale.Rescaled(1d / arch.Length)),
             static key => key.Shape.Centers(new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
-                Proportions = key.Rise.Landmarks.Map(static mark => new ArchName(mark.Name, mark.At)).Strict(),
+                Proportions = key.Rise.Detents.Map(static mark => new ArchName(mark.Name, mark.At)).Strict(),
             }));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))
             .Find(row => row.Sample.Rise == double.Abs(arch.Shape.Rise))
@@ -306,8 +304,8 @@ internal static class Construction {
         Seq<Point3d> points = samples.Map(sample => arch.At(Reflect(sample.Center, side))).Strict();
         Vector3d tangent = points[int.Min(current.Index + 1, points.Count - 1)] - points[int.Max(current.Index - 1, 0)];
         Scalar separate = side > 0d ? 1d : double.Abs(current.Sample.Center.Real) * arch.Length >= 8d * unit;
-        return Rail.Through(samples.Zip(points).Map(row => (row.First.Rise * signed, row.Second)).Strict()).Map(rail => Marked(
-            Handles.Of(new Motion.Along(rise, rail)).Gripped(grip => grip with {
+        return Track.Through(samples.Zip(points).Map(row => (row.First.Rise * signed, row.Second)).Strict()).Map(track => Marked(
+            Handles.Of(new PartMotion.Along(rise, track)).Gripped(grip => grip with {
                 Rank = 1,
                 Style = s_pull,
                 Shown = Some(separate * (arch.At(current.Sample.Center).DistanceTo(arch.Top) > 18d * unit)),
@@ -345,9 +343,8 @@ internal static class Construction {
                             Style = s_pull with { PickboxRadius = 7d, Opacity = Some((1d - new Scalar.Proximity(grip) / 100d).Max(0.47d)) },
                             Shown = Some(vector.Length >= 54d * unit),
                         });
-                        return Marked(pull, arch, along, paint(arc.Center)) with {
+                        return Marked(pull, arch, along, paint(arc.Center)).RuledAlong(at => ScalarPoint.On(plane, at, 21d * unit)) with {
                             Follows = Readout.Of($"Rise  {Readout.Length(double.Abs(arch.Rise))}"),
-                            Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(plane, at, 21d * unit)),
                         };
                     });
                 }).IfNone([]);

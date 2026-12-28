@@ -16,7 +16,16 @@ function(add_rhino_suite target)
     add_folder_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE rasm-rhino-suite rhino_sdk_cpp::OpenImageIO)
     reuse_rhino_headers(${target})
-    discover_cases(${target} SPEC "[isolated]")
+    discover_cases(
+        ${target}
+        SPEC "[isolated]"
+        TIMEOUT
+        0
+        TIMEOUT_AFTER_MATCH
+        [=[60\\\\$<SEMICOLON>Rhino is free]=]
+        RESOURCE_LOCK
+        rhino
+    )
 
     file(GLOB_RECURSE files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS "*_test.cpp" "*_test.mm")
     list(TRANSFORM files REPLACE "/.*$" "" OUTPUT_VARIABLE subjects)
@@ -37,7 +46,10 @@ function(add_rhino_suite target)
             NAME "${name}"
             COMMAND ${target} "${spec}" --filenames-as-tags --warn=NoAssertions --durations=yes
         )
-        set_tests_properties("${name}" PROPERTIES TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(
+            "${name}"
+            PROPERTIES TIMEOUT 0 TIMEOUT_AFTER_MATCH "60;Rhino is free" RESOURCE_LOCK rhino WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
     endforeach()
 endfunction()
 

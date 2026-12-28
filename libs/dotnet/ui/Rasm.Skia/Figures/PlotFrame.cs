@@ -138,7 +138,7 @@ public sealed record PlotFrame {
         => _inverse.Map(held => local with {
             Vertices = Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(local.Vertices.AsSpan())),
             Holes = local.Holes.Map(hole => Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(hole.AsSpan()))).Strict(),
-            Space = PathSpace.Screen,
+            Straight = true,
         });
 
     private Seq<Vector2> Unplaced(SKMatrix inverse, ReadOnlySpan<SKPoint> local) {

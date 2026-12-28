@@ -647,9 +647,9 @@ public struct CanvasDotGrid: View {
 
     public init(viewport: CanvasViewport) { self.viewport = viewport }
 
-    public var body: some View { GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.clipped().allowsHitTesting(false).accessibilityHidden(true) }
+    public var body: some View { GeometryReader { geometry in grid(in: geometry.size).map { Color.clear.surfaceEffect($0) } }.opacity(policy.opacity).clipped().allowsHitTesting(false).accessibilityHidden(true) }
 
-    private func grid(in size: CGSize) -> PatternGrid? {
+    private func grid(in size: CGSize) -> Ornament? {
         let step = policy.worldStep(in: viewport)
         let screenStep = step * viewport.scale
         let visible = viewport.visibleWorldBounds(in: CGRect(origin: .zero, size: size), margin: max(screenStep * 2, 16))
@@ -659,24 +659,13 @@ public struct CanvasDotGrid: View {
         case 0... where size.isPositiveFinite && pitch.isFinite && pitch > 0 && !visible.isNull: ()
         default: return nil
         }
-        let pattern: PatternGrid.Pattern = viewport.showsPixelGrid ? .grid : policy.pattern
-        let period: CGSize =
-            switch pattern {
-            case .hexagon: CGSize(width: 3 * pitch, height: sqrt(3) * pitch)
-            case .triangle: CGSize(width: pitch, height: sqrt(3) * pitch)
-            case .grid, .dots, .checker, .brick: CGSize(width: 2 * pitch, height: 2 * pitch)
-            }
-        let rotation = CGAffineTransform(rotationAngle: -viewport.rotation.radians)
-        let camera = viewport.offset.applying(rotation)
-        let x = (-camera.x).remainder(dividingBy: period.width) + (pattern == .dots || pattern == .brick ? pitch / 2 : 0)
-        let y = (-camera.y).remainder(dividingBy: period.height) + (pattern == .dots ? pitch / 2 : 0)
-        let frame = rotation.concatenating(CGAffineTransform(translationX: x, y: y))
-        let side = min(size.width, size.height)
-        let stroke = pattern == .checker ? 0 : max(pixelLength, policy.strokeWidth)
-        let radius = max(pixelLength, min(policy.diameter, screenStep)) / 2
-        return PatternGrid(
-            pattern: pattern, frame: frame, spacing: pitch / side, strokeWidth: stroke / side, dotRadius: radius / side, color: policy.color, opacity: policy.opacity,
-            cellColor: pattern == .checker ? nil : .clear, alternateColor: .clear, offset: pattern == .brick ? 0.5 : 0)
+        let shown = viewport.showsPixelGrid ? CanvasGridPolicy.pixelGrid : policy
+        let isFilled = shown.pattern.strap.width == 0
+        let ink = policy.color.map(LayerColor.stated) ?? .theme(\.border)
+        return Ornament(
+            pattern: unsafe isFilled ? shown.pattern : shown.pattern.setting(\.strap.width, to: Float(min(max(pixelLength, shown.width), pitch) / pitch)), size: .points(pitch),
+            origin: UnitPoint(x: viewport.offset.x / size.width, y: viewport.offset.y / size.height), transform: CGAffineTransform(rotationAngle: viewport.rotation.radians), ground: .stated(.clear),
+            active: isFilled ? ink : .stated(.clear), upper: ink, lower: ink, behind: 1, kinds: isFilled ? 1 : 0)
     }
 }
 

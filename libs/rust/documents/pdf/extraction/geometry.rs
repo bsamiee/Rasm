@@ -31,7 +31,12 @@ use crate::{Document, PageError, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [PATHS]
+pub(super) trait Capture<'pdf> {
+    fn path(&mut self, _: Mark<'pdf>) {}
+    fn image(&mut self, _: Image<'pdf, '_>, _: ImageDrawProps<'pdf>, _: Rect) {}
+}
+
+// --- [VECTOR_MARKS]
 
 #[derive(Debug, Clone)]
 pub struct Paths<'pdf> {
@@ -39,31 +44,6 @@ pub struct Paths<'pdf> {
     pub mut(self) size: Size,
     pub mut(self) marks: Vec<Mark<'pdf>>,
     accuracy: StrictlyPositiveFinite,
-}
-
-#[derive(Clone)]
-pub struct Mark<'pdf> {
-    pub mut(self) source: Path,
-    pub mut(self) mode: DrawMode,
-    pub mut(self) properties: DrawProps<'pdf>,
-    pub mut(self) layer: Option<ObjectIdentifier>,
-    pub mut(self) group_opacity: f32,
-    clip: Arc<Clip>,
-    accuracy: StrictlyPositiveFinite,
-    ink: OnceLock<Region>,
-}
-
-impl fmt::Debug for Mark<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Mark")
-            .field("source", &self.source)
-            .field("transform", &self.properties.transform)
-            .field("mode", &self.mode)
-            .field("layer", &self.layer)
-            .field("group_opacity", &self.group_opacity)
-            .field("clip_bounds", &self.clip.bounds)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Paths<'_> {
@@ -81,6 +61,18 @@ impl Paths<'_> {
             })?;
         Ok(SnapIndex { tree: RTree::bulk_load(candidates), accuracy: self.accuracy })
     }
+}
+
+#[derive(Clone)]
+pub struct Mark<'pdf> {
+    pub mut(self) source: Path,
+    pub mut(self) mode: DrawMode,
+    pub mut(self) properties: DrawProps<'pdf>,
+    pub mut(self) layer: Option<ObjectIdentifier>,
+    pub mut(self) group_opacity: f32,
+    clip: Arc<Clip>,
+    accuracy: StrictlyPositiveFinite,
+    ink: OnceLock<Region>,
 }
 
 impl Mark<'_> {
@@ -173,13 +165,20 @@ impl Mark<'_> {
     }
 }
 
-// --- [SNAPPING]
-
-#[derive(Debug)]
-pub struct SnapIndex {
-    tree: RTree<GeomWithData<Rectangle<[f64; 2]>, (usize, usize, PathSeg)>>,
-    accuracy: StrictlyPositiveFinite,
+impl fmt::Debug for Mark<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Mark")
+            .field("source", &self.source)
+            .field("transform", &self.properties.transform)
+            .field("mode", &self.mode)
+            .field("layer", &self.layer)
+            .field("group_opacity", &self.group_opacity)
+            .field("clip_bounds", &self.clip.bounds)
+            .finish_non_exhaustive()
+    }
 }
+
+// --- [SNAPPING]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapTarget {
@@ -197,6 +196,12 @@ pub struct Snap {
 impl Snap {
     #[must_use]
     pub fn point(self) -> Point { self.segment.eval(self.parameter) }
+}
+
+#[derive(Debug)]
+pub struct SnapIndex {
+    tree: RTree<GeomWithData<Rectangle<[f64; 2]>, (usize, usize, PathSeg)>>,
+    accuracy: StrictlyPositiveFinite,
 }
 
 impl SnapIndex {
@@ -232,15 +237,6 @@ impl SnapIndex {
 }
 
 // --- [INTERPRETATION]
-
-pub(super) trait Capture<'pdf> {
-    fn path(&mut self, _: Mark<'pdf>) {}
-    fn image(&mut self, _: Image<'pdf, '_>, _: ImageDrawProps<'pdf>, _: Rect) {}
-}
-
-impl<'pdf> Capture<'pdf> for Vec<Mark<'pdf>> {
-    fn path(&mut self, mark: Mark<'pdf>) { self.push(mark); }
-}
 
 struct Recorder<O> {
     output: O,
@@ -320,12 +316,6 @@ where O: Capture<'pdf>
         }
     }
 
-    fn push_clip_path(&mut self, clip_path: &ClipPath) { self.clip(clip_path.path.bounding_box(), Some(clip_path)); }
-
-    fn push_clip_rect(&mut self, rect: &Rect) { self.clip(*rect, None); }
-
-    fn push_transparency_group(&mut self, opacity: f32, _: Option<SoftMask<'pdf>>, _: BlendMode, _: bool, _: bool) { self.opacities.push(opacity * *self.opacities.last()); }
-
     fn draw_glyph_run(&mut self, glyph_run: &GlyphRun<'_, 'pdf>, props: DrawProps<'pdf>, draw_mode: &DrawMode) {
         (!matches!(draw_mode, DrawMode::Invisible)).then(|| {
             glyph_run
@@ -341,6 +331,16 @@ where O: Capture<'pdf>
 
     fn draw_image(&mut self, image: Image<'pdf, '_>, props: ImageDrawProps<'pdf>) { (*self.opacities.last() > 0.0).then(|| self.output.image(image, props, self.clips.last().bounds)); }
 
+    fn push_clip_path(&mut self, clip_path: &ClipPath) { self.clip(clip_path.path.bounding_box(), Some(clip_path)); }
+
+    fn push_clip_rect(&mut self, rect: &Rect) { self.clip(*rect, None); }
+
+    fn pop_clip(&mut self) { self.clips.pop(); }
+
+    fn push_transparency_group(&mut self, opacity: f32, _: Option<SoftMask<'pdf>>, _: BlendMode, _: bool, _: bool) { self.opacities.push(opacity * *self.opacities.last()); }
+
+    fn pop_transparency_group(&mut self) { self.opacities.pop(); }
+
     fn begin_marked_content(&mut self, tag: &[u8], properties: Option<&Dict<'_>>) {
         let layer = || {
             let properties = properties.filter(|_| tag == OC)?;
@@ -353,10 +353,6 @@ where O: Capture<'pdf>
     }
 
     fn end_marked_content(&mut self) { self.layers.pop(); }
-
-    fn pop_clip(&mut self) { self.clips.pop(); }
-
-    fn pop_transparency_group(&mut self) { self.opacities.pop(); }
 }
 
 // --- [CLIPPING]
@@ -444,6 +440,10 @@ where P: IntoIterator<Item = usize> {
     }))
 }
 
+impl<'pdf> Capture<'pdf> for Vec<Mark<'pdf>> {
+    fn path(&mut self, mark: Mark<'pdf>) { self.push(mark); }
+}
+
 pub(super) fn capture<'pdf, O>(
     page: &Page<'pdf>,
     cache: &InterpreterCache<'pdf>,
@@ -464,7 +464,7 @@ where
     device.error.map_or(Ok((size, device.output)), Err)
 }
 
-// --- [NATIVE_STYLES]
+// --- [PATH_GEOMETRY]
 
 fn envelope(bounds: Rect) -> AABB<[f64; 2]> { AABB::from_corners([bounds.x0.max(f64::MIN), bounds.y0.max(f64::MIN)], [bounds.x1.min(f64::MAX), bounds.y1.min(f64::MAX)]) }
 

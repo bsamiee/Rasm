@@ -49,7 +49,7 @@ public closed record RenderSettingsSource {
 
     private static IO<LanguageExt.Unit> ApplyReplay(uint serial, RenderSettings original, RenderSettings desired) {
         bool Pending() => Current(s_replay.Value, serial, desired);
-        return IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(doc => !doc.IsClosing && Pending()))
+        return IO.lift(() => RhinoDoc.Live(serial).Filter(_ => Pending()))
             .Bind(open => open.Traverse(doc => Read(doc, merged => Pending() ? Assigned(doc, merged, Pending) : unitIO)).As().Map(unit))
             .Ensuring(s_replay.Exchange(held => Current(held, serial, desired) ? held.Remove(serial) : held)
                 .Bind(_ => IO.lift(original.Dispose).Ensuring(IO.lift(desired.Dispose))))
@@ -103,7 +103,7 @@ public closed record RenderSettingsSource {
                select value).Bracket();
 
     private static IO<LanguageExt.Unit> Restore(uint serial, RenderSettings prior, RenderSettings applied)
-        => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static open => !open.IsClosing))
+        => IO.lift(() => RhinoDoc.Live(serial))
             .Bind(found => found.Traverse(doc => (
                 from latest in use(Snapshot(doc))
                 from restored in Restore(prior, applied, latest)

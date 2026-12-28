@@ -44,7 +44,7 @@ public import SwiftUI
     }
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
-    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface?.solid(showing: outline.liesOverPart ? .beneath : .color) } : self }
+    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self }
 
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
         unsafe foil == nil && flakes == nil
@@ -61,7 +61,7 @@ public import SwiftUI
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
         let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
-        let refusal: InlinePass.Requirement? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
+        let refusal: RenderingError? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
         return switch unsafe (finish(over: record, in: frame), surface) {
         case (let finish?, _):
@@ -72,10 +72,9 @@ public import SwiftUI
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.given()
         switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
-        case .some: try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
-        case nil: try graph.encode(plan(from: source, beside: textures.picture, into: textures.destination, in: frame))
+        case .some: try draw(in: frame).encode(textures, in: frame, into: &graph)
+        case nil: try graph.encode(plan(from: textures.source, beside: textures.picture, into: textures.destination, in: frame))
         }
     }
 
@@ -107,7 +106,7 @@ public import SwiftUI
         let edge = outline.edge(in: frame)
         let laid = styles.lowered(in: context, lean: lamps.map { lamp in effect_layer_lamp_lean(lamp, place) }.max() ?? 0)
         let light = effect_layer_light(
-            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: place.lowHalf,
+            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(frame.points(lighting.room.reach), 0))), origin: place.lowHalf,
             white: max(lighting.white, 0), lamps: UInt32(lamps.count))
         let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
         let own = outline.liesOverPart ? edge.widest(in: frame) : frame
@@ -118,7 +117,7 @@ public import SwiftUI
         let faces = drawn.front.ribs.corners + drawn.back.ribs.corners
         let record = unsafe effect_layer_body(
             material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, sized: own, corners: first + Self.bytes(of: faces)),
-            front: drawn.front.record(in: context, corners: first), back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
+            front: drawn.front.record(in: own, corners: first), back: drawn.back.record(in: own, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
             regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
         return unsafe Lowered(

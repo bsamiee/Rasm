@@ -129,7 +129,7 @@ const covers = (field: Field, value: string) =>
             value.startsWith(field.prefix) &&
             value.endsWith(field.suffix) &&
             value.length >= field.prefix.length + field.suffix.length &&
-            (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.exists(field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Glob' ? piece.text : '')).join('') === value)),
+            (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.contains(field.unmatched, 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Glob' ? piece.text : '')).join('') === value)),
     });
 const fits = (words: readonly Pick<Invocation['words'][number], 'field' | 'exact'>[], args: readonly string[]): boolean =>
     Array.match(words, { onEmpty: () => args.length === 0, onNonEmpty: ([{ field, exact }, ...rest]) => (exact ? [1] : Array.range(0, args.length)).some((count) => count <= args.length && args.slice(0, count).every((arg) => covers(field, arg)) && fits(rest, args.slice(count))) });

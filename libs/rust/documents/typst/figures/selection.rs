@@ -9,30 +9,9 @@ use typst::layout::{Abs, Point, Size};
 
 use super::path::{Hit, Trace};
 use crate::layout::curve::elements;
-use crate::layout::frame::geometry::{coordinates, kurbo_point};
+use crate::layout::geometry::{coordinates, kurbo_point};
 
-// --- [PICKING] -------------------------------------------------------------------------
-
-pub(super) fn viewport(size: Size) -> AABB<[f64; 2]> { AABB::from_corners([0.0; 2], coordinates(size.to_point())) }
-
-impl<'data, T, const N: usize> Trace<'data, T, N> {
-    #[must_use]
-    pub fn nearest_edge(&self, point: Point) -> Option<Hit<'data, T>> {
-        let query = self.series.query(point)?;
-        let edges = self.edges.get_or_init(|| index(&self.curve, self.series.viewport));
-        let edge = edges.nearest_neighbors(&query).into_iter().min_by_key(|edge| (self.sources[edge.command], edge.command))?;
-        let parameter = edge.path.nearest(kurbo_point(point), DEFAULT_ACCURACY).t;
-        let position = edge.path.eval(parameter);
-        Some(Hit {
-            sources: self.sources[edge.command].map(|[row, anchor]| (&self.series.records[row].0, anchor)),
-            position: Point::new(Abs::pt(position.x), Abs::pt(position.y)),
-            command: edge.command,
-            parameter: parameter.mul_add(edge.range.end - edge.range.start, edge.range.start),
-        })
-    }
-}
-
-// --- [VISIBLE SEGMENTS] ----------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub(super) struct Segment {
@@ -52,6 +31,27 @@ impl RTreeObject for Segment {
 
 impl PointDistance for Segment {
     fn distance_2(&self, &[x, y]: &[f64; 2]) -> f64 { self.path.nearest(kurbo::Point::new(x, y), DEFAULT_ACCURACY).distance_sq }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn viewport(size: Size) -> AABB<[f64; 2]> { AABB::from_corners([0.0; 2], coordinates(size.to_point())) }
+
+impl<'data, T, const N: usize> Trace<'data, T, N> {
+    #[must_use]
+    pub fn nearest_edge(&self, point: Point) -> Option<Hit<'data, T>> {
+        let query = self.series.query(point)?;
+        let edges = self.edges.get_or_init(|| index(&self.curve, self.series.viewport));
+        let edge = edges.nearest_neighbors(&query).into_iter().min_by_key(|edge| (self.sources[edge.command], edge.command))?;
+        let parameter = edge.path.nearest(kurbo_point(point), DEFAULT_ACCURACY).t;
+        let position = edge.path.eval(parameter);
+        Some(Hit {
+            sources: self.sources[edge.command].map(|[row, anchor]| (&self.series.records[row].0, anchor)),
+            position: Point::new(Abs::pt(position.x), Abs::pt(position.y)),
+            command: edge.command,
+            parameter: parameter.mul_add(edge.range.end - edge.range.start, edge.range.start),
+        })
+    }
 }
 
 fn index(curve: &typst::visualize::Curve, viewport: AABB<[f64; 2]>) -> RTree<CachedEnvelope<Segment>> {

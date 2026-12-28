@@ -1,8 +1,10 @@
 using System.Numerics;
 using MaterialStudio.Delivery;
 using NetTopologySuite.Geometries;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
@@ -18,7 +20,38 @@ public sealed class DeliveryTests {
 
     private static LineString Line(double left, double foot, double right, double top) => GeometryFactory.Default.CreateLineString([new(left, foot), new(right, top)]);
 
+    private static MaterialPiece Brick(ArcPolygon outline)
+        => new() { Element = 1u, Part = 0, Face = 0, Place = new(0, 0), Middle = Complex.Zero, Along = Complex.One, Size = (0.215, 0.065, 0.1025), Outline = outline };
+
+    private static Seq<(double X, double Y)> Corners(LineString line) => toSeq(line.Coordinates).Map(static at => (double.Round(at.X, 6), double.Round(at.Y, 6))).Strict();
+
     // --- [DRAWING]
+
+    [Fact]
+    public void TheSideASawMadeIsNoEdgeOfAJoint() {
+        MaterialPiece piece = Brick(new ArcPolygon([new(new(0d, 0d)), new(new(0.215, 0d), 0.1) { IsCut = true }, new(new(0.15, 0.065)), new(new(0d, 0.065))]));
+
+        Assert.Equal([(0.15, 0.065), (0d, 0.065), (0d, 0d), (0.215, 0d)], Corners(Assert.Single(BondLines.Drawn([piece], [], middles: false))));
+    }
+
+    [Fact]
+    public void AWholeBrickIsOneClosedLineInSharesOfARepeat() {
+        LineString line = Assert.Single(BondLines.Drawn([Brick(ArcPolygon.Rectangle(0d, 0d, 0.2, 0.05))], [], middles: false, side: 2d));
+
+        Assert.True(line.IsClosed);
+        Assert.Equal(0.25, line.Length, 9);
+    }
+
+    [Fact]
+    public void ABedRunsOnPastThePerpendsThatMeetIt() {
+        MaterialPiece brick = Brick(ArcPolygon.Rectangle(0d, 0d, 0.2, 0.05));
+        Seq<LineString> lines = BondLines.Middles([Joint(0d, 0.07, 0.1, 0.07), Joint(0.3, 0.07, 0.1, 0.07), Joint(0.1, 0d, 0.1, 0.07)]);
+
+        Assert.Equal([[(0d, 0.07), (0.3, 0.07)], [(0.1, 0d), (0.1, 0.07)]], lines.Map(Corners).OrderBy(static line => line[0].X));
+
+        LayoutJoint Joint(double left, double foot, double right, double top)
+            => new(brick, brick, new VectorSubpath(new Complex(left, foot), [new VectorSegment.Line(new Complex(right, top))]), 0.01);
+    }
 
     [Fact]
     public void ARunningBondIsOneUnbrokenHatchLineForEachCourseAndOneDashedLineForEachRowOfPerpends() {

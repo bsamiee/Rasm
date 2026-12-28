@@ -181,15 +181,9 @@ public sealed class EtoPaneHostTests {
                 Assert.True(view.IsMouseCaptured);
                 callbacks.OnMouseUp(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(90f, 70f)));
 
-                Assert.Collection(primary.Value,
-                    first => {
-                        InputEvent.Pointer down = Assert.IsType<InputEvent.Pointer>(first.Event);
-                        Assert.Equal((None, EditPhase.Begin, new SKPoint(21f, 36f)), (first.Pane, down.Phase, down.At));
-                    },
-                    last => {
-                        InputEvent.Pointer up = Assert.IsType<InputEvent.Pointer>(last.Event);
-                        Assert.Equal((None, EditPhase.Commit, new SKPoint(90f, 70f)), (last.Pane, up.Phase, up.At));
-                    });
+                Assert.All(primary.Value, static heard => Assert.True(heard.Pane.IsNone));
+                Assert.Equal([(EditPhase.Begin, new SKPoint(21f, 36f)), (EditPhase.Commit, new SKPoint(90f, 70f))],
+                    primary.Value.Map(static heard => Assert.IsType<InputEvent.Pointer>(heard.Event)).Map(static pointer => (pointer.Phase, pointer.At)));
                 Assert.False(view.IsMouseCaptured);
             } finally {
                 view.ReleaseMouseCapture();

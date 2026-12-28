@@ -36,7 +36,7 @@ internal static class Plates {
         Graded<ColorDecisionList>(static (state, delta) => state with {
             Correction = state.Correction with { Slope = state.Correction.Slope + new Vector3(delta, 0f, -delta), Offset = new(0.01f), Power = new(1.02f), Saturation = 1.03f },
         }),
-        Graded<Bloom>(static (state, delta) => state with { Strength = 0.08f + delta }),
+        Graded<GlareScene>(static (state, delta) => state with { Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(0.08f + delta) } }] }),
         Graded<Sharpen>(static (state, delta) => state with { Sharpness = 0.4f + delta }),
     ]);
     private static readonly Lazy<ImmutableArray<Effect>> s_output = new(static () => [Kind<ImageFormation>().First, Kind<OutputDither>().First]);
@@ -112,7 +112,7 @@ internal static class Plates {
         return EffectChain.Validated(toSeq(effects)).ThrowIfFail();
     }
 
-    private static EffectKind<T> Kind<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(static kind => kind.Preset.IsNone);
+    private static EffectKind<T> Kind<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().First();
 
     private static Func<Guid, float, Effect> Graded<T>(Func<T, float, T> tune) where T : class, IEffect<T> {
         Effect<T> template = Kind<T>().First;

@@ -401,7 +401,7 @@ auto keeps(const List& live, const Rows& next) -> bool {
             const rhino_format& current = next.formats[after.format];
             return to == held && same_component(before, after) && previous.kind == current.kind && previous.dimension == current.dimension && previous.angle == current.angle
                    && identical(previous.factor, current.factor) && same_scalars(shown, before.rest, next, after.rest)
-                   && std::ranges::equal(slice(shown.landmarks, before.landmarks), slice(next.landmarks, after.landmarks), identical<double>, &rhino_landmark::at, &rhino_landmark::at);
+                   && std::ranges::equal(slice(shown.detents, before.detents), slice(next.detents, after.detents), identical<double>, &rhino_detent::at, &rhino_detent::at);
         };
         return next.component_index(before.id).transform(compatible).value_or(false);
     };
@@ -499,12 +499,11 @@ auto departure_of(const List& live, const Rows& next, Clock::time_point now) -> 
 
 }
 
-auto notify_redefinition(List& list, Clock::time_point now, bool observed) -> void {
+auto notify_redefinition(List& list, Clock::time_point now) -> void {
     values::contain([&] {
         const auto generation = list.defined;
         const auto state = lock_scene(list.state);
         const auto current = [&] { return state && list.current(generation) && list.registration.active() && state->lists.find(list.handle); };
-        const bool observing = observed || magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
         const auto retire = [&](rhino_display_event_kind kind, std::optional<std::uint32_t>& part, unsigned int& serial) -> std::optional<Event> {
             const auto review = [&] -> std::optional<Event> {
                 const auto view = viewport::viewport_of(serial);
@@ -525,9 +524,7 @@ auto notify_redefinition(List& list, Clock::time_point now, bool observed) -> vo
                     part.reset();
                     serial = 0U;
                     list.measurements.clear();
-                    return !observing                       ? std::nullopt
-                           : last == list.evaluations.end() ? std::optional{Event::in(kind, view)}
-                                                            : std::optional{Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id}};
+                    return last == list.evaluations.end() ? Event::in(kind, view) : Event{.object = {.document = last->view.document, .id = {}}, .kind = kind, .viewport = last->view.id};
                 };
                 return part && view && values::contain(false, eligible) ? std::nullopt : release();
             };
@@ -650,12 +647,11 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     list.evaluations.swap(entering);
     std::ranges::for_each(departure, [&](Departure& held) { list.departures.push_back(std::move(held)); });
     list.measurements.clear();
-    const bool observed = magic_enum::enum_flags_test(prior.presence, rhino_presence_flags_observe);
     std::ranges::for_each(borrowed(edit.get()), [&](Active_edit& active) { active.parts.swap(parts); });
     edit.reset();
     list.pending.reset();
     static_cast<List_snapshot&>(list) = std::move(next);
-    notify_redefinition(list, now, observed);
+    notify_redefinition(list, now);
 }
 
 }

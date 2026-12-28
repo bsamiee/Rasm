@@ -1,6 +1,7 @@
 #include "foreground.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -21,7 +22,9 @@ using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
+using scheduling::Reads;
 using scheduling::Record;
+using scheduling::Resource;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,24 +45,22 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
                                 | std::views::transform([&](std::uint32_t level) { return std::views::repeat(level, level > coarse_level ? 3U * settings.sweeps : settings.sweeps); })
                                 | std::views::join
                                 | std::ranges::to<std::vector>();
-            const auto parted = std::ranges::fold_left(std::views::indices(sweeps.size()), std::vector{picture, picture}, [&](const std::vector<scheduling::Resource>& held, std::size_t turn) {
-                const bool last = turn + 1U == sweeps.size();
-                const auto extent = level_of(light, sweeps[turn]);
-                const std::vector outputs{last ? as_role(imaging_foreground_role_subject, extent) : extent, last ? as_role(imaging_foreground_role_backdrop, extent) : extent};
-                const Record record{Foreground_estimate{.smoothness = settings.smoothness, .edge_weight = settings.edge_weight, .refined = turn > 0U ? 1U : 0U}};
-                return plan.run({.function = "imaging_foreground_estimate"}, outputs, {.resources = {picture, matte, held[0], held[1]}, .records = {record}});
+            constexpr scheduling_pass estimate{.function = "imaging_foreground_estimate"};
+            const auto reads = [&](const std::vector<Resource>& held) { return Reads{.resources = {picture, matte, held[0], held[1]}, .records = {Record{settings}}}; };
+            const auto parted = std::ranges::fold_left(sweeps | std::views::take(sweeps.size() - 1U), std::vector(2UZ, Resource::none), [&](const std::vector<Resource>& held, std::uint32_t level) {
+                const auto smaller = level_of(light, level);
+                return plan.run(estimate, std::array{smaller, smaller, scheduling_resource{}}, reads(held));
             });
-            plan.output({.function = "imaging_foreground_matted"}, as_role(imaging_foreground_role_cutout, any), {.resources = {parted[0], matte}});
+            const auto cutout = plan.wants(imaging_foreground_role_cutout) ? as_role(imaging_foreground_role_cutout, any) : scheduling_resource{};
+            plan.output(estimate, std::array{as_role(imaging_foreground_role_subject, light), as_role(imaging_foreground_role_backdrop, light), cutout}, reads(parted));
             return plan;
         });
 }
 
 }
 
+extern "C" auto imaging_foreground_plan(const imaging_foreground* foreground, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*foreground, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_foreground_plan(const imaging_foreground* foreground, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*foreground, *request); }, storage, size, refusal);
 }

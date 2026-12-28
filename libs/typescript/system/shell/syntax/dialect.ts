@@ -188,7 +188,7 @@ class Dialect extends Data.Class<{
             const shell = Struct.keys(shells).find((name) => name === family) ?? 'sh';
             const answers = new Map(rows('feature'));
             const baseDialect = new Dialect({ ...Dialect.of(shell, { binary, environment }), features: new Set(Struct.keys(features).filter((feature) => answers.get(feature) === features[feature][1])) });
-            const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, programs: new Map(), scope: Scope.start({ dialect: baseDialect }) } as const;
+            const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, scope: Scope.start({ dialect: baseDialect }) } as const;
             const { alias, exported, readonly, variable } = yield* Effect.all(
                 Record.map(listings, (collect, kind) => {
                     const source = reported.get(kind)?.find(([, name]) => name === '')?.[2] ?? '';

@@ -24,6 +24,10 @@ public closed record PointSpread {
     public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread {
         [Description("What stands in the opening beside the blades, each bending light its own way")]
         public LensGlass Glass { get; init; } = LensGlass.Default;
+        [Description("Wavelengths in micrometers in the middle of what red, green and blue record, as behind the filters of a telescope. 0 for daylight as the eye sees it")]
+        public Vector3 Bands { get; init; }
+        [Description("Width of such a band over its middle")] public float Bandwidth { get; init; }
+        [Description("Fours of points averaged over a pixel, more for a star whose rings are finer than one. 0 for those daylight needs")] public int Samples { get; init; }
     }
     [Description("Light of a point out of focus, by the blur of red, green, blue and alpha in pixels")]
     public sealed record Bokeh(LensPupil Pupil, Vector4 Radii) : PointSpread {
@@ -41,17 +45,6 @@ public closed record PointSpread {
             .Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
 }
 
-public closed record GlareCause {
-    [Description("The eye, which scatters light over all it sees")]
-    public sealed record Eye(double DegreesPerPixel) : GlareCause {
-        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
-    }
-    [Description("Halo out to a radius in pixels, whose light loses Falloff stops with each doubling of its radius")]
-    public sealed record Halo(float Share, double Reach, float Falloff = 0f) : GlareCause {
-        [Description("Pixels around a light over which its halo is even")] public double Core { get; init; } = 1d;
-    }
-}
-
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
@@ -66,14 +59,16 @@ public closed record ImageFilter {
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
-    [Description("Light that leaves where it was headed and spreads around it, as its cause scatters it")]
-    public sealed record Glare(GlareCause Cause) : ImageFilter {
-        [Description("Factor on the light that arrives")] public Vector3 Tint { get; init; } = Vector3.One;
-        [Description("Halvings of the picture that hold back single bright texels, whose light is then lost")] public int Restraint { get; init; }
+    [Description("A picture whose light leaves where it was headed and spreads, as the air and the causes of a glare scatter it. Radian is the pixels for each radian in its middle")]
+    public sealed record Glare(GlareScene Scene, double Radian, Gamut Working) : ImageFilter {
+        [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
+        [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
+        [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
     }
-    [Description("Light above a threshold, eased in over a knee")] public sealed record BrightPass(float Threshold, float Knee) : ImageFilter;
-    [Description("Images of the whole picture in the glass, the first and the last by their size over that of the picture and their softness in short sides")]
-    public sealed record Ghosts(int Count, Vector2 Sizes, Vector2 Softness, float Modulation, float Shift) : ImageFilter;
+    [Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
+    public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
+        [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
+    }
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
     public sealed record Defocused(LensPupil Pupil, double Radius) : ImageFilter {
         [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
@@ -163,9 +158,6 @@ public closed record ImageFilter {
         public const int MostHysteresisPasses = 20;
         public const float GreatestSigma = 16f;
     }
-    public sealed record Lines(
-        float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
-        Option<Picture> Strength = default, Option<Picture> Underlay = default) : ImageFilter;
     public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
         [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
     }
@@ -205,7 +197,14 @@ public closed record ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
         public Option<ReliefMesh> Mesh { get; init; }
     }
-    public sealed record Outlines(Picture Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
+    [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
+    public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
+        [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
+        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<Projection> Lens { get; init; }
+        [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
+        [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
+        [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    }
     public sealed record Guided(Picture Guide, int Radius, float Tolerance, Gamut Working) : ImageFilter {
         [Description("Weight of a step in color beside a step in light, 0 for light alone")] public float Color { get; init; } = 1f;
         [Description("Light added before the guide is read in stops, 0 to read light as it is")] public float Black { get; init; }

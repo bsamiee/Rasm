@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/vector/drawings.h"
@@ -102,7 +103,9 @@ private:
         const auto bit = [](std::size_t at) static { return std::uint64_t{1} << at; };
         const auto given = [&](std::size_t at) { return at != role && at != vector_picture_role_counts && resources_[at].object != nil; };
         const auto held = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(given) | std::views::transform(bit), std::uint64_t{}, std::bit_or{});
-        const vector_viewing viewing{.drawing = block_.data(), .views = views_.data(), .view_count = views_.size(), .counts = counts_.empty() ? nullptr : counts_.data(), .query = query_};
+        const vector_viewing viewing{
+            .drawing = block_.data(), .views = views_.data(), .view_count = views_.size(), .counts = counts_.empty() ? nullptr : counts_.data(), .counts_size = counts_.size(), .query = query_
+        };
         const scheduling_request request{.width = width_, .height = height_, .held = held, .wanted = bit(role)};
         scheduling_refusal refusal{};
         const auto size = vector_picture_plan(&viewing, &request, nullptr, 0U, &refusal);
@@ -121,7 +124,7 @@ private:
         resources_[vector_picture_role_counts].object = read;
         const auto supplied = resources_;
         const graphics_operation operation{
-            .planner = reinterpret_cast<scheduling_planner>(vector_picture_plan), .record = &viewing, .request = request, .resources = resources_.data(), .resource_count = resources_.size()
+            .planner = graphics::scheduling::planner_of<vector_picture_plan>, .record = &viewing, .request = request, .resources = resources_.data(), .resource_count = resources_.size()
         };
         const auto status = graphics_session_run(session_, &operation, 1U, nullptr, nullptr);
         std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t at) { return resources_[at].object != supplied[at].object; }),

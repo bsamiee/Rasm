@@ -51,42 +51,48 @@ public struct WarpMap: Sendable {
         }
     }
 
-    private let authored: @Sendable (_ share: Varying, Warp.Border) -> AuthoredRecord
+    private let record: String
+    private let authored: @Sendable (_ share: Varying, Warp.Border, _ controls: [FieldControl]) -> AuthoredRecord
     internal let rows: Int
     internal let image: Image?
     internal let texture: (any MTLTexture)?
+    private var controls: [FieldControl] = []
+    internal private(set) var refusal: RenderingError?
 }
 
 extension Warp {
-    public struct Driven<Record: WarpRecord>: WarpStep {
-        public let record: Record
-        public let following: [FieldMember<Record>]
-        public let border: Border
-        public let share: Varying
-        public let drivers: EffectDriver
+    public struct Driven<Base: WarpStep>: WarpStep {
+        public let base: Base
+        public let control: FieldControl
+        fileprivate let record: String
 
-        public init(_ record: Record, following: [FieldMember<Record>], border: Border = .open, share: Varying = 1, drivers: EffectDriver = []) {
-            (self.record, self.following, self.border, self.share, self.drivers) = (record, following, border, share, drivers)
-        }
+        public var share: Varying { base.share }
+        public var border: Border { base.border }
+        public var edges: Edges { base.edges }
+        public var drivers: EffectDriver { base.drivers.union(control.following.field.drivers) }
 
-        public func maps(in _: EffectFrame) -> [WarpMap] { [WarpMap(record, following: following)] }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            AuthoredRecord(lhs.record, lhs.following) == AuthoredRecord(rhs.record, rhs.following) && (lhs.border, lhs.share, lhs.drivers) == (rhs.border, rhs.share, rhs.drivers)
-        }
+        public func maps(in frame: EffectFrame) -> [WarpMap] { base.maps(in: frame).map { map in map.driven(by: control, of: record) } }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension WarpStep {
+    public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Warp.Driven<Self> {
+        Warp.Driven(base: self, control: FieldControl(member, following: following), record: String(describing: Record.self))
+    }
+}
+
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: warp_map_code, _ record: Record, following members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
+        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
         leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
     ) {
         self.init(
-            authored: { share, border in
-                let controls = members + (share.control.map { following in [.control(FieldControl(\Warp_map.share, following: following))] } ?? [])
+            record: String(describing: Record.self),
+            authored: { share, border, driven in
+                let shares = share.control.map { following in [FieldControl(\Warp_map.share, following: following)] } ?? []
+                let controls = members + (driven + shares).map(FieldMember<Record>.control)
                 var stated = record
                 withUnsafeMutableBytes(of: &stated) { bytes in
                     let map = Warp_map(kind: kind, share: Float(share.value), across: border.across, down: border.down, fields: controls.isEmpty ? 0 : 1)
@@ -96,20 +102,20 @@ extension WarpMap {
             }, rows: rows, image: image, texture: texture)
     }
 
-    public init<Record: WarpRecord>(_ record: Record, following members: [FieldMember<Record>] = []) { self.init(Record.kind, record, following: members) }
+    public init<Record: WarpRecord>(_ record: Record, members: [FieldMember<Record>] = []) { self.init(Record.kind, record, members: members) }
 
-    public init<Row: WarpRow>(_ rows: some Collection<Row>, following members: [FieldMember<Warp_rows>] = []) {
+    public init<Row: WarpRow>(_ rows: some Collection<Row>, members: [FieldMember<Warp_rows>] = []) {
         let held = Array(rows)
-        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), following: members, rows: held.count) { head in head.followed(by: Data(elements: held)) }
+        self.init(Row.kind, Warp_rows(map: .init(), count: UInt32(clamping: held.count)), members: members, rows: held.count) { head in head.followed(by: Data(elements: held)) }
     }
 
-    public init(_ motion: Warp_motion, in texture: any MTLTexture, following members: [FieldMember<Warp_motion>] = []) {
-        self.init(.motion, Pass.attach(motion, [(\.plane, texture)]), following: members, texture: texture)
+    public init(_ motion: Warp_motion, in texture: any MTLTexture, members: [FieldMember<Warp_motion>] = []) {
+        self.init(.motion, Pass.attach(motion, [(\.plane, texture)]), members: members, texture: texture)
     }
 
     public init(
         _ plane: Plane, reading: warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, in frame: EffectFrame,
-        following members: [FieldMember<Warp_picture>] = []
+        members: [FieldMember<Warp_picture>] = []
     ) {
         @Sendable func placed(_ size: SIMD2<Float>, _ source: effect_plane_source, _ level: Varying = 0) -> AuthoredRecord {
             AuthoredRecord(effect_plane(width: UInt32(size.x), height: UInt32(size.y), source: source, level: Float(level.value)), level.members(at: \.level))
@@ -119,19 +125,27 @@ extension WarpMap {
         switch plane {
         case .grid(let texels, let columns):
             let size = SIMD2(Float(columns), Float(texels.count / max(1, columns)))
-            self.init(.picture, record, following: members) { head in head.followed(by: placed(size, .rows)).followed(by: Data(elements: texels)) }
-        case .image(let image): self.init(.picture, record, following: members, image: image) { head in head.followed(by: placed(.zero, .image)) }
-        case .texture(let texture): self.init(.picture, record, following: members, texture: texture) { head in head.followed(by: placed(.zero, .table)) }
+            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .rows)).followed(by: Data(elements: texels)) }
+        case .image(let image): self.init(.picture, record, members: members, image: image) { head in head.followed(by: placed(.zero, .image)) }
+        case .texture(let texture): self.init(.picture, record, members: members, texture: texture) { head in head.followed(by: placed(.zero, .table)) }
         case .light(let texel):
             let size = cells(texel)
-            self.init(.picture, record, following: members) { head in head.followed(by: placed(size, .light)) }
+            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .light)) }
         case .field(let field, let texel):
             let size = cells(texel)
-            self.init(.picture, record, following: members) { head in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
+            self.init(.picture, record, members: members) { head in head.followed(by: placed(size, .level, Varying(1, follows: field))) }
         }
     }
 
-    internal func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border)]) }
+    internal func step(share: Varying, border: Warp.Border) -> AuthoredRecord { .step([authored(share, border, controls)]) }
+
+    fileprivate func driven(by control: FieldControl, of record: String) -> Self {
+        let isNamed = self.record == record
+        var map = self
+        map.controls += isNamed ? [control] : []
+        map.refusal = isNamed ? refusal : .refused(.init(.unknown, at: record, stating: "This warp moves a picture by \(self.record) in place of the record named"))
+        return map
+    }
 }
 
 extension AuthoredRecord {

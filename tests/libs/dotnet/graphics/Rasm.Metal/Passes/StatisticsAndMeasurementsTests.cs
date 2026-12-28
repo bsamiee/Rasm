@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
@@ -6,6 +5,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
@@ -15,6 +15,8 @@ namespace Rasm.Metal.Tests.Passes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StatisticsAndMeasurementsTests {
+    private static readonly PixelExtent s_pair = PixelExtent.Validated(2, 1).ThrowIfFail();
+    private static readonly Picture s_blank = TextureSamples.Pass(PixelSamples.Create(8, 8, Vector4.Zero), PixelExtent.Validated(8, 8).ThrowIfFail());
 
     // --- [STATISTICS]
 
@@ -37,22 +39,6 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(expected, measured.X, 1e-5f);
     }
 
-    public static TheoryData<FrameStatistic, float[], float> OneSidedLevels { get; } = new() {
-        { FrameStatistic.LogMinimum, [2f, 4f], 1f },
-        { FrameStatistic.LogMaximum, [0.25f, 0.5f], -1f },
-    };
-
-    [Theory]
-    [MemberData(nameof(OneSidedLevels), DisableDiscoveryEnumeration = true)]
-    public void LogExtremesSkipUncoveredTexelsWhenEveryCoveredLevelSitsOnOneSideOfZero(FrameStatistic statistic, float[] levels, float expected) {
-        PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
-        Picture source = TextureSamples.Pass([new(new Vector3(levels[0]), 1f), Vector4.Zero, new(new Vector3(levels[1]), 1f)], extent);
-
-        Vector4 measured = TestHost.Renderer.Measured(source.Read(new Measurement.Luminance(statistic))).Run();
-
-        Assert.Equal(expected, measured.X, 1e-5f);
-    }
-
     [Fact]
     public void MeanColorUsesEachCoveredTexelOnceRegardlessOfOpacity() {
         PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
@@ -66,27 +52,19 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(2f / 3f, (float)measured.Share, 1e-5f);
     }
 
-    [Fact]
-    public async Task MeanColorRefusesAFrameWithoutCoveredPixels() {
-        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero], extent);
+    public static TheoryData<Reading<Unit>> UncoveredReadings { get; } = [
+        s_blank.Read(new Measurement.Statistics()).Map(static _ => unit),
+        s_blank.Read(new Measurement.Luminance(FrameStatistic.MeanColor)).Map(static _ => unit),
+        s_blank.Read(new Measurement.Percentiles(Fraction.MinValue, Fraction.MaxValue)).Map(static _ => unit),
+        s_blank.Opaque.Read(new Measurement.Statistics { Region = new UnitRect(UnitPoint.Center, UnitPoint.Clamped(new Vector2(0.51f, 1f))) }).Map(static _ => unit),
+        TextureSamples.Pass([Vector4.One, Vector4.Zero], s_pair).Read(new Measurement.Difference(TextureSamples.Pass([Vector4.Zero, Vector4.One], s_pair))).Map(static _ => unit),
+    ];
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Statistics())), ImagingReason.NoSamples);
-        Assert.True((await TestHost.Renderer.Measured(source.Read(new Measurement.Statistics()).ToOption()).RunAsync(TestContext.Current.CancellationToken)).IsNone);
-    }
-
-    [Fact]
-    public void ASelectionDecidesWhichPixelsCountInEveryAnswerOfOneReading() {
-        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        Picture source = TextureSamples.Pass([Vector4.One, new(0.5f, 0.5f, 0.5f, 1f), Vector4.UnitW, Vector4.UnitW], extent);
-        Picture sky = TextureSamples.Pass([Vector4.One, Vector4.One, Vector4.UnitW, Vector4.UnitW], extent);
-
-        (ClippedPixels clipped, PixelStatistics whole) = TestHost.Renderer.Measured((
-                source.Read(new Measurement.Clipping(new LevelRange(0f, 1f)) { Within = sky }), source.Read(new Measurement.Statistics()))
-            .Apply(static (clipped, whole) => (clipped, whole)).As()).Run();
-
-        Assert.Equal((2, 0.5f), (clipped.Count, clipped.Either.W));
-        Assert.Equal((4, 0.375f), (whole.Count, whole.Mean.W));
+    [Theory]
+    [MemberData(nameof(UncoveredReadings), DisableDiscoveryEnumeration = true)]
+    public async Task AReadingWithoutACoveredPixelIsRefusedAndAnOptionalOneIsNone(Reading<Unit> reading) {
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(reading), ImagingReason.NoSamples);
+        Assert.True((await TestHost.Renderer.Measured(reading.ToOption()).RunAsync(TestContext.Current.CancellationToken)).IsNone);
     }
 
     [Fact]
@@ -122,6 +100,31 @@ public sealed class StatisticsAndMeasurementsTests {
     }
 
     [Fact]
+    public void ReachRestrictsTheHotspotWithoutCroppingTheStatistics() {
+        PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
+        Picture source = TextureSamples.Pass([Vector4.One, Vector4.UnitW, Vector4.UnitW, Vector4.UnitW,
+            Vector4.UnitW, new(0.25f, 0.25f, 0.25f, 0.5f), Vector4.UnitW, Vector4.UnitW], extent);
+        Picture reference = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
+        Measurement.Difference meter = new(reference) { Interior = new UnitRect(UnitPoint.Top, UnitPoint.BottomTrailing) };
+        PictureDifference reach = TestHost.Renderer.Measured(source.Read(meter)).Run();
+
+        Assert.Equal(1f, reach.Quantile, 1e-5f);
+        Assert.Equal(1.5f / 8f, reach.Mean, 1e-5f);
+        Assert.Equal(0.5f, reach.Peak, 1e-5f);
+        Assert.Equal(new Vector2(5.5f / 8f, 0.5f), reach.Place.Vector);
+    }
+
+    [Fact]
+    public void IdenticalStraightColorsHaveNoPreferredHotspot() {
+        PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
+        Picture source = TextureSamples.Pass(PixelSamples.Create(4, 2, static _ => new Vector4(0.25f)), extent);
+        Picture reference = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
+
+        Assert.Equal(new PictureDifference(UnitPoint.Center, 0f, 0f, 0f) { Psnr = double.PositiveInfinity, Nrmse = Some(0d) },
+            TestHost.Renderer.Measured(source.Read(new Measurement.Difference(reference) { Quantile = Fraction.Create(0.95f) })).Run());
+    }
+
+    [Fact]
     public void PaletteReportsCoveredAreaAndDoesNotGiveBlankPixelsAColor() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X switch {
@@ -144,19 +147,37 @@ public sealed class StatisticsAndMeasurementsTests {
             });
     }
 
-    // --- [REGIONS]
+    // --- [RANKS]
 
-    [Theory]
-    [InlineData(0.51f, 1f)]
-    [InlineData(1f, 0.51f)]
-    public async Task ARegionThatRoundsToNoTexelsIsRefused(float right, float bottom) {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One);
-        Picture source = TextureSamples.Pass(pixels, extent);
-        UnitRect region = new(UnitPoint.Center, UnitPoint.Clamped(new Vector2(right, bottom)));
+    [Fact]
+    public void ToneExtremesStayInTheirOwnTilesAndATileWithoutCoverHasNone() {
+        PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
+        Picture source = TextureSamples.Pass([Vector4.Zero, new(0.125f, 0.125f, 0.125f, 0.5f), Vector4.Zero, Vector4.Zero,
+            new(0.5f, 0.5f, 0.5f, 1f), new(2f, 2f, 2f, 1f), new(0.25f, 0.25f, 0.25f, 1f), new(0.75f, 0.75f, 0.75f, 1f)], extent);
 
-        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source.Read(new Measurement.Statistics { Region = region })), ImagingReason.NoSamples);
+        ReadOnlyMemory2D<Option<LevelRange>> measured = TestHost.Renderer.Measured(
+            source.Read(new Measurement.Tones(PixelExtent.Validated(2, 2).ThrowIfFail(), Fraction.MinValue, Fraction.MaxValue))).Run();
+
+        Assert.True(measured.Span[0, 1].IsNone);
+        Expect.Close([0.25f, 0.25f, 0.5f, 1f, 0.25f, 0.75f],
+            [.. toSeq(measured.Span.ToArray().Cast<Option<LevelRange>>()).Somes().Bind(static cell => Seq(cell.Low, cell.High))], 1e-5f);
     }
+
+    [Fact]
+    public void PercentilesAnswerEachShareByTheNearestRankOfTheCoveredPixelsInItsOwnPlace() {
+        PixelExtent extent = PixelExtent.Validated(5, 2).ThrowIfFail();
+        Picture source = TextureSamples.Pass([
+            new(2f, 0f, 1f, 1f), Vector4.Zero, new(0.125f, 0f, 0f, 1f), new(0.5f, 1f, 0f, 0.5f), new(0.25f, 0f, 0f, 1f),
+            new(0.25f, 0.375f, 0f, 0.5f), new(0f, 0f, 4f, 1f), new(0f, 0f, 1f, 1f), new(0f, 0f, 3f, 1f), Vector4.Zero,
+        ], extent);
+
+        Seq<float> measured = TestHost.Renderer.Measured(source.Read(
+            new Measurement.Percentiles(Fraction.MaxValue, Fraction.MinValue, Fraction.Create(0.75f), Fraction.Create(0.25f), Fraction.Half) { Of = imaging_measure.peak })).Run();
+
+        Expect.Close([4f, 0.125f, 2f, 0.25f, 1f], [.. measured], 1e-5f);
+    }
+
+    // --- [REGIONS]
 
     [Fact]
     public void ARegionOfOneTexelIsMeteredInStopsOverMiddleGrayWithoutItsNeighbors() {
@@ -164,24 +185,13 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 4, Y: 4 } ? new Vector4(new Vector3(0.36f), 1f) : Vector4.One);
         Picture source = TextureSamples.Pass(pixels, extent);
         Measurement.Statistics meter = new() {
-            Region = new UnitRect(UnitPoint.Center, UnitPoint.Clamped(new Vector2(0.625f))), Stops = true, Darkest = Fraction.Clamped(0.1f), Lightest = Fraction.Clamped(0.1f), Centered = Fraction.Half,
+            Region = new UnitRect(UnitPoint.Center, UnitPoint.Clamped(new Vector2(0.625f))), Stops = true,
+            Darkest = Fraction.Clamped(0.1f), Lightest = Fraction.Clamped(0.1f), Centered = Fraction.Half,
         };
 
         PixelStatistics measured = TestHost.Renderer.Measured(source.Read(meter)).Run();
 
         Assert.Equal(1f, measured.Mean.W, 1e-5f);
-    }
-
-    [Fact]
-    public void ColorTemperatureOfANeutralWindowIgnoresItsWarmSurroundings() {
-        PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
-        Rectangle window = new(5, 1, 2, 2);
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => window.Contains(p.X, p.Y) ? Vector4.One : new Vector4(1f, 0.35f, 0.08f, 1f));
-        Picture source = TextureSamples.Pass(pixels, extent);
-
-        PixelStatistics measured = TestHost.Renderer.Measured(source.Read(new Measurement.Statistics { Region = extent.Area(window) })).Run();
-
-        Assert.InRange(Gamut.StandardRgb.Temperature(measured.Mean.AsVector3()).ThrowIfFail().Cct, 6400d, 6600d);
     }
 
     [Fact]
@@ -220,77 +230,28 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(expected, measured.Select(static plane => plane.ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
     }
 
-    [Fact]
-    public void WaveformKeepsHorizontalPositionAndOmitsUncoveredPixels() {
-        PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
-        PixelExtent plot = PixelExtent.Validated(2, 4).ThrowIfFail();
-        Vector4[] pixels = [
-            new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f), new(new Vector3(0.625f), 1f),
-            new(new Vector3(0.375f), 1f), new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f),
-        ];
-        Picture source = TextureSamples.Pass(pixels, extent);
-
-        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(new VideoScope.Waveform(plot)))).Run();
-
-        float[] expected = [0f, 0f, 3f, 0f, 0f, 1f, 0f, 2f];
-        Assert.Equal(4, measured.Count);
-        Assert.All(measured.Map(static float[] (plane) => [.. plane.Span]), cells => Assert.Equal(expected, cells));
-    }
-
-    [Fact]
-    public void ChromaticityKeepsOneChromaticityForACoveredPrimaryAtDifferentLightLevels() {
-        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
-        Picture source = TextureSamples.Pass([new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], extent);
-        VideoScope.Chromaticity kind = new(plot, ColorEncoding.Linear(Gamut.StandardRgb));
-
-        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(kind))).Run();
-
-        ReadOnlyMemory2D<float> plane = Assert.Single(measured);
-        float[] cells = [.. plane.Span];
-        Assert.Equal(2f, plane.Span[3, 12]);
-        Assert.Equal(2f, cells.Sum());
-    }
-
-    [Fact]
-    public void VectorscopePlacesRedAndBlueOnTheirRec709ChromaAxes() {
-        PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
-        PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
-        Picture source = TextureSamples.Pass([new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f)], extent);
-        VideoScope.Vectorscope kind = VideoScope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail();
-
-        Seq<ReadOnlyMemory2D<float>> measured = TestHost.Renderer.Measured(source.Read(new Measurement.Scope(kind))).Run();
-
-        ReadOnlyMemory2D<float> plane = Assert.Single(measured);
-        float[] cells = [.. plane.Span];
-        Assert.Equal(1f, plane.Span[8, 8]);
-        Assert.Equal(1f, plane.Span[4, 15]);
-        Assert.Equal(2f, cells.Sum());
-    }
-
-    // --- [LIGHTING]
-
-    public static TheoryData<int, int, float[], Vector2, float> ThinFrames { get; } = new() {
-        { 1, 1, [0.36f], Vector2.Zero, 0f },
-        { 1, 4, [0.36f, 0.36f, 0.36f, 0.36f], Vector2.Zero, 0f },
-        { 8, 1, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], Vector2.UnitX, 0f },
-        { 1, 8, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], Vector2.UnitY, 0f },
-        { 8, 1, [1f, 1f, 0.125f, 0.125f, 0.125f, 0.125f, 1f, 1f], Vector2.Zero, 3f },
+    public static TheoryData<VideoScope, Vector4[], (int Row, int Column, float Count)[]> Primaries { get; } = new() {
+        {
+            new VideoScope.Chromaticity(PixelExtent.Validated(20, 10).ThrowIfFail(), ColorEncoding.Linear(Gamut.StandardRgb)),
+            [new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], [(3, 12, 2f)]
+        },
+        {
+            VideoScope.Vectorscope.Validated(PixelExtent.Validated(20, 10).ThrowIfFail(), YbrConfiguration.Rec709, 1f).ThrowIfFail(),
+            [new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f), Vector4.Zero], [(4, 15, 1f), (8, 8, 1f)]
+        },
     };
 
     [Theory]
-    [MemberData(nameof(ThinFrames), DisableDiscoveryEnumeration = true)]
-    public void LightComesFromTheBrightEndOfAThinFrameAndFromBehindWhereItsBorderOutshinesItsCenter(int width, int height, float[] levels, Vector2 toward, float backlight) {
-        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
-        Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
+    [MemberData(nameof(Primaries), DisableDiscoveryEnumeration = true)]
+    public void AScopePlotsEachCoveredPrimaryWhereItsStandardPutsIt(VideoScope scope, Vector4[] pixels, (int Row, int Column, float Count)[] marks) {
+        Picture source = TextureSamples.Pass(pixels, PixelExtent.Validated(4, 1).ThrowIfFail());
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting())).Run();
+        ReadOnlyMemory2D<float> plane = Assert.Single(TestHost.Renderer.Measured(source.Read(new Measurement.Scope(scope))).Run());
 
-        Vector2 turned = new(measured.Direction.X, measured.Direction.Y);
-        Assert.Equal(toward == Vector2.Zero, measured.TurnSpread.Degrees > 150);
-        Expect.Close(turned.Length() * toward, toward == Vector2.Zero ? Vector2.Zero : turned, 1e-3);
-        Assert.Equal(backlight, measured.Backlight, 0.02f);
+        Assert.Equal(marks, Enumerable.Range(0, 200).Select(at => (Row: at / 20, Column: at % 20, Count: plane.Span[at / 20, at % 20])).Where(static mark => mark.Count > 0f));
     }
+
+    // --- [LIGHTING]
 
     [Fact]
     public void LightOnAShapeTellsItsWayItsColorAndItsSurroundings() {

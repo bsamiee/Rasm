@@ -8,7 +8,7 @@ use crate::WorkbooksError;
 use crate::cells::{Value, values};
 use crate::schema::exact_number;
 
-// --- [ERRORS] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -30,7 +30,9 @@ pub enum Refusal {
     Linked { anchor: (u32, u32) },
 }
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PLACEMENT]
 
 pub fn block<D>(sheet: &mut Sheet, origin: (u32, u32), block: &Range<D>) -> Result<Option<CellRange>, WorkbooksError>
 where D: CellType + DataType {
@@ -83,6 +85,8 @@ fn linked(sheet: &Sheet, changes: &[((u32, u32), spreadsheet_ods::Value)]) -> Op
     shared_cells.or_else(|| changes.iter().find_map(|&(cell @ (row, _), _)| (sheet.row_repeat(row) > 1).then_some((cell, cell))))
 }
 
+// --- [ENCODING]
+
 fn encode(value: Value<'_>) -> Result<spreadsheet_ods::Value, Refusal> {
     match value {
         Value::Integer(value) => exact_number(value).map(spreadsheet_ods::Value::Number).ok_or(Refusal::Integer(value)),
@@ -97,9 +101,10 @@ fn encode(value: Value<'_>) -> Result<spreadsheet_ods::Value, Refusal> {
             })
             .map(spreadsheet_ods::Value::DateTime)
             .ok_or(Refusal::DateTime(value)),
-        Value::Duration(value) => i64::try_from(value.as_millis())
-            .ok()
-            .filter(|&millis| millis >= 0 && value == SignedDuration::from_millis(millis) && matches!(millis % 1_000, 0 | 100..=999))
+        Value::Duration(value) => value
+            .as_millis()
+            .checked_cast::<i64>()
+            .filter(|&millis| millis >= 0 && value == SignedDuration::from_millis(millis) && matches!(millis.rem_euclid(1_000), 0 | 100..=999))
             .and_then(TimeDelta::try_milliseconds)
             .map(spreadsheet_ods::Value::TimeDuration)
             .ok_or(Refusal::Duration(value)),
@@ -112,20 +117,17 @@ fn text(value: &str) -> Result<spreadsheet_ods::Value, Refusal> {
     let paragraphs = value.split('\n');
     let mark_spaces = |line: &str| line.starts_with(' ') || line.ends_with(' ') || line.contains("  ") || line.contains('\t');
     value.chars().all(|ch| matches!(ch, '\t' | '\n') || (ch >= ' ' && !matches!(ch, '\u{fffe}' | '\u{ffff}'))).then_some(()).ok_or(Refusal::Text)?;
+    let paragraph = |line: &str| {
+        line.split_inclusive([' ', '\t'])
+            .fold(TextP::new(), |paragraph, part| match (part.strip_suffix(' '), part.strip_suffix('\t')) {
+                (Some(literal), _) => paragraph.text(literal).tag(TextS::new()),
+                (_, Some(literal)) => paragraph.text(literal).tag(TextTab::new()),
+                _ => paragraph.text(part),
+            })
+            .into_xmltag()
+    };
     Ok(match paragraphs.clone().find(|line| mark_spaces(line)) {
         None => value.into(),
-        Some(_) => spreadsheet_ods::Value::TextXml(
-            paragraphs
-                .map(|line| {
-                    line.split_inclusive([' ', '\t'])
-                        .fold(TextP::new(), |paragraph, part| match (part.strip_suffix(' '), part.strip_suffix('\t')) {
-                            (Some(literal), _) => paragraph.text(literal).tag(TextS::new()),
-                            (_, Some(literal)) => paragraph.text(literal).tag(TextTab::new()),
-                            _ => paragraph.text(part),
-                        })
-                        .into_xmltag()
-                })
-                .collect(),
-        ),
+        Some(_) => spreadsheet_ods::Value::TextXml(paragraphs.map(paragraph).collect()),
     })
 }

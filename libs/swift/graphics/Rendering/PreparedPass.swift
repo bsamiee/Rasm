@@ -1,6 +1,5 @@
 internal import Algorithms
 @unsafe @preconcurrency package import Metal
-@unsafe @preconcurrency internal import MetalFX
 internal import SchedulingLayout
 internal import Synchronization
 
@@ -8,21 +7,19 @@ internal import Synchronization
 
 enum ComputeCommand: Sendable {
     case dispatch(any MTLComputePipelineState, ReflectedArguments, grid: Pass.Grid, group: MTLSize, indirect: PassResourceUsage?)
-    case copy(source: any MTLTexture, target: any MTLTexture)
-    case copyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int)
-    case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
+    case transfer(Transfer, [PassResourceUsage])
 
     func table(in graph: inout PassGraph) throws(RenderingError) -> (any MTL4ArgumentTable)? {
         switch self {
         case .dispatch(_, let arguments, _, _, _): try arguments.makeTable(in: &graph)
-        case .copy, .copyBuffer, .fill: nil
+        case .transfer: nil
         }
     }
 
-    func encode(table: (any MTL4ArgumentTable)?, into scope: inout ComputePassScope) {
+    func encode(table: (any MTL4ArgumentTable)?, into scope: inout ComputePassScope) throws(RenderingError) {
         switch self {
         case .dispatch(let pipeline, let arguments, let grid, let group, let indirect):
-            scope.encode(accessing: arguments.usages + [indirect].compactMap(\.self)) { scope in
+            try scope.record(accessing: arguments.usages + [indirect].compactMap(\.self)) { scope in
                 scope.setComputePipelineState(pipeline)
                 scope.setArgumentTable(table)
                 arguments.threadgroupMemory.forEach { memory in scope.encoder.setThreadgroupMemoryLength(memory.length, index: memory.index) }
@@ -33,10 +30,7 @@ enum ComputeCommand: Sendable {
                 case .indirectThreadgroups(let buffer, let offset, _): scope.encoder.dispatchThreadgroups(indirectBuffer: buffer.gpuAddress + UInt64(offset), threadsPerThreadgroup: group)
                 }
             }
-        case .copy(let source, let target): scope.copy(from: source, to: target)
-        case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
-            scope.copy(from: source, sourceOffset: sourceOffset, to: target, destinationOffset: targetOffset, size: size)
-        case .fill(let buffer, let range, let value): scope.fill(buffer: buffer, range: range, value: value)
+        case .transfer(let transfer, let usages): try scope.perform(transfer, accessing: usages)
         }
     }
 }
@@ -101,9 +95,7 @@ struct PreparedPass: Sendable {
         work =
             switch command {
             case .dispatch(let pipeline, _, let grid, let group, _): CommandCosts.Work(.pipeline(ObjectIdentifier(pipeline)), weight * grid.threadCount(inGroupsOf: group))
-            case .copy(_, let target): CommandCosts.Work(.transfer, Double(target.allocatedSize))
-            case .copyBuffer(_, _, _, _, let size): CommandCosts.Work(.transfer, Double(size))
-            case .fill(_, let range, _): CommandCosts.Work(.transfer, Double(range.count))
+            case .transfer(let transfer, _): CommandCosts.Work(.transfer, Double(transfer.bytes))
             }
     }
 
@@ -152,14 +144,16 @@ struct PreparedPass: Sendable {
             case .encoded(let encode)?: try encode(&graph)
             case .command?, nil:
                 let tables = try commands.map { command throws(RenderingError) in try command.table(in: &graph) }
-                try graph.computePass(label: label ?? passes.first?.label) { scope in zip(commands, tables).forEach { command, table in command.encode(table: table, into: &scope) } }
+                try graph.computePass(label: label ?? passes.first?.label) { scope throws(RenderingError) in
+                    _ = try zip(commands, tables).map { command, table throws(RenderingError) in try command.encode(table: table, into: &scope) }
+                }
             }
         }
     }
 
     // --- [PREPARATION]
 
-    init?(_ pass: Pass, device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
+    init?(_ pass: Pass, device: any MTLDevice, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
         switch pass.operation {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =
@@ -182,30 +176,12 @@ struct PreparedPass: Sendable {
                     }
                 }
             }
-        case .copy(let source, let target):
-            try RenderingError.require(source.device === device, .sameDevice)
-            try RenderingError.require(source.canCopy(to: target), .parameters)
-            self.init("Texture copy", .copy(source: source, target: target))
-        case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
-            try RenderingError.require(source.device === device && target.device === device, .sameDevice)
-            let fits = size >= 0 && sourceOffset >= 0 && targetOffset >= 0 && size <= source.length - sourceOffset && size <= target.length - targetOffset
-            try RenderingError.require(fits, .region)
-            self.init("Buffer copy", .copyBuffer(source: source, sourceOffset: sourceOffset, target: target, targetOffset: targetOffset, size: size))
-        case .fill(let buffer, let range, let value):
-            try RenderingError.require(buffer.device === device, .sameDevice)
-            try RenderingError.require(range.lowerBound >= 0 && range.upperBound <= buffer.length, .region)
-            self.init("Buffer fill", .fill(buffer: buffer, range: range, value: value))
-        case .spatial(let source, let target, let mode):
-            let scaler = try history.metalFX.spatial(source: source, target: target, mode: mode, device: device)
-            self.init("MetalFX spatial", filling: target) { graph throws(RenderingError) in
-                (scaler.colorTexture, scaler.outputTexture) = (source, target)
-                (scaler.inputContentWidth, scaler.inputContentHeight) = (source.width, source.height)
-                defer { (scaler.colorTexture, scaler.outputTexture) = (nil, nil) }
-                try graph.encode(scaler)
-            }
-        case .effect(let label, let encode): self.init(label, encode)
-        case .native(let label, let usages, let body): self.init(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
-        case .model, .plan, .awaited, .fillTransient: return nil
+        case .transfer(let transfer):
+            let usages = try transfer.usages()
+            try RenderingError.require(usages.allSatisfy { usage in usage.resource.owningDevice === device }, .sameDevice)
+            self.init(transfer.label, .transfer(transfer, usages))
+        case .recorded(let label, let target, let record): self.init(label, filling: target, record)
+        case .model, .plan, .transient, .awaited: return nil
         }
     }
 }
@@ -246,7 +222,7 @@ extension ReflectedArguments {
     fileprivate var outputGrid: Pass.Grid? {
         let outputs = bindings.compactMap { binding -> (index: Int, texture: any MTLTexture)? in
             switch binding.value {
-            case .textures(let textures) where textures.count == 1 && binding.usages.first?.access.writeStages.contains(.dispatch) == true: textures[0].map { (binding.index, $0) }
+            case .textures(let textures) where textures.count == 1 && binding.usages.first?.access.writes.contains(.dispatch) == true: textures[0].map { (binding.index, $0) }
             default: nil
             }
         }

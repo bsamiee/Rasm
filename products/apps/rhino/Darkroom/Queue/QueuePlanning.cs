@@ -1,7 +1,5 @@
 using Darkroom.Cameras;
 using Darkroom.Output.Delivery;
-using Darkroom.Queue.Planning;
-using Darkroom.Queue.Runs;
 using Darkroom.Styles;
 using NodaTime;
 using Rasm.Editing;
@@ -139,7 +137,7 @@ internal static class QueuePlanning {
                 .IfNone(() => Wording.Write(LocalText.Culture, entries.Exists(entry => entry.Active
                     && issues.ContainsKey(entry.Id)) ? "Queue.RenderOther" : "Queue.RenderCount", ("count", chosen.Count)));
         Fin<IO<Unit>> render = from some in guard<Error>(!chosen.IsEmpty, static () => Wording.Reason(LocalText.Culture, "Queue.NoViewOn")).ToFin()
-                               from ready in new RenderFindings(run.Findings.Found.Filter(static finding => finding.Job.IsNone)).Accepted
+                               from ready in new RenderFindings(run.Findings.Found.Filter(static finding => finding.Jobs.IsEmpty)).Accepted
                                select QueueRun.Act(workspace.Document, new RunAct.Start(workspace.Queue.Target));
         return PanelLayout.Stage(layout, title, [
             .. run.Other.Map(other => Other(other, form)).ToSeq(),
@@ -279,7 +277,8 @@ internal static class QueuePlanning {
         }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeStart"), Shown = static workspace => !workspace.Run.Findings.Found.IsEmpty };
 
     private static Item<RenderFinding> Finding(Workspace workspace, RenderFinding finding) {
-        Seq<Guid> affected = finding.Asset.Bind(workspace.Run.Affected.Find).IfNone([]);
+        Seq<Guid> affected = finding.Asset.Match(Some: path => workspace.Run.Affected.Find(path).IfNone([]),
+            None: () => finding.Owner.IsSome && finding.Jobs.Count < workspace.Run.Planned.Count ? finding.Jobs.Choose(at => workspace.Run.Planned.At(at)).Strict() : []);
         Seq<string> names = workspace.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id))
             .Map(entry => Overlays.CameraName(workspace, Some(entry)));
         bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())

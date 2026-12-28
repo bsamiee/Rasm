@@ -60,10 +60,9 @@ auto planned(const simulation_neighbors& neighbors, const scheduling_request& re
 
 }
 
+extern "C" auto simulation_neighbors_plan(const simulation_neighbors* neighbors, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*neighbors, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_neighbors_plan(const simulation_neighbors* neighbors, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*neighbors, *request); }, storage, size, refusal);
 }

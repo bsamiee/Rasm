@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Material designs, their edits, controls and comparison, the pieces and orders of their layouts, material maps, their files and presets</Description>
+        <Description>Material designs, their edits, controls and comparison, the pieces and orders of their layouts, forming on the processor, material maps, their files and presets</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
@@ -11,6 +11,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />

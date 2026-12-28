@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <format>
 #include <limits>
 #include <numeric>
@@ -822,7 +823,7 @@ auto earlier_takes(const Step& step) -> bool {
 
 }
 
-// --- [TIMING] --------------------------------------------------------------------------
+// --- [TIMING]
 
 auto Workloads::add(const std::shared_ptr<Timing>& timing, double work) -> void {
     const auto expected = scheduling_cost_estimate(timing->read(), work);
@@ -872,7 +873,7 @@ auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector
     return accesses | std::views::transform([step](const Access& access) { return storage_of(access.resource, access.written, step); }) | std::ranges::to<std::vector>();
 }
 
-// --- [COMMAND_SLOTS] -------------------------------------------------------------------
+// --- [COMMAND_SLOTS]
 
 auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<Command_slot>, Failure> {
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
@@ -970,7 +971,7 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
     });
 }
 
-// --- [WORK] ----------------------------------------------------------------------------
+// --- [WORK]
 
 auto kernels_of(std::span<const Pass> passes) -> std::vector<Kernel> { return passes | std::views::filter(nonempty) | std::views::transform(&Pass::kernel) | std::ranges::to<std::vector>(); }
 

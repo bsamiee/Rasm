@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -29,10 +30,8 @@ using test::metal::Supplied;
 
 constexpr std::uint32_t side = 64U;
 constexpr std::uint32_t room = 4096U;
-constexpr simd_double2 rise{0.137, 0.083};
 
 struct Lines {
-    vector_contour_counts counts;
     std::vector<vector_curve> curves;
     std::vector<vector_contour> contours;
     std::vector<std::uint32_t> levels;
@@ -49,10 +48,8 @@ auto request(std::span<const float> levels, float period) -> vector_contours {
         .levels = levels.data(),
         .level_count = static_cast<std::uint32_t>(levels.size()),
         .period = period,
-        .smoothness = 0,
         .curve_capacity = room,
-        .path_capacity = room,
-        .least_loop = 0
+        .path_capacity = room
     };
 }
 
@@ -66,7 +63,6 @@ auto traced(const Operation_stage& stage, const vector_contours& stated, std::in
         .paths = paths.data(), .path_count = counts.path_count, .verbs = verbs.data(), .verb_count = counts.verb_count, .points = points.data(), .point_count = counts.point_count
     };
     Lines made{
-        .counts = counts,
         .curves = std::vector<vector_curve>(counts.curve_count),
         .contours = std::vector<vector_contour>(counts.path_count),
         .levels = read(std::type_identity<std::uint32_t>{}, vector_contours_role_levels, stated.path_capacity)
@@ -82,88 +78,47 @@ auto at_border(simd_float2 point) -> bool {
     return simd_reduce_min(simd_abs(away)) < 1e-3F;
 }
 
-auto lines_between(double low, double high, double level) -> std::uint32_t { return static_cast<std::uint32_t>(std::floor(high - level) - std::ceil(low - level) + 1); }
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Lines of a wrapped ramp cross the wrap without a break", "[gpu][vector]") {
-    constexpr std::array levels{0.25F, 0.6F};
-    const auto height = [](simd_double2 at) static { return simd_dot(rise, at) + 0.21; };
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto field = stage.plane([&](std::uint32_t x, std::uint32_t y) {
-            const auto value = height(center_of(x, y));
-            return std::array{static_cast<float>(value - std::floor(value)), 0.0F, 0.0F, 0.0F};
-        });
-        const auto lines = traced(stage, request(levels, 1), {{.role = vector_contours_role_field, .object = field}});
-        const auto expected = std::ranges::fold_left(
-            levels, 0U, [&](std::uint32_t sum, float level) { return sum + lines_between(height(center_of(0, 0)), height(center_of(side - 1U, side - 1U)), static_cast<double>(level)); });
-        CHECK(lines.contours.size() == expected);
-        std::ranges::for_each(std::views::zip(lines.contours, lines.levels), [&](const auto& row) {
-            const auto& [contour, level] = row;
-            const auto line = lines.of(contour);
-            CAPTURE(contour.first_curve, level);
-            CHECK(at_border(line.front().start));
-            CHECK(at_border(line.back().end));
-            CHECK(std::ranges::all_of(line, [&](const vector_curve& curve) {
-                const auto away = height(simd_double(simd_float2(curve.end))) - static_cast<double>(levels[level]);
-                return std::abs(away - std::nearbyint(away)) < 1e-3;
-            }));
-        });
-    }
-}
-
-TEST_CASE("Rows whose directions point apart from pixel to pixel stay whole, and one ends where a row is lost", "[gpu][vector]") {
-    constexpr std::array middle{0.0F};
+TEST_CASE("Lines cross the wrap of a value and rows whose directions point apart, and end at the border or where a row is lost", "[gpu][vector]") {
+    const bool sloped = GENERATE(false, true);
+    CAPTURE(sloped);
+    constexpr simd_double2 rise{0.137, 0.083};
     constexpr simd_double2 lost{30.3, 33.8};
-    const auto rows = [&](simd_double2 at) { return simd_dot(rise, at) + (std::atan2(at.y - lost.y, at.x - lost.x) / (2 * std::numbers::pi)); };
+    const auto levels = sloped ? std::vector{0.0F} : std::vector{0.25F, 0.6F};
+    const auto rows = [&](simd_double2 at) { return simd_dot(rise, at) + std::atan2(at.y - lost.y, at.x - lost.x) / (2 * std::numbers::pi); };
     const auto sense = [](std::uint32_t x, std::uint32_t y) static { return (x * 7U + y * 13U) % 3U == 0U ? -1.0 : 1.0; };
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto field = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{static_cast<float>(sense(x, y) * (rows(center_of(x, y)) + x % 5U)), 0.0F, 0.0F, 0.0F}; });
-        const auto slopes = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{static_cast<float>(sense(x, y) * rise.x), static_cast<float>(sense(x, y) * rise.y), 0.0F, 0.0F}; });
-        const auto lines = traced(stage, request(middle, 1), {{.role = vector_contours_role_field, .object = field}, {.role = vector_contours_role_slopes, .object = slopes}});
-        const auto ends = lines.contours
-                          | std::views::transform([&](const vector_contour& contour) {
-                                const auto line = lines.of(contour);
-                                return std::array{simd_float2(line.front().start), simd_float2(line.back().end)};
-                            })
-                          | std::views::join
-                          | std::views::filter([](simd_float2 end) static { return !at_border(end); })
-                          | std::ranges::to<std::vector>();
-        REQUIRE(ends.size() == 1U);
-        CHECK(simd_distance(simd_double(ends.front()), lost) < 1.5);
-        CHECK(std::ranges::all_of(lines.curves, [&](const vector_curve& curve) {
-            const auto at = simd_double(simd_float2(curve.end));
-            const auto away = rows(at);
-            return simd_distance(at, lost) < 6 || std::abs(away - std::nearbyint(away)) < 0.01;
-        }));
-    }
-}
-
-TEST_CASE("Every line of an angle runs from the border to the point it turns about", "[gpu][vector]") {
-    constexpr auto turn = 2 * std::numbers::pi;
-    constexpr simd_double2 pole{32.3, 31.6};
-    const auto levels =
-        std::views::indices(12) | std::views::transform([](int index) static { return static_cast<float>((index * turn / 12) - std::numbers::pi + 0.1); }) | std::ranges::to<std::vector>();
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
         const auto field = stage.plane([&](std::uint32_t x, std::uint32_t y) {
-            const auto away = center_of(x, y) - pole;
-            return std::array{static_cast<float>(std::atan2(away.y, away.x)), 0.0F, 0.0F, 0.0F};
+            const double row = rows(center_of(x, y));
+            return std::array{static_cast<float>(sloped ? sense(x, y) * (row + x % 5U) : row - std::floor(row)), 0.0F, 0.0F, 0.0F};
         });
-        const auto lines = traced(stage, request(levels, static_cast<float>(turn)), {{.role = vector_contours_role_field, .object = field}});
-        REQUIRE(lines.contours.size() == levels.size());
-        std::ranges::for_each(std::views::zip(lines.contours, lines.levels), [&](const auto& row) {
-            const auto& [contour, level] = row;
-            const auto line = lines.of(contour);
-            const auto start = simd_float2(line.front().start);
-            const auto end = simd_float2(line.back().end);
-            CAPTURE(level, start.x, start.y, end.x, end.y);
-            CHECK(at_border(start) != at_border(end));
-            CHECK(simd_distance(simd_double(at_border(start) ? end : start), pole) < 1.5);
+        const auto slopes = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{static_cast<float>(sense(x, y) * rise.x), static_cast<float>(sense(x, y) * rise.y), 0.0F, 0.0F}; });
+        const Supplied values{.role = vector_contours_role_field, .object = field};
+        const Supplied directions{.role = vector_contours_role_slopes, .object = slopes};
+        const auto stated = request(levels, 1);
+        const auto lines = sloped ? traced(stage, stated, {values, directions}) : traced(stage, stated, {values});
+        const auto within = lines.contours
+                            | std::views::transform([&](const vector_contour& contour) {
+                                  const auto line = lines.of(contour);
+                                  return std::array{simd_float2(line.front().start), simd_float2(line.back().end)};
+                              })
+                            | std::views::join
+                            | std::views::filter([](simd_float2 end) static { return !at_border(end); })
+                            | std::ranges::to<std::vector>();
+        CHECK(within.size() == levels.size());
+        CHECK(std::ranges::all_of(within, [&](simd_float2 end) { return simd_distance(simd_double(end), lost) < 1.5; }));
+        std::ranges::for_each(std::views::zip(lines.contours, lines.levels), [&](const auto& pair) {
+            const auto& [contour, level] = pair;
+            CAPTURE(contour.first_curve, level);
+            CHECK(std::ranges::all_of(lines.of(contour), [&](const vector_curve& curve) {
+                const auto at = simd_double(simd_float2(curve.end));
+                const auto away = rows(at) - static_cast<double>(levels[level]);
+                return simd_distance(at, lost) < 6 || std::abs(away - std::nearbyint(away)) < 0.01;
+            }));
         });
     }
 }

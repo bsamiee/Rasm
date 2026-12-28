@@ -46,11 +46,9 @@ auto planned(const imaging_distance_transform& transform, const scheduling_reque
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_distance_plan(const imaging_distance_transform* transform, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*transform, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*transform, *request); }, storage, size, refusal);
+}
+
 }

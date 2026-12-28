@@ -14,7 +14,7 @@ public sealed record CurvePick(Curve Curve, CurveAddress At) {
 public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
     public static CurveConnection Meet { get; } = new Plain();
 
-    private sealed record Plain : CurveConnection;
+    private sealed record Plain : CurveConnection { public override string ToString() => nameof(Meet); }
 
     private sealed record Side(Curve Curve, double Parameter, CurveEnd End) {
         internal Point3d Point => Curve.PointAt(Parameter);

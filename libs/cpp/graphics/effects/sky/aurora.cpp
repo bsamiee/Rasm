@@ -85,9 +85,9 @@ auto drawable(const effect_aurora& aurora, bool painted) -> std::expected<void, 
         within("curtains.count", curtains.count, 1.0, effect_aurora_curtain_limit),
         within("curtains.spacing", double{curtains.spacing}, 0.0, greatest_finite),
         within("curtains.fast.flux", double{curtains.fast.flux}, 0.0, greatest_finite),
-        within("curtains.fast.energy", double{curtains.fast.energy}, 0.099, 100.0),
+        within("curtains.fast.energy", double{curtains.fast.energy}, 0.1F, 100.0),
         within("curtains.slow.flux", double{curtains.slow.flux}, 0.0, greatest_finite),
-        within("curtains.slow.energy", double{curtains.slow.energy}, 0.099, 100.0),
+        within("curtains.slow.energy", double{curtains.slow.energy}, 0.1F, 100.0),
         within("curtains.folds.length", double{curtains.folds.length}, 1.0, greatest_finite),
         within("curtains.curls.length", double{curtains.curls.length}, 1.0, greatest_finite),
         within("curtains.ray_length", double{curtains.ray_length}, 1.0, greatest_finite),
@@ -121,10 +121,10 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_aurora_plan(const effect_aurora* aurora, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*aurora, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*aurora, *request); }, storage, size, refusal);
+}
+
 }

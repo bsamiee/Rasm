@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,7 +16,7 @@ internal import SwiftUI
     public var frame: CGRect
     public var outline: LayerOutline = .bounds
     public var style: RegionStyle = RegionStyle()
-    public var picture: (any MTLTexture)? = nil
+    public var picture: RegionPicture? = nil
     public var distances: (any MTLTexture)? = nil
     public var opacity: Double = 1
 }
@@ -30,14 +31,25 @@ extension RegionGroup {
         self.init(frame: frame, outline: .joined(local, flow: .points(flow)), style: style, opacity: opacity)
     }
 
-    public init(_ region: SurfaceRegion, style: RegionStyle, picture: (any MTLTexture)? = nil, opacity: Double = 1) {
+    public init(_ region: SurfaceRegion, style: RegionStyle, picture: RegionPicture? = nil, opacity: Double = 1) {
         let local = region.offset(by: CGSize(width: -region.frame.minX, height: -region.frame.minY))
         self.init(frame: region.frame, outline: .region(local), style: style, picture: picture, opacity: opacity)
     }
 
     public static func == (left: Self, right: Self) -> Bool {
-        left.frame == right.frame && left.outline == right.outline && left.style == right.style && left.opacity == right.opacity && left.picture === right.picture
+        left.frame == right.frame && left.outline == right.outline && left.style == right.style && left.opacity == right.opacity && left.picture == right.picture
             && left.distances === right.distances
+    }
+
+    public func holding(_ groups: [RegionGroup]) -> Self {
+        var holder = self
+        holder.picture = .sheet(
+            groups.map { group in
+                var held = group
+                held.frame = group.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                return held
+            })
+        return holder
     }
 
     public func spread(in context: EffectContext = .idle) -> CGFloat { isDrawable ? unsafe CGFloat(body.lowered(in: EffectFrame(bounds: frame, context: context)).spread) : 0 }
@@ -46,9 +58,21 @@ extension RegionGroup {
 
     internal func solid(over covered: Bool) -> Self {
         var group = self
-        group.style.surface = covered && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
-        group.style.styles = (style.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + style.styles
+        group.style.surface = (covered || picture != nil) && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
+        group.style.styles = (style.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + style.styles.map(\.solid)
+        group.picture = picture?.withoutTransparency
         return group
+    }
+
+    internal var textures: [any MTLTexture] { [picture?.texture, distances].compactMap(\.self) }
+
+    internal var drivers: EffectDriver { body.drivers.union(picture?.drivers ?? []) }
+
+    internal var authoredColors: Set<Color> { body.authoredColors.union(picture?.authoredColors ?? []) }
+
+    internal func hole(in context: EffectContext) -> CGRect {
+        let inset = unsafe CGFloat(opening(around: body.lowered(in: EffectFrame(bounds: frame, context: context)).edge.regions))
+        return inset < 0 ? .null : frame.insetBy(dx: inset, dy: inset)
     }
 
     internal var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
@@ -81,6 +105,16 @@ extension SurfaceRegion {
 }
 
 extension LayerStyle {
+    fileprivate var solid: Self {
+        with { style in
+            style.line = line.map { line in
+                var line = line
+                line.line.opacity.replace(with: 1, where: line.line.opacity .> 0)
+                return line
+            }
+        }
+    }
+
     fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side_over }
 
     fileprivate var depth: Float? {

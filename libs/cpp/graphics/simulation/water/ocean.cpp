@@ -13,8 +13,10 @@
 #include <span>
 #include <vector>
 
+#include "graphics/effects/water/surface.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "ocean.hpp"
 
 namespace graphics::simulation {
 
@@ -117,19 +119,20 @@ auto wave_of(float omega, float depth) -> float {
 auto laddered(std::span<const simulation_ocean_system> systems, const simulation_ocean_sea& sea, std::uint32_t side) -> effect_water_bands {
     constexpr auto waves_across = 6.0F;
     constexpr auto finest_share = 0.41F;
-    const auto step = static_cast<float>(side) / 9.0F;
-    const auto rung = [&](float size) { return std::ceil(std::log(size) / std::log(step) - 1.0e-4F); };
+    const bool repeats = sea.tile > 0.0F;
+    const auto ratio = static_cast<float>(side) / 9.0F;
+    const auto step = repeats ? std::max(std::floor(ratio), 2.0F) : ratio;
+    const auto rung = [&](float size) { return std::log(size) / std::log(step); };
     const auto longest = std::ranges::fold_left(systems, sea.shortest, [&](float held, const simulation_ocean_system& system) { return std::max(held, full_turn / wave_of(system.peak, sea.depth)); });
-    const auto first = rung(waves_across * longest);
-    const auto last = std::floor(std::log(finest_share * static_cast<float>(side) * sea.shortest) / std::log(step));
-    effect_water_bands bands{.count = static_cast<std::uint32_t>(std::clamp(first - last + 1.0F, 1.0F, float{effect_water_most_bands}))};
-    std::ranges::copy(std::views::indices(bands.count) | std::views::transform([&](std::uint32_t band) { return std::pow(step, first - static_cast<float>(band)); }), std::ranges::begin(bands.sizes));
+    const auto first = repeats ? rung(sea.tile) : std::ceil(rung(waves_across * longest) - 1.0e-4F);
+    const auto wanted = std::ceil(first - rung(finest_share * static_cast<float>(side) * sea.shortest)) + 1.0F;
+    const auto size = [&](std::uint32_t band) {
+        const auto below = static_cast<float>(band);
+        return repeats ? sea.tile / std::pow(step, below) : std::pow(step, first - below);
+    };
+    effect_water_bands bands{.count = static_cast<std::uint32_t>(std::clamp(wanted, 1.0F, float{effect_water_most_bands})), .tile = sea.tile};
+    std::ranges::copy(std::views::indices(bands.count) | std::views::transform(size), std::ranges::begin(bands.sizes));
     return bands;
-}
-
-auto share_of(const effect_water_bands& bands, std::uint32_t band, float side, float wave) -> float {
-    const std::span sizes{bands.sizes};
-    return std::max(simulation_ocean_resolved(sizes[band], side, wave) - (band > 0U ? simulation_ocean_resolved(sizes[band - 1U], side, wave) : 0.0F), 0.0F);
 }
 
 auto turned_by(const simulation_ocean_system& system, float omega) -> Slopes {
@@ -158,7 +161,7 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
             const auto risen = simulation_ocean_density(system, wave, pulse) * wave * wave * octaves;
             const auto slopes = turned_by(system, pulse.omega).scaled(risen * wave * wave);
             std::ranges::for_each(std::views::indices(bands.count), [&](std::uint32_t band) {
-                const auto share = gain * gain * share_of(bands, band, width, wave);
+                const auto share = gain * gain * simulation_ocean_shared(sizes[band], band > 0U ? sizes[band - 1U] : 0.0F, width, wave);
                 auto& held = std::span{bands.slopes}[band];
                 auto& height = std::span{bands.heights}[band];
                 held = sum(held, slopes.scaled(share).turned(system.heading));
@@ -185,7 +188,7 @@ auto checked_bands(const effect_water_bands& bands) -> std::expected<void, sched
 }
 
 auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, scheduling_refusal> {
-    const auto positive = [](const char* control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least_normal, greatest_finite, row); };
+    const auto positive = [](scheduling::Control_name control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least_normal, greatest_finite, row); };
     const auto periodic = [&](const auto& swell, std::uint32_t row) {
         return positive("sea.swells.period", swell.period, row).and_then([&] { return positive("sea.swells.spread", swell.spread, row); }).and_then([&] {
             return positive("sea.swells.irregularity", swell.irregularity, row);
@@ -202,6 +205,7 @@ auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, schedul
             return every(within("sea.peak_enhancement", double{sea.peak_enhancement}, 1.0, greatest_finite),
                 within("sea.choppiness", double{sea.choppiness}, 0.0, greatest_finite),
                 within("sea.repeat", double{sea.repeat}, 0.0, greatest_finite),
+                within("sea.tile", double{sea.tile}, 0.0, greatest_finite),
                 within("sea.swell_count", sea.swell_count, 0.0, simulation_ocean_most_swells));
         })
         .and_then([&] { return each_row(std::span{sea.swells}.first(sea.swell_count), periodic); })
@@ -256,22 +260,39 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
     plan.add(pass("simulation_ocean_columns"), {texture(0U, maps, scheduling_access_updated), scratch}, {.constants = constants});
 }
 
+auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {
+    constexpr auto gone = double{effect_water_foam_gone};
+    const auto& foam = frame.foam;
+    const auto steps = [&](double moment) { return std::floor(moment * double{effect_water_foam_half_life} / double{foam.half_life}); };
+    return {
+        .window = simulation_foam_window(&foam, &frame.bands, frame.side, frame.time),
+        .before = frame.before,
+        .bands = frame.bands,
+        .breaking = foam.breaking,
+        .drifted = {frame.interval * foam.drift.x, frame.interval * foam.drift.y},
+        .aged = static_cast<std::uint32_t>(foam.half_life > 0.0F ? std::min(steps(frame.time) - steps(frame.time - double{frame.interval}), gone) : gone)
+    };
+}
+
 auto planned(const simulation_foam_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& foam = frame.foam;
     return every(within("side", frame.side, 1.0, 4096.0),
         within("foam.window.rings", foam.window.rings, 1.0, effect_water_most_rings),
         within("foam.window.size", double{foam.window.size}, least_normal, greatest_finite),
         within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite),
-        within("foam.half_life", double{foam.half_life}, 0.0, greatest_finite))
+        within("foam.half_life", double{foam.half_life}, 0.0, greatest_finite),
+        within("time", frame.time, -1.0e9, 1.0e9),
+        within("interval", double{frame.interval}, 0.0, greatest_finite))
         .and_then([&] { return checked_bands(frame.bands); })
         .transform([&] {
-            Plan plan{request, simulation_foam_role_cover};
-            const auto cover = plan.kept(
-                0U, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_float, .role = simulation_foam_role_cover, .extent = {frame.side, frame.side, foam.window.rings}});
+            const auto step = advanced(frame);
+            Plan plan{request, simulation_foam_role_age};
+            const auto age =
+                plan.kept(0U, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_uint, .role = simulation_foam_role_age, .extent = {frame.side, frame.side, step.window.rings}});
             const auto waves = plan.supplied(simulation_foam_role_waves, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, effect_water_band_planes * frame.bands.count}});
-            plan.update({.function = "simulation_foam_advance", .grid = {frame.side, frame.side, foam.window.rings}, .cut = scheduling_axis_flags_all},
-                cover.next,
-                {.resources = {cover.previous, waves}, .records = {Record{frame}}},
+            plan.update({.function = "simulation_foam_advance", .grid = {frame.side, frame.side, step.window.rings}, .cut = scheduling_axis_flags_all},
+                age.next,
+                {.resources = {age.previous, waves}, .records = {Record{step}}},
                 scheduling_access_written);
             return plan;
         });
@@ -297,19 +318,29 @@ auto planned(const simulation_ocean_frame& frame, const scheduling_request& requ
 
 }
 
+// --- [INTERFACE]
+
+extern "C" auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side) noexcept -> effect_water_bands {
+    const auto systems = systems_of(*sea);
+    return sloped(laddered(systems, *sea, side), systems, *sea, side);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side) noexcept -> effect_water_bands {
-    const auto systems = graphics::simulation::systems_of(*sea);
-    return graphics::simulation::sloped(graphics::simulation::laddered(systems, *sea, side), systems, *sea, side);
+extern "C" auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
 }
 
-auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
+extern "C" auto simulation_foam_window(const simulation_foam* foam, const effect_water_bands* bands, std::uint32_t side, double time) noexcept -> effect_water_window {
+    const auto asked = bands->tile > 0.0F ? effect_water_window{.center = {}, .size = bands->tile, .rings = 1U} : foam->window;
+    const auto cell = std::ldexp(double{asked.size}, static_cast<int>(asked.rings) - 1) / side;
+    const auto placed = [&](float center, float drift) {
+        const auto carried = std::fmod(double{drift} * time, cell);
+        return static_cast<float>(carried + cell * std::round((double{center} - carried) / cell));
+    };
+    return {.center = {placed(asked.center.x, foam->drift.x), placed(asked.center.y, foam->drift.y)}, .size = asked.size, .rings = asked.rings};
 }
 
-auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
+extern "C" auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
+}
+
 }

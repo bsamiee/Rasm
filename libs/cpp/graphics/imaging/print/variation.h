@@ -92,9 +92,18 @@ struct Mark_cover {
     }
 };
 
-static inline auto spread_mark(const float inside, const float2 outward, const float fade, const float hard, const float rim_width, const float texel) -> Mark_cover {
-    const float deep = metal::saturate(inside / fade + 0.5F * hard);
-    const float level = deep * deep * (3.0F - 2.0F * deep);
+static inline auto faded_disc_area(const float radius, const float fade) -> float {
+    const auto rounded = [&] {
+        const float edge = radius / fade + 0.5F;
+        const float across = fade * edge * edge;
+        return across * across * (0.5F - 0.2F * edge);
+    };
+    return M_PI_F * (radius < 0.5F * fade ? rounded() : radius * radius + 0.05F * fade * fade);
+}
+
+static inline auto spread_mark(const float inside, const float2 outward, const float fade, const float sunk, const float rim_width, const float texel) -> Mark_cover {
+    const float deep = metal::saturate((inside - sunk) / fade + 0.5F);
+    const float level = metal::smoothstep(0.0F, 1.0F, deep);
     const auto dried = [&] {
         const float resolved = rim_width / texel * -expm1(-texel / rim_width);
         return shape_coverage(-inside, metal::max(texel, 0.25F * rim_width)) * metal::exp(-metal::max(inside, 0.0F) / rim_width) * resolved;
@@ -115,7 +124,10 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
         const float radius = metal::length(local);
         const float2 outward = safe_div(local, float2(radius), float2(1.0F, 0.0F));
         const float ragged = marks.roughness > 0.0F ? marks.roughness * roughened(reach * outward, 0.8F * reach, texel, key) : 0.0F;
-        return spread_mark(reach * metal::max(1.0F + ragged, 0.1F) - radius, outward, metal::max(marks.softness * reach, texel), 1.0F - marks.softness, rim_width, texel);
+        const float own = marks.softness * reach;
+        const float fade = metal::max(own, texel);
+        const float sunk = 0.5F * marks.softness * own;
+        return spread_mark(reach * metal::max(1.0F + ragged, 0.1F) - radius, outward, fade, sunk, rim_width, texel).scaled(faded_disc_area(reach - sunk, own) / faded_disc_area(reach - sunk, fade));
     };
     const auto lined = [&] {
         const float branched = parts ? offset - parted * local.x : INFINITY;
@@ -145,7 +157,7 @@ static inline auto marked(const thread Scattered_marks& marks, const float size,
         const float wander = marks.roughness * marks.width * gradient_noise(float2(local.x / (14.0F * marks.width), 0.5F), key);
         const float half_width = 0.5F * marks.width * metal::mix(0.5F, 1.0F, draw.z) * (0.65F + 0.35F * metal::smoothstep(0.75F, 1.0F, passed / size));
         const float2 beyond(metal::max(passed - size + half_width, 0.0F) - metal::max(half_width - passed, 0.0F), local.y - wander);
-        return spread_mark(half_width - metal::length(beyond), safe_normalize(beyond), texel, 1.0F, rim_width, texel);
+        return spread_mark(half_width - metal::length(beyond), safe_normalize(beyond), texel, 0.0F, rim_width, texel);
     };
     const auto traced = [&] {
         switch (marks.shape) {
@@ -177,8 +189,9 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
         const float leaning = round ? 1.0F : law.leaning(marks.fork);
         const float2 box = float2(reach, reach * leaning + (round ? 0.0F : 0.125F * marks.curl * length + (2.0F + frayed * marks.roughness) * marks.width));
         const float density = 1.0F / (marks.spacing * marks.spacing);
-        const float filled = round ? M_PI_4_F * law.mean_square() * (1.0F - 0.7F * marks.softness) : M_PI_4_F * marks.width * metal::sqrt(law.mean_square());
-        const float seen = frequency_clamp(texel / marks.size);
+        const float filled = round ? 0.25F * law.mean(2.0F) * (1.0F + marks.roughness * marks.roughness) * faded_disc_area(1.0F - 0.5F * marks.softness * marks.softness, marks.softness)
+                                   : M_PI_4_F * marks.width * law.mean(1.0F);
+        const float seen = frequency_clamp(texel / law.carrying(round ? 2.0F : 1.0F));
         const float2 cell = Poisson_points<2>::cell_of(box, marks.spacing);
         const auto search = Poisson_points<2>::around(lattice_at(point * frame / cell), cell, box + texel, density * bursts.strongest() * cell.x * cell.y, crowd, own);
         const Mark_cover near = fold(Steps<most_steps>(seen > 0.0F ? search.count() : 0U), Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)}, [&](const uint step, const Mark_cover held) {
@@ -193,7 +206,7 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
             return search.near(mark) && mark.rank() < search.wanted(density * bursts(search.site(mark), branch(own, 1U))) ? met() : held;
         });
         const float mean = Poisson_points<2>::mean_share(density, filled, seen) * (1.0F - 0.5F * marks.variation);
-        return Mark_cover{mean + (1.0F - mean) * seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};
+        return Mark_cover{mean + seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};
     };
     return marks.spacing > 0.0F && marks.size > 0.0F ? found() : Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)};
 }

@@ -212,7 +212,7 @@ auto Library::rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLText
 
 // --- [INTERFACE]
 
-auto material_interface_digest() noexcept -> uint64_t { return materials_interface_digest; }
+auto material_interface_verify(uint64_t digest) noexcept -> material_status { return digest == materials_interface_digest ? material_status_done : material_status_unsupported; }
 
 auto material_interface_resolve(uint64_t expected_digest) noexcept -> const material_interface* _Nullable {
 #define MATERIAL_ADDRESS(name, ...) .name = material_##name,
@@ -231,7 +231,7 @@ auto material_library_open(uint64_t interface_digest,
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         auto stated = Opening::of(data::outcomes::borrowed(opening), {}, interface_digest);
         stated.kept = stated.kept.value_or(0U);
-        return interface_digest != material_interface_digest()
+        return interface_digest != materials_interface_digest
                    ? failure(Cause::unsupported, "the caller was built against another version of the material headers")
                    : graphics::materials::opened((__bridge id<MTL4CommandQueue>)queue, viewed(shaders, count), std::move(stated)).transform([&](std::unique_ptr<material_library> made) {
                          *library = made.release();

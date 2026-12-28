@@ -61,7 +61,7 @@ static_assert(sizeof(imaging_carried_lane) == 20U && sizeof(imaging_carried_plan
 
 #ifdef __METAL_VERSION__
 
-// --- [SHADER_TYPES] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Covered_nearest {
     const device packed_ushort2* sites;
@@ -127,7 +127,7 @@ struct Chart_turn {
     }
 };
 
-// --- [SHADER_OPERATIONS] ---------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto edge_distance(const float2 site, const float inset, const float2 fall, const float sense, const float2 texel_size) -> float4 {
     constexpr float half_texel = 0.5F;

@@ -82,6 +82,7 @@ typedef struct Warp_sampling {
 #ifdef __METAL_VERSION__
     auto filter() const -> Texture_filter;
     auto period(float2 extent) const -> float2;
+    auto shows(metal::float2x2 stretch) const -> bool;
     auto knot(float light, float2 place) const -> float;
     auto parted(float2 at, float2 still, float2 extent) const -> float2;
 #endif
@@ -107,6 +108,11 @@ typedef struct Warp_regions {
     uint32_t cuts PARAMETER(parameter_unit_one, 1, warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
 } Warp_regions;
 
+typedef struct Warp_box {
+    packed_float2 low;
+    packed_float2 high;
+} Warp_box;
+
 typedef struct Warp_reach {
     Warp_box source MEANING("Pixels of the source that are read, the filter included. High below low where nothing is");
     packed_float2 farthest MEANING("Farthest from its own place a pixel reads, right and down in pixels of the source");
@@ -123,19 +129,20 @@ PRESET metal_packed_float4x4 warp_gain_exchanged = {.rows = {{1.0F, 0.0F, 0.0F, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Seconds from the pictured moment at which a chain is stated. The chains stand evenly over the exposure of the whole frame, or over an interval where it takes no time") static inline float
 imaging_warp_moment(const Warp_sampling sampling, const uint32_t index) {
     const packed_float2 whole = {0.0F, 1.0F};
     const packed_float2 span = imaging_shutter_span(sampling.shutter, whole);
     const float spread = span.y > span.x ? span.y - span.x : sampling.interval;
-    const float share = sampling.moments > 1U ? (float)index / (float)(sampling.moments - 1U) - 0.5F : 0.0F;
+    const float share = sampling.moments > 1U ? STATIC_CAST(float, index) / STATIC_CAST(float, sampling.moments - 1U) - 0.5F : 0.0F;
     return 0.5F * (span.x + span.y) + share * spread;
 }
 
-#pragma clang diagnostic pop
+MEANING("Pixels around a place that its filter reads") static inline float warp_filter_reach(const Warp_sampling sampling) {
+    const int32_t most = metal_sampling_limit_reach;
+    const int32_t lobes = sampling.reach < 1 ? 1 : sampling.reach < most ? sampling.reach : most;
+    return sampling.sampling == metal_sampling_code_lanczos ? STATIC_CAST(float, lobes) : STATIC_CAST(float, sampling.sampling);
+}
 
 #ifndef __METAL_VERSION__
 
@@ -147,6 +154,9 @@ extern "C" {
                          "which the result is "
                          "scaled. A number that follows a field stands at the value that moves farthest")
 Warp_reach imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
+
+[[gnu::nothrow]] MEANING("Farthest strokes move a point of the picture, in short sides right and down, for the picture map that reads their plane") packed_float2 imaging_warp_strokes_farthest(
+    const Warp_brushing* _Nonnull brushing);
 
 #ifdef __cplusplus
 }
@@ -162,6 +172,8 @@ struct Warp_exposure {
 inline auto Warp_sampling::filter() const -> Texture_filter { return {sampling, reach, across, down, true}; }
 
 inline auto Warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == metal_wrap_mode_code_periodic, down == metal_wrap_mode_code_periodic); }
+
+inline auto Warp_sampling::shows(const metal::float2x2 stretch) const -> bool { return sides == warp_sides_both || (metal::determinant(stretch) < 0.0F) == (sides == warp_sides_back); }
 
 inline auto Warp_sampling::knot(const float light, const float2 place) const -> float {
     const float first = imaging_warp_moment(*this, 0U);
@@ -210,9 +222,7 @@ struct Warp_path {
             const float2 within = (float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F;
             const Warp_point at = during(still ? 0.5F : spectral ? golden_sequence(index, 0.5F) : (float(index) + 0.5F) / float(count));
             const metal::float2x2 stretch = middle.stretched(within);
-            const bool back = metal::determinant(stretch) < 0.0F;
-            const bool shown = at.coverage > 0.0F && (sampling.sides == warp_sides_both || back == (sampling.sides == warp_sides_back));
-            return shown ? take(at.at + middle.stretch * within + middle.bend * (within * within) + shift, at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
+            return at.coverage > 0.0F && sampling.shows(stretch) ? take(at.at + middle.stretch * within + middle.bend * (within * within) + shift, at, stretch) : Warp_exposure{float4(0.0F), 0.0F};
         };
         const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch)
                              __attribute__((always_inline)) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };

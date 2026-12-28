@@ -82,7 +82,7 @@ struct Particle_company {
 struct Particle_surroundings {
     Particle_company company;
     Flow flow;
-    Grid_field walls;
+    metal::texture3d<float> walls;
     float3 size;
     simulation_medium medium;
     uint seconds;

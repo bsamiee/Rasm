@@ -145,7 +145,10 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     }
 
     [Description("Pace of renders and measurements. A frame states its own")]
-    public GpuPace Pace { get; }
+    public WorkPace Pace { get; }
+
+    [Description("Compiled pipelines of the graphics library this renderer draws with. State a file a product ships through With, on top of these")]
+    public PipelineFiles Pipelines { get; }
 
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
@@ -156,8 +159,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("How far a filter on film reads around a pixel, for drawing it in windows. Refused for one that reads the whole picture, and for any other filter")]
     public static Fin<EffectReach> FilterReach(ImageFilter filter) => Films.Reach(filter);
 
-    private MetalRenderer(IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, GpuPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
-        (Device, Pace, Support, _shared, _denoising) = (device, pace, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
+    private MetalRenderer(
+        IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
+        (Device, Pace, Pipelines, Support, _shared, _denoising) = (device, pace, pipelines, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
         _denoiser = new HeldResource<IDenoiser>(() => denoising.ToFin(Fault.Of(MetalReason.NoDenoiser, nameof(Denoise))).Bind(open => open(device)));
         _owned = new Scoped<Owned>(new Owned(shared, _denoiser));
     }
@@ -169,16 +173,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault)))).Bind(For);
 
     [Description("A renderer of the caller's own on this GPU. Renderers on one GPU share its queue, pipelines and textures, which close with the last of them, so hold one for as long as you draw")]
-    public static IO<MetalRenderer> For(IMTLDevice device) => On(device, GpuPace.Shared, None);
+    public static IO<MetalRenderer> For(IMTLDevice device)
+        => On(device, WorkPace.Shared, new PipelineFiles { Folder = Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession)) }, None);
 
-    [Description("Another renderer on the same GPU, with a denoiser of its own that opens at its first use, or with another pace. What is left out is as here")]
-    public IO<MetalRenderer> With(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null, GpuPace? pace = null)
-        => IO.lift(Held).Using(_ => On(Device, pace ?? Pace, Optional(denoiser) || _denoising), static held => IO.lift(held.Dispose));
+    [Description("Another renderer on the same GPU, with a denoiser of its own that opens at its first use, another pace or other compiled pipelines. What is left out is as here")]
+    public IO<MetalRenderer> With(Func<IMTLDevice, Fin<IDenoiser>>? denoiser = null, WorkPace? pace = null, PipelineFiles? pipelines = null)
+        => IO.lift(Held).Using(_ => On(Device, pace ?? Pace, pipelines ?? Pipelines, Optional(denoiser) || _denoising), static held => IO.lift(held.Dispose));
 
-    private static IO<MetalRenderer> On(IMTLDevice device, GpuPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
+    private static IO<MetalRenderer> On(IMTLDevice device, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising)
         => IO.lift(() => GpuSupport.Of(device).Map(support => {
             lock (s_opening)
-                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, denoising);
+                return new MetalRenderer(device, s_devices.Acquire(device.RegistryId, _ => new SharedDevice(device)), support, pace, pipelines, denoising);
         }));
 
     [Description("What a package keeps on this GPU: opened once for each key on the queue its native library is to use, and closed after the last renderer")]
@@ -206,7 +211,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             select submission).BracketFail();
 
     [Description("Runs a kernel for what it writes into textures and buffers its caller holds")]
-    public IO<Submission> Submit(KernelRun run, GpuPace? pace = null)
+    public IO<Submission> Submit(KernelRun run, WorkPace? pace = null)
         => Submitted(pace ?? Pace, stream => Encoded(stream, None, run, None, None, [], nameof(KernelRun), static _ => IO.pure(unit), static _ => None));
 
     [Description("Compiles and measures what a picture needs in a host's commands, and writes nothing. A live view calls it when its picture changes. What a host's commands cannot take is refused here first")]
@@ -229,30 +234,30 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
         Option<(PixelContent Source, PixelContent Destination)> color = default)
-        => Submitted(GpuPace.Frame, stream => IO.lift(() =>
+        => Submitted(WorkPace.Frame, stream => IO.lift(() =>
             from read in source.Kept(stream.Resources)
             from written in destination.Kept(stream.Resources)
             from transfer in stream.Transfer(source.Texture, destination.Texture, region, color)
             select transfer).Bind(static transfer => transfer));
 
-    private IO<Submission> Submitted(GpuPace pace, Func<CommandStream, IO<Unit>> encode)
+    private IO<Submission> Submitted(WorkPace pace, Func<CommandStream, IO<Unit>> encode)
         => Paced(pace, (from stream in Streamed(pace)
                         from encoded in encode(stream)
                         from submission in Submission.Of(stream)
                         select submission).BracketFail());
 
-    private IO<Unit> Finished(GpuPace pace, Func<CommandStream, IO<Unit>> encode)
+    private IO<Unit> Finished(WorkPace pace, Func<CommandStream, IO<Unit>> encode)
         => (from submission in use(Submitted(pace, encode))
             from done in submission.Completed
             select done).Bracket();
 
-    private static IO<T> Paced<T>(GpuPace pace, IO<T> work)
-        => pace.Rests ? IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)) : work;
+    private static IO<T> Paced<T>(WorkPace pace, IO<T> work)
+        => pace.Share < 1d ? IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)) : work;
 
-    private IO<CommandStream> Streamed(GpuPace pace, CommandPurpose purpose = CommandPurpose.Own, Option<IMTLCommandBuffer> lent = default)
+    private IO<CommandStream> Streamed(WorkPace pace, CommandPurpose purpose = CommandPurpose.Own, Option<IMTLCommandBuffer> lent = default)
         => use(IO.lift(environment => Started(pace, purpose, lent, environment.Token)));
 
-    private Fin<CommandStream> Started(GpuPace pace, CommandPurpose purpose, Option<IMTLCommandBuffer> lent, CancellationToken cancellation)
+    private Fin<CommandStream> Started(WorkPace pace, CommandPurpose purpose, Option<IMTLCommandBuffer> lent, CancellationToken cancellation)
         => Held().Bind(held => Try.lift(() => {
             using NSAutoreleasePool pool = new();
             return lent.Map(Fin.Succ).IfNone(() => CommandStream.Opened(Queue)).Map(first => {
@@ -357,7 +362,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
             from pipeline in use(_shared.Pipelines.Kernel(new KernelRecord(ShaderFunction.ImagingDigest)))
             from sum in use(IO.lift(() => Textures.Leased<UInt128>([UInt128.Zero])))
-            from hashed in Finished(GpuPace.Frame, stream => CommandStream.Encoded(() => {
+            from hashed in Finished(WorkPace.Frame, stream => CommandStream.Encoded(() => {
                 ignore(stream.Settled().Spent(new WorkKey(nameof(ShaderFunction.ImagingDigest)), (double)texture.Width * texture.Height));
                 return stream.RootCommandBuffer.ComputeCommandEncoder;
             }, pass => {
@@ -405,7 +410,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => source.Texture is { Buffer.StorageMode: MTLStorageMode.Shared }
             ? IO.lift(() => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)))
             : IO.lift(() => Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead })).Transferring(
-                target => Finished(GpuPace.Frame, stream => stream.Blit(blit => blit.CopyFromTexture(source.UsedBy(new GpuCommands(stream)), 0, 0, default,
+                target => Finished(WorkPace.Frame, stream => stream.Blit(blit => blit.CopyFromTexture(source.UsedBy(new GpuCommands(stream)), 0, 0, default,
                     new MTLSize(source.Shape.Extent.Width, source.Shape.Extent.Height, 1), target.UsedBy(new GpuCommands(stream)), 0, 0, default))).Map(_ => target),
                 static target => IO.lift(target.Dispose));
 }

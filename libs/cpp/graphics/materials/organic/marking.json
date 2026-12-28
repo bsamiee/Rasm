@@ -22,15 +22,15 @@
                 "branch_angle": 0.54,
                 "branch_length": 0.38,
                 "seed": 9,
-                "bands": { "share": 0.72, "size": 0.047, "finest": 0.0235, "hurst": 0.5, "border": 0.00558, "stretch": 3.83 },
+                "bands": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 },
                 "finest": 0.041
             },
             "band": 0.009,
             "rim_width": 0.003,
             "scatter": 0.001
         },
-        "leopard": { "patch": [0.045, 0.038], "share": 0.55, "irregularity": 0.4, "raggedness": 0.35, "border": 0.006, "breaking": 0.8, "scatter": 0.0006, "seed": 3 },
-        "holstein": { "patch": [0.42, 0.36], "share": 0.45, "irregularity": 1.0, "raggedness": 0.6, "scatter": 0.002, "seed": 4 },
+        "leopard": { "patches": { "pitch": [0.045, 0.038], "irregularity": 0.4 }, "share": 0.55, "raggedness": 0.35, "border": 0.006, "breaking": 0.8, "scatter": 0.0006, "seed": 3 },
+        "holstein": { "patches": { "pitch": [0.42, 0.36], "irregularity": 1.0 }, "share": 0.45, "raggedness": 0.6, "scatter": 0.002, "seed": 4 },
         "tabby": { "stripe": 0.024, "share": 0.42, "breaking": 0.25, "scatter": 0.0015, "seed": 5 },
         "tiger": { "stripe": 0.075, "share": 0.34, "breaking": 0.12, "scatter": 0.002, "seed": 6 }
     },

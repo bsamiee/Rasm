@@ -43,7 +43,7 @@ public sealed record Weather : IEffect<Weather> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.View.Map(camera => Some<EffectResult>(context.Field(
             new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth),
+                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window,
             }).Converted(s_light, context.Encoding)));
 }
 
@@ -78,6 +78,6 @@ public sealed record WetPane : IEffect<WetPane> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(context.Field(
-            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero))
+            new ProceduralField.WetPane(this, input.Converted(context.Encoding, s_light), (Start + Clock.At(context).Time).TotalSeconds, context.Time.IsSome ? Step : NodaTime.Duration.Zero) { Window = context.Window })
             .Converted(s_light, context.Encoding));
 }

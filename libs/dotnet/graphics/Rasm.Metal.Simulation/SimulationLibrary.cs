@@ -13,19 +13,17 @@ public sealed record SimulationSettings {
     public static SimulationSettings Default { get; } = new();
 
     [Description("How much of the GPU the solvers and their pictures may take")]
-    public GpuPace Pace { get; init; } = GpuPace.Shared;
+    public WorkPace Pace { get; init; } = WorkPace.Shared;
 
     [Description("Compiled shader libraries searched beside the solvers' own")]
     public Seq<string> ShaderLibraries { get; init; }
 
-    [Description("Folder that keeps compiled pipelines between runs. Omit to compile them each time")]
-    public Option<string> Archives { get; init; }
+    [Description("Compiled pipelines of the solvers. Without a folder they are compiled each time")]
+    public PipelineFiles Pipelines { get; init; } = new();
 }
 
 internal sealed unsafe class SimulationLibrary : IDisposable {
     internal delegate scheduling_status LibraryCall(void** error);
-
-    private delegate scheduling_status PictureCall(simulation_library* library, void** error);
 
     internal delegate scheduling_status Factory<TState>(simulation_library* library, TState** made, void** error) where TState : unmanaged;
 
@@ -69,7 +67,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         ];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
         scheduling_opening opening = new() {
-            archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0),
+            archives = Named(settings.Pipelines.Folder), shipped = Named(settings.Pipelines.Shipped), script = Named(settings.Pipelines.Script),
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
         };
         scheduling_opening* stated = &opening;
@@ -78,31 +76,20 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
         return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
             .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
+
+        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [PICTURES]
 
     internal IO<Unit> Solved(GradientPicture picture)
-        => Drawn(picture, (library, error) => {
-            simulation_potential stated = picture.Record;
-            return NativeMethods.simulation_potential_solve(library, &stated, Pace, error);
-        });
-
-    internal IO<Unit> Drawn(GrainPicture picture)
-        => Drawn(picture, (library, error) => SimulationSolver.Read(Some(picture.Particles), particles => {
-            simulation_drawing stated = new() {
-                scene = picture.Scene, particles = (simulation_particles*)particles, target = Pointer(picture.Target), background = Pointer(picture.Background), depth = Pointer(picture.Depth),
-                light = Pointer(picture.Light), transmission = Pointer(picture.Transmission), froxel_light = Pointer(picture.FroxelLight),
-                froxel_transmission = Pointer(picture.FroxelTransmission), froxel_fluence = Pointer(picture.FroxelFluence),
-            };
-            return NativeMethods.simulation_draw(library, &stated, Pace, error);
-        }));
-
-    private IO<Unit> Drawn<TPicture>(TPicture picture, PictureCall call) where TPicture : class
         => IO.lift(() => Native.Retained(library => {
-            Fin<Unit> drawn = Called(error => call((simulation_library*)library, error), typeof(TPicture).Name);
+            Fin<Unit> solved = Called(error => {
+                simulation_potential stated = picture.Record;
+                return NativeMethods.simulation_potential_solve((simulation_library*)library, &stated, Pace, error);
+            }, nameof(GradientPicture));
             GC.KeepAlive(picture);
-            return drawn;
+            return solved;
         }));
 
     // --- [CALLS]

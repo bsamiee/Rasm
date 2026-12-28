@@ -10,7 +10,6 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="QuikGraph" />
     </ItemGroup>
 

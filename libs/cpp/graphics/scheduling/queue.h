@@ -68,6 +68,9 @@ typedef struct scheduling_memory {
 
 typedef struct scheduling_opening {
     const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time");
+    const char* _Nullable shipped MEANING("File of pipelines metal-tt compiled ahead, looked up before that folder and never written. Null where none ships");
+    const char* _Nullable script MEANING("File that takes the script metal-tt compiles such a file from, written after each call that built a pipeline. No stored pipeline is read then, so the script "
+                                         "names every one. Null to write none");
     uint64_t kept MEANING("Bytes of prepared resources and scratch memory kept between calls, the ones used longest ago given up first. 0 for what the library usually keeps");
     scheduling_memory memory;
 } scheduling_opening;
@@ -100,7 +103,7 @@ typedef struct scheduling_commands {
     double seconds MEANING("Set by the call: predicted GPU time of what the last buffer took");
 } scheduling_commands;
 
-static_assert(sizeof(scheduling_opening) == 32U && sizeof(scheduling_attachments) == 44U && sizeof(scheduling_commands) == 48U && alignof(scheduling_commands) == 8U);
+static_assert(sizeof(scheduling_opening) == 48U && sizeof(scheduling_attachments) == 44U && sizeof(scheduling_commands) == 48U && alignof(scheduling_commands) == 8U);
 
 #pragma clang assume_nonnull end
 

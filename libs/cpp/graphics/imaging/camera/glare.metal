@@ -24,7 +24,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     constant imaging_glare& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
-    output.write(glare.sent(display_decoded(picture.read(position), glare.source), read_or(coverage, position, float4(1.0F)).r, distance_at(distances, position)), position);
+    output.write(glare.sent(display_decoded(picture.read(position), glare.stored), read_or(coverage, position, float4(1.0F)).r, distance_at(distances, position)), position);
 }
 
 [[kernel]] void imaging_glare_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -36,7 +36,7 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     const imaging_glare glare = parameters;
     const float texel = level.texel;
     const float2 scale = float2(texture_extent(wider)) / float2(texture_extent(output));
-    const float4 beyond = cubic_bspline(wider, (float2(position) + 0.5F) * scale, scale != 1.0F);
+    const float4 beyond = cubic_bspline(wider, shading::sample_position(position) * scale, scale != 1.0F);
     const float4 gathered = level.widest != 0U ? lane_share(imaging_glare_moved(glare, 2.0F * texel, true)) * beyond : beyond;
     output.write(texel > 1.0F ? metal::fma(lane_share(imaging_glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
 }
@@ -51,8 +51,8 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
-    const float soil = metal::is_null_texture(dirt) ? 0.0F : dirt.sample(linear, (float2(position) + 0.5F) / float2(texture_extent(picture))).r;
+    const float soil = metal::is_null_texture(dirt) ? 0.0F : dirt.sample(linear, shading::sample_position(position) / float2(texture_extent(picture))).r;
     const float3 moved = metal::is_null_texture(source) ? float3(0.0F) : imaging_glare_taken(glare) * source.read(position).rgb;
-    const float4 joined = glare.joined(display_decoded(picture.read(position), glare.source), spread.read(position), moved, distance_at(distances, position), soil);
+    const float4 joined = glare.joined(display_decoded(picture.read(position), glare.stored), spread.read(position), moved, distance_at(distances, position), soil);
     output.write(display_encoded(joined, glare.destination), position);
 }

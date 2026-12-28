@@ -64,7 +64,7 @@ class _ReadExr(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
                             if isinstance(value, (str, bool, int, float, bytes))
                         },
                         "channels": {
-                            str(name): {
+                            name: {
                                 "dtype": str(channel.pixels.dtype),
                                 "height": channel.pixels.shape[0],
                                 "width": channel.pixels.shape[1],
@@ -84,11 +84,7 @@ class _WriteExr(msgspec.Struct, frozen=True, tag="write-exr", tag_field="op"):
     channels: Mapping[str, _WriteChannel]
 
     def answered(self) -> dict[str, object]:
-        match self.header:
-            case {"compression": str(name), **rest}:
-                header = {**rest, "compression": OpenEXR.Compression.__members__[f"{'NO' if name == 'none' else name.upper()}_COMPRESSION"]}
-            case _:
-                header = dict(self.header)
+        header = {**self.header, "compression": OpenEXR.Compression.__members__[f"{str(self.header['compression']).upper()}_COMPRESSION"]}
         channels = {name: numpy.asarray(channel.values, dtype=channel.dtype).reshape((channel.height, channel.width)) for name, channel in self.channels.items()}
         with OpenEXR.File(header, channels) as image:
             image.write(self.path)

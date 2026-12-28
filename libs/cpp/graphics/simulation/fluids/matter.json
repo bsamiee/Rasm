@@ -1,1 +1,7 @@
-{ "simulation_air": { "air": { "source": "Dry air at 20 C and one atmosphere", "temperature": 293.0, "density": 1.2, "oxygen": 0.232, "expansion": 0.0 }, "water": { "source": "Fresh water at 20 C", "temperature": 293.0, "density": 998.0, "oxygen": 0.0, "expansion": 0.000207 } } }
+{
+    "simulation_air": {
+        "air": { "source": "Dry air at 20 C and one atmosphere", "temperature": 293.0, "density": 1.2, "oxygen": 0.232, "expansion": 0.0 },
+        "water": { "source": "Fresh water at 20 C", "temperature": 293.0, "density": 998.0, "oxygen": 0.0, "expansion": 0.000207 },
+        "soap_film": { "synonyms": ["bubble film"], "source": "The thinnest film, 0.1 um of water, as mass over a box 0.25 mm deep", "temperature": 293.0, "density": 0.4, "oxygen": 0.0, "expansion": 0.0 }
+    }
+}

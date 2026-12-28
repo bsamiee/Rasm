@@ -198,12 +198,12 @@ public static class Preference {
 
     internal static Fin<T> Decoded<T>(string name, Option<T> fallback, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => fallback.IsNone && migrations.IsEmpty
-            ? DictionaryCodec.Decoded(name, () => JsonSerializer.Deserialize<T>(text, DictionaryCodec.Options))
-            : DictionaryCodec.Decoded(name, () => JsonNode.Parse(text))
+            ? RhinoJson.Decoded<T>(name, text)
+            : RhinoJson.Decoded(name, () => JsonNode.Parse(text))
                 .Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As())
                 .Bind(node => fallback.Match(
                     Some: rest => ValueSet.Recalled(name, rest, node),
-                    None: () => DictionaryCodec.Decoded(name, () => node.Deserialize<T>(DictionaryCodec.Options))));
+                    None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options))));
 
     // --- [STORES]
 
@@ -223,7 +223,7 @@ public static class Preference {
         Preference<Option<T>> Decoding(Preference<Option<string>> text)
             => new(
                 text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored, migrations)).As())),
-                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
+                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, RhinoJson.Options))),
                 text.Signal);
     }
 

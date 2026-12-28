@@ -53,7 +53,7 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
     public Option<Guid> Mode { get; init; }
 
     public unsafe IO<T> Read<T>(Func<PixelView, T> read)
-        => IO.lift(() => Captures.Pixels(this, read, rows => Native.Sent(Mode, mode =>
+        => IO.lift(() => PixelView.Read(this, read, rows => Native.Sent(Mode, mode =>
             HostNative.rhino_print_tile_read((CRhinoPrintInfo*)Interop.NativeNonConstPointer(Page), mode, Area, *rows)), Page)).OnMainThread;
 }
 

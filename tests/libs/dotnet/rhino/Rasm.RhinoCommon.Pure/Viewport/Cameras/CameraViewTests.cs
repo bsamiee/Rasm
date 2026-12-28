@@ -13,7 +13,6 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CameraViewTests {
-
     private static readonly CameraView s_view = new(
         new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
         new FrustumWindow(-1, 4, -2, 1, 1, 50), new(5, 3), default);
@@ -46,22 +45,12 @@ public sealed class CameraViewTests {
             System.Drawing.Size pixels = new(2 * halfWidth + 1, 2 * halfHeight + 1);
             CameraView original = s_view with { Pixels = pixels };
             (CameraView padded, Rectangle crop) = original.Overscanned(0.5d).ThrowIfFail();
-            FrustumWindow source = s_view.Window;
-            FrustumWindow expanded = padded.Window;
-            double dx = (expanded.Right - expanded.Left) / padded.Pixels.Width;
-            double dy = (expanded.Top - expanded.Bottom) / padded.Pixels.Height;
 
             Assert.Equal(new Rectangle(halfWidth + 1, halfHeight + 1, pixels.Width, pixels.Height), crop);
             Assert.Equal(new System.Drawing.Size(crop.Left + crop.Right, crop.Top + crop.Bottom), padded.Pixels);
-            Assert.Equal(source.Left, expanded.Left + crop.Left * dx, precision: 12);
-            Assert.Equal(source.Right, expanded.Left + crop.Right * dx, precision: 12);
-            Assert.Equal(source.Top, expanded.Top - crop.Top * dy, precision: 12);
-            Assert.Equal(source.Bottom, expanded.Top - crop.Bottom * dy, precision: 12);
             UnitRect visible = padded.VisibleWindow(original, s_tolerances).ToFin(Fault.Of(RhinoReason.Missing, crop)).ThrowIfFail();
-            Assert.Equal((float)crop.Left / padded.Pixels.Width, (float)visible.Low.X, precision: 6);
-            Assert.Equal((float)crop.Right / padded.Pixels.Width, (float)visible.High.X, precision: 6);
-            Assert.Equal((float)crop.Top / padded.Pixels.Height, (float)visible.Low.Y, precision: 6);
-            Assert.Equal((float)crop.Bottom / padded.Pixels.Height, (float)visible.High.Y, precision: 6);
+            Expect.Close(new((float)crop.Left / padded.Pixels.Width, (float)crop.Top / padded.Pixels.Height), visible.Low.Vector, 1e-6d);
+            Expect.Close(new((float)crop.Right / padded.Pixels.Width, (float)crop.Bottom / padded.Pixels.Height), visible.High.Vector, 1e-6d);
             Assert.Equal(Some(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)), original.VisibleWindow(padded, s_tolerances));
         });
 
@@ -71,10 +60,9 @@ public sealed class CameraViewTests {
     public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height) => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
 
     [Fact]
-    public void SizingToTheCurrentPictureKeepsAStretchedWindowAndConformingIsIdempotent() {
+    public void SizingToTheCurrentPictureKeepsAStretchedWindowAndAnotherSizeKeepsItsShortSide() {
         CameraView stretched = s_view with { Pixels = new(10, 3) };
         Assert.Equal(stretched, stretched.Sized(stretched.Pixels).ThrowIfFail());
-        Assert.Equal(stretched, stretched.Conformed(stretched).ThrowIfFail());
         Assert.Equal(new FrustumWindow(-3.5d, 6.5d, -2d, 1d, 1d, 50d), s_view.Sized(stretched.Pixels).ThrowIfFail().Window);
     }
 

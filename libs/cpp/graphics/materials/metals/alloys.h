@@ -25,6 +25,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_tarnish {
 
 typedef struct ROLE(substance, 0.2F) material_alloy {
     metal_conductor metal MEANING("Measured index and extinction by wavelength");
+    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10, which decides how deep a scratch goes and how fast an edge wears, 0 keeping that of the surface beneath")
+        USUAL(0.15F, 0.9F);
     STAGE
 } material_alloy;
 
@@ -52,7 +54,7 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
         const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
         const auto whole = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
-        const float gone = metal::saturate(safe_div(held.surroundings.worn.value, film));
+        const float gone = held.surroundings.bared(film);
         const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
@@ -64,7 +66,8 @@ inline auto material_tarnish::operator()(const Surface_state held) const -> Surf
 inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
     const auto surface = with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
     const auto reflectance = [&](const Wavelengths at) { return 1.0F - metal.absorptance(at); };
-    return held.with<&Surface_state::conductor>(metal.measured() ? Band_spectrum::sampled(reflectance) : Band_spectrum()).replaced(surface, 1.0F, held.constituent);
+    const auto solid = hardness > 0.0F ? held.with<&Surface_state::hardness, &Surface_state::body_hardness>(Dual<2>(hardness), 0.0F) : held;
+    return solid.with<&Surface_state::conductor>(metal.measured() ? Band_spectrum::sampled(reflectance) : Band_spectrum()).replaced(surface, 1.0F, held.constituent);
 }
 
 #endif

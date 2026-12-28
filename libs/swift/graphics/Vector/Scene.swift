@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 internal import Foundation
 internal import MemberwiseInit
@@ -21,13 +22,24 @@ public import simd
     public var flatness: Float = 0x1p-9
     public var spread: Float = 0
     public var dither: Float = 0
+    public var tracesStrokes: Bool = false
+
+    public func showing(_ change: vector_change) -> Self? {
+        let part = vector_view_changed(record(of: 0..<0), change)
+        var view = self
+        (view.origin, view.extent, view.place) = (SIMD2(part.origin.0, part.origin.1), SIMD2(part.extent.0, part.extent.1), SIMD2(part.place.0, part.place.1))
+        return part.extent.0 > 0 && part.extent.1 > 0 ? view : nil
+    }
 
     fileprivate func record(in drawing: VectorDrawing) -> vector_view {
-        let shown = nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0
-        return vector_view(
+        record(of: nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0)
+    }
+
+    private func record(of shown: Range<Int>) -> vector_view {
+        vector_view(
             transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, origin: (origin.x, origin.y),
             extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(clamping: shown.lowerBound), node_count: UInt32(clamping: shown.count), regions: regions, flatness: flatness,
-            spread: spread, dither: dither)
+            spread: spread, dither: dither, strokes: tracesStrokes ? 1 : 0)
     }
 }
 
@@ -65,9 +77,11 @@ public final class VectorScene: Sendable {
             case let held? where held.library === library: held.tables
             default:
                 try await preparations.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
-                    let block = try library.device.buffer(copying: drawing.block.span, label: "VectorDrawing")
+                    let block = try drawing.buffer(on: library.device)
                     let images = drawing.images.map { image in PassResourceUsage(resource: image, access: .read(stages: .dispatch)) }
-                    let made = try await prepare([.drawing: .buffer(block, accesses: images)], on: ring, using: library)
+                    let known = drawing.counts.withLock { counts in counts }
+                    let made = try await prepare([.drawing: .buffer(block, accesses: images)], counts: known, on: ring, using: library)
+                    drawing.counts.withLock { counts in counts = made.counts }
                     latest.withLock { held in held = (library: library, tables: made) }
                     return made
                 }
@@ -80,28 +94,36 @@ public final class VectorScene: Sendable {
         using library: PipelineLibrary
     ) async throws(RenderingError) -> Tables {
         let held = drawing.merging(kept) { drawing, _ in drawing }
-        let counting = plan(over: Tables(kept: held, counts: counts), using: library)
-        var results: Pass.Plan.Results?
-        _ = try await ring.submit(label: "VectorTables") { graph throws(RenderingError) in results = try graph.encode(counting) }.completion()
+        let results = try await run(plan(over: Tables(kept: held, counts: counts), using: library), label: "VectorTables", on: ring)
         let made = Tables.roles.reduce(into: [vector_picture_role: Pass.Plan.Resource]()) { made, role in made[role] = results?[role] }
         switch results?[vector_picture_role.counts]?.buffer {
         case let found?:
-            let counted = unsafe Array(UnsafeRawBufferPointer(start: found.contents(), count: found.length).bindMemory(to: UInt32.self))
-            return try await prepare(drawing, keeping: made, counts: counted, on: ring, using: library)
+            return try await prepare(drawing, keeping: made, counts: found.rows(of: UInt32.self), on: ring, using: library)
         case nil: return Tables(kept: held.merging(made) { _, made in made }, counts: counts)
         }
     }
 
-    private func plan(over tables: Tables, writing results: [vector_picture_role: Pass.Plan.Resource] = [:], blending: Bool = false, using library: PipelineLibrary) -> Pass.Plan {
+    private func run(_ plan: Pass.Plan, label: String, on ring: FrameRing) async throws(RenderingError) -> Pass.Plan.Results? {
+        var results: Pass.Plan.Results?
+        _ = try await ring.submit(label: label) { graph throws(RenderingError) in results = try graph.encode(plan) }.completion()
+        return results
+    }
+
+    private func plan(
+        over tables: Tables, writing results: [vector_picture_role: Pass.Plan.Resource] = [:], blending: Bool = false, asking query: vector_query = vector_query(), at points: [SIMD2<Float>] = [],
+        using library: PipelineLibrary
+    ) -> Pass.Plan {
         let records = views.map { view in view.record(in: drawing) }
-        return Pass.Plan(reading: tables.kept.mapValues(Optional.some), writing: results, library: .pipeline(library)) {
+        let asked: [vector_picture_role: Pass.Plan.Resource?] = points.isEmpty ? [:] : [.points: .array(points)]
+        let reading = asked.merging(tables.kept.mapValues(Optional.some)) { point, _ in point }
+        return Pass.Plan(reading: reading, writing: results, making: points.isEmpty ? [] : [.hits], library: .pipeline(library)) {
             [block = drawing.block, counts = tables.counts, memory] request, storage, size, refusal in
             block.withUnsafeBytes { block in
                 unsafe records.withUnsafeBufferPointer { views in
                     unsafe counts.withUnsafeBytes { counts in
                         var viewing = unsafe vector_viewing(
-                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
-                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: vector_query())
+                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress, counts_size: counts.count,
+                            scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: query)
                         return unsafe vector_picture_plan(&viewing, request, storage, size, refusal)
                     }
                 }
@@ -132,6 +154,13 @@ public final class VectorScene: Sendable {
             default: throw .unmet(.textureUsage(blending ? .renderTarget : .shaderWrite))
             }
         }
+
+        public func hits(at points: [SIMD2<Float>], within reach: Float = 0, upTo count: Int = 1, in view: Int = 0, on ring: FrameRing) async throws(RenderingError) -> [[vector_hit]] {
+            let query = vector_query(view: UInt32(clamping: view), point_count: UInt32(clamping: points.count), hit_count: UInt32(clamping: count), reach: reach)
+            let results = try await points.isEmpty ? nil : scene.run(scene.plan(over: tables, asking: query, at: points, using: library), label: "VectorQuery", on: ring)
+            let found = results?[vector_picture_role.hits]?.buffer?.rows(of: vector_hit.self) ?? []
+            return found.chunks(ofCount: max(count, 1)).map { hits in Array(hits.prefix { hit in hit.copy != vector_shape.absent }) }
+        }
     }
 
     private var background: MTLClearColor {
@@ -146,6 +175,10 @@ public final class VectorScene: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLBuffer {
+    fileprivate func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
+}
 
 extension MTLTexture { fileprivate func allows(_ stated: MTLTextureUsage) -> Bool { usage.isEmpty || usage.contains(stated) } }
 

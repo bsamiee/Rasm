@@ -10,31 +10,32 @@ namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
 public sealed class ArchiveGraphTests {
     [Fact]
-    public async Task AnInheritedMaterialIndexCannotKeepAnUnusedMaterialAlive() {
+    public async Task AMaterialIndexCountsOnlyWhereTheObjectStatesItAndNeverNamesTheLayerOfThatIndex() {
         using File3dm model = new();
         using Material applied = new() { Name = "Facade" };
         using Material obsolete = new() { Name = "Discarded override" };
         model.AllMaterials.Add(applied);
         model.AllMaterials.Add(obsolete);
         Material[] materials = [.. model.AllMaterials];
-        Material active = materials[0];
-        Material stale = materials[1];
-        using Layer layer = new() { Name = "Wall", RenderMaterialIndex = active.Index };
-        model.AllLayers.Add(layer);
-        Layer wall = Assert.Single(model.AllLayers);
-        using ObjectAttributes inherited = new() {
-            LayerIndex = wall.Index,
-            MaterialIndex = stale.Index,
-            MaterialSource = ObjectMaterialSource.MaterialFromLayer,
-        };
-        Guid marker = model.Objects.AddPoint(Point3d.Origin, inherited);
+        using Layer facade = new() { Name = "Wall", RenderMaterialIndex = materials[0].Index };
+        using Layer joints = new() { Name = "Joints" };
+        using Layer openings = new() { Name = "Openings" };
+        model.AllLayers.Add(facade);
+        model.AllLayers.Add(joints);
+        model.AllLayers.Add(openings);
+        Layer[] layers = [.. model.AllLayers];
+        using ObjectAttributes inherited = new() { LayerIndex = layers[0].Index, MaterialIndex = materials[1].Index, MaterialSource = ObjectMaterialSource.MaterialFromLayer };
+        model.Objects.AddPoint(Point3d.Origin, inherited);
+        Guid stated = model.Objects.AddPoint(Point3d.Origin);
+        ObjectAttributes broken = Assert.Single(model.Objects, row => row.Id == stated).Attributes;
+        (broken.MaterialSource, broken.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, layers[2].Index);
 
         ArchiveGraph graph = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
 
-        Assert.Contains(graph.Unreferenced, row => row.Id == stale.Id);
-        Assert.DoesNotContain(graph.Unreferenced, row => row.Id == active.Id);
-        Assert.DoesNotContain(graph.Components.Edges, edge => edge.Source.Id == marker && edge.Kind == RelationKind.UsesMaterial);
-        Assert.Equal(active.Id, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == wall.Id && edge.Kind == RelationKind.LayerMaterial).Target.Id);
+        Assert.Equal([materials[1].Id], graph.Unreferenced.Filter(static row => row.Type is ModelComponentType.Material).Map(static row => row.Id));
+        Assert.Equal([(layers[0].Id, RelationKind.LayerMaterial, materials[0].Id)],
+            graph.Components.Edges.Where(static edge => edge.Target.Type is ModelComponentType.Material).Select(static edge => (edge.Source.Id, edge.Kind, edge.Target.Id)));
+        Assert.Equal(new DanglingLink(stated, RelationKind.UsesMaterial, layers[2].Index), Assert.Single(graph.Dangling, link => link.Source == stated));
     }
 
     [Fact]
@@ -54,23 +55,5 @@ public sealed class ArchiveGraphTests {
 
         Assert.Equal(arrow, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == note && edge.Kind == RelationKind.LeaderArrow).Target.Id);
         Assert.DoesNotContain(graph.Unreferenced, row => row.Id == arrow);
-    }
-
-    [Fact]
-    public async Task MissingMaterialReferenceDoesNotResolveToLayerWithTheSameIndex() {
-        using File3dm model = new();
-        using Layer layer = new() { Name = "Only layer" };
-        model.AllLayers.Add(layer);
-        int index = Assert.Single(model.AllLayers).Index;
-        using ObjectAttributes attributes = new() { LayerIndex = index };
-        Guid id = model.Objects.AddPoint(Point3d.Origin, attributes);
-        File3dmObject point = Assert.Single(model.Objects);
-        point.Attributes.MaterialSource = ObjectMaterialSource.MaterialFromObject;
-        point.Attributes.MaterialIndex = index;
-
-        ArchiveGraph graph = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
-
-        Assert.Equal(new DanglingLink(id, RelationKind.UsesMaterial, index), Assert.Single(graph.Dangling, link => link.Source == id));
-        Assert.Equal(RelationKind.OnLayer, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == id).Kind);
     }
 }

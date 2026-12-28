@@ -3,33 +3,31 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Foundation
+internal import Interface
 internal import Observation
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
-@testable internal import Interface
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class Catalog {
     var sections: [[IndexPath]] = []
-    var mounted: [UUID: (page: NavigationPage?, pane: IndexPath)] = [:]
+    var mounted: [UUID: IndexPath] = [:]
     var width: CGFloat?
 
     var lastPane: IndexPath? { sections.last { !$0.isEmpty }?.last }
 
-    var displayed: Set<IndexPath> { Set(mounted.values.lazy.filter { $0.page?.isCurrent != false }.map(\.pane)) }
+    var showsSelection: Bool { lastPane.map { mounted.values.contains($0) } ?? mounted.isEmpty }
 }
 
 private struct Pane: View {
     let pane: IndexPath
     let catalog: Catalog
 
-    @Environment(\.navigationPage) private var navigation
     @State private var mount = UUID()
 
-    var body: some View { Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.mounted[mount] = (navigation, pane) }.onDisappear { catalog.mounted[mount] = nil } }
+    var body: some View { Text(verbatim: "\(pane.section).\(pane.item)").onChange(of: pane, initial: true) { catalog.mounted[mount] = pane }.onDisappear { catalog.mounted[mount] = nil } }
 }
 
 private struct Shell: View {
@@ -62,10 +60,11 @@ private struct Shell: View {
             try await watchdog.run(mutation) {
                 catalog.sections = counts.enumerated().map { section, count in (0..<count).map { IndexPath(item: $0, section: section) } }
                 let panes = catalog.sections.joined()
-                let expected = Set([catalog.lastPane].compactMap(\.self))
                 window.setContentSize(size)
                 window.layoutIfNeeded()
-                try #require(await Observations { catalog.width == size.width && catalog.displayed == expected }.contains(true))
+                let rendered = Observations { catalog.width == size.width && catalog.showsSelection }
+                let ready = await Task.withDeadline(in: .seconds(5)) { await rendered.contains(true) }
+                try #require(ready == true, "\(mutation) mounted \(catalog.mounted.values) at \(String(describing: catalog.width))")
                 window.layoutIfNeeded()
                 let sidebar = table(in: host)
                 let rows = sidebar?.numberOfRows ?? 0

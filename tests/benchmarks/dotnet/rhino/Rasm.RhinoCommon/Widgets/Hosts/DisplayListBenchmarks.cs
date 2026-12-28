@@ -98,7 +98,6 @@ public class DisplayListBenchmarks {
             rhino_display_event moved = new() {
                 kind = rhino_display_event_kind.moved,
                 values = &value,
-                value_count = 1u,
                 held = component,
                 parts = &component,
                 part_count = 1u,
@@ -130,7 +129,7 @@ public class DisplayListBenchmarks {
         WidgetPart marker = Regime switch {
             DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(
                 new ScalarPoint(0d, MarkerElevation, 0d), new ScalarPoint(end, MarkerElevation, 0d))) {
-                Motions = [new Motion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
+                Motions = [new PartMotion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
             },
             DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(new Point3d(0d, elevation, 0d), new Point3d(end, elevation, 0d))),
         };

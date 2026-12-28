@@ -1,5 +1,3 @@
-internal import AsyncAlgorithms
-internal import Concurrency
 internal import Containers
 internal import Synchronization
 
@@ -34,7 +32,7 @@ package final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Se
         switch entry(for: key, repeatingFailure: false, compile) {
         case .completed(let outcome): return try outcome.get()
         case .compiling(let task):
-            PipelineWaits.current?.append { () async throws(RenderingError) in _ = try await task.value.get() }
+            SubmissionWaits.current?.append { () async throws(RenderingError) in _ = try await task.value.get() }
             return nil
         }
     }
@@ -52,26 +50,6 @@ package final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Se
                 return .compiling(task)
             case let entry?: return entry
             }
-        }
-    }
-}
-
-final class PipelineWaits: Sendable {
-    @TaskLocal static var current: PipelineWaits?
-
-    private let waits = Mutex<[@Sendable () async throws(RenderingError) -> Void]>([])
-
-    func append(_ wait: @escaping @Sendable () async throws(RenderingError) -> Void) { waits.withLock { $0.append(wait) } }
-
-    func collecting<Value>(_ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        try Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }.get()
-    }
-
-    static func retrying<Value>(_ body: (PipelineWaits) async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        let compiling = PipelineWaits()
-        do throws(RenderingError) { return try await body(compiling) } catch .unmet(.preparedPipeline) where !compiling.waits.withLock(\.isEmpty) {
-            try await compiling.waits.withLock { $0 }.async.forEach { wait async throws(RenderingError) in try await wait() }
-            return try await retrying(body)
         }
     }
 }

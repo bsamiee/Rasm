@@ -399,7 +399,7 @@ auto build_sector(const Reader& reader, const rhino_sector& sector) -> Primitive
     const auto [inner, outer] = std::ranges::minmax({evaluate(reader, sector.inner), evaluate(reader, sector.outer)});
     const double from = evaluate(reader, sector.from);
     const double to = evaluate(reader, sector.to);
-    const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
+    const ON_Plane plane = frame_at(reader, sector.origin, sector.xaxis, sector.yaxis);
     const double sweep = std::abs(to - from);
     const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const double start = std::remainder(from, ON_2PI);
@@ -662,7 +662,7 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
     };
     const Layer base{.spread = 0.0F, .stroke = painted(style.stroke, style.opacity).or_else(first_stop), .accent = painted(style.ink, style.opacity)};
     const auto ruler = as<rhino_ruler>(row);
-    const bool grid = ruler && magic_enum::enum_flags_test(ruler->flags, rhino_ruler_flags_grid);
+    const bool grid = ruler && ruler->across.t0 < ruler->across.t1;
     const bool placed = reader.source() == Source::current && reader.evaluation().labels_placed();
     const auto marks = ruler ? std::optional<const Marks&>{placed ? built.marks : marks_of(reader, primitive, view, pipeline)} : std::nullopt;
     const auto ticks = marks && !marks->lines.empty() ? engine : std::nullopt;
@@ -785,7 +785,7 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
     const bool submitted = (patterned ? target.live : std::nullopt)
                                .transform([&](const List& list) {
                                    return attached(list) && draw_translucent(pipeline, [&] {
-                                       return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, reader.part(), primitive, values::argb_of(fill), &pipeline).has_value();
+                                       return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, primitive, values::argb_of(fill), &pipeline).has_value();
                                    });
                                })
                                .value_or(false);
@@ -1083,8 +1083,8 @@ auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live
         .pipeline = &pipeline,
         .area = std::bit_cast<rhino_bounding_box>(area),
         .definition = reader.list().defined,
-        .part = reader.part(),
-        .primitive = primitive
+        .primitive = primitive,
+        .reserved = 0U
     };
     rhino_picture_frame frame{};
     return live.registration.ask(&rhino_display_callbacks::picture, &request, &frame) && frame.texture != nullptr ? std::optional{frame} : std::nullopt;
@@ -1163,25 +1163,26 @@ auto packed(const ON_Xform& to_clip) -> metal_packed_float4x4 {
     return {.rows = {column({1.0, 0.0, 0.0, 0.0}), column({0.0, 1.0, 0.0, 0.0}), column({0.0, 0.0, 1.0, 0.0}), column({0.0, 0.0, 0.0, 1.0})}};
 }
 
-auto sections_of(const rhino_frame_pass& pass, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
-    const auto turned = [clip_to_world = world_to_clip.Inverse()](const rhino_frame_plane& plane) {
-        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.w} * clip_to_world;
+auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
+    const auto turned = [clip_to_world = world_to_clip.Inverse()](const ON_PlaneEquation& plane) {
+        const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.d} * clip_to_world;
         const double most = held.MaximumCoordinate();
         return simd_float4{static_cast<float>(held.x / most), static_cast<float>(held.y / most), static_cast<float>(-2.0 * held.z / most), static_cast<float>((held.z + held.w) / most)};
     };
-    return values::elements_of(pass.clip_planes, pass.clip_plane_count).value_or(std::span<const rhino_frame_plane>{}) | std::views::transform(turned) | std::ranges::to<std::vector>();
+    const auto planes = clip_planes(pipeline);
+    return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
 }
 
-auto lens_of(const rhino_picture& picture) -> shading_camera_lens {
-    const double unit = picture.parallel ? 1.0 / picture.meters_per_unit : picture.depth;
+auto lens_of(const rhino_picture& picture, double meters) -> shading_camera_lens {
+    const double scale = picture.parallel ? meters : 1.0 / picture.depth;
     const ON_Interval across{picture.across.t0, picture.across.t1};
     const ON_Interval up{picture.up.t0, picture.up.t1};
     return {
         .kind = picture.parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear,
         .width = 1U,
         .height = 1U,
-        .center = {static_cast<float>(across.Mid() / unit), static_cast<float>(up.Mid() / unit)},
-        .size = {static_cast<float>(across.Length() / unit), static_cast<float>(up.Length() / unit)},
+        .center = {static_cast<float>(across.Mid() * scale), static_cast<float>(up.Mid() * scale)},
+        .size = {static_cast<float>(across.Length() * scale), static_cast<float>(up.Length() * scale)},
         .factor = 0.0F,
         .sweep = 0.0F,
         .panini = {},
@@ -1189,13 +1190,13 @@ auto lens_of(const rhino_picture& picture) -> shading_camera_lens {
     };
 }
 
-auto projected_uniforms(const rhino_picture& picture, const ON_Xform& model_to_clip, bool worn, const Present_uniforms& presentation) -> Present_projected_uniforms {
+auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const Present_uniforms& presentation) -> Present_projected_uniforms {
     const ON_Plane camera = *values::plane_of(picture.camera);
-    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / picture.meters_per_unit);
+    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
     return {
         .world_to_clip = packed(model_to_clip * placed),
-        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture)},
-        .sheet_depth = static_cast<float>(picture.depth * picture.meters_per_unit),
+        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture, meters)},
+        .sheet_depth = static_cast<float>(picture.depth * meters),
         .silhouette_threshold = static_cast<float>(picture.largest_jump),
         .columns = worn ? picture.columns : 1U,
         .rows = worn ? picture.rows : 1U,
@@ -1263,8 +1264,9 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
             return submit(simd_float4{first.x, first.y, last.x, last.y}, 1U, 6U, uniforms_with({}), {});
         };
         const auto stand = [&](const ON_Xform& world_to_clip) {
-            const auto sections = sections_of(pass.metadata, world_to_clip);
-            const auto placed = projected_uniforms(picture, world_to_clip * model, depth != nil, uniforms_with(sections));
+            const auto sections = sections_of(pipeline, world_to_clip);
+            const double meters = ON::UnitScale(reader.evaluation().refreshed->lettering.formatting.units, ON::LengthUnitSystem::Meters);
+            const auto placed = projected_uniforms(picture, meters, world_to_clip * model, depth != nil, uniforms_with(sections));
             return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
         };
         return flat ? lay() : values::present(pass.projection(), values::Rhino_error::invalid).and_then(stand);
@@ -1295,7 +1297,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
             const auto siblings = reader.rows().facts[reader.part()].primitives_on(copy);
             const bool backed = std::ranges::any_of(siblings, [&](std::uint32_t sibling) { return fills(reader.cache(sibling), style); });
             std::ranges::for_each(reader.accepted(primitive, Claim::label) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }), [&](const Candidate& candidate) {
-                const Run& run = *built.text->run;
+                Run& run = *built.text->run;
                 const ON_BoundingBox& box = candidate.anchor.box;
                 const auto led = candidate.origin.and_then(
                     [&](const ON_2dPoint& origin) { return box.MinimumDistanceTo(ON_3dPoint{origin}) > style.row.get().gap * style.dpi ? painted(style.ink, 0.55 * style.opacity) : std::nullopt; });

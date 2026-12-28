@@ -34,10 +34,3 @@ public import SwiftUI
         try steps(in: frame.context).encode(textures, in: frame, into: &graph)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == BackdropBlur {
-    public static var backdropBlur: Self { Self() }
-    public static func backdropBlur(radius: EffectLength) -> Self { Self().with { backdrop in backdrop.blur.radius = radius } }
-}

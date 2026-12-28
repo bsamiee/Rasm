@@ -24,7 +24,7 @@ public sealed class RenderJobTests {
             RenderFindings.Of(new RenderPlan(doc, [new RenderJob(), view, snapshot], []),
                 Some(Seq(RenderCheck.OverscanPossible, advice, RenderCheck.ViewExists)))));
 
-        Assert.Equal(Seq(Some(2), Option<int>.None, Some(1), Some(2)), findings.Found.Map(static finding => finding.Job));
+        Assert.Equal<Seq<int>>([[2], [], [1], [2]], findings.Found.Map(static finding => finding.Jobs));
         Assert.Equal(Seq(Some(RhinoReason.Unsupported), Some(RhinoReason.Missing), Some(RhinoReason.Missing)),
             findings.Accepted.RequireFailure().Failures<Fault<RhinoReason>>().Map(static error => error.Reason));
     }

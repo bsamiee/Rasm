@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
@@ -40,16 +41,16 @@ typedef struct SUBJECT(tone) Video_raster {
     float picture PARAMETER(parameter_unit_second, 1e-6F, 1e-3F, "Part of a line that holds picture");
     float lead PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Time from the sync edge, where a line starts, to the picture");
     float sync PARAMETER(parameter_unit_second, 0.0F, 1e-3F, "Length of the sync pulse");
-    uint32_t lines MEANING("Lines of a frame, blanked ones among them, the height of every signal texture");
-    uint32_t active MEANING("Lines of a frame that hold picture, the last ones of each field");
-    uint32_t field_sync MEANING("Lines of long sync pulses that open a field");
+    uint32_t lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame, blanked ones among them, the height of every signal texture");
+    uint32_t active PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a frame that hold picture, the last ones of each field");
+    uint32_t field_sync PARAMETER(parameter_unit_one, 0U, 64U, "Lines of long sync pulses that open a field");
     Video_scan_mode scan MEANING("Progressive scan or the order of interlaced fields");
 } Video_raster;
 
 typedef struct Video_carrier {
     Video_color_system system MEANING("How color rides on the carrier");
-    uint32_t cycles MEANING("Whole carrier cycles in a run of lines");
-    uint32_t run MEANING("Lines in that run");
+    uint32_t cycles PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Whole carrier cycles in a run of lines");
+    uint32_t run PARAMETER(parameter_unit_one, 0U, 0x7FFFFFFFU, "Lines in that run");
 } Video_carrier;
 
 typedef struct SUBJECT(tone) Video_band {
@@ -105,7 +106,7 @@ typedef struct SUBJECT(tone) Video_patch {
     float key PARAMETER(parameter_unit_one, -1.0F, 2.0F, "Level of the driving signal it takes the place of this one above");
     float key_width PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Range of levels the change takes, 0 without a key") USUAL(0.0F, 0.2F);
     float pull PARAMETER(parameter_unit_second, -1e-3F, 1e-3F, "Time a line is moved by where the driving signal is white") USUAL(-1e-5F, 1e-5F);
-    uint32_t kept_sync MEANING("1 where sync and burst pass untouched, as through a mixer that puts them back");
+    uint32_t kept_sync PARAMETER(parameter_unit_one, 0U, 1U, "Whether sync and burst pass untouched, as through a mixer that puts them back");
 } Video_patch;
 
 // --- [CHANNEL]
@@ -132,7 +133,7 @@ typedef struct SUBJECT(tone) Video_decoder {
     float comb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of color averaged with neighboring lines");
     float comb_luma PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the carrier the comb takes from luma, a trap taking the rest");
     float comb_caution PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Weight the comb gives up for each step of luma between lines, 0 combing always");
-    uint32_t comb_lines MEANING("Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
+    uint32_t comb_lines PARAMETER(parameter_unit_one, 0U, video_line_limit, "Lines of a field between taps of the comb, 0 or 1 for the next line and 2 for PAL");
     float peaking PARAMETER(parameter_unit_one, -1.0F, 8.0F, "Boost of fine luma, the sharpness control");
 } Video_decoder;
 
@@ -247,7 +248,6 @@ constexpr constant float carrier_depth = 0.625F;
 constexpr constant float burst_level = 0.2F;
 constexpr constant float2 burst_span(5.3e-6F, 7.8e-6F);
 constexpr constant float2 color_scale(0.492F, 0.877F);
-constexpr constant float3 luma_weights(0.299F, 0.587F, 0.114F);
 constexpr constant float2 secam_rest(4.25e6F, 4.40625e6F);
 constexpr constant float2 secam_deviation(2.3e5F * 1.505F / 0.492F, 2.8e5F * -1.902F / 0.877F);
 constexpr constant float secam_level = 0.115F;
@@ -519,13 +519,13 @@ struct Signal_line {
 // --- [LEVELS]
 
 static inline auto component_of(const float3 rgb) -> float3 {
-    const float luma = metal::dot(luma_weights, rgb);
+    const float luma = metal::dot(rec601_luma_weights, rgb);
     return float3(luma, color_scale * (rgb.br - luma));
 }
 
 static inline auto rgb_of(const float3 component) -> float3 {
     const float2 chroma = component.yz / color_scale;
-    return component.x + float3(chroma.y, -metal::dot(luma_weights.zx, chroma) / luma_weights.y, chroma.x);
+    return component.x + float3(chroma.y, -metal::dot(rec601_luma_weights.zx, chroma) / rec601_luma_weights.y, chroma.x);
 }
 
 static inline auto folded_level(const float level, const float limit) -> float {

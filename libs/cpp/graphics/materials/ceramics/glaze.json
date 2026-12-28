@@ -155,7 +155,7 @@
         },
         "turquoise": {
             "base": "clear",
-            "source": "Haft rang and Mughal tiles with 2.2 to 2.4 percent copper oxide in 0.1 to 0.55 mm of alkaline glaze, https://discovery.ucl.ac.uk/1436575/1/1-s2.0-S0305440314002283-main.pdf. Stray fitted to L* of 26 turquoise and 27 blue haft rang tiles, 5 and 6 units either way, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
+            "source": "Haft rang and Mughal tiles with 2.2 to 2.4 percent copper oxide in 0.1 to 0.55 mm of alkaline glaze, https://discovery.ucl.ac.uk/1436575/1/1-s2.0-S0305440314002283-main.pdf. Stray fitted to the published color readings of 26 turquoise and 27 blue haft rang tiles, L* 5 and 6 units either way in Figures 5.1 and 5.2 of https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
             "melt": {
                 "pigments": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] },
                 "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },

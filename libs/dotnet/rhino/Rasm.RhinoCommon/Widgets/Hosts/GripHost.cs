@@ -168,8 +168,7 @@ internal sealed class GripHost : CustomObjectGrips {
             headless ? Retry() : IO.lift(() => RhinoApp.Idle += Released))).OnMainThread;
 
         bool Done()
-            => RhinoDoc.FromRuntimeSerialNumber(serial) is not { IsClosing: false } live
-                || live.Objects.FindId(id) is not { } owner || !IsGeneration(owner) || (!_publishing && TurnOff(owner));
+            => RhinoDoc.Live(serial).ForAll(live => live.Objects.FindId(id) is not { } owner || !IsGeneration(owner) || (!_publishing && TurnOff(owner)));
 
         IO<Unit> Retry() => MainLoop.Post(IO.lift(Done).Bind(done => done ? unitIO : Retry()));
 
@@ -322,12 +321,11 @@ internal sealed class GripHost : CustomObjectGrips {
                 ? _added.Add(new ObjectRevision(next.Id, next.RuntimeSerialNumber)) : _added;
 
         private Option<RhinoObject> Installed()
-            => RhinoDoc.FromRuntimeSerialNumber(document) is not { IsClosing: false } live ? None
-                : _added.Distinct().Filter(added => _replacement is not 0u ? added.Id == origin.Id && added.RuntimeSerialNumber == _replacement
+            => RhinoDoc.Live(document).Map(live => _added.Distinct().Filter(added => _replacement is not 0u ? added.Id == origin.Id && added.RuntimeSerialNumber == _replacement
                        : added.Id != origin.Id && live.Objects.FindId(origin.Id)?.RuntimeSerialNumber == origin.RuntimeSerialNumber)
                     .Choose(added => Optional(live.Objects.FindId(added.Id))
                         .Filter(owner => !owner.IsDeleted && owner.RuntimeSerialNumber == added.RuntimeSerialNumber && Matches(owner)))
-                    .Take(2).Strict() is [var installed] ? Some(installed) : None;
+                    .Take(2).Strict()).IfNone([]) is [var installed] ? Some(installed) : None;
 
         private void Closing(object? sender, DocumentEventArgs args) => _ = args.DocumentSerialNumber == document ? Complete(None) : unit;
 

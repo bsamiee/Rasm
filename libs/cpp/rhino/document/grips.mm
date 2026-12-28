@@ -71,9 +71,9 @@ auto drag_grips(std::uint32_t document, const rhino_uuid& viewport, const rhino_
                     live_grip(document, serial),
                     values::present(CRhinoViewport::FromRuntimeSerialNumber(viewport_serial), values::Rhino_error::missing));
             };
-            return each(serials, values::naming(refused, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); })).and_then([&] {
-                return each(serials, values::naming(refused, drag));
-            });
+            return each(
+                serials, [document](std::uint32_t serial) { return values::all(live_grip(document, serial)); }, values::naming(refused))
+                .and_then([&] { return each(serials, drag, values::naming(refused)); });
         },
         viewport::viewport_at(document, viewport),
         values::line_of(pointer),

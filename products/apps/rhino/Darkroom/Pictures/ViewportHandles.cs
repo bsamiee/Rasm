@@ -49,17 +49,11 @@ internal static class ViewportHandles {
                 + Frame.Camera.Sheet.Each(Focus(effect.Id,
                         static held => held is Effect<T> own ? Some(own.State) : None,
                         static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(FinishingReason.Missing, held.Id)).Derived
-                    + Focus(effect.Id,
-                        static held => held switch {
-                            Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
-                            Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
-                            _ => None,
-                        },
-                        static Fin<Effect> (held, point) => held switch {
-                            Effect<LensFlare> flare => flare with { State = flare.State with { Source = point } },
-                            Effect<LightRays> rays => rays with { State = rays.State with { Source = point } },
-                            _ => Fault.Of(FinishingReason.Missing, held.Id),
-                        }).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
+                    + (effect is Effect<FlareScene> { State.Lamps: var lamps } ? lamps : []).Map((_, at) => Focus(effect.Id,
+                        held => held is Effect<FlareScene> { State.Lamps: var placed } ? placed.At(at).Bind(static lamp => lamp is FlareSource.Point point ? Some(point) : None) : None,
+                        Fin<Effect> (held, point) => held is Effect<FlareScene> flare
+                            ? flare with { State = flare.State with { Lamps = flare.State.Lamps.Map((lamp, index) => index == at ? point : lamp).Strict() } }
+                            : Fault.Of(FinishingReason.Missing, held.Id)).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true })).Flatten())
                 + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
 
         private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
@@ -94,7 +88,7 @@ internal static class ViewportHandles {
                 CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under(
                     shape => Some(shape.Region.Bounds(Frame.Extent)),
                     (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
-                CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
+                CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Soil or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
                     or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
                     or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
             };
@@ -342,7 +336,7 @@ internal static class ViewportHandles {
             });
             LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
             double far = Quantities.As(depth.Far, workspace.Units.Length);
-            return new WidgetPart(new Primitive.Ruler(new Rail(rail, 0d, far), Graduation.Linear(workspace.Units)) { Ends = false }) { Role = WidgetRole.Tick }
+            return new WidgetPart(new Primitive.Ruler(new Track(rail, 0d, far), Graduation.Linear(workspace.Units)) { Ends = false }) { Role = WidgetRole.Tick }
                 + Handles.Along(within, rail)
                 + Caption(Wording.Write(culture, "Compare.WithinDistance", ("look", name),
                     ("distance", workspace.Units.Format(distance.Within))), 0.5d, 0.26d);

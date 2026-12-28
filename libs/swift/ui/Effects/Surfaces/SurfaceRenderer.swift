@@ -187,7 +187,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
                     Task { @MainActor in active.willPresent(isLatest) }
                 case (true, .clear): finish(draft, try tick.clear(on: ring, validate: validate))
                 case (false, _):
-                    switch try renderer.trySubmit(passes + target.finish, on: ring, bundle: bundle, drawable: tick.drawable, label: label, validate: validate) {
+                    switch try renderer.trySubmit(passes + target.finish, on: ring, bundle: bundle, drawable: tick.drawable, presentation: .manual, label: label, validate: validate) {
                     case .submitted(let submission): finish(draft, submission)
                     case .skipped: end(draft.attempt)
                     case .mustWait: submit(passes + target.finish, of: draft, by: renderer, bundle: bundle)
@@ -224,10 +224,11 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     private func finish(_ draft: Draft, _ submission: GPUSubmission?) {
         let (active, attempt) = (draft.snapshot, draft.attempt)
         submission.map { submission in
+            let isUnfinished = session.takeFrameRequest() || session.isBehind
             let accepted = held.withLock { current in
                 requests.claim(attempt, during: current.schedule.encoding, for: active.content.cadence).map { claimed in
                     current.clock = draft.clock
-                    switch session.isBehind {
+                    switch isUnfinished {
                     case true: ()
                     case false: current.schedule.accept(claimed)
                     }

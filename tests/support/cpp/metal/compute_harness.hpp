@@ -47,7 +47,7 @@ inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vect
         .and_then([&](id<MTLTexture> output) {
             pass.textures.push_back(Texture_binding{.index = 0U, .texture = output});
             leading.emplace_back(std::move(pass));
-            return harness.run(leading).and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); });
+            return harness.run(leading).and_then([&] { return harness.read_texture<std::array<float, 4>>(output); });
         })
         .and_then([&](std::vector<std::array<float, 4>> pixels) {
             const auto bits = [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::array<std::uint32_t, 4>>(pixel); };

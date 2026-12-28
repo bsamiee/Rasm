@@ -4,12 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/numerics/fourier.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/reduction.h"
-#else
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
@@ -71,13 +66,14 @@ typedef struct SUBJECT(quality) imaging_restoring_filter {
     uint32_t height PARAMETER(parameter_unit_pixel, 1, imaging_deconvolution_most_taps, "Rows of the spread. The pixel itself stands on row height / 2");
     float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
     float smoothness PARAMETER(
-        parameter_unit_one, 0.0F, 1000.0F, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse") USUAL(0.0F, 60.0F);
+        parameter_unit_one, 0.0F, INFINITY, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse")
+        USUAL(0.0F, 60.0F);
 } imaging_restoring_filter;
 
 typedef struct SUBJECT(quality) imaging_deconvolution {
     imaging_restoring_filter filter;
-    float overshoot PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim")
-        USUAL(0.1F, 1.0F);
+    float overshoot PARAMETER(
+        parameter_unit_one, 0.0F, __FLT_MAX__, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim") USUAL(0.1F, 1.0F);
     float clipping MEANING("Light at which a channel stopped recording, infinite where none did. From there up a pixel states only the least it may have been");
     uint32_t rounds PARAMETER(parameter_unit_one, 1, imaging_deconvolution_most_rounds, "Rounds in which clipped light is estimated from what it spread over its surroundings. 1 takes it as recorded")
         USUAL(3, 5);
@@ -157,120 +153,4 @@ imaging_correlation_plan(const imaging_correlation* _Nonnull correlation, const 
 #ifdef __cplusplus
 }
 #endif
-#else
-namespace convolution {
-
-static inline auto weighed(const float3 weight) -> float4 { return float4(weight, (weight.r + weight.g + weight.b) / 3.0F); }
-
-// --- [SHADER_TYPES] --------------------------------------------------------------------
-
-struct Laid {
-    imaging_convolution record;
-
-    auto middle() const -> int2 { return int2(uint2(record.width, record.height) / 2U); }
-
-    auto spreading(const float4 color) const -> float4 {
-        const float4 held = present(color) ? color : float4(0.0F);
-        return record.lanes == convolution_lanes_all ? held : float4(bright_light(held.rgb, record.threshold * held.a, 0.0F), held.a);
-    }
-
-    template <typename Picture>
-    auto light(const Picture picture, const int2 at) const -> float4 {
-        return spreading(texel(picture, at, record.across, record.down));
-    }
-
-    auto joined(const float4 center, const float4 spread) const -> float4 {
-        const bool light = record.lanes == convolution_lanes_light;
-        const float4 landed = light ? metal::max(spread, 0.0F) : spread;
-        const float4 color = metal::fma(record.share, landed, center - record.share * spreading(center));
-        return light ? float4(center.a > 0.0F ? color.rgb : float3(0.0F), center.a) : color;
-    }
-};
-
-struct Line {
-    uint side;
-    uint2 local;
-    Fourier_waves waves;
-
-    static auto of(threadgroup float4* const scratch, const uint side, const uint2 local) -> Line { return {side, local, Fourier_line::storage(scratch, side, local.y)}; }
-
-    template <typename Load>
-    auto transformed(const float sense, const Load load) const -> Line {
-        return {side, local, Fourier_line{side, Worker{local.x, side / uint(convolution_lane_samples)}}(waves, sense, load)};
-    }
-
-    template <typename Store>
-    auto stored(const Store store) const -> void {
-        each_share<uint(convolution_line_samples)>(side, Worker{local.x, side / uint(convolution_lane_samples)}, [&](const uint at) { store(at, waves(at)); });
-    }
-};
-
-struct Tiles {
-    imaging_convolution_tiles record;
-    uint side;
-
-    auto hop() const -> uint2 { return uint2(record.hop_across, record.hop_down); }
-
-    auto blocks() const -> uint2 { return uint2(record.blocks_across, record.blocks_down); }
-
-    auto lead() const -> uint2 { return side - hop(); }
-
-    auto line(const uint place, const uint plane, const uint column) const -> uint { return ((2U * place + plane) * side + column) * side; }
-
-    auto place(const uint2 tile) const -> uint { return tile.y % record.rows_held * record.pairs + tile.x; }
-
-    auto spread_total() const -> uint { return line(record.blocks_across * record.blocks_down, 0U, 0U); }
-
-    auto spread_tap(const uint2 block, const uint2 sample, const uint2 extent) const -> uint3 {
-        const uint2 tap = block * hop() + sample;
-        const bool2 owned = blocks() == 1U || sample < hop();
-        return uint3(tap, uint(metal::all(owned && tap < extent)));
-    }
-
-    auto frequency(const uint2 sample) const -> float2 { return float2(int2(sample) - int2(side) * int2(2U * sample > side)) / float(side); }
-
-    template <typename Product>
-    [[gnu::always_inline]] auto gathered(const device float4* const spectrum, const device float4* const taps, const uint2 tile, const uint plane, const uint2 sample, const Product product) const
-        -> float4 {
-        const uint2 reach = blocks() - 1U;
-        const float4 total = taps[spread_total()];
-        const float4 gain = safe_div(float4(1.0F), plane == 0U ? total.xxyy : total.zzww);
-        const float2 cycles = frequency(sample);
-        const float4 joined = fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
-            const uint2 block(index % record.blocks_across, index / record.blocks_across);
-            const float4 light = spectrum[line(place(tile + reach - block), plane, sample.x) + sample.y];
-            return sum + product(light, gain * taps[line(index, plane, sample.x) + sample.y], cycles);
-        });
-        return joined / float(side * side);
-    }
-
-    template <typename Product>
-    [[gnu::always_inline]] auto landed(
-        threadgroup float4* const scratch, const device float4* const spectrum, const device float4* const taps, device float4* const output, const uint2 at, const uint2 local, const Product product)
-        const -> void {
-        const uint pair = at.y / 2U;
-        const uint plane = at.y % 2U;
-        const uint2 tile(pair % record.partner, record.first_row + pair / record.partner);
-        const uint first = lead().y;
-        Line::of(scratch, side, local)
-            .transformed(-1.0F, [&](const uint row) { return gathered(spectrum, taps, tile, plane, uint2(at.x, row), product); })
-            .stored([&](const uint row, const float4 wave) {
-                const auto kept = [&] { output[ulong((2U * pair + plane) * record.hop_down + row - first) * side + at.x] = wave; };
-                row >= first ? kept() : static_cast<void>(0);
-            });
-    }
-
-    auto spread(const device float4* const landed, const uint2 position) const -> float4 {
-        const uint2 tile = position / hop();
-        const uint2 within = position % hop();
-        const uint pair = (tile.y - record.first_row) * record.partner + tile.x % record.partner;
-        const auto lanes = [&](const uint plane) {
-            const float4 wave = landed[ulong((2U * pair + plane) * record.hop_down + within.y) * side + lead().x + within.x];
-            return tile.x >= record.partner ? wave.yw : wave.xz;
-        };
-        return float4(lanes(0U), lanes(1U));
-    }
-};
-
-}
 #endif

@@ -22,37 +22,6 @@ pub struct References {
     pub mut(self) utf16: Vec<Spanned<Range<usize>>>,
 }
 
-// --- [PROJECTION] ----------------------------------------------------------------------
-
-impl Project<Sources> {
-    #[must_use]
-    pub fn references(&self, span: Span) -> Option<References> {
-        let selected = self.node(span)?;
-        let origin = resolve(self, &selected)?;
-        let name = self.node(origin)?.get().cast::<ast::Ident<'_>>()?.get();
-        let utf16 = self
-            .identifiers(name)
-            .filter(|(_, node)| node.span() == origin || node.span() == selected.span() || resolve(self, node) == Some(origin))
-            .filter_map(|(source, node)| {
-                let lines = source.lines();
-                let range = node.range();
-                Some(Spanned::new(lines.byte_to_utf16(range.start)?..lines.byte_to_utf16(range.end)?, node.span()))
-            })
-            .collect();
-        Some(References { world: self.clone(), definition: Spanned::new(name.clone(), origin), utf16 })
-    }
-
-    fn node(&self, span: Span) -> Option<LinkedNode<'_>> { observed(self.files.dependency(span.id()?)?.source)?.find(span) }
-
-    fn identifiers<'revision>(&'revision self, name: &'revision str) -> impl Iterator<Item = (&'revision Source, LinkedNode<'revision>)> {
-        self.files.dependencies().filter_map(|(_, file)| observed(file.source)).flat_map(move |source| {
-            successors(LinkedNode::new(source.root()).leftmost_leaf(), LinkedNode::next_leaf)
-                .filter(move |node| matches!(node.kind(), SyntaxKind::Ident | SyntaxKind::MathIdent) && node.leaf_text() == name)
-                .map(move |node| (source, node))
-        })
-    }
-}
-
 impl References {
     pub fn rename(&self, editor: &mut Project<Editor<impl Storage>>, name: &str) -> Result<(), TypstError> {
         let parsed = |syntax: typst_syntax::SyntaxNode, kind| matches!(syntax.children().as_slice(), [node] if node.kind() == kind && node.leaf_text() == name);
@@ -85,7 +54,40 @@ impl References {
     }
 }
 
-// --- [RESOLUTION] ----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [REFERENCE_LOOKUP]
+
+impl Project<Sources> {
+    #[must_use]
+    pub fn references(&self, span: Span) -> Option<References> {
+        let selected = self.node(span)?;
+        let origin = resolve(self, &selected)?;
+        let name = self.node(origin)?.get().cast::<ast::Ident<'_>>()?.get();
+        let utf16 = self
+            .identifiers(name)
+            .filter(|(_, node)| node.span() == origin || node.span() == selected.span() || resolve(self, node) == Some(origin))
+            .filter_map(|(source, node)| {
+                let lines = source.lines();
+                let range = node.range();
+                Some(Spanned::new(lines.byte_to_utf16(range.start)?..lines.byte_to_utf16(range.end)?, node.span()))
+            })
+            .collect();
+        Some(References { world: self.clone(), definition: Spanned::new(name.clone(), origin), utf16 })
+    }
+
+    fn node(&self, span: Span) -> Option<LinkedNode<'_>> { observed(self.files.dependency(span.id()?)?.source)?.find(span) }
+
+    fn identifiers<'revision>(&'revision self, name: &'revision str) -> impl Iterator<Item = (&'revision Source, LinkedNode<'revision>)> {
+        self.files.dependencies().filter_map(|(_, file)| observed(file.source)).flat_map(move |source| {
+            successors(LinkedNode::new(source.root()).leftmost_leaf(), LinkedNode::next_leaf)
+                .filter(move |node| matches!(node.kind(), SyntaxKind::Ident | SyntaxKind::MathIdent) && node.leaf_text() == name)
+                .map(move |node| (source, node))
+        })
+    }
+}
+
+// --- [NAME_RESOLUTION]
 
 fn resolve(world: &Project<Sources>, node: &LinkedNode<'_>) -> Option<Span> {
     let parent = node.parent()?;
@@ -118,29 +120,6 @@ fn resolve(world: &Project<Sources>, node: &LinkedNode<'_>) -> Option<Span> {
     }
 }
 
-fn imported(world: &dyn IdeWorld, node: &LinkedNode<'_>, path: ast::ImportItemPath<'_>, component: ast::Ident<'_>) -> Option<Span> {
-    let source = successors(node.parent(), |parent| parent.parent()).find_map(|parent| parent.find(parent.cast::<ast::ModuleImport<'_>>()?.source().span()))?;
-    let module = analyze_import(world, &source)?;
-    let target = path.iter().take_while(|ident| ident.span() != component.span()).try_fold(&module, |value, ident| Some(value.scope()?.get(&ident)?.read()))?;
-    target.scope()?.get(&component).map(Binding::span)
-}
-
-fn import_binding(world: &dyn IdeWorld, node: &LinkedNode<'_>, name: &str, origin: Span) -> Span {
-    successors(Some(node.clone()), |node| node.parent().cloned())
-        .flat_map(|ancestor| successors(Some(ancestor), LinkedNode::prev_sibling))
-        .find_map(|node| {
-            let import = node.cast::<ast::ModuleImport<'_>>()?;
-            match import.imports()? {
-                ast::Imports::Items(items) => match items.iter().find(|item| item.bound_name().get() == name)? {
-                    ast::ImportItem::Renamed(alias) => Some(alias.new_name().span()),
-                    ast::ImportItem::Simple(_) => Some(origin),
-                },
-                ast::Imports::Wildcard => analyze_import(world, &node.find(import.source().span())?)?.scope()?.get(name).map(Binding::span),
-            }
-        })
-        .unwrap_or(origin)
-}
-
 fn lexical(world: &dyn IdeWorld, node: &LinkedNode<'_>, name: &str, field: Option<&str>, rename: Option<&Spanned<EcoString>>) -> Option<Span> {
     let accepts = |bound: &str, span| bound == name || rename.is_some_and(|current| span == current.span && bound == current.v);
     let parents = || successors(node.parent(), |parent| parent.parent());
@@ -170,4 +149,29 @@ fn lexical(world: &dyn IdeWorld, node: &LinkedNode<'_>, name: &str, field: Optio
         })
     };
     declared.then(|| node.span()).or_else(|| named_items(world, node.clone(), lookup).flatten())
+}
+
+// --- [IMPORTS]
+
+fn imported(world: &dyn IdeWorld, node: &LinkedNode<'_>, path: ast::ImportItemPath<'_>, component: ast::Ident<'_>) -> Option<Span> {
+    let source = successors(node.parent(), |parent| parent.parent()).find_map(|parent| parent.find(parent.cast::<ast::ModuleImport<'_>>()?.source().span()))?;
+    let module = analyze_import(world, &source)?;
+    let target = path.iter().take_while(|ident| ident.span() != component.span()).try_fold(&module, |value, ident| Some(value.scope()?.get(&ident)?.read()))?;
+    target.scope()?.get(&component).map(Binding::span)
+}
+
+fn import_binding(world: &dyn IdeWorld, node: &LinkedNode<'_>, name: &str, origin: Span) -> Span {
+    successors(Some(node.clone()), |node| node.parent().cloned())
+        .flat_map(|ancestor| successors(Some(ancestor), LinkedNode::prev_sibling))
+        .find_map(|node| {
+            let import = node.cast::<ast::ModuleImport<'_>>()?;
+            match import.imports()? {
+                ast::Imports::Items(items) => match items.iter().find(|item| item.bound_name().get() == name)? {
+                    ast::ImportItem::Renamed(alias) => Some(alias.new_name().span()),
+                    ast::ImportItem::Simple(_) => Some(origin),
+                },
+                ast::Imports::Wildcard => analyze_import(world, &node.find(import.source().span())?)?.scope()?.get(name).map(Binding::span),
+            }
+        })
+        .unwrap_or(origin)
 }

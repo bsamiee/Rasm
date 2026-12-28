@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let (accumulate, series, plot) = {
   import "scales.typ": scale, finite
 
@@ -5,6 +7,8 @@
   let endpoints(interval) = if interval != none { interval.map(defined) }
   let complete(pair) = if pair != none and not pair.contains(none) { pair }
   let coordinate(row, axis) = row.at(if type(row) == dictionary { ("x", "y").at(axis) } else { axis }, default: none)
+
+  // --- [DATA_SERIES]
 
   let accumulate(rows, step, by: row => auto, start: 0) = {
     let ends = ()
@@ -41,6 +45,8 @@
       (record: row, x: field(x), y: field(y), interval: endpoints(field(interval)), group: field(group))
     }),
   )
+
+  // --- [MARKS]
 
   let at((x, y), body) = place(top + left, dx: x, dy: y, body)
 
@@ -95,6 +101,8 @@
     (layer.mark)((records: records, project: project, invert: invert, slot: slot,
       size: size, runs: runs, line: line, band: band, bars: bars, points: points))
   }
+
+  // --- [AXES]
 
   let display(value) = if type(value) == datetime { [#value.display()] } else { [#value] }
 
@@ -160,6 +168,8 @@
       } else { state }
     }).ticks
 
+  // --- [DATA_TABLES]
+
   let dataset(layer, axes) = {
     let column(heading, read, format) = (heading, row => {
       let value = read(row)
@@ -186,6 +196,8 @@
       figure(body, caption: layer.label, numbering: none)
     }
   }
+
+  // --- [CHART_LAYOUT]
 
   let plot(
     ..sources,

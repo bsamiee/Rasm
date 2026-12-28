@@ -16,44 +16,94 @@ constant uint correlation_joining [[function_constant(convolution_constant_joini
 constant uint residual_denoised [[function_constant(residual_constant_denoised)]];
 constexpr constant uint tile_texels = uint(convolution_tile_bytes) / sizeof(float4);
 
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Laid {
+    imaging_convolution record;
+
+    auto middle() const -> int2 { return int2(uint2(record.width, record.height) / 2U); }
+
+    auto spreading(const float4 color) const -> float4 {
+        const float4 held = present(color) ? color : float4(0.0F);
+        return record.lanes == convolution_lanes_all ? held : float4(bright_light(held.rgb, record.threshold * held.a, 0.0F), held.a);
+    }
+
+    template <typename Picture>
+    auto light(const Picture picture, const int2 at) const -> float4 {
+        return spreading(texel(picture, at, record.across, record.down));
+    }
+
+    auto joined(const float4 center, const float4 spread) const -> float4 {
+        const bool light = record.lanes == convolution_lanes_light;
+        const float4 landed = light ? metal::max(spread, 0.0F) : spread;
+        const float4 color = metal::fma(record.share, landed, center - record.share * spreading(center));
+        return light ? float4(center.a > 0.0F ? color.rgb : float3(0.0F), center.a) : color;
+    }
+};
+
+struct Line {
+    uint side;
+    uint2 local;
+    Fourier_waves waves;
+
+    static auto of(threadgroup float4* const scratch, const uint side, const uint2 local) -> Line { return {side, local, Fourier_line::storage(scratch, side, local.y)}; }
+
+    template <typename Load>
+    auto transformed(const float sense, const Load load) const -> Line {
+        return {side, local, Fourier_line{side, Worker{local.x, side / uint(convolution_lane_samples)}}(waves, sense, load)};
+    }
+
+    template <typename Store>
+    auto stored(const Store store) const -> void {
+        each_share<uint(convolution_line_samples)>(side, Worker{local.x, side / uint(convolution_lane_samples)}, [&](const uint at) { store(at, waves(at)); });
+    }
+};
+
+struct Tiles {
+    imaging_convolution_tiles record;
+    uint side;
+
+    auto hop() const -> uint2 { return uint2(record.hop_across, record.hop_down); }
+
+    auto blocks() const -> uint2 { return uint2(record.blocks_across, record.blocks_down); }
+
+    auto lead() const -> uint2 { return side - hop(); }
+
+    auto line(const uint place, const uint plane, const uint column) const -> uint { return ((2U * place + plane) * side + column) * side; }
+
+    auto place(const uint2 tile) const -> uint { return tile.y % record.rows_held * record.pairs + tile.x; }
+
+    auto spread_total() const -> uint { return line(record.blocks_across * record.blocks_down, 0U, 0U); }
+
+    auto spread_tap(const uint2 block, const uint2 sample, const uint2 extent) const -> uint3 {
+        const uint2 tap = block * hop() + sample;
+        const bool2 owned = blocks() == 1U || sample < hop();
+        return uint3(tap, uint(metal::all(owned && tap < extent)));
+    }
+
+    auto spread(const device float4* const landed, const uint2 position) const -> float4 {
+        const uint2 tile = position / hop();
+        const uint2 within = position % hop();
+        const uint pair = (tile.y - record.first_row) * record.partner + tile.x % record.partner;
+        const auto lanes = [&](const uint plane) {
+            const float4 wave = landed[ulong((2U * pair + plane) * record.hop_down + within.y) * side + lead().x + within.x];
+            return tile.x >= record.partner ? wave.yw : wave.xz;
+        };
+        return float4(lanes(0U), lanes(1U));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
+inline auto weighed(const float3 weight) -> float4 { return float4(weight, (weight.r + weight.g + weight.b) / 3.0F); }
 
 inline auto clipped(const float4 light, const float clipping) -> bool3 { return light.rgb >= clipping * light.a; }
 
 inline auto tapered(const float2 offset, const float reach) -> float {
     const float2 fall = metal::cos(M_PI_2_F * offset / (reach + 1.0F));
     return fall.x * fall.x * fall.y * fall.y;
-}
-
-template <typename Fold>
-[[gnu::always_inline]] inline auto windowed(threadgroup float4* const tile,
-    const imaging_correlation_window window,
-    const metal::texture2d<float, metal::access::read> input,
-    const uint2 position,
-    const uint2 local,
-    const uint2 size,
-    const Fold folded) -> float4 {
-    const uint2 span = size + uint2(window.filter.width, window.filter.height) - 1U;
-    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
-    const auto seen = [&](const uint2 origin) {
-        return [&, first = int2(origin) + int2(window.filter.left, window.filter.top)](
-                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
-    };
-    const auto shared = [&] {
-        const auto read = seen(position - local);
-        const uint lanes = size.x * size.y;
-        const uint lane = local.y * size.x + local.x;
-        const uint texels = span.x * span.y;
-        each(Steps<tile_texels>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
-            const uint index = lane + turn * lanes;
-            tile[index] = read(uint2(index % span.x, index / span.x));
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return folded([&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; });
-    };
-    return ulong(span.x) * span.y <= tile_texels ? shared() : folded(seen(position));
 }
 
 }
@@ -88,7 +138,12 @@ template <typename Fold>
         });
         return summed ? window.gain * all.sum : float4(window.gain * (strongest ? all.held : metal::fast::sqrt(all.held)), 1.0F);
     };
-    output.write(windowed(tile, window, input, position, local, size, answered), position);
+    const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
+    const auto seen = [&](const uint2 origin) {
+        return [&, first = int2(origin) + int2(window.filter.left, window.filter.top)](
+                   const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
+    };
+    output.write(windowed(tile, size + uint2(width, window.filter.height) - 1U, position, local, size, seen, answered), position);
 }
 
 // --- [RESIDUALS]
@@ -140,11 +195,11 @@ template <typename Fold>
     };
 
     const uint2 position = grid_position();
-    const convolution::Laid laid{record};
+    const Laid laid{record};
     const int2 first = int2(position) + laid.middle();
     const Landed landed = fold(Steps<uint(convolution_direct_taps)>(laid.record.width * laid.record.height), Landed{float4(0.0F), float4(0.0F)}, [&](const uint index, const Landed held) {
         const uint2 tap(index % laid.record.width, index / laid.record.width);
-        const float4 share = convolution::weighed(spread.read(tap).rgb);
+        const float4 share = weighed(spread.read(tap).rgb);
         return Landed{metal::fma(share, laid.light(picture, first - int2(tap)), held.light), held.total + share};
     });
     output.write(laid.joined(picture.read(position), safe_div(landed.light, landed.total)), position);
@@ -158,7 +213,7 @@ template <typename Fold>
     threadgroup float4 scratch[2U * uint(convolution_line_samples)];
     const uint line = record.first + grid_group(group, size).x * size.y + local.y;
     device float4* const held = lines + ulong(line) * tile_side;
-    convolution::Line::of(scratch, tile_side, local).transformed(record.sense, [&](const uint at) { return held[at]; }).stored([&](const uint at, const float4 wave) { held[at] = wave; });
+    Line::of(scratch, tile_side, local).transformed(record.sense, [&](const uint at) { return held[at]; }).stored([&](const uint at, const float4 wave) { held[at] = wave; });
 }
 
 [[kernel]] void imaging_convolution_spread(device float4* const spectrum [[buffer(0)]],
@@ -168,7 +223,7 @@ template <typename Fold>
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * uint(convolution_line_samples)];
-    const convolution::Tiles tiles{record, tile_side};
+    const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
     const uint index = at.x / 2U;
     const uint plane = at.x % 2U;
@@ -176,14 +231,14 @@ template <typename Fold>
     const uint2 block(index % record.blocks_across, index / record.blocks_across);
     const auto weight = [&](const uint column) {
         const uint3 tap = tiles.spread_tap(block, uint2(column, row), texture_extent(spread));
-        const float4 share = convolution::weighed(tap.z != 0U ? spread.read(tap.xy).rgb : float3(0.0F));
+        const float4 share = weighed(tap.z != 0U ? spread.read(tap.xy).rgb : float3(0.0F));
         return plane == 0U ? float4(share.r, 0.0F, share.g, 0.0F) : float4(share.b, 0.0F, share.a, 0.0F);
     };
-    convolution::Line::of(scratch, tile_side, local).transformed(1.0F, weight).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(index, plane, column) + row] = wave; });
+    Line::of(scratch, tile_side, local).transformed(1.0F, weight).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(index, plane, column) + row] = wave; });
 }
 
 [[kernel]] void imaging_convolution_total(device float4* const spectrum [[buffer(0)]], constant imaging_convolution_tiles& record [[buffer(1)]]) {
-    const convolution::Tiles tiles{record, tile_side};
+    const Tiles tiles{record, tile_side};
     spectrum[tiles.spread_total()] = fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
         return sum + float4(spectrum[tiles.line(index, 0U, 0U)].xz, spectrum[tiles.line(index, 1U, 0U)].xz);
     });
@@ -197,8 +252,8 @@ template <typename Fold>
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * uint(convolution_line_samples)];
-    const convolution::Laid laid{stated};
-    const convolution::Tiles tiles{record, tile_side};
+    const Laid laid{stated};
+    const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
     const uint plane = at.x % 2U;
     const uint line = at.y * size.y + local.y;
@@ -212,7 +267,7 @@ template <typename Fold>
         return plane == 0U ? float4(real.r, imaginary.r, real.g, imaginary.g) : float4(real.b, imaginary.b, real.a, imaginary.a);
     };
     const uint place = tiles.place(tile);
-    convolution::Line::of(scratch, tile_side, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(place, plane, column) + row] = wave; });
+    Line::of(scratch, tile_side, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) { spectrum[tiles.line(place, plane, column) + row] = wave; });
 }
 
 [[kernel]] void imaging_convolution_product(device float4* const landed [[buffer(0)]],
@@ -223,9 +278,25 @@ template <typename Fold>
     const uint2 size [[threads_per_threadgroup]],
     const uint2 local [[thread_position_in_threadgroup]]) {
     threadgroup float4 scratch[2U * uint(convolution_line_samples)];
+    const Tiles tiles{record, tile_side};
     const uint2 at = grid_group(group, size);
-    convolution::Tiles{record, tile_side}.landed(
-        scratch, spectrum, spread, landed, uint2(at.x * size.y + local.y, at.y), local, [](const float4 light, const float4 taps, const float2) { return complex_product(light, taps); });
+    const uint column = at.x * size.y + local.y;
+    const uint pair = at.y / 2U;
+    const uint plane = at.y % 2U;
+    const uint2 past = uint2(pair % record.partner, record.first_row + pair / record.partner) + tiles.blocks() - 1U;
+    const uint first = tiles.lead().y;
+    const float4 total = spread[tiles.spread_total()];
+    const float4 gain = safe_div(float4(1.0F), plane == 0U ? total.xxyy : total.zzww) / float(tile_side * tile_side);
+    const auto product = [&](const uint row) {
+        return fold(Steps<uint(convolution_block_limit)>(record.blocks_across * record.blocks_down), float4(0.0F), [&](const uint index, const float4 sum) {
+            const uint2 block(index % record.blocks_across, index / record.blocks_across);
+            return sum + complex_product(spectrum[tiles.line(tiles.place(past - block), plane, column) + row], gain * spread[tiles.line(index, plane, column) + row]);
+        });
+    };
+    Line::of(scratch, tile_side, local).transformed(-1.0F, product).stored([&](const uint row, const float4 wave) {
+        const auto kept = [&] { landed[ulong((2U * pair + plane) * record.hop_down + row - first) * tile_side + column] = wave; };
+        row >= first ? kept() : static_cast<void>(0);
+    });
 }
 
 [[kernel]] void imaging_convolution_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -234,8 +305,8 @@ template <typename Fold>
     constant imaging_convolution& stated [[buffer(1)]],
     constant imaging_convolution_tiles& record [[buffer(2)]]) {
     const uint2 position = grid_position();
-    const convolution::Laid laid{stated};
-    output.write(laid.joined(picture.read(position), convolution::Tiles{record, tile_side}.spread(landed, position)), position);
+    const Laid laid{stated};
+    output.write(laid.joined(picture.read(position), Tiles{record, tile_side}.spread(landed, position)), position);
 }
 
 // --- [RESTORING]
@@ -246,7 +317,7 @@ template <typename Fold>
     const ulong at = ulong(position.y) * tile_side + position.x;
     const float4 total = waves[2U * tile_side * tile_side];
     const float4 passed = safe_div(waves[at], position.y < tile_side ? total.xxyy : total.zzww);
-    const float2 cycles = convolution::Tiles{{}, tile_side}.frequency(sample);
+    const float2 cycles = float2(int2(sample) - int2(tile_side) * int2(2U * sample > tile_side)) / float(tile_side);
     const float noise = record.noise * (1.0F + record.smoothness * metal::length_squared(cycles));
     const float2 power(metal::length_squared(passed.xy), metal::length_squared(passed.zw));
     waves[at] = passed * float4(1.0F, -1.0F, 1.0F, -1.0F) / (power + noise).xxyy;
@@ -267,7 +338,7 @@ template <typename Fold>
     const int beside = int(row) - reach;
     const uint line = uint((beside - middle.y + 2 * side) % side);
     const auto across = [&](const uint plane) {
-        return convolution::Line::of(scratch, tile_side, local).transformed(-1.0F, [&](const uint column) { return waves[ulong(plane * tile_side + column) * tile_side + line]; });
+        return Line::of(scratch, tile_side, local).transformed(-1.0F, [&](const uint column) { return waves[ulong(plane * tile_side + column) * tile_side + line]; });
     };
     across(0U).stored([&](const uint at, const float4 wave) { warm[local.y * tile_side + at] = wave.xz; });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

@@ -116,8 +116,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         }).OnMainThread;
 
     private static IO<Option<T>> WithLiveDocument<T>(uint serial, Func<RhinoDoc, IO<T>> body)
-        => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static doc => !doc.IsClosing))
-            .Bind(live => live.Traverse(body).As()).OnMainThread;
+        => IO.lift(() => RhinoDoc.Live(serial)).Bind(live => live.Traverse(body).As()).OnMainThread;
 
     private static IO<Unit> Attached(uint serial)
         => (from folder in use(static () => new TemporaryFolder())

@@ -1,7 +1,11 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
+internal import ImagingLayout
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -27,7 +31,8 @@ public import SwiftUI
     public var gain: Float = 1.8
     public var bloom: Glow = Glow(color: Color(.displayP3, red: 0.95, green: 0.15, blue: 0.45), strength: 0.6, radius: 8)
     public var wall: Glow? = nil
-    public var wallOffset: CGVector = CGVector(dx: 4, dy: 4)
+    public var wallDistance: EffectLength = 5.65
+    public var wallAngle: Angle = .degrees(45)
     public var place: EffectLength = 0
     public var width: EffectLength = 5
     public var coreShare: Float = 0.65
@@ -58,12 +63,13 @@ public import SwiftUI
         let flickers = (context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1)
         let record = effect_layer_tube(
             gas: lit(gas), core: lit(core), glass: context.resolveLinearSRGB(glass), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach,
-            wall_reach: returned.reach, wall_offset: SIMD2(Float(wallOffset.dx), Float(wallOffset.dy)), place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
+            wall_reach: returned.reach, wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
             core_width: coreShare.unit, falloff: max(falloff, 0), power: max(power, 0), flicker: flicker.unit, flickers: flickers.isFinite ? Float(flickers) : 0,
             left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
             reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), spread: .square(max(effect_layer_tube_spread(record), 0)))
+            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
+            spread: .square(max(effect_layer_tube_spread(record), 0)))
     }
 }
 
@@ -94,7 +100,52 @@ public import SwiftUI
             spread: Float(max(frame.points(spread), 0)), stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit,
             settled: settled.unit, grain: max(grain, 0), depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed,
             reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), spread: .square(effect_layer_bleed_reach(record)))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record)))
+    }
+}
+
+@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: Float, Sendable {
+        case inside = -1
+        case center = 0
+        case outside = 1
+    }
+
+    private struct Drawn: DrawnEffect {
+        let outline: AlphaOutline
+        let distance: FieldPicture
+        let range: Float
+
+        var drivers: EffectDriver { outline.drivers }
+        var authoredColors: Set<Color> { outline.authoredColors }
+
+        func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
+            let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
+            return EffectDraw(
+                record, members: outline.width.members(at: \.width, reach: .element), colors: [frame.context.resolveColor(outline.color, fallback: \.accent)], picture: distance, reach: .square(reach))
+        }
+    }
+
+    public var width: Varying = 2
+    public var maxDistance: CGFloat = 8
+    public var position: Position = .outside
+    public var alphaThreshold: Float = 0.5
+    public var color: Color? = nil
+
+    public var drivers: EffectDriver { width.drivers }
+    public var authoredColors: Set<Color> { .stated(color) }
+    public var appliesLimit: Bool { true }
+
+    public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.AlphaOutline")
+        let level = min(max(alphaThreshold, .leastNormalMagnitude), 1)
+        let shape = imaging_outline(over: Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength))), channel: source.pixelFormat.hasAlpha ? 3 : 0, level: level)
+        try graph.encode(shape.plan(of: source, into: field))
+        try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }
 }
 
@@ -106,7 +157,3 @@ extension NeonTube.Glow {
         return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(max(frame.points(radius), 0)), max(ending, 0)))
     }
 }
-
-extension SurfaceEffect where Self == NeonTube { public static var neon: Self { Self() } }
-
-extension SurfaceEffect where Self == BledInk { public static var bledInk: Self { Self() } }

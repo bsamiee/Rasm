@@ -1,51 +1,48 @@
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
-#include <cstddef>
+#include <cstdint>
+#include <ranges>
 #include <span>
 
-#include "metal/image.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/painting/kuwahara.h"
-#include "graphics/imaging/painting/region_mask.h"
 }
 
 namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Circular sectors spread a point only within the local radius and preserve its coverage", "[gpu][optics]") {
-    constexpr int side = 9;
-    with_image(side, side, [](const Image& image) static {
-        const auto point = [](std::size_t x, std::size_t y) static {
-            const bool center = x == side / 2 && y == side / 2;
-            const float alpha = center ? 1.0F : 0.25F;
-            return std::array{static_cast<float>(center), 0.5F * alpha, 0.0F, alpha};
+TEST_CASE("A brush spreads a point as far as its radius at each place and leaves the coverage alone", "[gpu][painting]") {
+    constexpr std::uint32_t side = 9;
+    constexpr float radius = 2.25F;
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{side, side};
+        const auto point = [](std::uint32_t x, std::uint32_t y) static {
+            const float light = x == side / 2U && y == side / 2U ? 1.0F : 0.0F;
+            const float alpha = light > 0.0F ? 1.0F : 0.25F;
+            return std::array{light, 0.5F * alpha, 0.0F, alpha};
         };
-        const auto mask = image.plane(side, 1, [](std::size_t x, std::size_t) static { return std::array{static_cast<float>(x >= side / 2), 0.0F, 0.0F, 1.0F}; });
-        constexpr float radius = 2.25F;
-        const imaging_kuwahara settings{.radius = radius / side, .sharpness = 1.0F};
-        const auto actual = image.pass("imaging_kuwahara_flatten",
-            {image.plane(side, side, point), image.solid({}, side, side), mask},
-            {image.uniform(settings)},
-            {},
-            {},
-            {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}});
-        image.each_pixel(actual, [&](std::size_t column, std::size_t row, const std::array<float, 4>& texel) {
-            const int x = static_cast<int>(column) - side / 2;
-            const int y = static_cast<int>(row) - side / 2;
-            const auto source = point(column, row);
+        const auto radii = stage.plane({.width = side, .height = 1U}, [](std::uint32_t x, std::uint32_t) static { return std::array{x >= side / 2U ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
+        const auto shown = stage.picture(imaging_kuwahara_plan,
+            imaging_kuwahara{.radius = radius / side, .sharpness = 1.0F},
+            imaging_kuwahara_role_finished,
+            {{imaging_kuwahara_role_picture, stage.plane(point)}, {imaging_kuwahara_role_radii, radii}});
+        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+            const auto away = [](std::uint32_t place) static { return static_cast<float>(place) - static_cast<float>(side / 2U); };
+            const auto [x, y] = std::array{away(at % side), away(at / side)};
+            const auto source = point(at % side, at / side);
             CAPTURE(x, y);
-            CHECK((texel[0] > 0) == (x >= 0 && static_cast<float>(x * x + y * y) <= radius * radius));
-            CHECK(texel[0] < 1);
-            CHECK_THAT(std::span{texel}.last<3>(), Catch::Matchers::RangeEquals(std::span{source}.last<3>(), test::Tolerance{1e-6}));
+            CHECK((shown[at][0] > 0.0F) == (x >= 0.0F && x * x + y * y <= radius * radius));
+            CHECK(shown[at][0] < 1.0F);
+            CHECK_THAT(std::span{shown[at]}.last<3>(), Catch::Matchers::RangeEquals(std::span{source}.last<3>(), test::Tolerance{1e-6}));
         });
-    });
+    }
 }
 
 }

@@ -10,7 +10,7 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
 
     private var isMoving: Bool { control.following.field.isMoving }
 
-    public var drivers: EffectDriver { isMoving ? base.drivers.union(.clock) : base.drivers }
+    public var drivers: EffectDriver { base.drivers.union(control.following.field.drivers) }
     public var authoredColors: Set<Color> { base.authoredColors }
     public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
     public var resolvesOverTime: Bool { base.resolvesOverTime }

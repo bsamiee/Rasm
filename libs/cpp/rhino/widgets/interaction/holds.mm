@@ -223,7 +223,7 @@ auto press(const std::shared_ptr<List>& list,
             std::flat_map<std::uint32_t, double> increments = components
                                                               | std::views::transform([&rows](std::uint32_t component) { return std::pair{component, rows.components[component].increment}; })
                                                               | std::ranges::to<std::flat_map<std::uint32_t, double>>();
-            const auto capture = authority ? authority : acquire(list, part, document, now);
+            const auto capture = authority ? authority : acquire(list, part, document, now, pointer_contact(std::nullopt));
             std::ranges::for_each(part, [&](std::uint32_t index) { capture->retarget(index); });
             const auto origin = part.transform([&](std::uint32_t index) { return Part_origin{.rows = list->rows, .part = index}; });
             Hold held{new Holding{
@@ -243,21 +243,14 @@ auto press(const std::shared_ptr<List>& list,
 auto record(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
     std::ranges::for_each(borrowed(held.authority.get()), [&](Authority& authority) {
         authority.at = pointer.at;
-        const auto computed = pointer_contact(viewport, pointer);
-        const auto observed = [&computed](const rhino_display_pointer& observation) {
-            constexpr auto properties = rhino_display_pointer_flags_device | rhino_display_pointer_flags_dpi | rhino_display_pointer_flags_source;
-            auto merged = computed;
-            merged.device = observation.device;
-            merged.dpi = observation.dpi;
-            merged.source = observation.source;
-            merged.flags = static_cast<rhino_display_pointer_flags>((computed.flags & ~static_cast<std::uint32_t>(properties)) | (observation.flags & properties));
-            return merged;
-        };
-        const bool simultaneous = held.observation && held.observation->at == pointer.at;
-        auto sampled = simultaneous ? observed(held.observation->pointer) : computed;
-        const bool image = (authority.contact.origin.flags & rhino_display_pointer_flags_source) != 0U;
-        const auto omitted = image ? rhino_display_pointer_flags_world : rhino_display_pointer_flags_none;
-        sampled.flags = static_cast<rhino_display_pointer_flags>(sampled.flags & ~std::to_underlying(omitted));
+        auto sampled = pointer_contact(viewport, pointer);
+        const auto simultaneous = held.observation.and_then([&](const Pointer_observation& seen) { return borrowed(seen.at == pointer.at ? &seen.pointer : nullptr); });
+        std::ranges::for_each(simultaneous, [&](const rhino_display_pointer& seen) {
+            sampled.device = seen.device;
+            sampled.dpi = seen.dpi;
+            sampled.source = seen.source;
+        });
+        sampled.world = known(authority.contact.origin.source) ? std::bit_cast<rhino_point>(ON_3dPoint::NanPoint) : sampled.world;
         authority.contact.sampled = sampled;
     });
 }
@@ -488,8 +481,8 @@ auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer)
     return values::require(admitted, values::Rhino_error::declined)
         .and_then([&] {
             const Drag& drag = *held.drag;
-            const auto origin = held.authority->contact.origin.flags;
-            const bool world = magic_enum::enum_flags_test(origin, rhino_display_pointer_flags_world) && !magic_enum::enum_flags_test(origin, rhino_display_pointer_flags_source);
+            const auto& origin = held.authority->contact.origin;
+            const bool world = known(origin.world) && !known(origin.source);
             const bool portable = !drag.pull && drag.guide.sets(rhino_drag_flags_portable) && world;
             const bool serves = drag.guide.viewport == serial || (portable && magic_enum::enum_flags_test(presentation(*held.list, viewport).flags, rhino_display_presentation_flags_live));
             return values::require(serves, values::Rhino_error::declined);
@@ -501,7 +494,7 @@ auto move(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer)
             const auto scrubbed = [&] {
                 return values::present(held.part(), values::Rhino_error::declined).and_then([&](std::uint32_t part) {
                     const auto contact = *contact_of(held);
-                    const double dpi = (contact.origin.flags & rhino_display_pointer_flags_dpi) != 0U ? contact.origin.dpi : 1.0;
+                    const double dpi = contact.origin.dpi > 0.0 ? contact.origin.dpi : 1.0;
                     const ON_2dVector axis = drag.pull->IsTiny() ? ON_2dVector::XAxis : *drag.pull;
                     return scrub(*held.list, part, drag.initials[drag.primary], (pointer.screen - drag.screen) / dpi, axis, viewport, contact);
                 });

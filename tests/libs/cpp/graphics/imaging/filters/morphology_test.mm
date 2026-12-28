@@ -1,14 +1,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <numbers>
 #include <ranges>
 
-#include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/filters/morphology.h"
@@ -18,33 +20,33 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("An extremum along any axis equals a search of every pixel in reach", "[gpu][filters]") {
-    constexpr NSInteger width = 13;
-    constexpr NSInteger height = 9;
-    const auto [across, down] = GENERATE(std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}, std::pair{-1, 1});
-    const auto radius = GENERATE(-20, -3, 1, 4, 20);
-    const auto level = [](NSInteger x, NSInteger y) static { return static_cast<float>(((x * 37) + (y * 101)) % 64); };
-    with_image(width, height, [&](const Image& image) {
-        const auto source = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{level(static_cast<NSInteger>(x), static_cast<NSInteger>(y)), 0.0F, 0.0F, 1.0F}; });
-        const auto runs = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 2}));
-        const auto settings = image.uniform(Extremum{.radius = static_cast<float>(radius), .across = across, .down = down});
-        const test::metal::Dispatch sweep{
-            .entry = "imaging_extremum_runs",
-            .grid = MTLSizeMake(down == 0 ? 1 : width, down == 0 ? height : 1, 2),
-            .buffers = {{.buffer = settings}},
-            .textures = {{.texture = runs}, {.index = 1, .texture = source}}
-        };
-        const auto actual = image.pass({.entry = "imaging_extremum", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = runs}}}, {sweep});
-        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
-            CAPTURE(x, y, across, down, radius);
-            const auto reached = std::views::iota(-std::abs(radius), std::abs(radius) + 1)
-                                 | std::views::transform([&](NSInteger step) { return std::pair{static_cast<NSInteger>(x) + (step * across), static_cast<NSInteger>(y) + (step * down)}; })
-                                 | std::views::filter([](auto at) static { return at.first >= 0 && at.first < width && at.second >= 0 && at.second < height; })
-                                 | std::views::transform([&](auto at) { return level(at.first, at.second); })
-                                 | std::ranges::to<std::vector>();
-            CHECK_THAT(pixel[0], Catch::Matchers::WithinULP(radius > 0 ? std::ranges::max(reached) : std::ranges::min(reached), 0));
+TEST_CASE("An extremum equals a search of every pixel its shape covers, up to the border, an octagon covering the disc it stands for", "[gpu][filters]") {
+    constexpr std::int32_t width = 13;
+    constexpr std::int32_t height = 9;
+    const auto [shape, covers] = GENERATE(table<imaging_extremum_shape, bool (*)(std::int32_t, std::int32_t, std::int32_t)>(
+        {{imaging_extremum_shape_row, [](std::int32_t, std::int32_t down, std::int32_t) { return down == 0; }},
+            {imaging_extremum_shape_column, [](std::int32_t across, std::int32_t, std::int32_t) { return across == 0; }},
+            {imaging_extremum_shape_square, [](std::int32_t, std::int32_t, std::int32_t) { return true; }},
+            {imaging_extremum_shape_octagon, [](std::int32_t across, std::int32_t down, std::int32_t reach) { return across + down <= 2 * std::ceil(reach / std::numbers::sqrt2); }}}));
+    const auto radius = GENERATE(-13, -3, 1, 4, 10);
+    CAPTURE(shape, radius);
+    const auto level = [](std::int32_t x, std::int32_t y) static { return static_cast<float>((x * 37 + y * 101) % 64); };
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{std::uint32_t{width}, std::uint32_t{height}};
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(static_cast<std::int32_t>(x), static_cast<std::int32_t>(y)), 0.0F, 0.0F, 1.0F}; });
+        const auto actual = stage.picture(
+            imaging_extremum_plan, imaging_extremum{.radius = static_cast<float>(radius), .shape = shape}, imaging_extremum_role_extreme, {{.role = imaging_extremum_role_picture, .object = picture}});
+        std::ranges::for_each(std::views::indices(width * height), [&](std::int32_t at) {
+            CAPTURE(at % width, at / width);
+            const auto reach = std::abs(radius);
+            auto seen = std::views::indices(width * height) | std::views::filter([&](std::int32_t other) {
+                const auto across = std::abs(other % width - at % width);
+                const auto down = std::abs(other / width - at / width);
+                return std::max(across, down) <= reach && covers(across, down, reach);
+            }) | std::views::transform([&](std::int32_t other) { return level(other % width, other / width); });
+            CHECK(actual[static_cast<std::size_t>(at)][0] == (radius > 0 ? std::ranges::max(seen) : std::ranges::min(seen)));
         });
-    });
+    }
 }
 
 }

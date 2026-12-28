@@ -75,8 +75,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
 
 typedef struct SUBJECT(quality) imaging_defects {
     Defect_search search;
-    float spots PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
-    float growth PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
+    float spots PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
+    float growth PARAMETER(parameter_unit_pixel, 0.0F, 16384.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
 
 typedef struct Fringe_removal {

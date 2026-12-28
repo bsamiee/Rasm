@@ -1,8 +1,10 @@
 public import ChartsLayout
+public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
+public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,7 +22,7 @@ internal import simd
         public var shape: ChartColumn = .number(0)
         public var radius: ChartChannel = .number(3)
         public var turn: ChartChannel = .number(0)
-        public var color: ChartChannel = .color(SIMD4(0, 0, 0, 1))
+        public var color: ChartChannel = .color(.theme(\.primaryInk))
         public var opacity: ChartChannel = .number(1)
         public var count: Int? = nil
     }
@@ -30,7 +32,7 @@ internal import simd
     public var progress: Float = 1
     public var shapes: [chart_shape] = [.disk]
     public var crowding: Crowding? = nil
-    public var outline: SIMD4<Float> = .zero
+    public var outline: LayerColor = .light(.zero)
     public var outlineWidth: Float = 0
 }
 
@@ -38,7 +40,7 @@ internal import simd
     @MemberwiseInit(.public) public struct Rows: Equatable, Sendable {
         public var across: (low: ChartColumn, high: ChartColumn)
         public var up: (low: ChartColumn, high: ChartColumn)
-        public var color: ChartChannel = .color(SIMD4(0, 0, 0, 1))
+        public var color: ChartChannel = .color(.theme(\.primaryInk))
         public var opacity: ChartChannel = .number(1)
         public var count: Int? = nil
 
@@ -60,28 +62,26 @@ internal import simd
     public var cushions: Cushions? = nil
     public var edge: chart_edge = chart_edge()
     public var glow: chart_glow = chart_glow()
-    public var outline: SIMD4<Float> = .zero
+    public var outline: LayerColor = .light(.zero)
     public var outlineWidth: Float = 0
 }
 
-extension chart_glow: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_glow: NativeRecord {}
 
-extension chart_shape: Equatable {
+extension chart_shape: NativeRecord {
     public static let disk = polygon(0)
-    public static let square = polygon(4, turn: .pi / 4)
+    public static let square = polygon(4, turn: .degrees(45))
     public static let diamond = polygon(4)
     public static let triangle = polygon(3)
     public static let plus = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: 0)
     public static let cross = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: .pi / 4)
 
-    public static func polygon(_ corners: Int, inset: Float = 0, roundness: Float = 0, turn: Float = 0) -> Self {
-        Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: turn)
+    public static func polygon(_ corners: Int, inset: Float = 0, roundness: Float = 0, turn: Angle = .zero) -> Self {
+        Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: Float(turn.radians))
     }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
 }
 
-extension chart_cushion: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_cushion: NativeRecord {}
 
 // --- [MARKS] ---------------------------------------------------------------------------
 
@@ -111,7 +111,7 @@ extension MarkLayer {
         let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)
         let binned = try crowding.flatMap { crowding throws(RenderingError) in
             try crowding.cells.binned(
-                across: rows.across, up: rows.up, over: crowding.cells.lattice(on: page.geometry), giving: crowding.record, measuredIn: page.frame, graph: &graph)
+                across: rows.across, up: rows.up, over: crowding.cells.lattice(on: page.geometry), giving: crowding.record, measuredIn: page.frame, in: page.context, graph: &graph)
         }
         let beneath = try crowding.flatMap { crowding in crowding.colors.map { colors in (crowding.cells, colors) } }.map { cells, colors throws(RenderingError) -> [Pass] in
             try page.isNumbered ? [] : binned.map { binned throws(RenderingError) in try page.colored(binned, as: cells, on: colors, graph: &graph) } ?? []
@@ -119,7 +119,7 @@ extension MarkLayer {
         let (figures, buffers) = (shapes.isEmpty ? [.disk] : shapes, answers + states.flatMap(\.columns).flatMap(\.buffers))
         nonisolated(unsafe) let record = unsafe chart_marks(
             frame: page.geometry, page: page.placement, rows: states[0].record(channels.prefix(4), on: page.frame), earlier: states[1].record(channels.suffix(4), on: page.frame),
-            lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline, outline_width: outlineWidth,
+            lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline.linear(in: page.context), outline_width: outlineWidth,
             progress: earlier == nil ? 1 : held(progress, in: 0...1), shapes: UInt32(figures.count), count: UInt32(count))
         let seen = try graph.buffer(of: SIMD4<UInt32>.self, count: count / 4 + 1, label: "Chart.MarksSeen")
         let corners = try graph.buffer(of: SIMD4<UInt32>.self, count: 1, label: "Chart.MarkCorners")
@@ -189,7 +189,7 @@ extension BarLayer {
         }
         let record = unsafe chart_bars(
             frame: page.geometry, page: page.placement, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
-            cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1, outline: outline,
+            cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1, outline: outline.linear(in: page.context),
             outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, glow: glow)
         let read = (answers + states.flatMap(\.columns).flatMap(\.buffers) + [raised].compactMap(\.self)).map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))

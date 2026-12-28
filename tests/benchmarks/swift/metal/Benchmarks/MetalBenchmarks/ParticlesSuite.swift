@@ -1,12 +1,12 @@
 internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SimulationLayout
+internal import SwiftUI
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-private let morphSpacing: Float = 1.0 / 128
 
 private let populations = [(particles: 512, flocks: false), (particles: 2_048, flocks: false), (particles: 512, flocks: true)].map { row in
     let pixel: Float = 1 / Float(Resolution.fullHD.height)
@@ -32,126 +32,86 @@ private let drifting = [
     EffectCase(FluidDust(), answer: changes(light: 1.00001...1.3, detail: 0.9...1.5, touched: 1e-4...0.8, balance: nil))
 ]
 
-private enum MorphPairing: String, CaseIterable, Sendable {
-    case aligned
+private enum PiecePairing: String, CaseIterable, Sendable {
+    case place
     case covered
-    case preparedCoverage
-    case authored
+    case sorted
+    case points
 
-    func correspondence(from source: any MTLTexture, to target: any MTLTexture, spacing: Float) async throws(RenderingError) -> ParticleLayers.ImageCorrespondence {
-        switch self {
-        case .aligned: .aligned
-        case .covered: .covered(order: .luminance)
-        case .preparedCoverage:
-            .preparedCoverage(
-                try await ParticleLayers.prepareCoveredImageCorrespondence(
-                    from: source, sourceRevision: 1, to: target, targetRevision: 1, extent: SIMD2(target.width, target.height), spacing: spacing, order: .luminance,
-                    on: FrameRing(device: source.device, label: "MetalBench.MorphPairing")), sourceRevision: 1, targetRevision: 1)
-        case .authored:
-            .authored(
-                (0..<Int((1 / spacing).rounded())).flatMap { row in
-                    (0..<Int((1 / spacing).rounded())).map { column in
-                        let point = SIMD2(Float(column), Float(row)) * spacing
-                        return ParticleLayers.ImagePointPair(sourceUV: point, targetUV: SIMD2(1 - point.y, point.x))
-                    }
-                })
+    func pieces(from source: any MTLTexture, to target: any MTLTexture, in frame: EffectFrame) async throws(RenderingError) -> PictureParticles {
+        let covered = PictureParticles(pairing: .covered(by: .light), turbulence: .share(1.0 / 1_280))
+        return switch self {
+        case .place: covered.with { pieces in pieces.pairing = .place }
+        case .covered: covered
+        case .sorted:
+            try await covered.sorting(source, to: target, over: SIMD2(target.width, target.height), in: frame, on: FrameRing(device: source.device, label: "MetalBench.PiecePairing"))
+        case .points:
+            covered.with { pieces in
+                pieces.pairing = .points(
+                    (0..<128).flatMap { row in
+                        (0..<128).map { column in
+                            let (across, down) = (Double(column) / 128, Double(row) / 128)
+                            return PictureParticles.Pair(from: UnitPoint(x: across, y: down), to: UnitPoint(x: 1 - down, y: across))
+                        }
+                    })
+            }
         }
     }
 }
 
 private enum RibbonField: String, CaseIterable, Sendable {
-    case curl
-    case planar
+    case swirls
+    case field
     case volume
 
-    func flow(for output: any MTLTexture) throws(RenderingError) -> ParticleLayers.RibbonFlow {
+    func flow(for output: any MTLTexture) throws(RenderingError) -> Ribbons.Flow {
         switch self {
-        case .curl: .curl(scale: 1 / 6)
-        case .planar: .planar(normalizedVelocity: try velocity2DTexture(device: output.device, width: 256, height: 256, frame: 0))
+        case .swirls: .swirls(across: 1.0 / 6)
+        case .field: .field(.picture(.texture(try velocity2DTexture(device: output.device, width: 256, height: 256, frame: 0))))
         case .volume:
             .volume(
-                normalizedVelocity: try velocity3DTexture(device: output.device, size: 32, frame: 0), minimum: SIMD3(-2, -2, -6), maximum: SIMD3(2, 2, -1),
-                camera: try defaultViewportCamera(width: output.width, height: output.height))
+                .picture(.texture(try velocity3DTexture(device: output.device, size: 32, frame: 0)), at: field_placement(basis: .site, origin: .init(x: -2, y: -2, z: -6), turn: .init()), extent: SIMD3(4, 4, 5)),
+                corner: SIMD3(-2, -2, -6), size: SIMD3(4, 4, 5), seen: try defaultViewportCamera(width: output.width, height: output.height))
         }
     }
+}
+
+private let ribbons = RibbonField.allCases.flatMap { field in
+    [256, 2_048].map { count in
+        EffectCase(
+            ["flow": field.rawValue, "ribbons": "\(count)"], at: .running, answer: changes(light: 1.00001...3, detail: 0.9...2, touched: 5e-4...0.98, balance: nil)
+        ) { surfaces throws(RenderingError) in
+            Ribbons(
+                along: try field.flow(for: surfaces.output), count: count, width: .length(5), root: Color(red: 0.2, green: 0.7, blue: 1), tip: Color(red: 1, green: 0.4, blue: 0.8, opacity: 0.1),
+                seed: 3)
+        }
+    }
+}
+
+private let trails = [4_096, 32_768].map { count in
+    let trod = TrailAgents(count: count, food: .picture(.content).combined(.product, with: .value(1), lanes: (.luminance, .each)), color: Color(red: 0.95, green: 0.85, blue: 0.3), seed: 17)
+    return EffectCase(trod, ["agents": "\(count)"], at: .running, answer: changes(light: 0.5...3, detail: 0.5...2, touched: 5e-4...0.98, balance: nil))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerParticles() {
-    registerEffects(populations + celebrations + drifting)
+    registerEffects(populations + celebrations + drifting + ribbons + trails)
     registerPictures()
-    registerRibbons()
-    registerPopulations()
 }
 
 private func registerPictures() {
-    MorphPairing.allCases.forEach { pairing in
-        registerMetalWorkload("ParticleLayers.imageMorph", tags: ["correspondence": pairing.rawValue]) { resolution async throws(RenderingError) in
+    PiecePairing.allCases.forEach { pairing in
+        registerMetalWorkload("PictureParticles.encode", tags: ["pairing": pairing.rawValue]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
-            let correspondence = try await pairing.correspondence(from: surfaces.natural[0], to: surfaces.natural[1], spacing: morphSpacing)
+            let frame = EffectFrame(covering: surfaces.output)
+            let pieces = try await pairing.pieces(from: surfaces.natural[0], to: surfaces.natural[1], in: frame)
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                try ParticleLayers.imageMorph(
-                    from: surfaces.natural[0], to: surfaces.natural[1], destination: surfaces.output, spacing: morphSpacing, radius: morphSpacing / 3, progress: step.isMultiple(of: 2) ? 0.35 : 0.65,
-                    turbulence: morphSpacing / 10, into: &graph, correspondence: correspondence)
+                try pieces.encode(
+                    from: surfaces.natural[0], progress: step.isMultiple(of: 2) ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.natural[1], in: frame)
             } answer: { step, picture in
                 let isLater = !step.isMultiple(of: 2)
-                return [Claim("coverage", picture.mean().w, in: 0.05...1), Claim("red over blue in the particles", picture.warmth / picture.mean().w, in: isLater ? 0.001...0.3 : (-0.3)...(-0.001))]
-            }
-        }
-    }
-}
-
-private func registerRibbons() {
-    RibbonField.allCases.forEach { field in
-        [256, 2_048].forEach { count in
-            registerMetalWorkload("ParticleLayers.curlRibbons", tags: ["flow": field.rawValue, "ribbons": "\(count)"]) { resolution async throws(RenderingError) in
-                let output = try resolution.output()
-                let flow = try field.flow(for: output)
-                let session = ComputeEffectSession(device: output.device)
-                let frame = EffectFrame(covering: output)
-                return Workload(into: output) { step, graph throws(RenderingError) in
-                    try ParticleLayers.curlRibbons(
-                        destination: output, session: session, count: count, halfWidth: .pixels(2.5), root: SIMD4(0.2, 0.7, 1, 0.9), tip: SIMD4(1, 0.4, 0.8, 0.1), flow: flow,
-                        in: frame.at(Double(step) / 60), into: &graph, seed: 3)
-                } answer: { _, picture in
-                    [picture.drawn(on: 5e-4...0.98)]
-                }
-            }
-        }
-    }
-}
-
-private func registerPopulations() {
-    [4_096, 32_768].forEach { agents in
-        registerMetalWorkload("TrailAgents.encode", tags: ["agents": "\(agents)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let foods = try resolution.textures(on: output.device, scalarR16Texture)
-            let session = ComputeEffectSession(device: output.device)
-            let (trails, frame) = (TrailAgents(count: agents, seed: 17), EffectFrame(covering: output))
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try trails.encode(food: foods[cycling: step], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), session: session, in: frame.at(Double(step) / 60), into: &graph)
-            } answer: { _, picture in
-                let ink = picture.mean()
-                return [picture.drawn(on: 5e-4...0.98), Claim("red over blue in the ink", ink.x / ink.z, in: 3...3.4)]
-            }
-        }
-    }
-
-    [4_096, 32_768].forEach { count in
-        registerMetalWorkload("FlowTrails.advance", tags: ["particles": "\(count)"]) { resolution async throws(RenderingError) in
-            let device = try Renderer.shared.device
-            let ramp = try defaultVisualizationRamp()
-            let velocities = try [UInt32(0), 1].map { frame throws(RenderingError) in try velocity2DTexture(device: device, width: 256, height: 256, frame: frame) }
-            let started = try FlowTrails.start(device: device, size: SIMD2(UInt16(resolution.width), UInt16(resolution.height)), count: count, lifetime: 0.5...2.5, seed: 11)
-            try await prepareOnGPU(on: device, label: "FlowTrailsSetup") { graph throws(RenderingError) in try graph.encode(started.passes, bundle: EffectLibrary.bundle) }
-            return Workload { step, last, graph throws(RenderingError) -> FlowTrails in
-                let (next, passes) = try (last ?? started.state).advance(
-                    with: velocities[cycling: step], deltaTime: 1 / 60, speed: 120, fadeHalfLife: 0.11, colorReferenceSpeed: 180, ramp: ramp, radius: 1.5)
-                try graph.encode(passes)
-                return next
-            } answer: { _, trails, read in
-                [try await read(trails.texture).drawn(on: 1e-3...0.98)]
+                return [Claim("coverage", picture.mean().w, in: 0.05...1), Claim("red over blue in the pieces", picture.warmth / picture.mean().w, in: isLater ? 0.001...0.3 : (-0.3)...(-0.001))]
             }
         }
     }

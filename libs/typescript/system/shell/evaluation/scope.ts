@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Hash, HashMap, HashSet, Option, Pipeable, Struct } from 'effect';
+import { Array, BigInt, Data, Equal, Hash, HashMap, HashSet, Option, Pipeable, Struct } from 'effect';
 import type { Stmt } from 'sh-syntax';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
@@ -50,7 +50,7 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
             const merged = combined.read();
             return Variable.of(widened ? merged.toUnknown({ origins: flatten(merged.origins) }) : merged, exported, readonly);
         };
-        const result = widened || (values.length > 1 && values.some(({ items }) => Option.isNone(items))) ? value() : combined;
+        const result = widened || (values.length > 1 && values.some(({ slots }) => Option.isNone(slots))) ? value() : combined;
         return Equal.equals(this, result) ? this : result;
     }
 }
@@ -126,6 +126,9 @@ class Scope extends Pipeable.Class {
     get errors() {
         return this.#state.errors;
     }
+    get hasFailed() {
+        return this.errors.at(-1)?.certain === true;
+    }
     get inFunction() {
         return this.#state.frames.length > 0;
     }
@@ -138,6 +141,15 @@ class Scope extends Pipeable.Class {
         const place = () => Option.match(this.positional, { onNone: () => undecided, onSome: (parameters) => parameters[Number(name) - 1] ?? Parameter.unset });
         const value = /^[1-9]\d*$/v.test(name) ? place() : (specials.get(name)?.(this) ?? this.#variable(name).read());
         return value.referTo(name);
+    }
+
+    select(text: string, position?: Option.Option<bigint>) {
+        const { name = text, index } = /^(?<name>[A-Z_a-z]\w*)\[(?<index>[+\-]?(?:0|[1-9]\d*))\]$/v.exec(text)?.groups ?? {};
+        const base = this.get(name);
+        const first = base.list && Scope.identifier.test(name) && this.dialect.options.ksharrays;
+        const slot = index === undefined ? (position ?? (first ? Option.some(0n) : undefined)) : BigInt.fromString(index);
+        const write = (scope: Scope, value: Parameter) => scope.set(name, slot === undefined ? value : scope.get(name).put(slot, value, false, scope.dialect));
+        return { name, value: slot === undefined ? base : base.index(slot, this.dialect), write };
     }
 
     get separators(): Option.Option<string> {
@@ -235,7 +247,7 @@ class Scope extends Pipeable.Class {
     }
 
     fail(origin: Origin, certain: boolean): Scope {
-        return this.#with({ errors: [...this.errors, { origin, certain }] });
+        return this.hasFailed ? this : this.#with({ errors: [...this.errors, { origin, certain }] });
     }
 
     recover(): Scope {
@@ -355,8 +367,8 @@ const include = <Own extends readonly unknown[]>(own: Own, other: Own) => Array.
 const mentions = (origins: HashSet.HashSet<Origin>, name: string): boolean => HashSet.some(origins, (origin) => origin._tag === 'Variable' && (origin.name === name || mentions(origin.origins, name)));
 const flatten = (origins: HashSet.HashSet<Origin>): HashSet.HashSet<Origin> => HashSet.reduce(origins, HashSet.empty<Origin>(), (flat, origin) => (origin._tag === 'Variable' ? HashSet.union(flat, flatten(origin.origins)) : HashSet.add(flat, origin)));
 const stored = (name: string, value: Parameter): Parameter => {
-    const normalized = Option.isSome(value.items) ? new Parameter({ ...Parameter.unset, items: value.items, list: value.list }) : value;
-    return Option.isNone(value.items) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : normalized;
+    const normalized = Option.isSome(value.slots) ? new Parameter({ ...Parameter.unset, slots: value.slots, list: value.list }) : value;
+    return Option.isNone(value.slots) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : normalized;
 };
 const listPositional = ({ positional }: Scope): Parameter => Parameter.collect(Option.getOrElse(positional, () => [undecided]));
 const specials: ReadonlyMap<string, (scope: Scope) => Parameter> = new Map([

@@ -74,34 +74,28 @@ public static class GlyphFonts {
 internal static class Tilings {
     internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
         => field switch {
-            Tiling.Laid laid => Work.Draw((Field: laid, Extent: extent), extent, static (scope, state, shown) => Laid(scope, state.Field, state.Extent, shown).Bracket()),
-            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Draw((Field: page, Extent: extent, Aspect: aspect), extent,
-                static (scope, state, shown) => Typeset(scope, state.Field, state.Extent, state.Aspect, shown).Bracket())),
+            Tiling.Laid laid => Work.Draw(laid, extent, Laid),
+            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Draw((Field: page, Sheet: (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet), Aspect: aspect), extent, Typeset)),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent)).Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
         };
 
-    private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, PixelExtent extent, MPSImage shown)
-        => from picture in scope.Image(laid.Input)
-           from detail in laid.Detail.Traverse(scope.Image).As()
-           from glasses in laid.Glasses.Traverse(scope.Image).As()
-           from borders in laid.Borders.Traverse(scope.Image).As()
-           from drawn in scope.Record(nameof(Planners.imaging_mosaic_plan),
-               _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
-                   texels: default, numbers: 0u, origin: default, whole: default), extent,
-               ((uint)imaging_mosaic_role.shown, shown), [
-                   ((uint)imaging_mosaic_role.picture, picture), ((uint)imaging_mosaic_role.detail, detail),
-                   ((uint)imaging_mosaic_role.glasses, glasses), ((uint)imaging_mosaic_role.borders, borders),
-               ])
-           select drawn;
+    private static IO<Unit> Laid(CommandScope scope, Tiling.Laid laid, MPSImage shown)
+        => scope.Record(nameof(Planners.imaging_mosaic_plan),
+            _ => laid.Mosaic.Parameters(working: laid.Working, cuts_seed: laid.Cuts.Parameters(), setting_seed: laid.Faces.Parameters(),
+                texels: default, numbers: laid.Drawing.Map(static held => held.Greatest).IfNone(0u), origin: default, whole: default), (imaging_mosaic_role.shown, shown), [
+                    (imaging_mosaic_role.picture, laid.Input), (imaging_mosaic_role.detail, laid.Detail),
+                    (imaging_mosaic_role.drawing, laid.Drawing.Map(static held => held.Regions)),
+                    (imaging_mosaic_role.glasses, laid.Glasses), (imaging_mosaic_role.borders, laid.Borders),
+                ]);
 
-    private static IO<Unit> Typeset(CommandScope scope, Tiling.Typeset page, PixelExtent extent, float aspect, MPSImage shown)
-        => from picture in scope.Image(page.Input)
-           from sheet in scope.Image(new Picture.Generated(page.Sheet.Extent, page.Sheet))
-           from drawn in scope.Record(nameof(Planners.imaging_glyph_plan),
-               _ => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Elements.Count,
-                   seed: page.Seed.Parameters(), origin: default, whole: default) with { aspect = aspect }, extent,
-               ((uint)imaging_glyph_role.shown, shown), [((uint)imaging_glyph_role.picture, picture), ((uint)imaging_glyph_role.sheet, sheet)])
-           select drawn;
+    private static IO<Unit> Typeset(CommandScope scope, (Tiling.Typeset Field, Picture Sheet, float Aspect) state, MPSImage shown) {
+        Tiling.Typeset page = state.Field;
+        return scope.Record(nameof(Planners.imaging_glyph_plan),
+            _ => page.Page.Parameters(working: page.Working, luminance: page.Working.Luminance, side: (uint)page.Sheet.Side, count: (uint)page.Sheet.Elements.Count,
+                seed: page.Seed.Parameters(), origin: default, whole: default) with { aspect = state.Aspect }, (imaging_glyph_role.shown, shown), [
+                    (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, state.Sheet),
+                ]);
+    }
 
     private static Fin<float> Proportion(Tiling.Typeset page)
         => page.Page.FontSpacing

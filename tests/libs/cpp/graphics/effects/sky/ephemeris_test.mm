@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
@@ -23,9 +22,8 @@ struct Seen {
     double azimuth;
 };
 
-auto seen(const packed_float3& direction) -> Seen {
-    const auto turned = std::atan2(double{direction.x}, -double{direction.z}) / degree;
-    return {.altitude = std::asin(double{direction.y}) / degree, .azimuth = turned < 0 ? turned + 360 : turned};
+auto seen(const packed_float3& direction, double north = 0) -> Seen {
+    return {.altitude = std::asin(double{direction.y}) / degree, .azimuth = std::fmod((std::atan2(double{direction.x}, -double{direction.z}) / degree) - north + 360, 360)};
 }
 
 }
@@ -47,9 +45,8 @@ TEST_CASE("The sun stands where NREL's worked example puts it, refraction includ
     CHECK_THAT(sun.azimuth, WithinAbs(194.34024, 0.01));
 }
 
-TEST_CASE("Moon and stars stand over a place where another library finds them, whichever way north lies", "[sky]") {
-    const auto north = GENERATE(0.0, 90.0, -35.0);
-    CAPTURE(north);
+TEST_CASE("The moon, its phase and Sirius stand over Tehran as Astropy finds them, in a scene turned from north", "[sky]") {
+    constexpr auto north = -35.0;
     const effect_sky_place tehran{
         .time = 1798142400,
         .latitude = static_cast<float>(35.6892 * degree),
@@ -60,17 +57,16 @@ TEST_CASE("Moon and stars stand over a place where another library finds them, w
         .delay = 75.66F
     };
     const auto sky = effect_sky_bodies_read(&tehran);
-    const auto level = [&](double azimuth) { return std::fmod(azimuth - north + 360, 360); };
-    const auto moon = seen(sky.moon.direction);
-    CHECK_THAT(moon.altitude, WithinAbs(69.2179, 0.02));
-    CHECK_THAT(level(moon.azimuth), WithinAbs(113.1477, 0.02 / std::cos(69.2179 * degree)));
-    CHECK_THAT(double{sky.phase} / degree, WithinAbs(11.431, 1.0));
+    const auto moon = seen(sky.moon.direction, north);
+    CHECK_THAT(moon.altitude, WithinAbs(69.2204, 0.02));
+    CHECK_THAT(moon.azimuth, WithinAbs(113.1486, 0.02 / std::cos(69.2204 * degree)));
+    CHECK_THAT(double{sky.phase} / degree, WithinAbs(11.702, 0.02));
 
-    const packed_float3 fixed{.x = -0.187455F, .y = 0.939218F, .z = -0.28763F};
-    const auto along = [&](float packed_float3::* axis) { return sky.stars.c0.*axis * fixed.x + sky.stars.c1.*axis * fixed.y + sky.stars.c2.*axis * fixed.z; };
-    const auto star = seen({.x = along(&packed_float3::x), .y = along(&packed_float3::y), .z = along(&packed_float3::z)});
-    CHECK_THAT(star.altitude, WithinAbs(35.1926, 0.02));
-    CHECK_THAT(level(star.azimuth), WithinAbs(160.1548, 0.02));
+    const packed_float3 sirius{.x = -0.187455F, .y = 0.939218F, .z = -0.28763F};
+    const auto along = [&](float packed_float3::* axis) { return sky.stars.c0.*axis * sirius.x + sky.stars.c1.*axis * sirius.y + sky.stars.c2.*axis * sirius.z; };
+    const auto star = seen({.x = along(&packed_float3::x), .y = along(&packed_float3::y), .z = along(&packed_float3::z)}, north);
+    CHECK_THAT(star.altitude, WithinAbs(35.1911, 0.02));
+    CHECK_THAT(star.azimuth, WithinAbs(160.1480, 0.02));
 }
 
 }

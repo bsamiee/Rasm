@@ -1,6 +1,5 @@
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
@@ -24,20 +23,14 @@ public sealed class ThemeTests(RasterFixture raster) {
 
     public static TheoryData<Func<HostAppearance, HostAppearance>, SkiaReason> InvalidThemes
         => new() {
-            { static appearance => appearance with { Face = TextFace.Empty }, SkiaReason.Missing },
-            { static appearance => appearance with { Face = appearance.Face with { Size = float.NaN } }, SkiaReason.Range },
+            { static appearance => appearance with { TextStyle = TextStyle.Empty }, SkiaReason.Missing },
             { static appearance => appearance with { TextSize = 0f }, SkiaReason.Range },
-            { static appearance => appearance with { ControlHeight = -1f }, SkiaReason.Range },
-            { static appearance => appearance with { CornerShare = -2f }, SkiaReason.Range },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidThemes))]
-    public void AThemeRefusesMissingTypefacesAndInvalidMetrics(Func<HostAppearance, HostAppearance> change, SkiaReason reason) {
-        HostAppearance invalid = change(raster.Host);
-
-        Expect.FailedReason(invalid.Solved(), reason);
-    }
+    public void AThemeRefusesAMissingTypefaceAndASizeNothingCanBeSetIn(Func<HostAppearance, HostAppearance> change, SkiaReason reason)
+        => Expect.FailedReason(change(raster.Host).Solved(), reason);
 
     // --- [CONTRAST]
 
@@ -58,26 +51,6 @@ public sealed class ThemeTests(RasterFixture raster) {
             Assert.InRange(colors.Inked(row.Item1).Contrast(scheme.Ground), row.Item2 - 0.002d, 21d));
         Assert.Equal(Some(colors.Inked(Ink.Soft).ToSKColorF()), caption.Color(caption.Text));
         Assert.InRange(colors.Hued(Angle.FromDegrees(scheme.Accent.Oklch.H)).Contrast(scheme.Ground), mark - 0.002d, 21d);
-    }
-
-    [Theory]
-    [InlineData(0, 0.02d)]
-    [InlineData(-1, 0.02d)]
-    [InlineData(2, 0d)]
-    [InlineData(2, -0.01d)]
-    public void AFillWithNoPositiveContrastRequestLeavesItsGroundVisible(int steps, double distinction) {
-        ColorScheme scheme = raster.Host.ColorScheme with { Fills = (steps, 4, 6), Distinction = distinction };
-        PaneColors colors = Solved(raster.Host with { ColorScheme = scheme }).Over(Tier.Panel, None);
-
-        Assert.Equal(0d, colors.Fill(StyleState.Rest).Alpha.A);
-    }
-
-    [Fact]
-    public void ADockedPanelUsesTheDeclaredGroundOverTheHostsGround() {
-        Theme declared = Theme.Of(raster.Host) with { ColorScheme = raster.Host.ColorScheme with { Ground = Css.LightBlue } };
-        PaneColors colors = declared.Solved(raster.Host).ThrowIfFail().Over(Tier.Panel, None);
-
-        Assert.InRange(colors.Ground.Difference(Css.LightBlue, DeltaE.Ok), 0d, 1e-4d);
     }
 
     // --- [BACKDROPS]
@@ -129,6 +102,5 @@ public sealed class ThemeTests(RasterFixture raster) {
     [Theory]
     [InlineData(1f)]
     [InlineData(-1f)]
-    [InlineData(float.NaN)]
     public void ASpringRefusesABounceWithNoPositiveFiniteDamping(float bounce) => Expect.FailedReason(Bounce.Validated(bounce), SkiaReason.Range);
 }

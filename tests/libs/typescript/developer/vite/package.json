@@ -7,6 +7,8 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/process": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

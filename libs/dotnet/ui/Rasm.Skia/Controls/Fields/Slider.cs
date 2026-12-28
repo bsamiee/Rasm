@@ -174,7 +174,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                 }).Grown())).IfNone(Behind);
             Seq<View> marks = Filled().ToSeq()
                 + measured.Marked.Map(mark => (View)new Mark(track.Across((float)mark.Share, band)) { Style = mark.Role })
-                + (track is ValueTrack.Arc ? shares.Map(static View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
+                + (track is ValueTrack.Arc ? shares.Map(View (share) => new Mark(track.Across(share, AxisRange.Unit)) { Style = StyleRole.Needle }) : [])
                 + center.ToSeq();
             Interaction.Drag<T> drag = measured.Drag(
                 number => track.At((float)scale.Share(number), track is ValueTrack.Arc ? 1f : (float)Fraction.Half),

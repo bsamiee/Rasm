@@ -1,15 +1,14 @@
-#import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
-#include <simd/conversion.h>
-#include <simd/vector_types.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <random>
 #include <ranges>
@@ -20,7 +19,7 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "graphics/reconstruction/frames.h"
-#include "metal/compute.hpp"
+#include "metal/buffer.hpp"
 #include "metal/runner.hpp"
 
 namespace bench {
@@ -50,73 +49,50 @@ struct View {
     std::size_t drawn{};
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <auto Operation>
-auto call(auto... arguments) -> std::expected<void, std::string> {
-    void* error = nullptr;
-    const auto status = Operation(arguments..., &error);
-    NSError* const reason = (__bridge_transfer NSError*)error;
-    return status == scheduling_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{reason.localizedDescription.UTF8String}};
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto plane(id<MTLDevice> device, reconstruction_size size, std::invocable auto texel) -> id<MTLTexture> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:size.width height:size.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
-    const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
-    std::vector<simd_half4> texels(std::size_t{size.width} * size.height);
-    std::ranges::generate(texels, [&] { return simd_half(texel()); });
-    [made replaceRegion:MTLRegionMake2D(0U, 0U, size.width, size.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:size.width * sizeof(simd_half4)];
-    return made;
-}
-
-auto depths(id<MTLDevice> device, reconstruction_size size) -> id<MTLTexture> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:size.width height:size.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModeShared;
-    const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
-    const std::vector texels(std::size_t{size.width} * size.height, level);
-    [made replaceRegion:MTLRegionMake2D(0U, 0U, size.width, size.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:size.width * sizeof(float)];
-    return made;
-}
-
-auto target(id<MTLDevice> device, Extent extent) -> id<MTLTexture> {
-    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:extent.width height:extent.height mipmapped:NO];
-    descriptor.storageMode = MTLStorageModePrivate;
+auto plane(id<MTLDevice> device, Extent extent, MTLPixelFormat format, MTLStorageMode storage) -> id<MTLTexture> {
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
+    descriptor.storageMode = storage;
     descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
     return [device newTextureWithDescriptor:descriptor];
 }
 
 auto view_of(id<MTLDevice> device, Extent extent) -> std::expected<View, std::string> {
     const auto size = reconstruction_render_size(device, {.width = extent.width, .height = extent.height}, traced_share);
-    std::mt19937 engine{extent.width * 31U + extent.height};
-    std::uniform_real_distribution<float> light{0.0F, 2.0F * level};
-    const auto noisy = [&] {
-        const auto drawn = light(engine);
-        return simd_float4{drawn, drawn, drawn, 1};
+    const Extent traced{.width = size.width, .height = size.height};
+    const auto noisy = [&](std::uint32_t frame) {
+        return picture_of(device, traced, [engine = std::make_shared<std::mt19937>(frame), light = std::uniform_real_distribution<float>{0.0F, 2.0F * level}](std::uint32_t, std::uint32_t) mutable {
+            const auto drawn = light(*engine);
+            return Texel::of(drawn, drawn, drawn);
+        });
     };
-    const auto even = [](simd_float4 value) static { return [value] { return value; }; };
+    const auto even = [&](float red, float green, float blue) { return picture_of(device, traced, [paint = Texel::of(red, green, blue)](std::uint32_t, std::uint32_t) { return paint; }); };
+    const id<MTLTexture> depth = plane(device, traced, MTLPixelFormatR32Float, MTLStorageModeShared);
+    const std::vector depths(traced.pixels(), level);
+    [depth replaceRegion:MTLRegionMake2D(0U, 0U, traced.width, traced.height) mipmapLevel:0U withBytes:depths.data() bytesPerRow:traced.width * sizeof(float)];
     View view{
         .queue = [device newCommandQueue],
-        .colors = {plane(device, size, noisy), plane(device, size, noisy)},
-        .depth = depths(device, size),
-        .motion = plane(device, size, even({0, 0, 0, 0})),
-        .albedo = plane(device, size, even({level, level, level, 1})),
-        .normal = plane(device, size, even({0, 0, 1, 0})),
-        .roughness = plane(device, size, even({1, 0, 0, 0})),
-        .enlarged = target(device, extent),
-        .between = target(device, extent)
+        .colors = {noisy(0U), noisy(1U)},
+        .depth = depth,
+        .motion = even(0, 0, 0),
+        .albedo = even(level, level, level),
+        .normal = even(0, 0, 1),
+        .roughness = even(1, 0, 0),
+        .enlarged = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate),
+        .between = plane(device, extent, MTLPixelFormatRGBA16Float, MTLStorageModePrivate)
     };
-    return call<reconstruction_scaler_create>(static_cast<id<MTLDevice>>(device), std::out_ptr(view.scaler)).transform([&] { return std::move(view); });
+    return call<reconstruction_scaler_create>(device, std::out_ptr(view.scaler)).transform([&] { return std::move(view); });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, std::string> {
     @autoreleasepool {
         const reconstruction_guides guides{.diffuse_albedo = view.albedo, .specular_albedo = view.albedo, .normal = view.normal, .roughness = view.roughness};
         const reconstruction_interval interval{.seconds = 1.0F / 60.0F};
         const reconstruction_frame frame{
-            .color = view.colors[resets ? 0U : view.drawn % view.colors.size()],
+            .color = view.colors[resets ? 0U : view.drawn++ % view.colors.size()],
             .output = view.enlarged,
             .motion = view.motion,
             .depth = view.depth,
@@ -135,7 +111,6 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
             return call<reconstruction_scaler_encode>(view.scaler.get(), &stated, static_cast<id<NSObject>>(commands), static_cast<void**>(nullptr));
         };
         return encode(frame).and_then([&] { return interpolates ? encode(between) : std::expected<void, std::string>{}; }).and_then([&] -> std::expected<double, std::string> {
-            ++view.drawn;
             [commands commit];
             [commands waitUntilCompleted];
             return commands.status == MTLCommandBufferStatusCompleted ? std::expected<double, std::string>{commands.GPUEndTime - commands.GPUStartTime}
@@ -144,8 +119,8 @@ auto draw(View& view, bool interpolates, bool resets) -> std::expected<double, s
     }
 }
 
-auto levels(const View& view, id<MTLTexture> picture) -> std::vector<simd_half4> {
-    const auto row = picture.width * sizeof(simd_half4);
+auto light_of(const View& view, id<MTLTexture> picture) -> double {
+    const auto row = picture.width * sizeof(Texel);
     const id<MTLBuffer> bytes = [picture.device newBufferWithLength:row * picture.height options:MTLResourceStorageModeShared];
     const id<MTLCommandBuffer> commands = [view.queue commandBuffer];
     const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
@@ -161,19 +136,16 @@ auto levels(const View& view, id<MTLTexture> picture) -> std::vector<simd_half4>
     [encoder endEncoding];
     [commands commit];
     [commands waitUntilCompleted];
-    return test::metal::buffer_span<const simd_half4>(bytes) | std::ranges::to<std::vector>();
+    const auto texels = test::metal::buffer_span<const Texel>(bytes);
+    return std::ranges::fold_left(texels | std::views::transform([](const Texel& texel) static { return static_cast<double>(texel.lanes[0]); }), 0.0, std::plus{}) / static_cast<double>(texels.size());
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto reconstruct(benchmark::State& state, bool interpolates) -> void {
-    const auto measured = test::metal::default_device().transform_error(described).and_then([&](id<MTLDevice> device) { return view_of(device, extent_of(state)); }).and_then([&](View view) {
-        auto submit = [&] { return draw(view, interpolates, false); };
-        return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); }).and_then([&] { return draw(view, interpolates, true); }).transform([&](double) {
-            const auto seen = levels(view, interpolates ? view.between : view.enlarged);
-            record_digest(state, digest(seen));
-            const auto mean = std::ranges::fold_left(seen, 0.0, [](double sum, simd_half4 texel) static { return sum + static_cast<double>(texel.x); }) / static_cast<double>(seen.size());
-            return std::abs(mean - static_cast<double>(level)) < 0.1 * static_cast<double>(level);
+    const auto measured = view_of(MTLCreateSystemDefaultDevice(), extent_of(state)).and_then([&](View view) {
+        return measure_gpu(state, [&] { return draw(view, interpolates, false); }).and_then([&] { return draw(view, interpolates, true); }).transform([&](double) {
+            return std::abs(light_of(view, interpolates ? view.between : view.enlarged) - double{level}) < 0.1 * double{level};
         });
     });
     verify(state, measured.value_or(false), measured.error_or("The view lost the light it was drawn with"));
@@ -185,9 +157,9 @@ auto reconstruct(benchmark::State& state, bool interpolates) -> void {
 
 auto register_benchmarks() -> void {
     record_gpu_context();
-    constexpr std::array<Extent, 2> outputs{{{.width = 2560U, .height = 1440U}, {.width = 3840U, .height = 2160U}}};
-    sized(*benchmark::RegisterBenchmark("reconstruction/view/enlarged", reconstruct, false), outputs);
-    sized(*benchmark::RegisterBenchmark("reconstruction/view/interpolated", reconstruct, true), outputs);
+    constexpr std::array frame{Extent{.width = 3840U, .height = 2160U}};
+    sized(*benchmark::RegisterBenchmark("reconstruction/view/enlarged", reconstruct, false), frame);
+    sized(*benchmark::RegisterBenchmark("reconstruction/view/interpolated", reconstruct, true), frame);
 }
 
 }

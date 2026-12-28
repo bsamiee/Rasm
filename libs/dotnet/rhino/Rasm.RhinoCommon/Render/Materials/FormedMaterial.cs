@@ -1,16 +1,12 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -35,16 +31,7 @@ public sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex> 
 
 [Description("Material of one object, whose maps hold what the building does to it. The design stays in the DesignMaterial it names, so an edit there reaches every object formed from it")]
 [Guid("c1d6a0f4-3b52-4e0c-9a57-7e1f28b4d963")]
-public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
-    private const string Maps = "maps";
-    private const string Strength = "emission-multiplier";
-
-    public FormedMaterial() {
-        DefaultPreviewGeometryType = PreviewGeometryType.Plane;
-        _ = Fields.Add(Maps, "");
-        _ = Fields.Add(Strength, 1d);
-    }
-
+public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
     public static ContentDefinition<FormedSurface> Definition { get; } = new(
         "Procedural on One Object", "A procedural material with the shelter, rain and edges of the object that wears it",
         new IconResource.Embedded(typeof(FormedMaterial).Assembly, "material.svg"), new FormedSurface(Guid.Empty, Guid.Empty, [])) {
@@ -60,15 +47,8 @@ public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurfa
             ContentField.Of<FormedSurface, string>("sheet", static surface => surface.Sheet.ToString("x32", CultureInfo.InvariantCulture), static (surface, text) =>
                 UInt128.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out UInt128 sheet) ? surface with { Sheet = sheet } : Fault.Of(RhinoReason.Unreadable, text)),
         ],
-        Embedded = Some<Func<RenderContent, FormedSurface, IO<Seq<string>>>>(static (content, _) => IO.lift(() => Optional(content as FormedMaterial)
-            .Map(static held => held.Shown.Map(static bake => bake.Files.Map(static file => file.To())).IfNone([])
-                + held.Finish.ToOption().Map(static finish => finish.Design.Images.Filter(static image => image.Picture.IsNone).Map(static image => image.Path)).IfNone([])).IfNone([]).Distinct().Strict())),
+        Embedded = Pictures,
     };
-
-    [Description("Beside DesignMaterial.Registered, on every system. Where nothing can form, an object shows the maps it was saved with")]
-    public static Registration Registered { get; } = Registrations.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())
-        >> RenderingEvent.Events.Of<RenderingEvent.SettingsChanged>().Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
-            .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).Bind(static doc => Contents.Listed<FormedMaterial>(doc)).Strict().IterM(static material => material.Prepare()), Delivery.Started).Scoped());
 
     [Description("Every material of a model formed from this design")]
     public static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
@@ -76,11 +56,14 @@ public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurfa
 
     // --- [DESIGN]
 
+    [Description("What forms a design on an object on this machine, else the refusal to show. What stands around an object is measured by a library a Mac alone has, so a machine that forms designs may still show objects as they were saved")]
+    public static Fin<IDesignForming> Forming => OperatingSystem.IsMacOS() ? DesignMaterial.Forming : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceMeasurement));
+
     [Description("The design it takes its look from, or none where the model no longer holds it")]
     public Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
 
-    [Description("How the design lies on the object. The copy it keeps answers where the design was purged or left behind in another model")]
-    public Fin<MaterialFinish> Finish
+    [Description("The design as any object can wear it, without what was formed for this one. The copy it keeps answers where the design was purged or left behind in another model")]
+    public override Fin<MaterialFinish> Finish
         => Source.Match(
             Some: static design => design.Binding.Read(),
             None: () => DesignMaterial.Source(this).Bind(held => held.ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))));
@@ -96,59 +79,24 @@ public sealed class FormedMaterial : DefinedMaterial<FormedMaterial, FormedSurfa
             from attached in Commits.Commit(doc, Name, Contents.Attach(doc, design))
             select design).Bracket().OnMainThread);
 
-    private static MaterialFinish Worn(MaterialFinish finish, FormedSurface surface) => finish with { MappingChannel = surface.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = 0d };
+    public Option<Guid> Follows => Binding.Read().Map(static surface => surface.Design).ToOption();
 
     // --- [APPEARANCE]
 
-    [Description("The design as any object can wear it, without what was formed for this one")]
-    public IO<MaterialAppearance> Appearance => IO.lift(() => Finish.Map<MaterialAppearance>(static finish => finish)).OnMainThread;
+    private protected override Fin<MaterialFinish> Worn(FormedSurface state)
+        => Finish.Map(finish => finish with { MappingChannel = state.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = 0d });
 
-    public Option<int> MappingChannel => Binding.Read().Map(static surface => surface.Channel).ToOption();
+    public override IO<Unit> Prepare()
+        => from document in IO.lift(() => Optional(DocumentAssoc)).OnMainThread
+           from gamma in MaterialBake.Decoding(document)
+           from unpacked in Unpacked(document, gamma)
+           select unit;
 
-    public Option<Guid> Follows => Binding.Read().Map(static surface => surface.Design).ToOption();
-
-    public IO<Unit> Prepare()
-        => (from held in IO.lift(() => (Bake: Shown, Document: Optional(DocumentAssoc)))
-            from gamma in MaterialBake.Decoding(held.Document)
-            from placed in held.Bake.Traverse(bake =>
-                from unpacked in held.Document.Traverse(bake.Unpack).As()
-                from coded in bake.Coded(gamma)
-                from kept in Kept(coded, refresh: unpacked.IfNone(0) > 0)
-                select kept).As()
-            select unit).OnMainThread;
-
-    public IO<RenderMaterial> Physical(RhinoDoc doc, RenderTexture.TextureGeneration textures)
-        => from bake in IO.lift(() => Shown.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialBake))))
-           from finish in IO.lift(() => Finish)
-           from surface in IO.lift(Binding.Read)
-           from material in bake.Physical(doc, Worn(finish, surface), Conversions.Present(Name))
-           select material;
-
-    public Seq<IO<Material>> Simulated(RhinoDoc doc, MaterialAppearance stated) => stated.Simulated(doc);
-
-    // --- [MAPS]
-
-    [Description("The maps it shows, or none before it was first formed")]
-    public Option<MaterialBake> Shown
-        => Conversions.Present(Fields.TryGetValue(Maps, out string held) && held.Length > 0, held).Bind(static text => MaterialBake.Read(text).ToOption());
-
-    [Description("Whether the maps it shows come from the design as it is now. Known on every machine")]
-    public bool IsFormed => Finish.ToOption().Exists(finish => Shown.Exists(bake => bake.Design == MaterialBake.Stated(finish)));
-
-    protected override uint Revision
-        => Fields.TryGetValue(Maps, out string held) ? uint.CreateTruncating(XxHash3.HashToUInt64(MemoryMarshal.AsBytes(held.AsSpan()))) : 0u;
+    public override Seq<IO<Material>> Simulated(RhinoDoc doc, MaterialAppearance stated)
+        => Source.Match(Some: design => design.Simulated(doc, stated), None: () => stated.Simulated(doc));
 
     protected override IO<Unit> Simulated(FormedSurface state, Material simulation, RenderTexture.TextureGeneration generation)
-        => IO.lift(() => (Shown, Finish.ToOption()).Apply((bake, finish) => bake.Written(simulation, DocumentAssoc, Worn(finish, state), generation is not RenderTexture.TextureGeneration.Skip)).As()
-            .IfNone(() => fun(simulation.ToPhysicallyBased)()));
-
-    [Description("Takes other maps, which are a cache of the design and the model and make no undo entry")]
-    internal IO<Unit> Kept(MaterialBake bake, bool refresh = false)
-        => unless(IO.lift(() => !refresh && Shown.Exists(held => (held.Identity, held.Gamma) == (bake.Identity, bake.Gamma))),
-            (Scopes.Acquired(IO.lift(() => BeginChange(ChangeContexts.Ignore)), _ => IO.lift(EndChange)) >> IO.lift(() => {
-                Fields.Set(Maps, bake.Write());
-                Fields.Set(Strength, bake.Emission);
-            })).Bracket() >> Contents.Refresh(this) >> IO.lift(() => Optional(DocumentOwner).Iter(static doc => doc.Views.Redraw(deferred: true)))).As().OnMainThread;
+        => IO.lift(() => Written(Shown, state, simulation, generation));
 }
 
 [Description("A design with the maps formed for one object, ready to assign")]

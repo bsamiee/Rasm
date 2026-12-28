@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color.Grading;
@@ -5,7 +6,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon.Settings;
@@ -17,15 +17,14 @@ namespace Darkroom.Looks;
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal static class StandardLooks {
+    private const string Halation = "halation";
+
     public static Seq<Look.Stack> Stacks { get; } = [
         Stack("4631370d-7180-015b-4fb1-831a122a7177", "Dusk",
             Light(0.28f), Warmth(6250d),
             Balance(shadows: new(0.84f, 1f, 1.2f, 0.92f), midtones: new(0.99f, 0.98f, 1.035f, 1.04f),
                 highlights: new(1.1f, 0.99f, 0.83f, 1.01f), shadowChroma: 0.88f, highlightChroma: 0.9f),
-            Stock(Bloom.Default with {
-                Strength = 0.3f, Threshold = float.Log2(1.6f), Size = ShortSideLength.Create(0.13f),
-                Tint = new Unicolour("#FFD4A3"),
-            }),
+            Bloom(share: 0.23f, threshold: 1.6f, reach: 0.13f, tint: new Unicolour("#FFD4A3")),
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.17f),
             Grain(0.5f, 0.35f), Stock(ImageFormation.Default)),
         Stack("19344495-2b22-ab52-c776-860a176b138b", "Noon",
@@ -42,12 +41,12 @@ internal static class StandardLooks {
                     Highlights = ToneZones.Default.Zones.Highlights with { Red = 1.055f, Blue = 0.96f, Master = 0.95f, Start = 1.25f, Width = 5.5f },
                 },
             }),
-            Stock(Halation.Default with { Threshold = 0.94f, Radius = ShortSideLength.Create(PixelExtent.Reference.Share(11d)) }, 0.63f),
-            Stock(Bloom.Default with { Threshold = 0.7f, Strength = 0.12f, Size = ShortSideLength.Create(0.09f) }),
+            Stock(GlareScene.Halation with { Glare = GlareScene.Halation.Glare with { Threshold = 0.94f } }, 0.63f, key: Halation),
+            Bloom(share: 0.09f, threshold: 1.6f, reach: 0.09f),
             Grain(1f, 1f, FilmStock.Vision3_500t), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
         Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
             Light(0.22f), Warmth(6400d),
-            Stock(Bloom.Default with { Threshold = 0.42f, Strength = 0.15f, Size = ShortSideLength.Create(0.21f) }),
+            Bloom(share: 0.12f, threshold: 1.34f, reach: 0.21f),
             Stock<Fog>(new Fog.Veil { Color = new Unicolour("#DCE5EA"), Amount = 0.16f }),
             Stock(new PrimaryGrade(Contrast: 0.88f, Saturation: 0.68f)),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
@@ -78,7 +77,7 @@ internal static class StandardLooks {
             Light(-1.2f), Warmth(4900d),
             Balance(shadows: new(0.74f, 0.95f, 1.23f, 0.78f), midtones: new(0.87f, 0.96f, 1.18f, 0.95f),
                 highlights: new(1.14f, 1.01f, 0.8f, 1.18f), shadowChroma: 0.67f, highlightChroma: 1.07f),
-            Stock(Bloom.Default with { Strength = 0.22f, Threshold = -0.15f, Size = ShortSideLength.Create(0.08f) }),
+            Bloom(share: 0.17f, threshold: 0.9f, reach: 0.08f),
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.82f }, 0.24f),
             Stock(ImageFormation.Default)),
         Stack("3a075169-cfe0-61d0-1489-1ea2053cbc70", "Monochrome",
@@ -111,13 +110,13 @@ internal static class StandardLooks {
     private static Seq<Look.Stack> Variations { get; } = Stacks.Bind(static basis =>
         basis.Name switch {
             "Dusk" => [Variation(basis, "Amber Dusk", static effect => effect is Effect<WhiteBalance> white
-                ? white with { State = new WhiteBalance(new(6950d)) } : effect is Effect<Bloom> bloom
-                    ? bloom with { State = bloom.State with { Tint = new Unicolour("#FFBD7D"), Strength = 0.42f } } : effect)],
+                ? white with { State = new WhiteBalance(new(6950d)) } : effect is Effect<GlareScene>
+                    ? Bloom(share: 0.33f, threshold: 1.6f, reach: 0.13f, tint: new Unicolour("#FFBD7D")) with { Id = effect.Id } : effect)],
             "Film 500T" => [Variation(basis, "Soft Print", static effect => effect is Effect<FilmGrain> grain
                 ? grain with { State = grain.State with { Intensity = grain.State.Intensity * 0.55f } }
-                : effect is Effect<Halation> halation ? halation with { Mix = halation.Mix.Value * 0.55f } : effect)],
+                : effect is Effect<GlareScene> { Kind.Key: Halation } halation ? halation with { Mix = halation.Mix.Value * 0.55f } : effect)],
             "Mist" => [Variation(basis, "Clear Mist", static effect => effect is Effect<Fog> fog ? fog with { Mix = fog.Mix.Value * 0.35f }
-                : effect is Effect<Bloom> bloom ? bloom with { Mix = bloom.Mix.Value * 0.7f } : effect)],
+                : effect is Effect<GlareScene> bloom ? bloom with { Mix = bloom.Mix.Value * 0.7f } : effect)],
             _ => Seq<Look.Stack>(),
         }).Strict();
 
@@ -133,6 +132,12 @@ internal static class StandardLooks {
 
     private static Look.Stack Stack(string id, string name, params Seq<Effect> effects)
         => new(new Guid(id), name, LookPlace.Included, EffectChain.Validated(effects).ThrowIfFail());
+
+    private static Effect<GlareScene> Bloom(float share, float threshold, float reach, Option<Unicolour> tint = default)
+        => Stock(GlareScene.Bloom with {
+            Glare = GlareScene.Bloom.Glare with { Threshold = threshold, Tint = tint.IfNone(GlareScene.Bloom.Glare.Tint) },
+            Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(share), Reach = new Vector3(reach) } }],
+        }, key: "bloom");
 
     private static Effect<SceneExposure> Light(float stops) => Stock(new SceneExposure(stops));
 
@@ -155,8 +160,9 @@ internal static class StandardLooks {
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
         => new(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))));
 
-    private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
-        EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);
+    private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null, Option<string> key = default) where T : class, IEffect<T> {
+        EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>()
+            .Single(kind => (stage is null || kind.Stage == stage) && key.ForAll(held => string.Equals(kind.Key, held, StringComparison.Ordinal)));
         return kind.First with { State = state, Mix = mix };
     }
 }

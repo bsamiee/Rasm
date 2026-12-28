@@ -6,6 +6,9 @@
         <Version>0.1.0</Version>
         <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU, fed by drawn masks and moving pictures</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
+        <RecordForm>Followed</RecordForm>
+        <RecordFixed>simulation_medium;simulation_particle_emission</RecordFixed>
+        <RecordUsings>Rasm.Imaging.Shading;Rasm.Metal.Pipelines</RecordUsings>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -17,10 +20,12 @@
         <PackageReference Include="NodaTime" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
@@ -30,10 +35,17 @@
         <Using Include="Rasm.Metal.Commands" />
     </ItemGroup>
 
+    <ItemGroup Label="Typed Records">
+        <RecordHeader Remove="@(RecordHeader)" />
+        <RecordHeader Include="$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h" Namespace="$(RootNamespace)" />
+        <RecordType Include="$(RootNamespace).SpriteShape" Declaration="effect_sprite_shape" />
+    </ItemGroup>
+
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)simulation/**/*.h" />
-        <BindingHeader Include="$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" Using="Rasm.Imaging.Shading" Plans="exclude" />
-        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" LibraryPath="$(InterfaceLibrary)" Access="Public"
-            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <BindingHeader Include="$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" Using="Rasm.Imaging.Shading" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)simulation/particles/state.h" MethodClassName="ParticleTypes" Access="Public" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h;$(NativeSources)shading/fields/lowering.h" Exclude="$(NativeSources)simulation/particles/state.h" LibraryPath="$(InterfaceLibrary)"
+            Using="Rasm.Imaging;Rasm.Imaging.Shading;Rasm.Metal.Commands;Rasm.Metal.Pipelines" />
     </ItemGroup>
 </Project>

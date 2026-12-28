@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 
+#include "graphics/shading/surfaces/properties.h"
+
 namespace functions {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +16,7 @@ inline constexpr std::uint32_t most_rounds = 12;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
-    std::array<float, 80> lanes;
+    std::array<float, sizeof(metal_surface_properties) / sizeof(float)> lanes;
 };
 
 struct Octaves {
@@ -57,6 +59,17 @@ struct Pressed {
     float steepness;
 };
 
+struct Loss {
+    float mean;
+    float variance;
+};
+
+struct Worn {
+    float bared;
+    float pierced;
+    float below;
+};
+
 struct Crease {
     std::array<float, 2> from;
     std::array<float, 2> to;
@@ -96,5 +109,7 @@ auto damp_height(Wall wall, float years) -> float;
 auto fading_dose(float lightfastness, float filtered) -> float;
 
 auto folded(std::span<const Crease> creases, float relaxation, std::array<float, 2> at, float texel) -> Folded_sheet;
+
+auto worn(std::span<const Loss> events, float thickness) -> Worn;
 
 }

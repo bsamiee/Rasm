@@ -50,12 +50,13 @@ public enum BlendingSpace: Hashable, Sendable {
         public var corner: Float = 0
         public var composite: ImageComposite = ImageComposite()
 
-        fileprivate var named: [any MTLTexture] { [picture, composite.transmission, composite.mask].compactMap(\.self) }
+        fileprivate var named: [any MTLTexture] { [picture, composite.transmission, composite.selection?.matte].compactMap(\.self) }
+        fileprivate var chosen: Field? { composite.selection.flatMap { selection in selection.matte == nil ? selection.stated : nil } }
 
         fileprivate func record(numbering number: (any MTLTexture) -> UInt64, chain: Int?) throws(RenderingError) -> Layer_parameters {
             try RenderingError.require((0...1).contains(composite.opacity) && crop.size.x > 0 && crop.size.y > 0 && corner.isFinite && corner >= 0, .parameters)
             return Layer_parameters(
-                picture: .init(handle: number(picture)), transmission: .init(handle: composite.transmission.map(number) ?? 0), mask: .init(handle: composite.mask.map(number) ?? 0),
+                picture: .init(handle: number(picture)), transmission: .init(handle: composite.transmission.map(number) ?? 0), mask: .init(handle: composite.selection?.matte.map(number) ?? 0),
                 blending: try composite.space.parameters(composite.mode, luminance: composite.luminance), opacity: composite.opacity, alpha: composite.alpha,
                 fields: chain.map { index in UInt32(index + 1) } ?? 0, seed: composite.seed, placed: frame == nil ? 0 : 1, corner: corner, frame: frame ?? .init(), crop_middle: crop.middle,
                 crop_size: crop.size)
@@ -66,8 +67,7 @@ public enum BlendingSpace: Hashable, Sendable {
     public var space: BlendingSpace = .sceneLinear()
     public var opacity: Float = 1
     public var alpha: Pixel_alpha_composition_mode_code = .sourceOver
-    public var mask: (any MTLTexture)? = nil
-    public var selection: Field? = nil
+    public var selection: Following? = nil
     public var transmission: (any MTLTexture)? = nil
     public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
     public var seed: UInt32 = 0
@@ -79,10 +79,10 @@ public enum BlendingSpace: Hashable, Sendable {
         let isOnto = ground === target
         let named = layers.flatMap(\.named).uniqued(on: ObjectIdentifier.init)
         let numbers = Dictionary(uniqueKeysWithValues: zip(named.map(ObjectIdentifier.init), UInt64(1)...))
-        let fields = OrderedSet(layers.compactMap(\.composite.selection))
+        let fields = OrderedSet(layers.compactMap(\.chosen))
         let chains = try fields.map { field throws(RenderingError) in try field.chain(on: canvas, over: target, made: made) }
         let records = try layers.map { layer throws(RenderingError) in
-            try layer.record(numbering: { texture in numbers[ObjectIdentifier(texture)] ?? 0 }, chain: layer.composite.selection.flatMap(fields.firstIndex(of:)))
+            try layer.record(numbering: { texture in numbers[ObjectIdentifier(texture)] ?? 0 }, chain: layer.chosen.flatMap(fields.firstIndex(of:)))
         }
         let pictures = named + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: target)
@@ -103,6 +103,21 @@ public enum BlendingSpace: Hashable, Sendable {
                     }
                 }
             }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Following {
+    private var isWhole: Bool { lane == .x && response == FieldResponse() }
+
+    fileprivate var stated: Field { isWhole ? field : answered }
+
+    fileprivate var matte: (any MTLTexture)? {
+        switch field.record.pictures.first?.source {
+        case .texture(let texture)? where isWhole && texture.textureType == .type2D && field == .picture(.texture(texture)): texture
+        case .some, nil: nil
         }
     }
 }

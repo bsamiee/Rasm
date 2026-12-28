@@ -2,6 +2,7 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import SwiftUI
 public import ViewportLayout
 internal import simd
 
@@ -14,7 +15,7 @@ internal import simd
     }
 
     public enum Source: Equatable, Sendable {
-        case suns([Sun], angularRadius: Double = 0.00465)
+        case suns([Sun], angularRadius: Angle = .radians(0.00465))
         case sky(rays: Int = 256, contrast: Float = 0)
     }
 
@@ -32,13 +33,7 @@ internal import simd
     public var includesCurves: Bool = false
 }
 
-extension viewport_exposure: Equatable {
-    public static let standard = Self(
-        camera: .init(), up: packed_float3(x: 0, y: 0, z: 1), reading: .received, suns: 0, rim: 1, falloff: 0, rays: 1, contrast: 0, lift: 0.01, reach: 1_000, mask: UInt32(UInt8.max), sequence: 0,
-        whole: 0)
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
-}
+extension viewport_exposure: NativeRecord {}
 
 // --- [ROUNDS] --------------------------------------------------------------------------
 
@@ -68,7 +63,7 @@ extension SurfaceExposure {
             let lit = try risen.map { sun throws(RenderingError) in viewport_sun(direction: try direction(sun.toward), light: sun.light / share) }
             let suns = lit.isEmpty ? [viewport_sun()] : lit
             exposure.whole = risen.reduce(0) { sum, sun in sum + sun.light }
-            (exposure.rim, exposure.suns, exposure.sequence) = (Float(cos(angularRadius)), UInt32(clamping: suns.count), record.sequence &+ UInt32(truncatingIfNeeded: number))
+            (exposure.rim, exposure.suns, exposure.sequence) = (Float(cos(angularRadius.radians)), UInt32(clamping: suns.count), record.sequence &+ UInt32(truncatingIfNeeded: number))
             return (exposure, suns)
         case .sky(_, let contrast):
             (exposure.suns, exposure.contrast, exposure.rays, exposure.sequence) = (0, contrast, UInt32(clamping: spent), record.sequence &+ UInt32(truncatingIfNeeded: number * spent))

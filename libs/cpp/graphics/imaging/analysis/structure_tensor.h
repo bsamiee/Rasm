@@ -27,12 +27,21 @@ typedef enum __attribute__((enum_extensibility(closed))) Structure_source : uint
     structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
 } Structure_source;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_guide : uint32_t {
+    imaging_guide_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead, the farther the longer the vectors are"),
+    imaging_guide_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
+    imaging_guide_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
+    imaging_guide_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No direction and no row crosses"),
+    imaging_guide_motion MEANING("Motion that carries the rows of the frame before"),
+    imaging_guide_form MEANING("Structure tensor of another form, in place of the directions these show")
+} imaging_guide;
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_structure_role : uint32_t {
-    imaging_structure_role_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead, the farther the longer the vectors are"),
-    imaging_structure_role_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
-    imaging_structure_role_normals MEANING("Normal map that leads where neither says anything"),
+    imaging_structure_role_strokes MEANING("Drawn directions, positions, normals and outlines, as imaging_guide lists them"),
+    imaging_structure_role_positions,
+    imaging_structure_role_normals,
+    imaging_structure_role_outlines,
     imaging_structure_role_picture MEANING("Picture that leads where none of these does"),
-    imaging_structure_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No direction crosses"),
     imaging_structure_role_form
     MEANING("Structure tensor of a trace of 1 in red, green and blue, as sharp as its direction is sure. Alpha is the share a place shows by itself, the rest came from around it")
 } imaging_structure_role;

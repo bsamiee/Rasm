@@ -2,11 +2,11 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Configurations" Condition="('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('xcode-asan'))">
-        <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
+    <PropertyGroup Label="Configurations" Condition="('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('$(AddressSanitizerPreset)'))">
+        <Configurations>$(Configurations);$(AddressSanitizerPreset)</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Configuration Platforms" Condition="'$(Configuration)' == 'xcode-asan'">
+    <PropertyGroup Label="Configuration Platforms" Condition="'$(Configuration)' == '$(AddressSanitizerPreset)'">
         <NxPlatforms>macOS</NxPlatforms>
     </PropertyGroup>
 
@@ -31,6 +31,7 @@
 
     <PropertyGroup Label="Platform References">
         <_PlatformReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_PlatformReferenceFramework>
+        <_MacOSReference Condition="'$(PkgMicrosoft_macOS_Ref_net10_0_26_0)' != ''">$([MSBuild]::NormalizePath('$(PkgMicrosoft_macOS_Ref_net10_0_26_0)', 'ref', '$(_PlatformReferenceFramework)', 'Microsoft.macOS.dll'))</_MacOSReference>
         <_WindowsDesktopReferenceDirectory Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''">$([MSBuild]::NormalizeDirectory('$(PkgMicrosoft_WindowsDesktop_App_Ref)', 'ref', '$(_PlatformReferenceFramework)'))</_WindowsDesktopReferenceDirectory>
     </PropertyGroup>
 
@@ -41,6 +42,8 @@
 
     <PropertyGroup Label="Native Assets">
         <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
+        <_NativeHostPreset>release</_NativeHostPreset>
+        <_NativeHostPreset Condition="$([MSBuild]::IsOSPlatform('OSX'))">xcode</_NativeHostPreset>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -89,8 +92,8 @@
     <ItemGroup Label="Packaging" Condition="'$(IsPackable)' == 'true'">
         <None Include="$(_PackageBuildFiles)" Pack="true" PackagePath="%(Identity)" />
         <ConsumerItem Include="&lt;AdditionalFiles Include=&quot;%24(MSBuildThisFileDirectory)MemberRoles.$(MSBuildProjectName).txt&quot; Visible=&quot;false&quot; /&gt;" Condition="Exists('buildTransitive/MemberRoles.$(MSBuildProjectName).txt')" />
-        <ConsumerItem Include="&lt;Reference Include=&quot;%24([MSBuild]::EnsureTrailingSlash('%24(NuGetPackageRoot)'))$([MSBuild]::MakeRelative('$(NuGetPackageRoot)', '$(PkgMicrosoft_macOS_Ref_net10_0_26_0)'))/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll&quot; Private=&quot;false&quot; Condition=&quot;&apos;%24(TargetPlatformIdentifier)&apos; != &apos;macOS&apos;&quot; /&gt;"
-            Condition="'$(PkgMicrosoft_macOS_Ref_net10_0_26_0)' != ''" />
+        <ConsumerItem Include="&lt;Reference Include=&quot;%24([MSBuild]::EnsureTrailingSlash('%24(NuGetPackageRoot)'))$([MSBuild]::MakeRelative('$(NuGetPackageRoot)', '$(_MacOSReference)'))&quot; Private=&quot;false&quot; Condition=&quot;&apos;%24(TargetPlatformIdentifier)&apos; != &apos;macOS&apos;&quot; /&gt;"
+            Condition="'$(_MacOSReference)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
@@ -120,7 +123,7 @@
     <ItemGroup Label="Platform References">
         <_DirectMacOSRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.macOS.Ref.net10.0_26.0'))"
             Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
-        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" Private="false" Condition="'@(_DirectMacOSRef)' != '' and '$(PkgMicrosoft_macOS_Ref_net10_0_26_0)' != ''" />
+        <Reference Include="$(_MacOSReference)" Private="false" Condition="'@(_DirectMacOSRef)' != '' and '$(_MacOSReference)' != ''" />
         <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))"
             Exclude="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" />
         <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
@@ -136,10 +139,16 @@
 
     <ItemGroup Label="Native Assets">
         <NativeLibrary Update="@(NativeLibrary->WithMetadataValue('NxImplicitDependency', ''))" NxImplicitDependency="%(Identity)" />
-        <NativeAsset Include="@(NativeLibrary->'$(NativeOutputRoot)xcode/%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
-        <NativeAsset Include="@(NativeLibrary->'$(NativeOutputRoot)xcode-asan/%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="xcode-asan" />
+        <_PortableLibrary Include="@(NativeLibrary->WithMetadataValue('Portable', 'true'))" />
+        <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
+        <_NativeFile Include="@(_PortableLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-x64" />
+        <_NativeFile Include="@(_PortableLibrary->'%(NxImplicitDependency)/%(Identity).dll')" RuntimeIdentifier="win-arm64" />
+        <_NativeFile Include="@(_PortableLibrary->'%(NxImplicitDependency)/%(Identity).dll')" RuntimeIdentifier="win-x64" />
+        <_NativeFile Update="@(_NativeFile)" Folder="$([System.String]::Copy('%(RuntimeIdentifier)').Replace('$(NETCoreSdkRuntimeIdentifier)', '$(_NativeHostPreset)'))" /> <!-- A library this machine builds lies under its preset, one built elsewhere under its runtime identifier -->
+        <NativeAsset Include="@(_NativeFile->'$(NativeOutputRoot)%(Folder)/%(Identity)')" />
+        <NativeAsset Include="@(NativeLibrary->'$(NativeOutputRoot)$(AddressSanitizerPreset)/%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" Preset="$(AddressSanitizerPreset)" />
 
-        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
+        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" ReferenceOutputAssembly="false" Private="$([MSBuild]::ValueOrDefault('$(CopyLocalLockFileAssemblies)', 'false'))" Configuration="$(_NativeHostPreset.Replace('xcode', ''))" /> <!-- Projects that run copy the library, and a compile reads its headers alone -->
         <ProjectReferenceTargets Include="Build;Publish;GetNativeAssets" Targets="GetNativeAssets" SkipNonexistentTargets="true" />
     </ItemGroup>
 
@@ -173,11 +182,11 @@
         <ItemGroup>
             <_LoadedNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'));@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)'))" />
             <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '')->Distinct())" />
-            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
+            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Condition="'$(NativePreset)' != ''" />
             <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Filename;Extension" />
             <_RuntimeNativeAsset Include="@(_PresetNativeAsset)" />
         </ItemGroup>
-        <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency)%(_RuntimeNativeAsset.Switch) writes" />
+        <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency) -c $([MSBuild]::ValueOrDefault('$(NativePreset)', '$(_NativeHostPreset)')) writes" />
         <ItemGroup>
             <ReferenceCopyLocalPaths Include="@(_RuntimeNativeAsset)" />
         </ItemGroup>
@@ -191,8 +200,7 @@
         <ItemGroup>
             <_PackedNativeAsset Include="@(NativeAsset->WithMetadataValue('Preset', ''))" />
         </ItemGroup>
-        <Error Condition="'%(_PackedNativeAsset.RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="$(MSBuildProjectName) packs %(_PackedNativeAsset.Filename)%(_PackedNativeAsset.Extension) for %(_PackedNativeAsset.RuntimeIdentifier), which a $(NETCoreSdkRuntimeIdentifier) host does not build" />
-        <Error Condition="!Exists('%(_PackedNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_PackedNativeAsset.FullPath), which nx build %(_PackedNativeAsset.NxImplicitDependency) writes" />
+        <Error Condition="!Exists('%(_PackedNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_PackedNativeAsset.FullPath), the optimized library nx build %(_PackedNativeAsset.NxImplicitDependency) writes on %(_PackedNativeAsset.RuntimeIdentifier)" />
         <ItemGroup>
             <TfmSpecificPackageFile Include="@(_PackedNativeAsset)" PackagePath="runtimes/%(_PackedNativeAsset.RuntimeIdentifier)/native/" />
         </ItemGroup>

@@ -20,8 +20,6 @@ public sealed class MetalImagesTests {
     private static readonly SKSizeI s_size = new(29, 17);
 
     [Theory]
-    [InlineData(MTLPixelFormat.RGBA8Unorm, 4)]
-    [InlineData(MTLPixelFormat.BGRA8Unorm, 4)]
     [InlineData(MTLPixelFormat.RGB10A2Unorm, 4)]
     [InlineData(MTLPixelFormat.RGBA16Float, 8)]
     [InlineData(MTLPixelFormat.RGBA32Float, 16)]

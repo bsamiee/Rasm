@@ -23,12 +23,12 @@ TEST_CASE("Inverting a drag preserves its active axes when the solved components
     ON::Begin();
     const auto rows = std::make_shared<Rows>();
     auto& part = rows->parts.emplace_back();
-    part.frame = values::plane_record(ON_Plane::World_xy);
+    part.xaxis.x = part.yaxis.y = 1.0;
     part.input.kind = rhino_input_kind_hold;
     part.motions.count = 1U;
     rows->drags.emplace_back().motions = part.motions;
     auto& motion = rows->motions.emplace_back();
-    motion.plane = part.frame;
+    motion.plane = values::plane_record(ON_Plane::World_xy);
     Drag drag{};
     drag.base.snapshot.rows = rows;
     drag.start = ON_3dPoint{1.0, 2.0, 3.0};
@@ -86,8 +86,8 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     rows->styles.emplace_back().pickbox_radius = 2.0;
     rows->parts.emplace_back().motions.count = 1U;
     rows->components.resize(2U);
-    rows->landmarks.push_back({.at = 20.0, .name = {}});
-    rows->components.front().landmarks.count = static_cast<std::uint32_t>(rows->landmarks.size());
+    rows->detents.push_back({.at = 20.0, .name = {}});
+    rows->components.front().detents.count = static_cast<std::uint32_t>(rows->detents.size());
     auto& motion = rows->motions.emplace_back();
     motion.plane = values::plane_record(ON_Plane::World_xy);
     motion.axes = 3U;
@@ -95,7 +95,6 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     motion.kind = rhino_motion_kind_translate;
     rhino_ruler ruler{};
     ruler.component.count = 1U;
-    ruler.flags = rhino_ruler_flags_snaps;
     rows->rulers = {0U, 1U};
     rows->primitives.assign(rows->rulers.size(), Primitive{.shape = ruler});
     rows->owners.resize(rows->primitives.size());
@@ -120,14 +119,14 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
         CHECK(trial == std::array{x, y});
         return pull;
     };
-    const Magnet landmark{.rows = rows, .landmark = 0U, .ruler = {}, .component = 0U, .value = rows->landmarks.front().at};
-    REQUIRE(snap(9.0) == Magnet{.rows = rows, .landmark = {}, .ruler = 0U, .component = 0U, .value = 10.0});
+    const Magnet detent{.rows = rows, .detent = 0U, .ruler = {}, .component = 0U, .value = rows->detents.front().at};
+    REQUIRE(snap(9.0) == Magnet{.rows = rows, .detent = {}, .ruler = 0U, .component = 0U, .value = 10.0});
 
     SECTION("Marks of a newly reached ruler replace the cached anchors") {
         first.stations = {{.value = -5.0, .major = false}};
         second.lines = first.lines;
         second.stations = {{.value = 10.0, .major = false}};
-        CHECK(snap(9.0) == Magnet{.rows = rows, .landmark = {}, .ruler = 1U, .component = 0U, .value = 10.0});
+        CHECK(snap(9.0) == Magnet{.rows = rows, .detent = {}, .ruler = 1U, .component = 0U, .value = 10.0});
     }
 
     SECTION("A mark moved beyond the pickbox stops attracting at the same mark count") {
@@ -140,28 +139,28 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
         CHECK_FALSE(snap(10.0));
     }
 
-    SECTION("A landmark outside the limit is skipped until the limit covers it") {
+    SECTION("A detent outside the limit is skipped until the limit covers it") {
         CHECK_FALSE(snap(19.0, 0.0, 19.0));
-        CHECK(snap(19.0) == landmark);
+        CHECK(snap(19.0) == detent);
     }
 
     SECTION("A coupled component moves every anchor with it") {
-        REQUIRE(snap(19.0) == landmark);
-        CHECK(snap(19.0, 8.0) == landmark);
+        REQUIRE(snap(19.0) == detent);
+        CHECK(snap(19.0, 8.0) == detent);
     }
 
     SECTION("The pickbox is measured in screen units") {
         evaluation.screen = ON_Xform::DiagonalTransformation(4.0, 1.0, 1.0);
         CHECK_FALSE(snap(19.0));
-        CHECK(snap(19.75) == landmark);
+        CHECK(snap(19.75) == detent);
     }
 
     SECTION("Revised rows replace the cached anchors") {
-        REQUIRE(snap(19.0) == landmark);
+        REQUIRE(snap(19.0) == detent);
         const auto revised = std::make_shared<Rows>(*rows);
-        revised->landmarks.front().at = 19.0;
+        revised->detents.front().at = 19.0;
         drag.base.snapshot.rows = revised;
-        CHECK(snap(19.0) == Magnet{.rows = revised, .landmark = 0U, .ruler = {}, .component = 0U, .value = 19.0});
+        CHECK(snap(19.0) == Magnet{.rows = revised, .detent = 0U, .ruler = {}, .component = 0U, .value = 19.0});
     }
 }
 

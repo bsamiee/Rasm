@@ -16,8 +16,6 @@ public import SwiftUI
         public var seconds: Float
         public var reach: EffectLength? = nil
         public var readout: SIMD2<Float> = .zero
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.field, rhs.field) && (lhs.seconds, lhs.reach, lhs.readout) == (rhs.seconds, rhs.reach, rhs.readout) }
     }
 
     public var travel: EffectLength = 0
@@ -121,9 +119,6 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == MotionBlur {
-    public static func motionBlur(_ travel: EffectLength, angle: Angle = .zero) -> Self { Self(travel: travel, angle: angle) }
-    public static func zoomBlur(_ zoom: EffectLength = 18, around center: UnitPoint = .center) -> Self { Self(zoom: zoom, center: center) }
-    public static func spinBlur(_ spin: EffectLength = 18, around center: UnitPoint = .center) -> Self { Self(spin: spin, center: center) }
     public static func dragBlur(exposure: Double = 0.5, taper: Float = 0.25) -> Self { Self(dragged: exposure, opening: taper, closing: taper) }
     public static func chromaticFringe(_ separation: EffectLength = 4, around center: UnitPoint = .center, order: Float = 2) -> Self {
         Self(zoom: separation, center: center, order: order, roundness: 0, dispersion: 1)

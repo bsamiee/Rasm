@@ -1,4 +1,3 @@
-internal import Clocks
 internal import Concurrency
 internal import Synchronization
 internal import TestSupport
@@ -49,15 +48,24 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
     // --- [DEADLINES]
 
     @Test func expiresAtTheDeadlineAndCancelsTheWork() async throws {
-        let clock = TestClock()
+        let scheduled = Deferred<Duration, Never>()
+        let expire = Deferred<Void, Never>()
+        let clock = HeldClock { remaining in
+            scheduled.resolve(remaining)
+            try await expire.value()
+        }
+        let limit = Duration.seconds(5)
+        let deadline = clock.now.advanced(by: limit)
         let started = Deferred<Void, Never>()
         let ended = Deferred<Int, Never>()
-        let bounded = Task.immediate { try await Task.withDeadline(in: .seconds(5), clock: clock, endless(1, started: started, ended: ended)) }
+        async let bounded = Task.withDeadline(in: limit, clock: clock, endless(1, started: started, ended: ended))
         _ = await started.outcome()
-        await clock.advance(by: .seconds(4))
+        #expect(await scheduled.outcome() == .success(limit))
+        clock.advance(by: .seconds(4))
         #expect(!ended.isResolved)
-        await clock.advance(by: .seconds(1))
-        let value = try await bounded.value
+        expire.resolve()
+        let value = try await bounded
+        #expect(clock.now == deadline)
         #expect(value == nil)
         #expect(ended.isResolved)
     }
@@ -79,7 +87,7 @@ private func endless(_ value: Int, started: Deferred<Void, Never>? = nil, ended:
     }
 
     @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {
-        let clock = TestClock()
+        let clock = HeldClock()
         let starts = Atomic(0)
         let value: Void? = await Task.withDeadline(in: remaining, clock: clock) { starts.add(1, ordering: .relaxed) }
         #expect(value == nil)

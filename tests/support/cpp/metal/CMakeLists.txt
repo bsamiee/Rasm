@@ -15,15 +15,14 @@ target_frameworks(rasm-test-metal-compute PUBLIC Foundation Metal NEEDED CoreGra
 
 # --- [BENCHMARKS]
 
-add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
-target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
-target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-test-metal-compute PRIVATE rasm-imaging)
-target_frameworks(rasm-bench-metal PRIVATE CoreFoundation IOKit)
+add_library(rasm-bench-metal STATIC runner.mm)
+target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES runner.hpp)
+target_link_libraries(rasm-bench-metal PUBLIC rasm-bench rasm-graphics rasm-test-metal-compute)
 
 # --- [HARNESS]
 
 add_library(rasm-test-metal INTERFACE)
-target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp image.hpp)
+target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES chains.hpp compute_harness.hpp image.hpp)
 set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 

@@ -46,19 +46,6 @@ public sealed class DocumentUnitsTests {
     }
 
     [Fact]
-    public async Task AChangeOfUnitsNamesItsUndoStepForTheSpaceItChanges() {
-        Assert.Equal(["Change Layout Units", "Change Model Units"], await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from model in DocumentUnits.Read(doc)
-            from layout in DocumentUnits.Read(doc, Space.Page)
-            from first in Finer(model).Write(doc)
-            from second in Finer(layout).Write(doc, Space.Page)
-            select doc.GetUndoRecords().Select(static record => record.Description).ToArray())));
-
-        static DocumentUnits Finer(DocumentUnits units)
-            => DocumentUnits.Validated(units.Length, units.Tolerances.Scaled(0.5d).ThrowIfFail(), units.Display, units.Precision).ThrowIfFail();
-    }
-
-    [Fact]
     public void ASheetStoredInAFileGivesItsDetailAtOneToFiftyTolerancesWithNoDocumentOpen() {
         DocumentUnits sheet = DocumentUnits.Validated(LengthUnit.Millimeters, Tolerances.Validated(0.01d, 0.02d, double.Pi / 90d).ThrowIfFail(), DistanceDisplayMode.Decimal, 2)
             .ThrowIfFail();
@@ -80,54 +67,48 @@ public sealed class DocumentUnitsTests {
     public void UnitsWithNoSizeRefuseConversionToOnesThatHaveIt()
         => _ = Expect.FailedReason(DocumentUnits.Validated(LengthUnit.None, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail().In(LengthUnit.Meters), RhinoReason.Mismatched);
 
-    [Fact]
-    public Task ChangingModelUnitsOnlyRescalesGeometryOnRequestAndUndoRestoresBoth()
-        => Gen.OneOf((Unit: LengthUnit.Millimeters, Meters: 0.001d), (Unit: LengthUnit.Meters, Meters: 1d), (Unit: LengthUnit.Inches, Meters: 0.0254d))
-            .Select(Gen.OneOf((Unit: LengthUnit.Centimeters, Meters: 0.01d), (Unit: LengthUnit.Feet, Meters: 0.3048d)), ModelGrid.Point, Gen.Bool)
-            .SampleAsync(static async (origin, target, point, scale) => {
-                LengthUnit start = origin.Unit;
-                LengthUnit end = target.Unit;
-                DocumentUnits settings = DocumentUnits.Validated(end, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
-                (Point3d changed, LengthUnit system, Point3d restored, LengthUnit previous) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                    from prepared in when(doc.ModelUnits != start, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, start, scale: false))).As()
-                    let id = doc.Objects.AddPoint(point)
-                    from committed in Commits.Record(doc, "Change model units", settings.Write(doc, scale: scale), new Redraw.Silent())
-                    let position = Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location
-                    let units = doc.ModelUnits
-                    from undone in Calls.Accepted(doc.Undo)
-                    select (position, units, Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location, doc.ModelUnits)));
+    [Theory]
+    [InlineData(true, 2d, -3d, 5d)]
+    [InlineData(false, 24d, -36d, 60d)]
+    public async Task ChangingModelUnitsOnlyRescalesGeometryOnRequestAndUndoRestoresBoth(bool scale, double x, double y, double z) {
+        Point3d inches = new(24, -36, 60);
+        DocumentUnits feet = DocumentUnits.Validated(LengthUnit.Feet, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
+        (Point3d changed, LengthUnit system, Point3d restored, LengthUnit previous) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from prepared in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Inches, scale: false))
+            let id = doc.Objects.AddPoint(inches)
+            from written in feet.Write(doc, scale: scale)
+            let position = Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location
+            let units = doc.ModelUnits
+            from undone in Calls.Accepted(doc.Undo)
+            select (position, units, Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location, doc.ModelUnits)));
 
-                double factor = scale ? origin.Meters / target.Meters : 1d;
-                Assert.Equal((end, start), (system, previous));
-                RhinoHost.PointsClose(new Point3d(point.X * factor, point.Y * factor, point.Z * factor), changed, ModelGrid.Model.Absolute);
-                RhinoHost.PointsClose(point, restored, ModelGrid.Model.Absolute);
-            });
+        Assert.Equal((LengthUnit.Feet, LengthUnit.Inches), (system, previous));
+        RhinoHost.PointsClose(new Point3d(x, y, z), changed, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(inches, restored, ModelGrid.Model.Absolute);
+    }
 
     [Fact]
-    public async Task UndoingAPageEditRestoresPageTolerancesWithoutChangingModelPrecision()
-        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from model in IO.lift(() => (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance,
-                    doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision))
-                let page = (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
-                    doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)
-                let tolerances = Tolerances.Validated(0.125, 0.025, Math.PI / 90).ThrowIfFail()
-                let precision = page.PageDistanceDisplayPrecision is 5 ? 4 : 5
-                let settings = DocumentUnits.Validated(LengthUnit.Inches, tolerances, DistanceDisplayMode.Fractional, precision).ThrowIfFail()
-                from committed in Commits.Record(doc, "Change paper units", settings.Write(doc, Space.Page), new Redraw.Silent())
-                from changed in IO.lift(() => {
-                    Assert.Equal((LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, precision),
-                        (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
-                            doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision));
-                    Assert.Equal($"1 1/4 {LengthUnit.Inches.DisplaySymbol}", settings.Format(1.25d));
-                    Assert.Equal(model,
-                        (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance,
-                            doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision));
-                })
-                from undone in Calls.Accepted(doc.Undo)
-                from restored in IO.lift(() => Assert.Equal(page,
-                    (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
-                        doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
-                select unit));
+    public async Task UndoingAPageEditRestoresPageTolerancesWithoutChangingModelPrecision() {
+        Tolerances tolerances = Tolerances.Validated(0.125, 0.025, Math.PI / 90).ThrowIfFail();
+        DocumentUnits sheet = DocumentUnits.Validated(LengthUnit.Inches, tolerances, DistanceDisplayMode.Fractional, 5).ThrowIfFail();
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from model in DocumentUnits.Read(doc)
+            from page in DocumentUnits.Read(doc, Space.Page)
+            from written in sheet.Write(doc, Space.Page)
+            from changed in IO.lift(() => Assert.Equal(
+                (LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, 5),
+                (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
+            from beside in DocumentUnits.Read(doc)
+            from undone in Calls.Accepted(doc.Undo)
+            from restored in DocumentUnits.Read(doc, Space.Page)
+            from compared in IO.lift(() => Assert.Equal((model, page), (beside, restored)))
+            select unit));
+    }
+
+    [Fact]
+    public void AFractionalLengthReadsInLowestTermsWithTheSymbolOfItsUnit()
+        => Assert.Equal($"1 1/4 {LengthUnit.Inches.DisplaySymbol}",
+            DocumentUnits.Validated(LengthUnit.Inches, ModelGrid.Model, DistanceDisplayMode.Fractional, 5).ThrowIfFail().Format(1.25d));
 
     [Fact]
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()

@@ -191,7 +191,7 @@ internal sealed class ViewportPaneHost : IPaneHost {
         return from tracked in IO.lift(() => ignore(_pointedView = Some(sample.View.RuntimeSerialNumber)))
                from canceled in when(holds, IO.lift(() => ignore(args.Cancel = true))).As()
                from read in _readsDepth && sample.View.ActiveViewportID == sample.Viewport && sample.View.ClientRectangle.Contains(client)
-                   ? DepthReading.AtClient(sample.View.ActiveViewport, client).Bracket().Catch(static _ => IO.pure(Option<double>.None))
+                   ? DepthReading.Under(sample.View.ActiveViewport, client).Map(static hit => hit.Map(static found => found.Depth)).Bracket().Catch(static _ => IO.pure(Option<double>.None))
                    : IO.pure(Option<double>.None)
                from pointed in Sent(new HostSignal.Pointed(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read))))
                select unit;

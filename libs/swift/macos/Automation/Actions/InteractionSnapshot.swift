@@ -1,6 +1,5 @@
 internal import AccessibilityControl
 internal import Algorithms
-internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import Concurrency
