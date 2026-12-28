@@ -153,9 +153,9 @@ typedef struct effect_ground_weather_scene {
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_ground_weather_scene;
 
-MEANING("Passes that wet, flood, dry or snow under a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw")
-size_t effect_ground_weather_plan(
-    const effect_ground_weather_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that wet, flood, dry or snow under a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t
+    effect_ground_weather_plan(
+        const effect_ground_weather_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

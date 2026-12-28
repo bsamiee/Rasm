@@ -179,6 +179,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
     const bool whole = scene.part.z <= 0.0F || scene.part.w <= 0.0F;
     const packed_float2 size{whole ? static_cast<float>(lens.width) : scene.part.z, whole ? static_cast<float>(lens.height) : scene.part.w};
     const auto gain = std::exp2(weather.light);
+    constexpr auto cycle = double{effect_precipitation_cycle};
     const auto seen = weather.count * weather.width * weather.width;
     return {
         .surroundings = scene.surroundings,
@@ -200,7 +201,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
         .mist = weather.fall.mist,
         .veil = seen * (shading_weather_extinction(weather.fall) - weather.fall.mist),
         .temperature = weather.fall.temperature,
-        .moment = static_cast<float>(std::fmod(std::fmod(scene.time, effect_precipitation_cycle) + effect_precipitation_cycle, effect_precipitation_cycle)),
+        .moment = static_cast<float>(std::fmod(std::fmod(scene.time, cycle) + cycle, cycle)),
         .sheets = weather.sheets,
         .populations = static_cast<std::uint32_t>(populations),
         .lamps = scene.lamp_count,
@@ -285,6 +286,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto effect_precipitation_plan(const effect_precipitation_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto effect_precipitation_plan(const effect_precipitation_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
 }
