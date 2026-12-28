@@ -103,11 +103,11 @@ extension ImageWarp.Map {
     }
 
     public init(
-        _ picture: Warp_picture, in plane: any MTLTexture, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_picture>] = []
+        _ picture: Warp_picture, in plane: (any MTLTexture)? = nil, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_picture>] = []
     ) throws(RenderingError) {
         var stated = Pass.attach(picture, [(\.plane, plane)])
         stated.map = Self.stated(.picture, share: share, across: across, down: down)
-        try self.init(.picture, stated, members, reads: [plane])
+        try self.init(.picture, stated, members, reads: plane.map { plane in [plane] } ?? [])
     }
 
     public init(
@@ -144,8 +144,10 @@ extension Warp_sampling {
 }
 
 extension Warp_picture {
-    public init(_ reading: warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, carried: Float = 0) {
-        self.init(map: .init(), reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: sampling, reach: 3, carried: carried, reserved: 0)
+    public init(
+        _ reading: warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, carried: Float = 0, shift: SIMD2<Float> = .zero
+    ) {
+        self.init(map: .init(), reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: sampling, reach: 3, carried: carried, shift: shift, reserved: 0)
     }
 
     public static func refraction(depth: SIMD2<Float>, refractiveIndex: Float = 1.5, carried: Float = 0) -> Self {

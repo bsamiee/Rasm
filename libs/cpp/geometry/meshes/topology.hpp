@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "scene.h"
 
 namespace geometry::meshes {
 
@@ -21,6 +23,7 @@ inline constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Progress;
 struct Shape;
 
 struct Edge {
@@ -45,11 +48,11 @@ struct Topology {
     }
 };
 
-struct Fans {
-    std::vector<std::uint32_t> starts;
-    std::vector<std::uint32_t> corners;
+struct Bins {
+    std::vector<std::size_t> starts;
+    std::vector<std::uint32_t> items;
 
-    auto of(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return std::span{corners}.subspan(starts[point], starts[point + 1U] - starts[point]); }
+    auto of(std::size_t bin) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return std::span{items}.subspan(starts[bin], starts[bin + 1UZ] - starts[bin]); }
 };
 
 struct Entry {
@@ -89,9 +92,7 @@ struct Disjoint_sets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto connected(const Shape& shape) -> Topology;
-
-auto fanned(const Shape& shape) -> Fans;
+auto connected(const Shape& shape, const Progress& progress) -> std::expected<Topology, mesh_status>;
 
 auto entered(const Shape& shape, const Entry& from) -> std::optional<Entry>;
 

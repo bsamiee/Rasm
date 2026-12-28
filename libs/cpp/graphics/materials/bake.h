@@ -1,5 +1,9 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "design.h"
@@ -11,21 +15,50 @@
 #include "graphics/imaging/relief/transport.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "layouts/drawn.h"
 #include "library.h"
 #include "texel.h"
+#endif
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [COMPARISON]
+
+typedef struct material_threshold {
+    float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least distance in Oklab a person sees between two colors, of the body or of any layer by its share, 0 for the usual one")
+        USUAL(0.01F, 0.05F);
+    float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least change a person sees in a perceptual roughness or in its direction, 0 for the usual one") USUAL(0.02F, 0.1F);
+    float slope PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least change a person sees in the rise of the outermost surface, a step in height counted over one texel, 0 for the usual one")
+        USUAL(0.01F, 0.1F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least change a person sees in the share matter covers, or in the depth of a layer as a share of it, 0 for the usual one") USUAL(0.01F, 0.1F);
+    float gain PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Times a change is taken. A control moved by a twentieth of its range takes 20 to stand for the whole range, 0 for once")
+        USUAL(1.0F, 100.0F);
+} material_threshold;
+
+typedef struct material_difference {
+    float greatest MEANING("Greatest difference, in steps a person just sees");
+    uint32_t marked MEANING("Texels that differ by such a step or more");
+    uint32_t covered MEANING("Texels the surface covers");
+    metal_grid_origin low MEANING("First column and row of the marked texels");
+    metal_grid_origin high MEANING("Column and row past the last of them, 0 where none is marked");
+} material_difference;
+
+static_assert(sizeof(material_threshold) == 20U && sizeof(material_difference) == 28U);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET material_threshold material_threshold_seen = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
+
+#ifndef __METAL_VERSION__
+
 #pragma clang assume_nonnull begin
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [BAKES]
 
 typedef struct material_bake material_bake;
 
@@ -231,12 +264,27 @@ typedef struct material_cost {
             const material_error* _Nullable* _Nullable error), \
         MEANING("Goes on with the window of the last call where it states the same outputs, or starts another. A call that was stopped has let go of every texture, and the next one goes on where " \
                 "it stopped. After any other failure the next call starts its window over")) \
+    OPERATION(bake_compare, \
+        material_status, \
+        (material_bake * bake, \
+            material_program * other MEANING("Program of the same library to form beside that of the bake"), \
+            const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of the other surface alone, null for those of its program"), \
+            const material_threshold* _Nullable least MEANING("Null for the usual one"), \
+            void* difference MEANING("Texture of the size of the domain, in any floating point format compute shaders write. Its first channel takes the change in steps a person just sees"), \
+            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
+            double* _Nullable share MEANING("Share done, written as it advances"), \
+            material_difference* found, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Forms the domain with two programs and finds where a person sees them differ. Both are closed along the cuts of the bake, so a repeating tile differs only where its material does. " \
+                "The bake goes on with its own program. An unfinished window ends, and a call that was stopped starts over")) \
     OPERATION(bake_destroy, void, (material_bake* _Nullable bake))
 
 MATERIAL_BAKE_OPERATIONS(MATERIAL_DECLARATION)
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif

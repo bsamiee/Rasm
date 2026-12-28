@@ -318,20 +318,18 @@ auto planned(const simulation_ocean_frame& frame, const scheduling_request& requ
 
 }
 
+// --- [INTERFACE]
+
+extern "C" auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side) noexcept -> effect_water_bands {
+    const auto systems = systems_of(*sea);
+    return sloped(laddered(systems, *sea, side), systems, *sea, side);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side) noexcept -> effect_water_bands {
-    const auto systems = graphics::simulation::systems_of(*sea);
-    return graphics::simulation::sloped(graphics::simulation::laddered(systems, *sea, side), systems, *sea, side);
+extern "C" auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
 }
 
-auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
-}
-
-auto simulation_foam_window(const simulation_foam* foam, const effect_water_bands* bands, std::uint32_t side, double time) noexcept -> effect_water_window {
+extern "C" auto simulation_foam_window(const simulation_foam* foam, const effect_water_bands* bands, std::uint32_t side, double time) noexcept -> effect_water_window {
     const auto asked = bands->tile > 0.0F ? effect_water_window{.center = {}, .size = bands->tile, .rings = 1U} : foam->window;
     const auto cell = std::ldexp(double{asked.size}, static_cast<int>(asked.rings) - 1) / side;
     const auto placed = [&](float center, float drift) {
@@ -341,6 +339,8 @@ auto simulation_foam_window(const simulation_foam* foam, const effect_water_band
     return {.center = {placed(asked.center.x, foam->drift.x), placed(asked.center.y, foam->drift.y)}, .size = asked.size, .rings = asked.rings};
 }
 
-auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
+extern "C" auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
+}
+
 }

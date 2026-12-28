@@ -188,7 +188,7 @@ auto is_case(const material_parameter& parameter, double value) -> bool {
 
 auto nearest(const material_parameter& parameter, double value) -> double {
     const auto cases = borrowed(parameter.cases, parameter.case_count);
-    return cases.empty() ? std::clamp(value, parameter.least, parameter.most) : is_case(parameter, value) ? value : static_cast<double>(cases.front().value);
+    return cases.empty() ? std::clamp(value, parameter.usual_least, parameter.usual_most) : is_case(parameter, value) ? value : static_cast<double>(cases.front().value);
 }
 
 auto entry_of(auto& rows, const Record& wanted, std::size_t index) -> decltype(rows.data()) {

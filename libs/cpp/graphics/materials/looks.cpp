@@ -1,5 +1,3 @@
-#include "looks.hpp"
-
 #include <glaze/json/generic.hpp>
 #include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
@@ -13,20 +11,29 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/appearance.h"
 #include "graphics/materials/catalog.hpp"
 #include "graphics/materials/interface.h"
+#include "graphics/materials/interface_digest.h"
+#include "graphics/materials/library.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
@@ -36,6 +43,12 @@ namespace graphics::materials {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto columns = 512U;
+constexpr auto quality = 85.0F;
+constexpr auto nearest_share = 1.5F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Shown {
@@ -43,13 +56,6 @@ struct Shown {
     std::string name;
     std::string design;
 };
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::string_view package = "rasm-materials-looks";
-constexpr auto columns = 512U;
-constexpr auto quality = 85.0F;
-constexpr auto nearest_share = 1.5F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -237,13 +243,10 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
     });
 }
 
-}
+// --- [CATALOG]
 
-// --- [STEP] ----------------------------------------------------------------------------
-
-auto write_looks(const material_library& library, const std::filesystem::path& folder, std::string_view shaders) -> std::vector<std::string> {
-    const auto pictures = folder / package;
-    const auto listed = folder / std::format("{}.json", package);
+auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders) -> std::vector<std::string> {
+    const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
     std::ifstream source{listed, std::ios::binary};
     const auto earlier = glz::read_json<glz::generic>(std::string{std::istreambuf_iterator<char>{source}, {}}).value_or(glz::generic{});
@@ -269,4 +272,19 @@ auto write_looks(const material_library& library, const std::filesystem::path& f
     return refused;
 }
 
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+auto main(int count, char** words) -> int {
+    const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
+    std::ifstream shaders{arguments[2]};
+    material_library* opened{};
+    material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, &opened, nullptr);
+    const std::unique_ptr<material_library, std::constant_wrapper<material_library_destroy>> library{opened};
+    const auto refused = graphics::materials::write_looks(*library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}});
+    std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
+    return EXIT_SUCCESS;
 }

@@ -12,7 +12,7 @@ include(listing.cmake)
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
-list(FILTER portable EXCLUDE REGEX "/(looks|processor)/")
+list(FILTER portable EXCLUDE REGEX "/(looks[.]cpp$|processor/)")
 file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
 set(shared_host ${metal_host})
 list(FILTER shared_host EXCLUDE REGEX "/(opening|recording|scene)\\.mm$")
@@ -59,7 +59,8 @@ set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON CO
 
 # --- [LOOKS]
 
-add_executable(${PROJECT_NAME}-looks looks/looks.cpp looks/main.cpp)
+add_executable(${PROJECT_NAME}-looks looks.cpp)
+set_target_properties(${PROJECT_NAME}-looks PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(
     ${PROJECT_NAME}-looks
     PRIVATE glaze::glaze magic_enum::magic_enum ${PROJECT_NAME}-processor rasm-imaging rasm-outcomes rasm-scheduling-abi WebP::webp
@@ -68,9 +69,9 @@ get_target_property(shaders ${PROJECT_NAME}-processor LOWERED_SHADERS)
 set(looks "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-looks")
 add_custom_command(
     OUTPUT "${looks}.json"
-    COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/looks/looks.cpp" > "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
-    COMMAND ${PROJECT_NAME}-looks "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
-    DEPENDS ${shaders} looks/looks.cpp ${PROJECT_NAME}-looks
+    COMMAND "${CMAKE_COMMAND}" -E sha256sum ${shaders} "${CMAKE_CURRENT_SOURCE_DIR}/looks.cpp" > "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
+    COMMAND ${PROJECT_NAME}-looks "${looks}.json" "${CMAKE_CURRENT_BINARY_DIR}/shaders.sha256"
+    DEPENDS ${shaders} looks.cpp ${PROJECT_NAME}-looks
     USES_TERMINAL
     VERBATIM
 )

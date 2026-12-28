@@ -2,8 +2,8 @@
 
 #include <embree4/rtcore.h>
 #include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/collaborative_call_once.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
 #include <oneapi/tbb/task_group.h>
 
 #include <Eigen/Core>
@@ -11,14 +11,19 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -26,6 +31,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 #include "topology.hpp"
@@ -38,17 +45,58 @@ inline constexpr std::size_t sites_per_task = 256UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Progress {
+    const std::uint32_t* _Nullable cancelled{};
+    double* _Nullable share{};
+    double weight{1.0};
+
+    auto stopped() const noexcept -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
+
+    auto part(double held) const noexcept -> Progress { return {.cancelled = cancelled, .share = share, .weight = weight * held}; }
+
+    auto stand(double done) const noexcept -> void {
+        std::ranges::for_each(data::outcomes::borrowed(share), [&](double& held) { std::atomic_ref{held}.store(done, std::memory_order_relaxed); });
+    }
+
+    auto advance(double done) const noexcept -> void {
+        std::ranges::for_each(data::outcomes::borrowed(share), [&](double& held) { std::atomic_ref{held}.fetch_add(weight * done, std::memory_order_relaxed); });
+    }
+};
+
+struct Tree_progress {
+    Progress progress;
+    std::atomic<double> done{};
+
+    auto report(double share) -> bool {
+        progress.advance(share - done.exchange(share, std::memory_order_relaxed));
+        return !progress.stopped();
+    }
+};
+
 template <typename Value>
 class Deferred {
 public:
-    template <std::invocable Build>
-    auto get(const Build& build) const [[clang::lifetimebound]] -> const Value& {
-        oneapi::tbb::collaborative_call_once(made_, [&] { value_.emplace(std::invoke(build)); });
-        return *value_;
+    auto operator*() const noexcept [[clang::lifetimebound]] -> const Value& { return *value_; }
+
+    template <std::invocable<const Progress&> Build>
+    auto make(const Progress& progress, const Build& build) const -> std::expected<void, mesh_status> {
+        const auto turn = [&](bool taken) -> std::expected<std::optional<bool>, mesh_status> {
+            constexpr std::chrono::milliseconds patience{20};
+            return data::outcomes::require(taken || !progress.stopped(), mesh_status_cancelled).transform([&] { return taken ? std::nullopt : std::optional{turn_.try_lock_for(patience)}; });
+        };
+        const auto known = [&] {
+            progress.advance(1.0);
+            return std::expected<void, mesh_status>{};
+        };
+        const auto built = [&] { return oneapi::tbb::this_task_arena::isolate([&] { return std::invoke(build, progress); }).transform([&](Value&& made) { value_.emplace(std::move(made)); }); };
+        return data::outcomes::iterate(false, turn).and_then([&](bool) {
+            const std::lock_guard held{turn_, std::adopt_lock};
+            return value_ ? known() : built();
+        });
     }
 
 private:
-    mutable oneapi::tbb::collaborative_once_flag made_;
+    mutable std::timed_mutex turn_;
     mutable std::optional<Value> value_;
 };
 
@@ -78,7 +126,7 @@ struct Shape {
     std::shared_ptr<RTCDeviceTy> device;
     std::unique_ptr<RTCSceneTy, std::constant_wrapper<rtcReleaseScene>> tree;
     Deferred<Topology> topology;
-    Deferred<Fans> fans;
+    Deferred<Bins> fans;
     Deferred<std::vector<mesh_edge>> stated_edges;
     Deferred<std::vector<std::uint32_t>> named_parts;
     Deferred<std::shared_ptr<const Charts>> charts;
@@ -94,9 +142,14 @@ struct Shape {
 
     auto slot(std::uint32_t triangle) const -> std::uint32_t { return slots.empty() ? 0U : slots[triangle]; }
 
-    auto part(std::uint32_t triangle) const -> std::uint32_t;
-    auto edges() const [[clang::lifetimebound]] -> const Topology&;
-    auto fan(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t>;
+    auto part(std::uint32_t triangle) const -> std::uint32_t { return parts.empty() ? (*named_parts)[triangle] : parts[triangle]; }
+
+    auto edges() const [[clang::lifetimebound]] -> const Topology& { return *topology; }
+
+    auto fan(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return (*fans).of(point); }
+
+    auto connect(const Progress& progress) const -> std::expected<void, mesh_status>;
+    auto name_parts(const Progress& progress) const -> std::expected<void, mesh_status>;
     auto way_out(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction, float reach) const -> std::optional<Hit>;
 };
 
@@ -124,6 +177,7 @@ struct Surface_point {
     std::reference_wrapper<const Placed> body;
     std::uint32_t triangle;
     Eigen::Vector3f weights;
+    std::optional<Eigen::Matrix<float, 3, 2>> ways{};
 
     auto within() const -> Eigen::Vector3f { return body.get().shape->corners(triangle) * weights; }
 
@@ -150,19 +204,6 @@ struct Scene {
     auto near(const Eigen::Vector3f& point, float reach, const std::function<float(std::uint32_t, std::uint32_t, float)>& visit) const -> void;
 };
 
-struct Progress {
-    const std::uint32_t* _Nullable cancelled{};
-    double* _Nullable share{};
-    double start{};
-    double part{1.0};
-
-    auto stopped() const noexcept -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
-
-    auto over(double first, double last) const noexcept -> Progress { return {.cancelled = cancelled, .share = share, .start = start + part * first, .part = part * (last - first)}; }
-
-    auto report(double done) const noexcept -> void;
-};
-
 }
 
 struct mesh_shape {
@@ -179,11 +220,19 @@ namespace geometry::meshes {
 
 auto moved(const Scene& before, const Scene& after) -> std::vector<Eigen::AlignedBox3f>;
 
+auto outcome_of(RTCDevice _Nonnull device) -> std::expected<void, mesh_status>;
+
+auto axes_along(const Eigen::Matrix<float, 3, 2>& ways, const Eigen::Vector3f& out) -> Eigen::Matrix3f;
+
 // --- [BOUNDARIES]
 
-template <std::invocable Operation>
-auto boundary(Operation operation) noexcept -> mesh_status try {
-    return std::invoke(std::move(operation));
+template <std::invocable<const Progress&> Operation>
+auto boundary(const Progress& progress, Operation operation) noexcept -> mesh_status try {
+    progress.stand(0.0);
+    return data::outcomes::require(!progress.stopped(), mesh_status_cancelled)
+        .and_then([&] { return std::invoke(operation, progress); })
+        .transform([&] { progress.stand(1.0); })
+        .error_or(mesh_status_done);
 } catch (const std::bad_alloc&) {
     return mesh_status_out_of_memory;
 } catch (...) {
@@ -191,8 +240,8 @@ auto boundary(Operation operation) noexcept -> mesh_status try {
 }
 
 template <typename Item>
-auto elements(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::optional<std::span<Item>> {
-    return first != nullptr || count == 0UZ ? std::optional{data::outcomes::borrowed(first, count)} : std::nullopt;
+auto elements(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Item>, mesh_status> {
+    return data::outcomes::require(first != nullptr || count == 0UZ, mesh_status_invalid).transform([=] { return data::outcomes::borrowed(first, count); });
 }
 
 template <typename Packed>
@@ -211,14 +260,9 @@ auto put(std::span<Item> rows, std::size_t index, const Make& make) -> void {
 }
 
 template <typename Item>
-auto listed(std::span<const Item> found, std::span<Item> rows, std::size_t& count) -> mesh_status {
+auto list(std::span<const Item> found, std::span<Item> rows, std::size_t& count) -> void {
     std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(rows.size())), rows.begin());
     count = found.size();
-    return mesh_status_done;
-}
-
-inline auto Progress::report(double done) const noexcept -> void {
-    std::ranges::for_each(data::outcomes::borrowed(share), [&](double& held) { std::atomic_ref{held}.store(start + part * done, std::memory_order_relaxed); });
 }
 
 inline auto vector_of(packed_float3 value) -> Eigen::Vector3f { return {value.x, value.y, value.z}; }
@@ -238,41 +282,61 @@ auto each(std::size_t count, std::size_t grain, const Work& work) -> void {
 }
 
 template <std::invocable<std::size_t> Work>
-auto each(std::size_t count, std::size_t grain, const Progress& progress, const Work& work) -> mesh_status {
+auto each(std::size_t count, std::size_t grain, const Progress& progress, const Work& work) -> std::expected<void, mesh_status> {
     oneapi::tbb::task_group_context context;
-    std::atomic<std::size_t> done{};
     oneapi::tbb::parallel_for(
         oneapi::tbb::blocked_range<std::size_t>{0UZ, count, grain},
         [&](const oneapi::tbb::blocked_range<std::size_t>& range) {
             const bool stopped = progress.stopped() && context.cancel_group_execution();
             std::ranges::for_each(std::views::iota(range.begin(), stopped ? range.begin() : range.end()), std::ref(work));
-            progress.report(static_cast<double>(done.fetch_add(range.size(), std::memory_order_relaxed) + range.size()) / static_cast<double>(count));
+            progress.advance(static_cast<double>(range.size()) / static_cast<double>(count));
         },
         context);
-    return context.is_group_execution_cancelled() ? mesh_status_cancelled : mesh_status_done;
+    return data::outcomes::require(!context.is_group_execution_cancelled(), mesh_status_cancelled);
 }
 
-template <typename Result, std::invocable<const Surface_point&, const mesh_site&> Measure>
-auto measured(const Scene& scene, std::optional<std::span<const mesh_site>> sites, std::optional<std::span<Result>> results, const Result& elsewhere, const Measure& measure) -> mesh_status {
-    const auto read = [&](std::size_t index) {
-        const auto& site = (*sites)[index];
-        (*results)[index] = scene.at(site).transform([&](const Surface_point& point) { return std::invoke(measure, point, site); }).value_or(elsewhere);
+template <std::invocable<std::size_t> Work>
+auto each_in_turn(std::size_t count, const Progress& progress, const Work& work) -> std::expected<void, mesh_status> {
+    constexpr std::size_t run = 1UZ << 16U;
+    return data::outcomes::each(std::views::stride(std::views::indices(count), static_cast<std::ptrdiff_t>(run)), [&](std::size_t first) {
+        const auto last = std::min(first + run, count);
+        std::ranges::for_each(std::views::iota(first, last), std::ref(work));
+        progress.advance(static_cast<double>(last - first) / static_cast<double>(count));
+        return data::outcomes::require(!progress.stopped(), mesh_status_cancelled);
+    });
+}
+
+template <typename Item, typename Each>
+auto binned(std::size_t bins, std::size_t count, const Progress& progress, const Item& item_at, const Each& each_bin) -> std::expected<Bins, mesh_status> {
+    Bins made{.starts = std::vector<std::size_t>(bins + 1UZ), .items = {}};
+    const auto tally = [&](std::size_t index) { std::invoke(each_bin, std::invoke(item_at, index), [&](std::size_t bin) { ++made.starts[bin + 1UZ]; }); };
+    const auto fill = [&] {
+        std::partial_sum(made.starts.begin(), made.starts.end(), made.starts.begin());
+        made.items.resize(made.starts.back());
+        std::vector<std::size_t> filled(made.starts.begin(), std::ranges::prev(made.starts.end()));
+        return each_in_turn(count, progress.part(0.5), [&](std::size_t index) {
+            const std::uint32_t item = std::invoke(item_at, index);
+            std::invoke(each_bin, item, [&](std::size_t bin) { made.items[filled[bin]++] = item; });
+        });
     };
-    return sites && results ? each(sites->size(), sites_per_task, Progress{}, read) : mesh_status_invalid;
+    return each_in_turn(count, progress.part(0.5), tally).and_then(fill).transform([&] { return std::move(made); });
 }
 
-inline auto query_at(const Eigen::Vector3f& point, float radius) -> RTCPointQuery { return {.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = radius}; }
-
-inline auto search(RTCScene _Nonnull tree, RTCPointQuery& query, RTCPointQueryFunction _Nonnull visit, void* _Nonnull asked) -> void {
+template <std::invocable<std::uint32_t, float> Visit>
+auto each_near(RTCScene _Nonnull tree, const Eigen::Vector3f& point, float reach, Visit visit) -> float {
     RTCPointQueryContext context;
     rtcInitPointQueryContext(&context);
-    rtcPointQuery(tree, &query, &context, visit, asked);
+    RTCPointQuery query{.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = reach};
+    constexpr auto narrow = [](RTCPointQueryFunctionArguments* arguments) static {
+        const float radius = std::invoke(*static_cast<Visit*>(arguments->userPtr), arguments->primID, arguments->query->radius);
+        return std::exchange(arguments->query->radius, radius) > radius;
+    };
+    rtcPointQuery(tree, &query, &context, narrow, &visit);
+    return query.radius;
 }
 
-inline auto narrowed(RTCPointQuery& query, float radius) -> bool {
-    const bool shrunk = radius < query.radius;
-    query.radius = radius;
-    return shrunk;
+inline auto bounds_between(const Eigen::Vector3f& low, const Eigen::Vector3f& high) -> RTCBounds {
+    return {.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .align0 = 0.0F, .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z(), .align1 = 0.0F};
 }
 
 // --- [NUMBERS]

@@ -52,10 +52,10 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 
 }
 
-}
-
 // --- [PLANS]
 
 extern "C" auto imaging_glitch_plan(const imaging_glitch* glitch, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*glitch, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*glitch, *request); }, storage, size, refusal);
+}
+
 }

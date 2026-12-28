@@ -544,12 +544,12 @@ TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[
     CAPTURE(source, weights.x, weights.y);
     constexpr simd_double3 color{0.2, 0.6, 0.9};
     const auto linear = [](double encoded) static { return encoded > 0.04045 ? std::pow((encoded + 0.055) / 1.055, 2.4) : encoded / 12.92; };
-    const auto expected = static_cast<float>(simd_dot(share, light ? simd_double3{linear(color.x), linear(color.y), linear(color.z)} : color));
+    const auto expected = static_cast<float>(0.5 * simd_dot(share, light ? simd_double3{linear(color.x), linear(color.y), linear(color.z)} : color));
     Drawing drawing{16U, 16U};
     drawing.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb};
     const auto sheet = drawing.path(Outline::rectangle(0, 0, 16, 16));
     drawing.group({.clip = vector_none, .mask_source = source, .mask_count = 1U, .mask_weights = weights}, [&] {
-        drawing.draw(sheet, drawing.solid(static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z)));
+        drawing.draw(sheet, drawing.solid(static_cast<float>(color.x), static_cast<float>(color.y), static_cast<float>(color.z), 0.5F));
         drawing.draw(sheet, drawing.solid());
     });
     check_colors(drawing, [=](float, float) { return std::array{expected, expected, expected, expected}; }, Tolerance{.absolute = 1e-4});

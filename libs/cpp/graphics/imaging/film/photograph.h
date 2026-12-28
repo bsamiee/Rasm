@@ -34,7 +34,8 @@ typedef enum __attribute__((enum_extensibility(closed))) film_role : uint32_t {
     film_role_print MEANING("Dye density of the print with its grain and wear, neutral density in the fourth lane"),
     film_role_transmitted MEANING("Light the last film lets through, 1 for no film, with the share of film in alpha. A caller can lay a picture under a hole in it and go on"),
     film_role_projected MEANING("Light on the screen, before the lens softens it"),
-    film_role_picture MEANING("Finished picture, premultiplied with the coverage of the scene")
+    film_role_picture MEANING("Finished picture, premultiplied with the coverage of the scene"),
+    film_role_heat MEANING("Heat, gelatin and hole of the burn over the whole frame. A small picture of the frame gives it, and the windows of a large one go on from it")
 } film_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role : uint32_t {
@@ -42,7 +43,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role 
     imaging_film_burn_role_dyes MEANING("Dye density of the strip, neutral density in the fourth lane. With no table it is density in red, green and blue"),
     imaging_film_burn_role_table MEANING("Response, curves and dyes of the process"),
     imaging_film_burn_role_transmitted
-    MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
+    MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share"),
+    imaging_film_burn_role_heat MEANING("Heat, gelatin and hole of the burn over the whole frame, as in a photograph")
 } imaging_film_burn_role;
 
 typedef struct Film_wear {
@@ -72,6 +74,8 @@ typedef struct SUBJECT(tone) Film_photograph {
     Film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
     int32_t first MEANING("Number the first frame of the shot has on the strip");
+    float starting PARAMETER(parameter_unit_stop, -4.0F, 4.0F, "Exposure of the first frame of the shot over the others, as the camera comes up to speed. Each frame after it is over by a quarter of the one before")
+        USUAL(0.0F, 1.0F);
     const imaging_film_stop* _Nullable stop MEANING("Film that sticks in the projector, null for film that runs through. The frame stands there and creeps on");
     const Imaging_film_burn* _Nullable burn MEANING("What the lamp does to the film that sticks there, null for a frame that only stands still");
     double before PARAMETER(

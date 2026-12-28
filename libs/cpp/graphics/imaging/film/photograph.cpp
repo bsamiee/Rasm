@@ -73,6 +73,7 @@ struct Fitted_gate {
 struct Burning_film {
     Resource film;
     Resource table;
+    std::uint32_t heat;
     bool pictured{};
     bool crept{};
 };
@@ -331,32 +332,38 @@ auto burned(Plan& plan, const Imaging_film_burning& burning, const scheduling_re
             .pictured = film.pictured ? 1U : 0U
         }};
     };
-    const auto state = [&] {
+    const auto state = plane(scheduling_format_rgba16_float, imaging_film_burn_cells, imaging_film_burn_planes * imaging_film_burn_cells);
+    const auto heat = [&] {
         auto lying = frame;
         lying.index = stopped;
         lying.motion = {};
-        auto kept = plane(scheduling_format_rgba16_float, imaging_film_burn_cells, imaging_film_burn_planes * imaging_film_burn_cells);
+        auto kept = state;
         kept.identity = Digest{}.add(std::as_bytes(std::span{&burn, 1UZ})).add(std::as_bytes(std::span{&stop, 1UZ})).add(std::as_bytes(std::span{&lying, 1UZ})).value();
-        return kept;
-    }();
-    const auto held = plan.kept(0U, state);
-    const auto before = pace * imaging_film_stood(stop, earlier);
-    const bool goes_on = held.previous != Resource::none && before > 0.0 && earlier <= seconds;
-    const auto taken = schedule.between(goes_on ? schedule.whole(before) : 0U, still.index);
-    const auto heated = [&](Resource from, const Heat_step& step, Resource into) {
-        plan.update({.function = "imaging_film_burn_heat", .grid = {state.extent[0], state.extent[1], 1U}, .cut = scheduling_axis_flags_all},
-            into,
-            {.resources = {from, from == Resource::none ? film.film : Resource::none, film.table}, .records = {stated_pass(step, schedule.start(step.index) + 0.5 * step.duration)}},
-            scheduling_access_written);
-        return into;
+        const auto held = plan.kept(0U, kept);
+        const auto before = pace * imaging_film_stood(stop, earlier);
+        const bool goes_on = held.previous != Resource::none && before > 0.0 && earlier <= seconds;
+        const auto taken = schedule.between(goes_on ? schedule.whole(before) : 0U, still.index);
+        const auto heated = [&](Resource from, const Heat_step& step, Resource into) {
+            plan.update({.function = "imaging_film_burn_heat", .grid = {state.extent[0], state.extent[1], 1U}, .cut = scheduling_axis_flags_all},
+                into,
+                {.resources = {from, from == Resource::none ? film.film : Resource::none, film.table}, .records = {stated_pass(step, schedule.start(step.index) + 0.5 * step.duration)}},
+                scheduling_access_written);
+            return into;
+        };
+        const auto place = [&](bool last) { return last ? held.next : plan.scratch(state); };
+        const auto first = goes_on && !taken.empty() ? held.previous : heated(goes_on ? held.previous : Resource::none, still, place(taken.empty()));
+        const auto reached =
+            std::ranges::fold_left(std::views::indices(taken.size()), first, [&](Resource from, std::size_t index) { return heated(from, taken[index], place(index + 1U == taken.size())); });
+        const auto left = now - schedule.start(still.index);
+        return left > 0.0 || plan.wants(film.heat) ? heated(reached, {.index = still.index, .duration = left}, plan.result(film.heat, state)) : reached;
     };
-    const auto place = [&](bool last) { return last ? held.next : plan.scratch(state); };
-    const auto first = goes_on && !taken.empty() ? held.previous : heated(goes_on ? held.previous : Resource::none, still, place(taken.empty()));
-    const auto reached =
-        std::ranges::fold_left(std::views::indices(taken.size()), first, [&](Resource from, std::size_t index) { return heated(from, taken[index], place(index + 1U == taken.size())); });
-    const auto left = now - schedule.start(still.index);
-    const auto shown = left > 0.0 ? heated(reached, {.index = still.index, .duration = left}, plan.scratch(state)) : reached;
-    return plan.run({.function = "imaging_film_burn"}, output, {.resources = {film.film, film.table, shown}, .records = {stated_pass(still, now)}});
+    const auto farthest = texels(imaging_film_burn_reach(burn) / frame.pixel + 1.0F);
+    const bool lies_there = film.crept || imaging_film_crawled(stop, seconds) == 0.0F;
+    return plan.run({.function = "imaging_film_burn"},
+        output,
+        {.resources = {film.film, film.table, plan.holds(film.heat) ? plan.supplied(film.heat, state) : heat()},
+            .records = {stated_pass(still, now)},
+            .reach = lies_there ? std::vector{Reach{.across = farthest, .down = farthest}, Reach{}, Reach{}} : std::vector<Reach>{}});
 }
 
 // --- [PHOTOGRAPH]
@@ -455,18 +462,20 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto loaded = fitted(photograph.taking, negative_frame);
     const auto taking = over_moved_film(loaded, through_lens(camera.frame, imaging_film_gate_moved(loaded.gate)));
     const auto taken = passed_through(plan, taking, marks, image, scene);
+    auto exposure = photograph.exposure;
+    exposure.flicker += photograph.starting * std::exp2(-2.0F * std::abs(static_cast<float>(negative_frame.index - photograph.first)));
     const auto light =
-        exposed(plan, photograph.exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(film_role_light, image));
+        exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(film_role_light, image));
     const auto negative = strip_image(plan, camera, film_role_negative, light);
     const Exposed_strip print{.strip = photograph.print, .stage = process.print, .frame = printed_frame(photograph, camera.frame), .image = image, .table = table, .marks = marks};
     const auto printed = [&] {
-        const auto exposure = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, plan.supplied(film_role_dodging), table}, .reach = {Reach{}}});
-        return strip_image(plan, print, film_role_print, exposure);
+        const auto through = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, plan.supplied(film_role_dodging), table}, .reach = {Reach{}}});
+        return strip_image(plan, print, film_role_print, through);
     };
     const auto& last = prints ? print : camera;
     const auto dyes = prints ? printed() : negative;
     const auto passed = as_role(film_role_transmitted, image);
-    const auto transmitted = burns(photograph) ? burned(plan, burning_of(photograph, last.frame), passed, {.film = dyes, .table = table, .crept = !straight})
+    const auto transmitted = burns(photograph) ? burned(plan, burning_of(photograph, last.frame), passed, {.film = dyes, .table = table, .heat = film_role_heat, .crept = !straight})
                                                : plan.run({.function = "imaging_film_transmission"}, passed, {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto shown = passed_through(plan, straight ? showing : over_moved_film(showing, last_frame), marks, image, transmitted);
     const auto followed = straight ? passed_through(plan, {.gate = opened(showing.gate), .fitted = showing.fitted}, {.drawings = Resource::none, .guide = Resource::none}, image, taken) : taken;
@@ -496,7 +505,7 @@ extern "C" auto imaging_film_burn_plan(const Imaging_film_burning* burning, cons
         const bool filmed = plan.holds(imaging_film_burn_role_dyes);
         const auto film = plan.supplied(filmed ? imaging_film_burn_role_dyes : imaging_film_burn_role_picture, any);
         const auto table = plan.supplied(imaging_film_burn_role_table, plane(scheduling_format_any, film_table_width, film_table_height));
-        burned(plan, *burning, as_role(imaging_film_burn_role_transmitted, any), {.film = film, .table = table, .pictured = !filmed});
+        burned(plan, *burning, as_role(imaging_film_burn_role_transmitted, any), {.film = film, .table = table, .heat = imaging_film_burn_role_heat, .pictured = !filmed});
         return plan;
     };
     const auto pictures = roles(request->held, {imaging_film_burn_role_picture, imaging_film_burn_role_dyes});

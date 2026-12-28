@@ -456,10 +456,11 @@ MEANING("What a mask shows of its group where its own nodes drew a premultiplied
     const vector_level mask, const device float* const values, const shading_color_encoding encoding, const float4 drawn) -> float {
     const bool light = (mask.flags & vector_level_flags_light) != 0;
     const auto colored = [&] {
-        const float3 over = drawn.rgb + (1.0F - drawn.a) * float3(mask.backdrop);
+        const float3 backdrop(mask.backdrop);
+        const float3 over = (light ? transfer_decoded(drawn, encoding) : drawn).rgb + (1.0F - drawn.a) * (light ? transfer_decoded(backdrop, encoding) : backdrop);
         const float3 usual = light ? luminance_weights(gamut_of(encoding)) : float3(0.3F, 0.59F, 0.11F);
         const float3 stated(mask.weights);
-        return luminance(light ? transfer_decoded(over, encoding) : over, metal::any(stated != 0.0F) ? stated : usual);
+        return luminance(over, metal::any(stated != 0.0F) ? stated : usual);
     };
     const float read = (mask.flags & vector_level_flags_colored) != 0 ? colored() : drawn.a;
     const float value = metal::saturate((mask.flags & vector_level_flags_inverted) != 0 ? 1.0F - read : read);

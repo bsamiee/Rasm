@@ -104,7 +104,7 @@ auto fields_at(const Overlay& owner, Part part, unsigned int viewport) {
                || (layout.frame && layout.frame->pipeline == pipeline->RuntimeSerialNumber()
                    && view_of(*pipeline).transform([&](const View& view) { return layout.view.matches(view); }).value_or(false));
     };
-    const bool drawn = evaluation && evaluation->labeled && evaluation->labeled->refreshes == evaluation->refreshes && ON_IsValidPositiveNumber(evaluation->dpi) && visible(*evaluation);
+    const bool drawn = evaluation && evaluation->labels_placed() && ON_IsValidPositiveNumber(evaluation->dpi) && visible(*evaluation);
     const auto labels = drawn ? std::span<const Candidate>{evaluation->candidates} : std::span<const Candidate>{};
     const double scale = drawn ? 1.0 / evaluation->dpi : 1.0;
     const auto accepted = [part](const Candidate& candidate) { return candidate.part == part.part && candidate.verdict == Verdict::accepted; };
@@ -299,7 +299,7 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
                 const double dpi = dpi_of(pipeline);
                 const ON_4fRect box = ComputedRect(&pipeline, false);
                 const auto caption = reading_ ? text + (asked_ ? L"\nPress Enter again to accept" : L"\nPress Enter twice to accept") : text;
-                const Run& run = measured(refusal_caption_, {.text = caption, .rows = held.rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
+                Run& run = measured(refusal_caption_, {.text = caption, .rows = held.rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
                 ON_4iRect port{};
                 const bool known = pipeline.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
                 const auto at = caption_at(*active, known ? port : reader.evaluation().view.port, box, plate_of(run, style.row, dpi), style.row.get().gap * dpi);

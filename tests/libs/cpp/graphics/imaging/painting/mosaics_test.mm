@@ -143,7 +143,8 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         };
         work.setting.joint = 2.0F / side;
         const std::initializer_list<Supplied> given{
-            {imaging_mosaic_role_picture, stage.plane(lit)}, {std::uint32_t{imaging_mosaic_role_guides} + imaging_guide_form, stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.61F, -0.49F, 0.39F, 1.0F}; })}
+            {imaging_mosaic_role_picture, stage.plane(lit)},
+            {std::uint32_t{imaging_mosaic_role_guides} + imaging_guide_form, stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.61F, -0.49F, 0.39F, 1.0F}; })}
         };
         std::set<std::pair<std::uint32_t, bool>> sides;
         std::ranges::for_each(std::views::enumerate(pieces_of(stage, work, given)), [&](const auto& row) {

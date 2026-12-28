@@ -26,7 +26,7 @@
         "sunk": { "name": "sunk", "source": "Estimate, as no source states the depth", "projection": -0.03 },
         "raised": { "name": "raised", "source": "Estimate, as no source states how far", "projection": 0.009 },
         "plug": { "source": "Smith 1936, Manars, 5 mm at Gar", "name": "plug", "projection": -0.005 },
-        "cornerwise": { "synonyms": ["arris brick"], "source": "The Modern Bricklayer 2, cornices, and photographs of the Samanid tomb: turned 45 degrees in plan", "name": "cornerwise", "turn": 0.7854 },
+        "cornerwise": { "synonyms": ["arris brick"], "source": "The Modern Bricklayer 2, cornices: turned 45 degrees in plan", "name": "cornerwise", "turn": 0.7854 },
         "proud": { "source": "Mitchell 1904, p. 90, and Rivington 1904, p. 36: a quarter brick", "name": "proud", "projection": 0.056 },
         "dentil": { "base": "proud", "name": "dentil" },
         "open_joint": { "synonyms": ["raked rising joint"], "name": "open_joint", "vacancy": "joint" },
@@ -48,9 +48,9 @@
         "queen_closer": { "span": [0.25, 0, 0], "kind": "queen_closer" },
         "squint_stretcher": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.75, 0, 0], "around": [0.25, 0, 0], "kind": "squint" },
         "squint_header": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.25, 0, 0], "around": [0.75, 0, 0], "kind": "squint" },
-        "soldier": { "span": [0, 1, 0], "kind": "soldier", "quarters": 1 },
+        "soldier": { "span": [0, 1, 0], "kind": "soldier" },
         "shiner": { "span": [1, 0, 0], "kind": "shiner" },
-        "rowlock": { "span": [0, 1, 0], "kind": "rowlock", "quarters": 1 },
+        "rowlock": { "span": [0, 1, 0], "kind": "rowlock" },
         "bat_end": { "base": "quoin_header", "around": [0.75, 0, 0] },
         "half_bat": { "span": [0.5, 0, 0], "kind": "half_bat" },
         "stretching_course": { "span": [0, 1, 0], "inside": "stretchers" },
@@ -82,7 +82,7 @@
     },
     "material_bond_letter": {
         "lying": { "name": "-", "kind": "stretcher", "joined": "along" },
-        "standing": { "name": "|", "kind": "upright", "quarters": 1, "joined": "up" },
+        "standing": { "name": "|", "kind": "upright", "joined": "up" },
         "lying_shiner": { "base": "lying", "kind": "shiner" },
         "standing_sailor": { "base": "standing", "kind": "sailor" },
         "half_bat": { "name": "o", "kind": "half_bat" },
@@ -819,7 +819,7 @@
                     "bed": "bed",
                     "letters": [
                         { "name": "-", "kind": "stretcher", "joined": "along", "longest": 3 },
-                        { "name": "|", "kind": "soldier", "quarters": 1, "joined": "up" },
+                        { "name": "|", "kind": "soldier", "joined": "up" },
                         { "name": "o", "kind": "sunk", "joined": "along" }
                     ],
                     "marks": ["oo||---|||---||o", "o||---||-||---||", "||---||---||---|", "|---||-----||---", "---||---|---||--", "--||---|||---||-", "-||---||o||---||", "||---||ooo||---|", "-||---||o||---||", "--||---|||---||-", "---||---|---||--", "|---||-----||---", "||---||---||---|", "o||---||-||---||"]
@@ -858,6 +858,200 @@
             "divisions": [{ "drawing": "squares" }]
         },
         "double_basket": { "base": "single_basket", "drawings": { "squares": { "marks": ["--||", "--||", "||--", "||--"] } } },
-        "pinwheel": { "base": "single_basket", "synonyms": ["whirling square"], "drawings": { "squares": { "columns": 3, "marks": ["--|", "|o|", "|--"] } } }, "uneven": {"base": "running", "synonyms": ["random lengths"], "divisions": {"stretchers": {"scatter": [0.15, 0, 0]}, "lapped": {"scatter": [0.15, 0, 0]}}}, "checker": {"base": "stack", "synonyms": ["checkerboard"], "kinds": ["plain", {"name": "dark"}], "divisions": [{"base": "courses", "units": [{"span": [0, 1, 0], "inside": "even"}, {"span": [0, 1, 0], "inside": "odd"}]}, {"name": "even", "axis": "along", "cut": "ends", "joint": "perpend", "units": [{"span": [1, 0, 0], "kind": "plain"}, {"span": [1, 0, 0], "kind": "dark"}]}, {"name": "odd", "axis": "along", "cut": "ends", "joint": "perpend", "units": [{"span": [1, 0, 0], "kind": "dark"}, {"span": [1, 0, 0], "kind": "plain"}]}]}, "triple_basket": {"base": "single_basket", "drawings": {"squares": {"columns": 6, "across": [0.3333333, 0, 0], "rise": [0.3333333, 0, 0], "letters": {"-": {"longest": 3}, "|": {"longest": 3}}, "marks": ["---|||", "---|||", "---|||", "|||---", "|||---", "|||---"]}}}, "parquet_herringbone": {"synonyms": ["herringbone of any length"], "tiling": {"outlines": [{"corners": [{}, {"place": [1, 0, 0, 1]}]}, {"corners": [{"place": [1, 0, 0, 0]}, {"place": [1, 1, 1, 0]}]}], "along": [0, -1, 0, 1], "up": [1, 1, 1, -1]}}, "versailles": {"synonyms": ["French pattern"], "tiling": {"outlines": [{"corners": [{}, {"place": [1, 0, 0, 2]}]}, {"corners": [{"place": [1, 0, 0, 0]}, {"place": [2, 0, 0, 2]}]}, {"corners": [{"place": [2, 0, 0, 0]}, {"place": [4, 0, 0, 2]}]}, {"corners": [{"place": [4, 0, 0, 0]}, {"place": [6, 0, 0, 2]}]}, {"corners": [{"place": [12, 0, 0, 0]}, {"place": [15, 0, 0, 3]}]}, {"corners": [{"place": [15, 0, 0, 0]}, {"place": [18, 0, 0, 2]}]}], "along": [27, 0, 0, 0], "up": [21, 0, 0, 1]}}, "chevron": {"synonyms": ["Hungarian point"], "tiling": {"outlines": [{"corners": [{}, {"place": [1, 0, 1, 0]}, {"place": [1, 0, 1, 1]}, {"place": [0, 0, 0, 1]}]}, {"corners": [{"place": [1, 0, 1, 0]}, {"place": [2, 0, 0, 0]}, {"place": [2, 0, 0, 1]}, {"place": [1, 0, 1, 1]}]}], "along": [2, 0, 0, 0], "up": [0, 0, 0, 1]}}, "hexagon": {"tiling": {"outlines": [{"corners": [{}, {"place": [0.5, 0, 0, -0.25]}, {"place": [1, 0, 0, 0]}, {"place": [1, 0, 0, 0.75]}, {"place": [0.5, 0, 0, 1]}, {"place": [0, 0, 0, 0.75]}]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1]}}, "octagon": {"synonyms": ["octagon and dot"], "kinds": ["plain", {"name": "dot"}], "tiling": {"outlines": [{"corners": [{"place": [0.2928932, 0, 0, 0]}, {"place": [0.7071068, 0, 0, 0]}, {"place": [1, 0, 0, 0.2928932]}, {"place": [1, 0, 0, 0.7071068]}, {"place": [0.7071068, 0, 0, 1]}, {"place": [0.2928932, 0, 0, 1]}, {"place": [0, 0, 0, 0.7071068]}, {"place": [0, 0, 0, 0.2928932]}], "kind": "plain"}, {"corners": [{"place": [1, 0, 0, -0.2928932]}, {"place": [1.2928932, 0, 0, 0]}, {"place": [1, 0, 0, 0.2928932]}, {"place": [0.7071068, 0, 0, 0]}], "kind": "dot"}], "along": [1, 0, 0, 0], "up": [0, 0, 0, 1]}}, "scale": {"tiling": {"outlines": [{"corners": [{"bulge": -0.4142136}, {"place": [0.5, 0, 0, -0.5], "bulge": -0.4142136}, {"place": [1, 0, 0, 0], "bulge": 0.4142136}, {"place": [0.5, 0, 0, 0.5], "bulge": 0.4142136}]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 0.5]}}, "fishscale": {"synonyms": ["fan tile"], "tiling": {"outlines": [{"corners": [{"bulge": -0.4142136}, {"place": [0.5, 0, -0.5, 0], "bulge": -0.4142136}, {"place": [1, 0, 0, 0]}, {"place": [1, 0, -0.5, 1], "bulge": 0.4142136}, {"place": [0.5, 0, 0, 1], "bulge": 0.4142136}, {"place": [0, 0, -0.5, 1]}]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1]}}, "penny": {"synonyms": ["penny round"], "tiling": {"outlines": [{"corners": [{"place": [0, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [0.5, 0, 0, 0], "bulge": 0.4142136}, {"place": [1, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [0.5, 0, 1, 0], "bulge": 0.4142136}]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0.8660254, 0]}}, "penny_dotted": {"kinds": [{"name": "dot"}, "plain"], "tiling": {"outlines": [{"corners": [{"place": [0, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [0.5, 0, 0, 0], "bulge": 0.4142136}, {"place": [1, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [0.5, 0, 1, 0], "bulge": 0.4142136}], "kind": "dot"}, {"corners": [{"place": [1, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [1.5, 0, 0, 0], "bulge": 0.4142136}, {"place": [2, 0, 0.5, 0], "bulge": 0.4142136}, {"place": [1.5, 0, 1, 0], "bulge": 0.4142136}], "kind": "plain"}, {"corners": [{"place": [0.5, 0, 1.3660254, 0], "bulge": 0.4142136}, {"place": [1, 0, 0.8660254, 0], "bulge": 0.4142136}, {"place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136}, {"place": [1, 0, 1.8660254, 0], "bulge": 0.4142136}], "kind": "plain"}, {"corners": [{"place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136}, {"place": [2, 0, 0.8660254, 0], "bulge": 0.4142136}, {"place": [2.5, 0, 1.3660254, 0], "bulge": 0.4142136}, {"place": [2, 0, 1.8660254, 0], "bulge": 0.4142136}], "kind": "plain"}], "along": [2, 0, 0, 0], "up": [1, 0, 1.7320508, 0]}}, "roundel": {"kinds": ["plain", {"name": "infill"}], "tiling": {"outlines": [{"corners": [{"place": [-0.2909, 0, 0, 0], "bulge": 0.4142136}, {"place": [0, 0, -0.2909, 0], "bulge": 0.4142136}, {"place": [0.2909, 0, 0, 0], "bulge": 0.4142136}, {"place": [0, 0, 0.2909, 0], "bulge": 0.4142136}], "kind": "plain"}, {"corners": [{"place": [0.7943, 0, 0.2057, 0]}, {"place": [0.7057, 0, 0.2943, 0], "bulge": -0.4142136}, {"place": [0.2943, 0, 0.2943, 0]}, {"place": [0.2057, 0, 0.2057, 0], "bulge": -0.4142136}, {"place": [0.2057, 0, -0.2057, 0]}, {"place": [0.2943, 0, -0.2943, 0], "bulge": -0.4142136}, {"place": [0.7057, 0, -0.2943, 0]}, {"place": [0.7943, 0, -0.2057, 0], "bulge": -0.4142136}], "kind": "infill"}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0.5, 0]}}, "rubble": {"synonyms": ["crazy paving"], "tiling": {"outlines": [{"corners": [{}, {"place": [0.5, 0, 0, 0]}, {"place": [1, 0, 0, 0]}, {"place": [1, 0, 0, 1]}, {"place": [0.5, 0, 0, 1]}, {"place": [0, 0, 0, 1]}]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1], "scatter": [0.24, 0.3]}}, "fan": {"synonyms": ["segmental arc of setts", "European fan"], "source": "Discs of 0.44 of a length and a half, each overlapped by the next two rows. Eight rings to a scale", "tiling": {"outlines": [{"corners": [{"place": [-0.4953, 0, 0, -0.0789], "bulge": 0.8719}, {"place": [0.4953, 0, 0, -0.0789], "bulge": -0.3721}, {"place": [0, 0, 0, 0.4215], "bulge": -0.3721}], "ring": 0.125, "foot": [0, 0, 0, 0.5789]}], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 0.5]}}
+        "pinwheel": { "base": "single_basket", "synonyms": ["whirling square"], "drawings": { "squares": { "columns": 3, "marks": ["--|", "|o|", "|--"] } } },
+        "uneven": { "base": "running", "synonyms": ["random lengths"], "divisions": { "stretchers": { "scatter": [0.15, 0, 0] }, "lapped": { "scatter": [0.15, 0, 0] } } },
+        "checker": {
+            "base": "stack",
+            "synonyms": ["checkerboard"],
+            "kinds": ["plain", { "name": "dark" }],
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1, 0], "inside": "even" },
+                        { "span": [0, 1, 0], "inside": "odd" }
+                    ]
+                },
+                {
+                    "name": "even",
+                    "axis": "along",
+                    "cut": "ends",
+                    "joint": "perpend",
+                    "units": [
+                        { "span": [1, 0, 0], "kind": "plain" },
+                        { "span": [1, 0, 0], "kind": "dark" }
+                    ]
+                },
+                {
+                    "name": "odd",
+                    "axis": "along",
+                    "cut": "ends",
+                    "joint": "perpend",
+                    "units": [
+                        { "span": [1, 0, 0], "kind": "dark" },
+                        { "span": [1, 0, 0], "kind": "plain" }
+                    ]
+                }
+            ]
+        },
+        "triple_basket": { "base": "single_basket", "drawings": { "squares": { "columns": 6, "across": [0.3333333, 0, 0], "rise": [0.3333333, 0, 0], "letters": { "-": { "longest": 3 }, "|": { "longest": 3 } }, "marks": ["---|||", "---|||", "---|||", "|||---", "|||---", "|||---"] } } },
+        "parquet_herringbone": { "synonyms": ["herringbone of any length"], "tiling": { "outlines": [{ "corners": [{}, { "place": [1, 0, 0, 1] }] }, { "corners": [{ "place": [1, 0, 0, 0] }, { "place": [1, 1, 1, 0] }] }], "along": [0, -1, 0, 1], "up": [1, 1, 1, -1] } },
+        "versailles": {
+            "synonyms": ["French pattern"],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{}, { "place": [1, 0, 0, 2] }] },
+                    { "corners": [{ "place": [1, 0, 0, 0] }, { "place": [2, 0, 0, 2] }] },
+                    { "corners": [{ "place": [2, 0, 0, 0] }, { "place": [4, 0, 0, 2] }] },
+                    { "corners": [{ "place": [4, 0, 0, 0] }, { "place": [6, 0, 0, 2] }] },
+                    { "corners": [{ "place": [12, 0, 0, 0] }, { "place": [15, 0, 0, 3] }] },
+                    { "corners": [{ "place": [15, 0, 0, 0] }, { "place": [18, 0, 0, 2] }] }
+                ],
+                "along": [27, 0, 0, 0],
+                "up": [21, 0, 0, 1]
+            }
+        },
+        "chevron": {
+            "synonyms": ["Hungarian point"],
+            "tiling": { "outlines": [{ "corners": [{}, { "place": [1, 0, 1, 0] }, { "place": [1, 0, 1, 1] }, { "place": [0, 0, 0, 1] }] }, { "corners": [{ "place": [1, 0, 1, 0] }, { "place": [2, 0, 0, 0] }, { "place": [2, 0, 0, 1] }, { "place": [1, 0, 1, 1] }] }], "along": [2, 0, 0, 0], "up": [0, 0, 0, 1] }
+        },
+        "hexagon": { "tiling": { "outlines": [{ "corners": [{}, { "place": [0.5, 0, 0, -0.25] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 0.75] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 0.75] }] }], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1] } },
+        "octagon": {
+            "synonyms": ["octagon and dot"],
+            "kinds": ["plain", { "name": "dot" }],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [{ "place": [0.2928932, 0, 0, 0] }, { "place": [0.7071068, 0, 0, 0] }, { "place": [1, 0, 0, 0.2928932] }, { "place": [1, 0, 0, 0.7071068] }, { "place": [0.7071068, 0, 0, 1] }, { "place": [0.2928932, 0, 0, 1] }, { "place": [0, 0, 0, 0.7071068] }, { "place": [0, 0, 0, 0.2928932] }],
+                        "kind": "plain"
+                    },
+                    { "corners": [{ "place": [1, 0, 0, -0.2928932] }, { "place": [1.2928932, 0, 0, 0] }, { "place": [1, 0, 0, 0.2928932] }, { "place": [0.7071068, 0, 0, 0] }], "kind": "dot" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0, 0, 0, 1]
+            }
+        },
+        "scale": { "tiling": { "outlines": [{ "corners": [{ "bulge": -0.4142136 }, { "place": [0.5, 0, 0, -0.5], "bulge": -0.4142136 }, { "place": [1, 0, 0, 0], "bulge": 0.4142136 }, { "place": [0.5, 0, 0, 0.5], "bulge": 0.4142136 }] }], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 0.5] } },
+        "fishscale": {
+            "synonyms": ["fan tile"],
+            "tiling": {
+                "outlines": [{ "corners": [{ "bulge": -0.4142136 }, { "place": [0.5, 0, -0.5, 0], "bulge": -0.4142136 }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, -0.5, 1], "bulge": 0.4142136 }, { "place": [0.5, 0, 0, 1], "bulge": 0.4142136 }, { "place": [0, 0, -0.5, 1] }] }],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 1]
+            }
+        },
+        "penny": {
+            "synonyms": ["penny round"],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [0, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [0.5, 0, 0, 0], "bulge": 0.4142136 },
+                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [0.5, 0, 1, 0], "bulge": 0.4142136 }
+                        ]
+                    }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0.8660254, 0]
+            }
+        },
+        "penny_dotted": {
+            "kinds": [{ "name": "dot" }, "plain"],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [0, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [0.5, 0, 0, 0], "bulge": 0.4142136 },
+                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [0.5, 0, 1, 0], "bulge": 0.4142136 }
+                        ],
+                        "kind": "dot"
+                    },
+                    {
+                        "corners": [
+                            { "place": [1, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [1.5, 0, 0, 0], "bulge": 0.4142136 },
+                            { "place": [2, 0, 0.5, 0], "bulge": 0.4142136 },
+                            { "place": [1.5, 0, 1, 0], "bulge": 0.4142136 }
+                        ],
+                        "kind": "plain"
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
+                            { "place": [1, 0, 0.8660254, 0], "bulge": 0.4142136 },
+                            { "place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
+                            { "place": [1, 0, 1.8660254, 0], "bulge": 0.4142136 }
+                        ],
+                        "kind": "plain"
+                    },
+                    {
+                        "corners": [
+                            { "place": [1.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
+                            { "place": [2, 0, 0.8660254, 0], "bulge": 0.4142136 },
+                            { "place": [2.5, 0, 1.3660254, 0], "bulge": 0.4142136 },
+                            { "place": [2, 0, 1.8660254, 0], "bulge": 0.4142136 }
+                        ],
+                        "kind": "plain"
+                    }
+                ],
+                "along": [2, 0, 0, 0],
+                "up": [1, 0, 1.7320508, 0]
+            }
+        },
+        "roundel": {
+            "kinds": ["plain", { "name": "infill" }],
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [-0.2909, 0, 0, 0], "bulge": 0.4142136 },
+                            { "place": [0, 0, -0.2909, 0], "bulge": 0.4142136 },
+                            { "place": [0.2909, 0, 0, 0], "bulge": 0.4142136 },
+                            { "place": [0, 0, 0.2909, 0], "bulge": 0.4142136 }
+                        ],
+                        "kind": "plain"
+                    },
+                    {
+                        "corners": [
+                            { "place": [0.7943, 0, 0.2057, 0] },
+                            { "place": [0.7057, 0, 0.2943, 0], "bulge": -0.4142136 },
+                            { "place": [0.2943, 0, 0.2943, 0] },
+                            { "place": [0.2057, 0, 0.2057, 0], "bulge": -0.4142136 },
+                            { "place": [0.2057, 0, -0.2057, 0] },
+                            { "place": [0.2943, 0, -0.2943, 0], "bulge": -0.4142136 },
+                            { "place": [0.7057, 0, -0.2943, 0] },
+                            { "place": [0.7943, 0, -0.2057, 0], "bulge": -0.4142136 }
+                        ],
+                        "kind": "infill"
+                    }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0.5, 0]
+            }
+        },
+        "rubble": { "synonyms": ["crazy paving"], "tiling": { "outlines": [{ "corners": [{}, { "place": [0.5, 0, 0, 0] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 1] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 1] }] }], "along": [1, 0, 0, 0], "up": [0.5, 0, 0, 1], "scatter": [0.24, 0.3] } },
+        "fan": {
+            "synonyms": ["segmental arc of setts", "European fan"],
+            "source": "Discs of 0.44 of a length and a half, each overlapped by the next two rows. Eight rings to a scale",
+            "tiling": {
+                "outlines": [
+                    {
+                        "corners": [
+                            { "place": [-0.4953, 0, 0, -0.0789], "bulge": 0.8719 },
+                            { "place": [0.4953, 0, 0, -0.0789], "bulge": -0.3721 },
+                            { "place": [0, 0, 0, 0.4215], "bulge": -0.3721 }
+                        ],
+                        "ring": 0.125,
+                        "foot": [0, 0, 0, 0.5789]
+                    }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 0.5]
+            }
+        }
     }
 }

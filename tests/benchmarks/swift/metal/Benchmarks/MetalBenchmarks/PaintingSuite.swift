@@ -31,7 +31,7 @@ private func hatchLayers(_ count: Int) -> [Hatch_layer] {
 
 private let hatchings = [2, 6].map { count in
     EffectCase(
-        HatchedLines(layers: hatchLayers(count), ink: .black, paper: .white, hand: .degrees(30)), ["layers": "\(count)"],
+        HatchedLines(layers: hatchLayers(count), ink: .black, paper: .white, course: .form(hand: .pi / 6)), ["layers": "\(count)"],
         answer: changes(light: 0.4...2.03, detail: 0.2...8, touched: 0.95...1, balance: nil))
 }
 

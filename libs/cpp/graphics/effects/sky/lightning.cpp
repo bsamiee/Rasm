@@ -332,23 +332,23 @@ auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_lightning_grow(const effect_lightning_channel* channel, const field_branch_station* way, std::size_t way_count, field_branch_station* grown, std::size_t capacity) noexcept
     -> std::size_t {
-    return graphics::effects::written(graphics::effects::grown(*channel, data::outcomes::borrowed(way, way_count)), grown, capacity);
+    return written(effects::grown(*channel, data::outcomes::borrowed(way, way_count)), grown, capacity);
 }
 
 extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block, std::size_t size) noexcept -> std::size_t {
-    return graphics::effects::drawable(*lightning) ? graphics::effects::written(graphics::effects::block_of(*lightning).bytes, block, size) : 0UZ;
+    return drawable(*lightning) ? written(block_of(*lightning).bytes, block, size) : 0UZ;
 }
 
 extern "C" auto effect_lightning_lamps_read(const effect_lightning* lightning, metal_light* lamps, std::size_t capacity) noexcept -> std::size_t {
-    return graphics::effects::drawable(*lightning) ? graphics::effects::written(graphics::effects::lamps_of(*lightning, capacity), lamps, capacity) : 0UZ;
+    return drawable(*lightning) ? written(lamps_of(*lightning, capacity), lamps, capacity) : 0UZ;
 }
 
 extern "C" auto effect_lightning_plan(const effect_lightning* lightning, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*lightning, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*lightning, *request); }, storage, size, refusal);
+}
+
 }

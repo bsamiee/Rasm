@@ -33,7 +33,7 @@
     "material_units": {
         "steel_form": {
             "source": "studies/evidence/masonry/cement.md, Joints, fins and steps: 3 mm between panels in the best class. Panels of a framed system of 2.4 by 1.2 m",
-            "cell": "stack",
+            "bond": "stack",
             "size": [2.3988, 1.1988],
             "joint": [0.0012, 0.0012],
             "depth": 0.0002,
@@ -45,11 +45,10 @@
         "plywood_form": { "base": "steel_form", "source": "Sheets of 900 by 1800 mm. studies/evidence/masonry/cement.md, Joints, fins and steps, for the step between them", "size": [0.8985, 1.7985], "joint": [0.0015, 0.0015], "tolerance": { "thickness": 0.0006, "tilt": [0.0006, 0.0004] } },
         "board_form": {
             "source": "Softwood of 25 by 150 mm in lengths of 3.6 m. studies/evidence/masonry/cement.md, Joints, fins and steps: 3 to 5 mm between boards at most",
-            "cell": "running",
+            "bond": { "base": "running", "divisions": { "stretchers": { "stray": [0.25, 0, 0] }, "lapped": { "stray": [0.25, 0, 0] } } },
             "size": [3.5975, 0.1475],
             "joint": [0.0025, 0.0025],
             "depth": 0.0003,
-            "stagger": 0.25,
             "tolerance": { "thickness": 0.0011, "size": [0.0, 0.0008], "tilt": [0.0002, 0.006], "wander": 0.0003, "reach": 0.06, "raggedness": 0.5 },
             "edge": { "base": "square", "chips": { "share": 0.12, "size": 0.014, "slope": 0.25, "jag": 0.35, "hurst": 0.74, "halvings": 3 }, "width": 0.0015, "depth": 0.0008 },
             "turns": 1,
@@ -58,19 +57,18 @@
         "worn_board_form": {
             "base": "board_form",
             "source": "studies/evidence/masonry/cement.md, Joints, fins and steps: sawn boards of 100 to 150 mm, mixed here, whose thickness may stray from -1 to 3 mm. Cup and chips of their last pour are estimates",
-            "cell": "stack",
+            "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.16, 0] } } },
             "size": [3.597, 0.122],
             "joint": [0.003, 0.003],
-            "scatter": [0.0, 0.1],
             "tolerance": { "thickness": 0.0012, "wander": 0.0006, "reach": 0.035 },
             "edge": { "chips": { "share": 0.32, "size": 0.024, "slope": 0.22, "jag": 0.4, "hurst": 0.94 } },
             "crown": { "rise": [0.0, -0.0009], "fullness": 2.0, "share": 1.0, "rolls": 1 },
             "seed": 24
         },
-        "cloth_form": { "source": "Cloth held between ties 600 mm apart, bulging 45 mm. The bulge is an estimate", "cell": "stack", "size": [0.6, 0.6], "crown": { "rise": [-0.045, -0.03], "fullness": 2.0, "share": 1.0, "rolls": 1 }, "edge": "square", "turns": 1, "seed": 31 },
+        "cloth_form": { "source": "Cloth held between ties 600 mm apart, bulging 45 mm. The bulge is an estimate", "bond": "stack", "size": [0.6, 0.6], "crown": { "rise": [-0.045, -0.03], "fullness": 2.0, "share": 1.0, "rolls": 1 }, "edge": "square", "turns": 1, "seed": 31 },
         "log_form": {
             "source": "Barked spruce trunks standing side by side. Every size is an estimate",
-            "cell": "stack",
+            "bond": "stack",
             "size": [4.0, 0.19],
             "joint": [0.0, 0.004],
             "depth": 0.0002,

@@ -28,22 +28,22 @@ namespace {
 
 using test::metal::Operation_stage;
 
-constexpr auto black_on_white(float following, float toning) -> Hatching {
+constexpr auto guide(imaging_guide held) -> std::uint32_t { return std::uint32_t{imaging_hatching_role_guides} + held; }
+
+auto black_on_white(float following, float toning) -> Hatching {
     return {
-        .ink = {0, 0, 0, 1}, .paper = {1, 1, 1, 1}, .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .hand = 0.3F, .following = following, .toning = toning, .relief = hatch_relief_none, .seed = 5U
+        .ink = {0, 0, 0, 1},
+        .paper = {1, 1, 1, 1},
+        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+        .course = {.hand = 0.3F, .following = following, .smoothing = 0.01F, .faint = imaging_structure_faint, .slack = 0.5F, .interval = 1.0F, .motion = motion_field_displacement(-1.0F)},
+        .toning = toning,
+        .relief = hatch_relief_none,
+        .seed = 5U
     };
 }
 
 auto drawn(const Operation_stage& stage, const Hatching& record, std::span<const Hatch_layer> layers, std::initializer_list<test::metal::Supplied> supplied) -> std::vector<std::array<float, 4>> {
-    const imaging_hatching_work work{
-        .hatching = record,
-        .layers = layers.data(),
-        .layer_count = static_cast<std::uint32_t>(layers.size()),
-        .structure = {.deviation = 2.0F, .faint = imaging_structure_faint},
-        .slack = 0.5F,
-        .interval = 1.0F,
-        .motion = motion_field_displacement(-1.0F)
-    };
+    const imaging_hatching_work work{.hatching = record, .layers = layers.data(), .layer_count = static_cast<std::uint32_t>(layers.size())};
     return stage.picture(imaging_hatching_plan, work, imaging_hatching_role_drawing, supplied);
 }
 
@@ -91,7 +91,7 @@ TEST_CASE("Toned layers leave as much ink as the picture is dark, in crossed lin
             std::ranges::for_each(std::array{0.1F, 0.3F, 0.5F, 0.7F, 0.9F}, [&](float darkness) {
                 CAPTURE(following, family, darkness);
                 const auto picture = stage.plane([light = 1.0F - darkness](std::uint32_t, std::uint32_t) { return std::array{light, light, light, 1.0F}; });
-                const auto shown = drawn(stage, black_on_white(following, 1.0F), layers, {{imaging_hatching_role_picture, picture}, {imaging_hatching_role_form, rings}});
+                const auto shown = drawn(stage, black_on_white(following, 1.0F), layers, {{imaging_hatching_role_picture, picture}, {guide(imaging_guide_form), rings}});
                 CHECK_THAT(1.0F - light_of(shown), Catch::Matchers::WithinAbs(double{darkness}, 0.02));
             });
         });
@@ -158,7 +158,7 @@ TEST_CASE("Every layer of strokes stays on a cloth that moves", "[gpu][painting]
         const auto cloth = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.3F, 0.3F, 0.3F, 1.0F}; });
         const auto motion = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{-float{step}, 0.0F, 1.0F, 0.0F}; });
         const auto frames = std::views::indices(moves + 1U) | std::views::transform([&](std::uint32_t) {
-            return drawn(stage, black_on_white(1.0F, 0.0F), layers, {{imaging_hatching_role_picture, cloth}, {imaging_hatching_role_motion, motion}});
+            return drawn(stage, black_on_white(1.0F, 0.0F), layers, {{imaging_hatching_role_picture, cloth}, {guide(imaging_guide_motion), motion}});
         }) | std::ranges::to<std::vector>();
         const auto apart = [&](std::uint32_t shift) {
             constexpr auto shown = side - (step * moves);

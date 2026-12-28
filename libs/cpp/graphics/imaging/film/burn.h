@@ -114,7 +114,15 @@ static_assert(sizeof(Imaging_film_burn_lamp) == 44U && sizeof(Imaging_film_burn_
 static_assert(sizeof(Imaging_film_burn_emulsion) == 48U && sizeof(Imaging_film_burn_support) == 52U && sizeof(Imaging_film_burn) == 240U && alignof(Imaging_film_burn) == 4U);
 static_assert(sizeof(Imaging_film_burn_pass) == 320U && alignof(Imaging_film_burn_pass) == 4U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Um from a place to the farthest dye that shows there, through a buckle, a blister and film out of focus") static inline float imaging_film_burn_reach(const Imaging_film_burn burn) {
+    return 2.0F * burn.support.buckling + 0.2F * burn.blisters.size + 0.7F * burn.support.swelling * burn.support.defocus;
+}
+
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 constexpr constant float burn_unopened = 4.0F * float(imaging_film_burn_cells);
 
@@ -425,7 +433,7 @@ template <typename Dyes, typename Show>
     const auto shown = [&]() __attribute__((always_inline)) {
         constexpr float flattest = 0.25F;
         const uint field = pass.field();
-        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * perlin_noise(at / size, branch(field, stream)) : 0.0F; };
+        const auto noise = [&](const float size, const uint stream) { return perlin_noise(branch(field, stream))(at / size, pixel / size).value; };
         const float level = film.cooked;
         const float size = burn.blisters.size;
         const float shards = burn.support.shards;

@@ -548,12 +548,14 @@ auto Bake::compare(const material_program& program, std::optional<const material
     -> std::expected<material_difference, Failure> {
     const auto& bounds = domain.bounds;
     const auto beside = 0.5 * budget_;
-    const auto limit = material_threshold_resolved(least);
+    auto limit = least;
+    std::ranges::for_each(std::array{&material_threshold::color, &material_threshold::gloss, &material_threshold::slope, &material_threshold::share, &material_threshold::gain},
+        [&](auto member) { limit.*member = limit.*member > 0.0F ? limit.*member : material_threshold_seen.*member; });
     const auto compared = [&](std::shared_ptr<const Program> stated) -> std::expected<material_difference, Failure> {
         auto over = domain;
         over.owner = owner_of(instance);
         Bake other{std::move(stated), over, environment, beside, pace_};
-        const id<MTLBuffer> found = recorder.storing.copy(std::array{material_difference_none});
+        const id<MTLBuffer> found = recorder.storing.copy(std::array{material_difference{.low = {.x = ~0U, .y = ~0U}}});
         const auto unchanged = other.domain.owner == domain.owner ? unchanged_stages(*stages.program, *other.stages.program) : 0U;
         const auto formed = [&](const Tile& tile) {
             other.stages.follow(stages, unchanged);

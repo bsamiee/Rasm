@@ -35,9 +35,8 @@
             "arrangement": "rows",
             "size": 0.0033,
             "proportion": 1.0,
-            "rows": { "stagger": 0.5, "following": 1.0, "finest": 1.0 },
-            "smoothing": 0.008,
-            "contrast": 0.1,
+            "rows": { "stagger": 0.5, "finest": 1.0 },
+            "course": { "following": 1.0, "smoothing": 0.008, "faint": 0.01, "contrast": 0.1, "slack": 0.5 },
             "rounds": 2,
             "fitting": { "settled": 1.0, "fitted": 0.5, "slack": 0.15 },
             "setting": "floor"
@@ -49,18 +48,14 @@
             "size": 0.0015,
             "proportion": 1.0,
             "rows": { "finest": 10.0, "crowding": [1.0, 1.0], "weights": [1.0, 0.0, 0.0, 0.0] },
-            "smoothing": 0.003,
-            "contrast": 0.06
+            "course": { "smoothing": 0.003, "contrast": 0.06 }
         },
         "icon": {
             "title": "Miniature icon",
-            "source": "Virgin Eleousa, probably Constantinople, early 1300s, Met 2008.352, picture in the public domain, https://www.metmuseum.org/art/collection/search/474336. Measured on it: gold rows of 0.67 mm in a field 45 mm wide, pieces of 1.29 mm at the median, joints counted in, one row along each contour and the rest level. Smoothing of one row, chosen",
+            "source": "Chosen: small squares, one row along each contour and the rest level, as in portable icons",
             "base": "tessellatum",
-            "size": 0.0149,
-            "proportion": 1.93,
-            "rows": { "following": 1.0, "bordering": 1.0, "finest": 1.0 },
-            "smoothing": 0.015,
-            "setting": "miniature"
+            "size": 0.004,
+            "course": { "bordering": 1.0, "smoothing": 0.006 }
         },
         "stained_glass": { "title": "Stained glass", "source": "Lead of 6 mm in a window 1 m wide, chosen", "arrangement": "drawing", "leading": { "line": 0.006 }, "setting": "leaded" }
     }

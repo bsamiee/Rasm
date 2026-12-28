@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <numbers>
@@ -22,6 +23,7 @@
 
 #include "atlas.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "graphics/shading/primitives.h"
 #include "scene.hpp"
 #include "topology.hpp"
@@ -31,6 +33,8 @@ namespace geometry::meshes {
 namespace {
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::require;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,6 +76,10 @@ struct Clusters {
 };
 
 namespace {
+
+struct Growing : Tree_progress {
+    std::reference_wrapper<const Clusters> clusters;
+};
 
 struct Principal {
     Eigen::Vector2f convexity{Eigen::Vector2f::Zero()};
@@ -150,39 +158,51 @@ auto gather(Cluster& parent, const Cluster& first, const Cluster& second) -> voi
     parent.spread = std::min(std::numbers::pi_v<float>, std::max(reach(first), reach(second)));
 }
 
-auto grown(const Shape& shape) -> std::shared_ptr<const Clusters> {
+auto grown(const Shape& shape, const Progress& progress) -> std::expected<std::shared_ptr<const Clusters>, mesh_status> {
     const auto& edges = shape.edges();
     const auto count = shape.triangles.size();
-    auto made = std::make_shared<Clusters>(Clusters{.shape = shape, .bends = std::vector<Eigen::Matrix3f>(count), .tree = {}, .root = nullptr});
-    each(count, sites_per_task, [&](std::size_t triangle) { made->bends[triangle] = shape_bend(shape, edges, static_cast<std::uint32_t>(triangle)); });
-    made->tree.reset(rtcNewBVH(shape.device.get()));
-    auto primitives = std::views::indices(static_cast<std::uint32_t>(count)) | std::views::transform([&](std::uint32_t triangle) {
-        const Eigen::Matrix3f places = shape.corners(triangle);
-        const Eigen::Vector3f low = places.rowwise().minCoeff();
-        const Eigen::Vector3f high = places.rowwise().maxCoeff();
-        return RTCBuildPrimitive{.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .geomID = 0U, .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z(), .primID = triangle};
-    }) | std::ranges::to<std::vector>();
-    auto build = rtcDefaultBuildArguments();
-    build.maxDepth = 64U;
-    build.maxLeafSize = leaf_triangles;
-    build.bvh = made->tree.get();
-    build.primitives = primitives.data();
-    build.primitiveCount = primitives.size();
-    build.primitiveArrayCapacity = primitives.size();
-    build.userPtr = made.get();
-    build.createNode = [](RTCThreadLocalAllocator allocator, unsigned int, void*) static -> void* {
-        return std::construct_at(static_cast<Cluster*>(rtcThreadLocalAlloc(allocator, sizeof(Cluster), alignof(Cluster))));
+    const auto made = std::make_shared<Clusters>(Clusters{.shape = shape, .bends = std::vector<Eigen::Matrix3f>(count), .tree = {}, .root = nullptr});
+    const auto divide = [&] {
+        auto primitives = std::views::indices(static_cast<std::uint32_t>(count)) | std::views::transform([&](std::uint32_t triangle) {
+            const Eigen::Matrix3f places = shape.corners(triangle);
+            const Eigen::Vector3f low = places.rowwise().minCoeff();
+            const Eigen::Vector3f high = places.rowwise().maxCoeff();
+            return RTCBuildPrimitive{.lower_x = low.x(), .lower_y = low.y(), .lower_z = low.z(), .geomID = 0U, .upper_x = high.x(), .upper_y = high.y(), .upper_z = high.z(), .primID = triangle};
+        }) | std::ranges::to<std::vector>();
+        Growing growing{{.progress = progress.part(0.6)}, *made};
+        made->tree.reset(rtcNewBVH(shape.device.get()));
+        auto build = rtcDefaultBuildArguments();
+        build.maxDepth = 64U;
+        build.maxLeafSize = leaf_triangles;
+        build.bvh = made->tree.get();
+        build.primitives = primitives.data();
+        build.primitiveCount = primitives.size();
+        build.primitiveArrayCapacity = primitives.size();
+        build.userPtr = &growing;
+        build.buildProgress = [](void* asked, double done) static { return static_cast<Growing*>(asked)->report(done); };
+        build.createNode = [](RTCThreadLocalAllocator allocator, unsigned int, void*) static -> void* {
+            return std::construct_at(static_cast<Cluster*>(rtcThreadLocalAlloc(allocator, sizeof(Cluster), alignof(Cluster))));
+        };
+        build.setNodeBounds = [](void*, const RTCBounds**, unsigned int, void*) static {};
+        build.setNodeChildren = [](void* node, void** children, unsigned int, void*) static {
+            const auto pair = borrowed(children, 2UZ);
+            gather(*static_cast<Cluster*>(node), *static_cast<const Cluster*>(pair[0]), *static_cast<const Cluster*>(pair[1]));
+        };
+        build.createLeaf = [](RTCThreadLocalAllocator allocator, const RTCBuildPrimitive* first, std::size_t size, void* asked) static -> void* {
+            const Clusters& clusters = static_cast<const Growing*>(asked)->clusters;
+            return std::construct_at(static_cast<Cluster*>(rtcThreadLocalAlloc(allocator, sizeof(Cluster), alignof(Cluster))), leaf_of(clusters, borrowed(first, size)));
+        };
+        made->root = primitives.empty() ? nullptr : static_cast<const Cluster*>(rtcBuildBVH(&build));
+        return outcome_of(shape.device.get());
     };
-    build.setNodeBounds = [](void*, const RTCBounds**, unsigned int, void*) static {};
-    build.setNodeChildren = [](void* node, void** children, unsigned int, void*) static {
-        const auto pair = elements(children, 2UZ)->first<2>();
-        gather(*static_cast<Cluster*>(node), *static_cast<const Cluster*>(pair[0]), *static_cast<const Cluster*>(pair[1]));
-    };
-    build.createLeaf = [](RTCThreadLocalAllocator allocator, const RTCBuildPrimitive* first, std::size_t size, void* clusters) static -> void* {
-        return std::construct_at(static_cast<Cluster*>(rtcThreadLocalAlloc(allocator, sizeof(Cluster), alignof(Cluster))), leaf_of(*static_cast<const Clusters*>(clusters), *elements(first, size)));
-    };
-    made->root = primitives.empty() ? nullptr : static_cast<const Cluster*>(rtcBuildBVH(&build));
-    return made;
+    return each(count, sites_per_task, progress.part(0.4), [&](std::size_t triangle) { made->bends[triangle] = shape_bend(shape, edges, static_cast<std::uint32_t>(triangle)); })
+        .and_then(divide)
+        .and_then([&] { return require(made->root != nullptr || count == 0UZ, mesh_status_failed); })
+        .transform([&] { return std::shared_ptr<const Clusters>{made}; });
+}
+
+auto clustered(const Shape& shape, const Progress& progress) -> std::expected<void, mesh_status> {
+    return shape.connect(progress.part(0.4)).and_then([&] { return shape.clusters.make(progress.part(0.6), [&](const Progress& part) { return grown(shape, part); }); });
 }
 
 // --- [BALLS]
@@ -290,17 +310,11 @@ auto principal(const Bending& found) -> Principal {
     return found.area > 0.0 && !found.facing.isZero() ? solved() : Principal{};
 }
 
-auto principal(const Clusters& clusters, std::uint32_t triangle, const Eigen::Vector3f& weights, float radius) -> Principal {
-    const Shape& shape = clusters.shape;
-    return clusters.root != nullptr ? principal(within(clusters, {.center = shape.corners(triangle) * weights, .facing = shape.edges().normals[triangle], .radius = radius}, *clusters.root))
-                                    : Principal{};
+auto principal(const Surface_point& at, float radius) -> Principal {
+    const Shape& shape = *at.body.get().shape;
+    const Clusters& clusters = **shape.clusters;
+    return clusters.root != nullptr ? principal(within(clusters, {.center = at.within(), .facing = shape.edges().normals[at.triangle], .radius = radius}, *clusters.root)) : Principal{};
 }
-
-auto clusters_of(const Shape& shape [[clang::lifetimebound]]) -> const Clusters& {
-    return *shape.clusters.get([&] { return grown(shape); });
-}
-
-auto built(const Clusters& clusters) -> bool { return clusters.root != nullptr || clusters.bends.empty(); }
 
 auto valid(std::span<const float> radii) -> bool {
     return std::ranges::all_of(radii, [](float radius) static { return radius > 0.0F && std::isfinite(radius); });
@@ -308,71 +322,51 @@ auto valid(std::span<const float> radii) -> bool {
 
 }
 
-extern "C" mesh_status mesh_curvature_measure(const mesh_scene* scene,
-    const mesh_site* _Nullable sites,
-    size_t count,
-    const float* _Nullable radii,
-    size_t radius_count,
-    mesh_space space,
-    packed_float2* _Nullable convexities,
-    packed_float3* _Nullable directions) noexcept {
-    return boundary([&] {
-        const auto rows = elements(sites, count);
-        const auto sizes = elements(radii, radius_count);
-        const auto values = borrowed(lanes(convexities), count * radius_count);
-        const auto ways = borrowed(directions, count * radius_count);
-        const auto measure = [&] {
-            const auto& bodies = scene->held->bodies;
-            const bool made = std::ranges::all_of(bodies, [](const Placed& body) static { return built(clusters_of(*body.shape)); });
-            const auto at_site = [&](std::size_t index) {
-                const auto point = scene->held->at((*rows)[index]);
-                std::ranges::for_each(std::views::indices(radius_count), [&](std::size_t scale) {
-                    const auto place = scale * count + index;
-                    const auto found = point.transform([&](const Surface_point& at) { return principal(clusters_of(*at.body.get().shape), at.triangle, at.weights, (*sizes)[scale]); });
-                    put(values, place, [&] {
-                        const auto held = found.value_or(Principal{}).convexity;
-                        return std::array{held.x(), held.y()};
-                    });
-                    put(ways, place, [&] { return point.transform([&](const Surface_point& at) { return packed(at.axes(space) * (at.body.get().turn * found->way)); }).value_or(packed_float3{}); });
-                });
-            };
-            return made ? each(count, sites_per_task, Progress{}, at_site) : mesh_status_out_of_memory;
-        };
-        return rows && sizes && space <= mesh_space_raster && valid(*sizes) ? measure() : mesh_status_invalid;
-    });
-}
-
-extern "C" mesh_status mesh_atlas_curvature_measure(const mesh_atlas* atlas,
-    const mesh_window* window,
+extern "C" mesh_status mesh_curvature_measure(const mesh_places* places,
     const float* _Nullable radii,
     size_t radius_count,
     float error,
-    float detail,
+    mesh_space space,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
-    packed_float2* _Nullable convexities) noexcept {
-    return boundary([&] {
-        const auto sizes = elements(radii, radius_count);
-        const auto values = elements(lanes(convexities), std::size_t{window->width} * window->height * radius_count);
-        const auto measure = [&] {
-            const auto& clusters = clusters_of(*atlas->shape);
-            const auto layers = *sizes | std::views::transform([&](float radius) {
-                return Accuracy{.error = error, .stride = stride_of(0.5F * (detail > 0.0F ? std::min(radius, 2.0F * detail) : radius), atlas->pitch)};
-            }) | std::ranges::to<std::vector>();
-            const auto bent = [&](std::size_t layer, std::uint32_t triangle, const Eigen::Vector3f& weights) -> Eigen::Vector2f {
-                return (*sizes)[layer] * principal(clusters, triangle, weights, (*sizes)[layer]).convexity;
+    packed_float2* _Nullable convexities,
+    packed_float3* _Nullable directions) noexcept {
+    return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
+        const auto measure = [&](const Places& held, std::span<const float> sizes) {
+            const auto count = held.count();
+            const auto values = borrowed(lanes(convexities), count * sizes.size());
+            const auto ways = borrowed(directions, count * sizes.size());
+            const auto write = [&](std::size_t place, const Eigen::Vector2f& found) { put(values, place, [&] { return std::array{found.x(), found.y()}; }); };
+            const auto apart = [&] {
+                return each_place(held, progress.part(0.7), [&](std::size_t index, const mesh_site&, const std::optional<Surface_point>& point) {
+                    std::ranges::for_each(std::views::indices(sizes.size()), [&](std::size_t scale) {
+                        const auto place = scale * count + index;
+                        const auto found = point.transform([&](const Surface_point& at) { return principal(at, sizes[scale]); });
+                        write(place, found.value_or(Principal{}).convexity);
+                        put(ways, place, [&] {
+                            return point.transform([&](const Surface_point& at) { return packed(at.axes(space) * (at.body.get().turn * found->way)); }).value_or(packed_float3{});
+                        });
+                    });
+                });
             };
-            const auto level = [&](std::size_t layer, const Ball& ball) -> std::optional<Eigen::Vector2f> {
-                const bool even = flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + (*sizes)[layer]}, *clusters.root);
-                return even ? std::optional<Eigen::Vector2f>{Eigen::Vector2f::Zero()} : std::nullopt;
+            const auto joined = [&] {
+                const auto layers = sizes | std::views::transform([&](float radius) {
+                    return Accuracy{.error = error, .stride = held.stride(0.5F * (places->detail > 0.0F ? std::min(radius, 2.0F * places->detail) : radius))};
+                }) | std::ranges::to<std::vector>();
+                const auto bent = [&](std::size_t layer, const Surface_point& at) -> Eigen::Vector2f { return sizes[layer] * principal(at, sizes[layer]).convexity; };
+                const auto level = [&](std::size_t layer, const Shape& shape, const Ball& ball) -> std::optional<Eigen::Vector2f> {
+                    const bool even = flat({.center = ball.center, .facing = ball.facing, .radius = ball.radius + sizes[layer]}, *(*shape.clusters)->root);
+                    return even ? std::optional<Eigen::Vector2f>{Eigen::Vector2f::Zero()} : std::nullopt;
+                };
+                return measured<2>(held, layers, progress.part(0.7), bent, level, [&](std::size_t place, const std::optional<Eigen::Vector2f>& found) {
+                    write(place, found.value_or(Eigen::Vector2f::Zero()) / sizes[place / count]);
+                });
             };
-            const auto write = [&](std::size_t place, const std::optional<Eigen::Vector2f>& found) {
-                const Eigen::Vector2f held = found.value_or(Eigen::Vector2f::Zero()) / (*sizes)[place / (values->size() / radius_count)];
-                (*values)[place] = {held.x(), held.y()};
-            };
-            return built(clusters) ? mapped<2>(*atlas, *window, layers, {.cancelled = cancelled, .share = share}, bent, level, write) : mesh_status_out_of_memory;
+            return require(valid(sizes) && error > 0.0F && space <= mesh_space_raster, mesh_status_invalid).and_then([&] { return each_shape(held, progress.part(0.3), clustered); }).and_then([&] {
+                return directions != nullptr ? apart() : joined();
+            });
         };
-        return sizes && values && valid(*sizes) && error > 0.0F && detail >= 0.0F && atlas->contains(*window) ? measure() : mesh_status_invalid;
+        return build_from(measure, places_of(*places, false), elements(radii, radius_count));
     });
 }
 

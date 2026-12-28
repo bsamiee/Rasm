@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -11,6 +12,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 
@@ -68,10 +70,20 @@ typedef struct SUBJECT(form) material_rows {
 
     template <typename Size>
     auto nearest(const struct Skin_place& skin, const struct Row_outline outline, const uint seed, const Size size) const -> struct Row_element;
-
-    auto nearest(const struct Skin_place& skin, const uint seed) const -> struct Row_element;
 #endif
 } material_rows;
+
+typedef struct SUBJECT(relief) material_creases {
+    material_fracture_network lines MEANING("Order the creases formed in, each ending on an older one. Their opening is the width of a crease at half its depth, closing by its taper toward an end "
+                                            "and toward a line that stayed shut");
+    float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it") USUAL(0.1F, 1.5F);
+    float fullness PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Section of a cell, a cushion with sharp creases below 1 and a plate with steep sides above it") USUAL(0.7F, 3.0F);
+    float strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far bending opened the skin along these creases");
+    material_regions regions MEANING("Depth of the creases on the belly and the neck");
+#ifdef __METAL_VERSION__
+    auto formed() const -> bool { return steepness != 0.0F && fullness > 0.0F && lines.active(); }
+#endif
+} material_creases;
 
 #ifdef __METAL_VERSION__
 
@@ -98,11 +110,15 @@ struct Row_member {
     float width;
     int2 site MEANING("Its place in its row and the row, where the tile comes round the same");
     uint4 words;
+
+    MEANING("Meters from its middle to here, along the spine and across it") auto apart(const Skin_place& skin) const -> Dual_vector<2, 2> {
+        return {{{skin.along.mapped(offset.x, 1.0F), skin.counted.mapped(offset.y, 1.0F) * (0.5F * (skin.width + width))}}};
+    }
 };
 
 struct Row_outline {
-    float corner = 0.0F;
-    float overlap = 0.0F;
+    float corner;
+    float overlap;
 };
 
 struct Row_element {
@@ -114,6 +130,12 @@ struct Row_element {
     Dual<2> rise;
     float4 draw;
     uint element;
+};
+
+struct Crease_relief {
+    Dual<2> depth = 0.0F;
+    Dual<2> edge MEANING("Meters to the nearest crease, negative inside a cell") = -FLT_MAX;
+    Dual<2> openness MEANING("Share of the face inside a crease") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -273,10 +295,9 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
     const Dual<2> power = 2.0F / open;
     const float lengthened = 1.0F / metal::max((1.0F - nesting) * (1.0F - outline.overlap), shortest);
     const auto contour = [&](const Row_member own) __attribute__((always_inline)) {
-        const Dual<2> x = skin.along.mapped(own.offset.x, 1.0F);
-        const Dual<2> y = skin.counted.mapped(own.offset.y, 1.0F) * (0.5F * (skin.width + own.width));
-        const Dual<2> u = x / own.half_extent.x;
-        const Dual<2> v = y / own.half_extent.y;
+        const auto place = own.apart(skin);
+        const Dual<2> u = place[0] / own.half_extent.x;
+        const Dual<2> v = place[1] / own.half_extent.y;
         const bool across = metal::abs(v.value) > metal::abs(u.value);
         const Dual<2> major = across ? v : u;
         const Dual<2> ratio = safe_div(across ? u : v, major);
@@ -285,7 +306,7 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
         const Dual<2> norm = exp(0.5F * open * log(sum));
         const Dual<2> primary = metal::sign(major.value) * norm / sum;
         const Dual<2> secondary = primary * side;
-        return Contour{x, y, abs(major) * norm, {{{(across ? secondary : primary) / own.half_extent.x, (across ? primary : secondary) / own.half_extent.y}}}};
+        return Contour{place[0], place[1], abs(major) * norm, {{{(across ? secondary : primary) / own.half_extent.x, (across ? primary : secondary) / own.half_extent.y}}}};
     };
     const auto cells = collected<row_neighbors>([&](const uint index) {
         const Row_member own = members[index];
@@ -350,8 +371,54 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
     return outline.overlap > 0.0F ? shingled() : abutting();
 }
 
-inline auto material_rows::nearest(const Skin_place& skin, const uint seed) const -> Row_element {
-    return nearest(skin, {}, seed, [](const float2, const float) { return 1.0F; });
+// --- [CREASES]
+
+MEANING("Mean of a crease over its half width, then the square of its slope over a depth of 1, both summed across it") static inline auto crease_moments(const float power) -> float2 {
+    constexpr float sharpest = 0.6F;
+    const float fullness = metal::max(power, sharpest);
+    const float inverse = 1.0F / fullness;
+    const float scale = metal::powr(M_LN2_F, inverse);
+    return {2.0F * metal::exp(log_gamma(1.0F + inverse)) / scale, 2.0F * fullness * metal::exp2(inverse - 2.0F) * metal::exp(log_gamma(2.0F - inverse)) * scale};
+}
+
+static inline auto crease_profile(const Dual<2> distance, const Dual<2> reach, const float fullness, const Dual<2> pixel) -> Dual<2> {
+    constexpr float faded = 3.8F;
+    const auto fallen = [&] {
+        const Dual<2> span = length(distance, 0.5F * pixel);
+        return span.value > 0.0F ? exp(-M_LN2_F * exp(min(fullness * (log(span) - log(reach)), faded))) : Dual<2>(1.0F);
+    };
+    return metal::min(reach.value, fullness) > 0.0F ? fallen() : Dual<2>();
+}
+
+static inline auto sample_creases(const material_creases& set, const Skin_place& skin) -> Crease_relief {
+    constexpr float halvings = 12.0F;
+    constexpr float sharpest = 0.5F;
+    const material_fracture_network& lines = set.lines;
+    const material_fractures cracks{.network = lines};
+    const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
+    const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
+    const Fracture_frame frame = framed(cracks, skin.at, tail, 0.5F * lines.finest);
+    const Crease_relief found = fractures(lines, frame, Crease_relief{}, [&](const Fracture_approach near, const float radius, const Crease_relief& held) {
+        const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
+        const auto pressed = [&] {
+            const Dual<2> away = max(line.edge + line.opening, 0.0F);
+            const Dual<2> breadth = length(line.opening, 0.5F * pixel);
+            const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
+            const Dual<2> bared = line.presence * (line.opening / breadth) * crease_profile(away, breadth, set.fullness, 0.0F);
+            return Crease_relief{held.depth + squared(squared(depth)), smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
+        };
+        return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > 0.0F ? pressed() : held;
+    }).state;
+    const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
+    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
+    const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {
+        const float scale = lines.ratio > 0.0F ? metal::powr(lines.ratio, float(generation)) : 1.0F;
+        return held + unseen(lines.aperture * metal::powr(scale, lines.scaling), lines.spacing * scale);
+    });
+    const Dual<2> deepened = set.regions(skin);
+    const float steep = set.steepness * deepened.value;
+    const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep * steep * crease_moments(set.fullness).y / (1.0F + lines.taper);
+    return {sqrt(sqrt(found.depth)) * deepened * set.steepness + skin.at.hidden(lost), found.edge, found.openness * min(deepened, 1.0F)};
 }
 
 #endif

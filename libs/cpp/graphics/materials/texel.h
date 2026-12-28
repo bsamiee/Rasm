@@ -46,7 +46,7 @@
     SURFACE(transmission_depth, 32U, 1, transmission_depth, EXCHANGED PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth at which the clear body reaches its color")) \
     SURFACE(dispersion, 33U, 1, dispersion, PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number, the spread of the refractive index between wavelengths")) \
     SURFACE(thickness, 34U, 1, thickness, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one")) \
-    SURFACE(geometry_thin_walled, 35U, 1, thin_wall, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides")) \
+    SURFACE(geometry_thin_walled, 35U, 1, thin_wall, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides, as a window modeled as one open mesh. 0 for a body with a face on either side, as a pane of glass with both its faces")) \
     SURFACE(subsurface, 36U, 4, subsurface, COLORED EXCHANGE("subsurface_color", "subsurface_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight")) \
     SURFACE(subsurface_radius, 40U, 3, subsurface_radius, EXCHANGE("subsurface_radius_scale", "") PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean free path for each band")) \
     SURFACE(subsurface_scatter_anisotropy, 43U, 1, subsurface_radius, EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the body scatters light in, from backward to forward")) \

@@ -1077,6 +1077,6 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const float roughness = metal::mix(paints.roughness(paints.depth(film), held.roughness), water_roughness, shining);
     const Sheet_light light = lamp;
     const float alpha = metal::is_null_texture(picture) ? 1.0F : metal::saturate(picture.read(at).a);
-    output.write(float4(light(color, slope, roughness) * alpha, alpha), at);
+    write_bound(output, float4(light(color, slope, roughness) * alpha, alpha), at);
     write_bound(surface, float4(height(at) / micrometers, slope, roughness), at);
 }

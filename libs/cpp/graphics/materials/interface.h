@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 #include "atlas.h"
-#include "comparison.h"
+#include "bake.h"
 #include "design.h"
 #include "library.h"
 #include "sampler.h"
@@ -27,7 +27,6 @@ extern "C" {
     MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
     MATERIAL_ATLAS_OPERATIONS(OPERATION) \
-    MATERIAL_COMPARISON_OPERATIONS(OPERATION) \
     MATERIAL_SAMPLER_OPERATIONS(OPERATION) \
     MATERIAL_UNIT_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)

@@ -16,7 +16,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
-#include "graphics/imaging/analysis/optical_flow.h"
+#include "graphics/imaging/analysis/motion.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 }
@@ -114,12 +114,10 @@ auto followed(const benchmark::State& state) -> Work {
         const bool leaves = side(x) != side(std::min(x + 1U, width - 1U)) || (x > 0U && side(x) != side(x - 1U));
         return Texel::of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
     };
-    std::vector<Given> given{{.role = imaging_stripes_role_form, .content = form}};
-    given.resize(1UZ + static_cast<std::size_t>(state.range(2)), {.role = imaging_stripes_role_outlines, .content = outlines});
+    std::vector<Given> given{{.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_form, .content = form}};
+    given.resize(1UZ + static_cast<std::size_t>(state.range(2)), {.role = std::uint32_t{imaging_stripes_role_guides} + imaging_guide_outlines, .content = outlines});
     return {
-        .plan =
-            {imaging_stripes_plan,
-                imaging_stripe_field{.rows = {.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .hand = 0.4F, .following = 1.0F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F}, .motion = {}}},
+        .plan = {imaging_stripes_plan, Stripes{.spacing = 4.0F, .pitch = 1.0F, .stagger = 0.5F, .middle = 0.5F, .reach = 4.0F, .ground = 0.5F, .course = {.hand = 0.4F, .following = 1.0F}}},
         .given = std::move(given),
         .wanted = imaging_stripes_role_stripes,
         .expected = varied

@@ -62,10 +62,10 @@ public enum LayerPosition: Equatable, Sendable {
 // --- [LOOKS]
 
 extension LayerLighting {
-    public static let afternoonSun = falling(SIMD3(0.72, 0.67, 0.49), from: .sun(toward: SIMD3(-0.55, -0.45, 0.70)), room: SIMD3(0.30, 0.33, 0.47))
-    public static let highSun = falling(SIMD3(0.81, 0.79, 0.70), from: .sun(toward: SIMD3(-0.25, -0.80, 0.55)), room: SIMD3(0.21, 0.21, 0.24))
-    public static let softRoom = falling(SIMD3(0.62, 0.58, 0.45), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(0.38, 0.42, 0.55))
-    public static let hardSpot = falling(SIMD3(0.92, 0.89, 0.83), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(0.11, 0.11, 0.13))
+    public static let afternoonSun = falling(SIMD3(0.835, 0.755, 0.604), from: .sun(toward: SIMD3(-0.689, -0.578, 0.438)), room: SIMD3(0.165, 0.245, 0.396))
+    public static let highSun = falling(SIMD3(0.901, 0.855, 0.764), from: .sun(toward: SIMD3(-0.250, -0.360, 0.899)), room: SIMD3(0.099, 0.145, 0.236))
+    public static let softRoom = falling(SIMD3(repeating: 2 / 3), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(repeating: 1 / 3))
+    public static let hardSpot = falling(SIMD3(repeating: 7 / 8), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(repeating: 1 / 8))
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
         let color = { (light: SIMD3<Float>) in Color(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z)) }

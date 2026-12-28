@@ -85,12 +85,13 @@ typedef struct Warp_lens {
 typedef struct SUBJECT(form) Warp_picture {
     Warp_map map;
     warp_reading reading;
-    metal_table_texture plane;
+    metal_table_texture plane MEANING("Null where the shift alone moves the picture");
     metal_packed_float4x4 gain MEANING("Takes the lanes read to the way right, the way down, the frames back and the coverage, for row vectors. Places meet it with 1 in the fourth lane");
-    packed_float2 farthest MEANING("Farthest the plane moves a point, in short sides right and down, for the bound of the chain. 0 where that is not known");
+    packed_float2 farthest MEANING("Farthest the plane and the shift move a point, in short sides right and down, for the bound of the chain. 0 where that is not known");
     metal_sampling_code sampling;
     int32_t reach MEANING("Lobes of the Lanczos filter");
     float carried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the first two lanes that a slope adds to itself as offsets");
+    packed_float2 shift MEANING("Way added right and down, in short sides. It can follow a field that no flat texture holds, as the slopes of simulated waves");
     uint32_t reserved;
 } Warp_picture;
 
@@ -186,10 +187,10 @@ typedef struct Warp_face {
 } Warp_face;
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
-static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
+static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 128U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
 static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == sizeof(field_noise) + 28U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
-static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
+static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, shift) == 116U && __builtin_offsetof(Warp_motion, field) == 32U);
 
 #ifdef __METAL_VERSION__
 
@@ -420,7 +421,8 @@ template <typename Plane>
             return landed();
         }
     };
-    return metal::all(size > 0.0F) ? read() : Warp_point{site.at, 1.0F, 0.0F};
+    const Warp_point found = metal::all(size > 0.0F) ? read() : Warp_point{site.at, 1.0F, 0.0F};
+    return {found.at + site.side() * float2(picture.shift), found.coverage, found.delay};
 }
 
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_motion motion, const metal::texture2d<float> plane, const Warp_site site) -> Warp_point {

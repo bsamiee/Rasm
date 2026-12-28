@@ -77,7 +77,8 @@ public import SwiftUI
         let place = EffectLibrary.pass(
             "effect_pieces_place", textures: lit,
             buffers: [
-                .buffer(sprites), .value(pieces), sorted.map { sorted in .buffer(sorted.keys) } ?? .array([SIMD2<UInt32>.zero]), sorted.map { sorted in .buffer(sorted.counts) } ?? .value(effect_piece_counts()),
+                .buffer(sprites), .value(pieces), sorted.map { sorted in Pass.Argument.buffer(sorted.keys) } ?? .array([SIMD2<UInt32>.zero]),
+                sorted.map { sorted in Pass.Argument.buffer(sorted.counts) } ?? .value(effect_piece_counts()),
                 .array(points.isEmpty ? [SIMD4<Float>.zero] : points)
             ], grid: grid)
         try EffectLibrary.encode([place], into: &graph, label: "Effects.Pieces")
