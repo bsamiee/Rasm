@@ -16,5 +16,8 @@ MATERIAL_STAGE(material_poles);
 MATERIAL_STAGE(material_sawing);
 MATERIAL_STAGE(material_log);
 MATERIAL_STAGE(material_timber);
+MATERIAL_STAGE(material_charring);
+MATERIAL_STAGE(material_greying);
+MATERIAL_STAGE(material_oiling);
 MATERIAL_STAGE(material_strand_board);
 MATERIAL_STAGE(material_plywood);

@@ -48,7 +48,7 @@ typedef struct material_tooling {
 #endif
 } material_tooling;
 
-typedef struct material_charring {
+typedef struct ROLE(finish, 0.5F) material_charring {
     packed_float3 color COLOR("Color of charcoal, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of charcoal") USUAL(0.4F, 0.8F);
     material_fracture_network cracks MEANING("Cracks that open as the skin burns and shrinks");
@@ -57,9 +57,13 @@ typedef struct material_charring {
     float degree PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wood burnt to charcoal, the dense wood burning last");
     float crown PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height a scale of charcoal rises above the cracks around it") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance from a crack over which it rises") USUAL(0.001F, 0.01F);
+#ifdef __METAL_VERSION__
+    auto cracked(const Surface_location along) const -> Fractured;
+#endif
+    STAGE
 } material_charring;
 
-typedef struct material_greying {
+typedef struct ROLE(wear, 0.5F) material_greying {
     packed_float3 color COLOR("Color of cellulose that sun and rain leave behind");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its loose fibers") USUAL(0.6F, 1.0F);
     packed_float3 mildew COLOR("Color of the mildew in open wood");
@@ -71,9 +75,10 @@ typedef struct material_greying {
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of a place the weather reached more or less") USUAL(0.02F, 1.0F);
     float patch_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of such a place along the stem over its width") USUAL(1.0F, 10.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the weather between those places, soft wood taking more of it");
+    STAGE
 } material_greying;
 
-typedef struct material_oiling {
+typedef struct ROLE(finish, 0.3F) material_oiling {
     packed_float3 tint COLOR("Color light keeps on one pass through the oil in wood of half its volume, linear Rec.709");
     packed_float3 filler COLOR("Color of the lime, wax or stain rubbed into the pores");
     float filling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of the pores it fills");
@@ -83,6 +88,7 @@ typedef struct material_oiling {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the skin rubbed oil leaves") USUAL(0.2F, 0.5F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it reflects in a second, wider lobe") USUAL(0.4F, 0.9F);
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe, from the first at 0 to matte at 1");
+    STAGE
 } material_oiling;
 
 typedef struct material_face_wear {
@@ -142,10 +148,12 @@ inline auto material_tooling::operator()(const Surface_state blank,
 
 // --- [FINISHING]
 
-static inline auto recolored(const Wood_sample wood, const Band_spectrum absorbed, const Band_spectrum beneath, const float roughness, const Dual<2> loss) -> Wood_sample {
+static inline auto recolored(const Wood_sample wood, const Band_spectrum absorbed, const Band_spectrum beneath, const float roughness, const Dual<2> loss, const float left_open = 1.0F) -> Wood_sample {
     const auto surface =
         with<&metal_surface_properties::base, &metal_surface_properties::roughness>(wood.state.surface, float4(Pigment{absorbed, 1.0F}.opaque().color(), 1.0F), metal::saturate(roughness));
-    return with<&Wood_sample::state, &Wood_sample::beneath>(wood, wood.state.with<&Surface_state::surface>(surface).raised(-loss), beneath);
+    const Lumen_sample pore = wood.pore * left_open;
+    const auto state = wood.state.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(surface, mix(1.0F - wood.solid, 1.0F, pore.share), pore.depth);
+    return with<&Wood_sample::state, &Wood_sample::pore, &Wood_sample::beneath>(wood, state.raised(-loss), pore, beneath);
 }
 
 static inline auto charred(const material_charring burn, const Wood_sample wood, const Fractured& crack) -> Wood_sample {
@@ -179,7 +187,7 @@ static inline auto greyed(const material_greying weather, const Wood_sample wood
 }
 
 static inline auto oiled(const material_oiling oil, const Wood_sample wood) -> Wood_sample {
-    const float soaked = oil.uptake * metal::mix(1.0F - wood.solid, 1.0F, wood.pore.share.value);
+    const float soaked = oil.uptake * metal::mix(1.0F - wood.solid.value, 1.0F, wood.pore.share.value);
     const float skinned = oil.uptake * (1.0F - wood.pore.share.value);
     const auto held = wood.state.surface;
     const float3 deepened = reflectance_scaled(held.base.rgb, float3(1.0F + oil.deepening * soaked)) * metal::powr(float3(oil.tint), 2.0F * soaked);
@@ -187,9 +195,14 @@ static inline auto oiled(const material_oiling oil, const Wood_sample wood) -> W
         Pigment::from(metal::mix(deepened, float3(oil.filler), metal::max(wood.pore.share.value * oil.filling, oil.veil * metal::saturate(wood.softness().value)))).absorption,
         Pigment::from(held.base.rgb).absorption,
         fourth_mean(held.roughness, oil.roughness, skinned),
-        -(wood.pore.depth * oil.filling));
-    const auto shown = with<&metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
-        wiped.state.surface, metal::mix(held.haze, oil.haze, skinned), metal::mix(held.haze_spread, oil.haze_spread, skinned));
+        -(wood.pore.depth * oil.filling),
+        1.0F - oil.filling);
+    const auto oiled = hazed(wiped.state.surface, oil.haze, oil.haze_spread);
+    const auto scattering = Mixture::of(skinned, {held.haze.a, oil.haze});
+    const auto shown = with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(oiled,
+        float4(scattering.mean(held.haze.rgb, oiled.haze.rgb), metal::mix(held.haze.a, oil.haze, skinned)),
+        scattering.mean(held.haze_roughness, oiled.haze_roughness),
+        scattering.mean(held.haze_anisotropy, oiled.haze_anisotropy));
     return wiped.resurfaced(wiped.state.with<&Surface_state::surface>(shown));
 }
 
@@ -200,5 +213,23 @@ static inline auto rubbed(const material_face_wear rub, const Wood_sample wood) 
     const float polished = held.roughness * (1.0F - rub.burnish * (1.0F - soft.value));
     return recolored(wood, mix(Pigment::from(held.base.rgb).absorption, wood.beneath, bared), wood.beneath, fourth_mean(polished, 1.0F, rub.fuzz * soft.value), soft * rub.erosion);
 }
+
+// --- [SURFACE_SAMPLING]
+
+inline auto material_charring::cracked(const Surface_location along) const -> Fractured {
+    const float farthest = crown > 0.0F ? -metal::log(least_share) * reach : 0.0F;
+    return degree * cracks.aperture > 0.0F ? fractures(material_fractures{.network = cracks, .motion = motion}, along, 1.0F, farthest) : Fractured{.edge = INFINITY, .stock = along};
+}
+
+inline auto material_charring::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_location face = held.unit.own.element != 0U ? held.unit.within : held.site;
+    return degree > 0.0F ? charred(*this, Wood_sample::met(held), cracked({face.point.yxz, face.dx.yxz, face.dy.yxz})).state : held;
+}
+
+inline auto material_greying::operator()(const Surface_state held) const -> Surface_state {
+    return metal::max(degree, checks.pitch) > 0.0F ? greyed(*this, Wood_sample::met(held), branch(held.element, 3U)).state : held;
+}
+
+inline auto material_oiling::operator()(const Surface_state held) const -> Surface_state { return uptake > 0.0F ? oiled(*this, Wood_sample::met(held)).state : held; }
 
 #endif
