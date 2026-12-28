@@ -60,7 +60,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
             const float2 draw = unit_draws(found.element, aggregate.packing.seed, 8U).xy;
             const float coat = metal::max(film * (distinct ? lognormal(adhesion, normal_quantile(draw.x)) : 1.0F) - worn, 0.0F) * float(!distinct || draw.y >= stripping);
             const float shown = 1.0F + expm1(-coat / translucent) * (distinct ? 1.0F : 1.0F - stripping);
-            return Particle_finish{phase_mixed(dry, held.surface, 1.0F - shown), found.textured(face) + coat, film > 0.0F ? shown : 0.0F};
+            return with<&Particle_mineral::surface, &Particle_mineral::relief, &Particle_mineral::wear>(
+                mineral, phase_mixed(dry, held.surface, 1.0F - shown), mineral.relief + found.textured(face) + coat, film > 0.0F ? shown : 0.0F);
         };
         const metal::float3x3 leaning = dip > 0.0F ? turned(metal::cross(held.stock.normal(), float3(bearing(current), 0.0F)), dip) : metal::float3x3(1.0F);
         return aggregate(with<&Particle_bed::state>(bed, held.with<&Surface_state::stock>(leaning * held.stock)), {exposure, depth, hold}, finished);

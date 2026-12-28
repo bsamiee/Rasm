@@ -336,9 +336,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             uint(share > 0.5F ? material_composite_constituent_fiber : material_composite_constituent_resin),
             share > 0.5F ? fibers.state.element : bed.element,
             metal::mix(raw.local_visibility, fibers.state.local_visibility, share) * (1.0F - shadow));
-        const float median = air.grading.diameter();
-        const material_inclusions bubbles{.content = air.volume, .diameter = median, .spread = metal::log2(air.grading.coarsest() / median), .deepest = 1.0F, .seed = branch(air.seed, 1U)};
-        return aired ? plate >> bubbles : plate;
+        return aired ? plate >> material_inclusions{.bodies = air, .deepest = 1.0F} : plate;
     };
 
     // --- [CUT]

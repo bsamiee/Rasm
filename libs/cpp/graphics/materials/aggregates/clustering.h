@@ -54,6 +54,10 @@ static_assert(sizeof(material_clustering) == 96U && alignof(material_clustering)
 
 #ifdef __METAL_VERSION__
 
+struct Even_content {
+    auto operator()(const Surface_location) const -> Dual<2> { return 1.0F; }
+};
+
 struct Crowd {
     Dual<2> content MEANING("Mean content over the pixel, over the stated one");
     float crowded MEANING("Share of the pixel in crowded places") = 0.0F;

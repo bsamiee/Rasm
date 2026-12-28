@@ -121,10 +121,8 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
         const float trapped = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
         const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, trapped, branch(air.seed, face.draw)).pores(face.state.stock);
         const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.coarsest()));
-        const Dual<2> area = hole.occupied_share() * near;
-        const Dual<2> pores = mix(wall.pores, 1.0F, area);
-        const Dual<2> deep = safe_div(wall.pore_depth * wall.pores * (1.0F - area) + hole.front.hollow * area, pores);
-        return wall.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, deep).raised(hole.front.relief * near);
+        const Dual<2> relief = hole.front.relief * near;
+        return hollowed(wall, hole.occupied_share() * near, max(-relief, 0.0F)).raised(relief);
     };
     return pierced((air.volume > 0.0F ? pitted() : wall) >> ties);
 }
