@@ -59,6 +59,7 @@
         <BindingRemap Include="Rasm.Imaging.Shading.Lens" Declaration="Lens" MethodClassName="InternalMetalTypes" />
         <BindingRemap Include="Rasm.Imaging.Media.Stripes" Declaration="Stripes" MethodClassName="Planners" />
         <BindingExport Include="effect_cloud_formed;imaging_aces_rendering_for;imaging_tone_zones_table;scheduling_first_frame" MethodClassName="Planners" />
+        <BindingHeader Include="$(NativeSources)scheduling/ordering.h" MethodClassName="OrderingTypes" Layout="true" Namespace="$(RootNamespace).Commands" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)scheduling/plan.h" MethodClassName="SchedulingTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
         <BindingHeader Include="$(NativeSources)effects/exposure.h;$(NativeSources)effects/particles/populations.h;$(NativeSources)effects/particles/sprites.h;$(NativeSources)effects/volumes/froxels.h" MethodClassName="PopulationTypes" Access="Public" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Patterns;Rasm.Imaging.Shading" Plans="exclude" />
         <BindingAccess Include="effect_population_layer_scene" Access="Internal" />

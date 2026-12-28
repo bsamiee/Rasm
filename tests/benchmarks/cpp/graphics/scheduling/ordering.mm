@@ -48,7 +48,7 @@ auto words(std::span<const Pair> pairs) -> std::vector<std::uint32_t> {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 auto compacted(std::uint32_t count) -> Work {
-    auto flags = drawn((count / 4UZ + 1UZ) * 4UZ, 1U);
+    auto flags = drawn(count, 1U);
     auto places = std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return flags[at] != 0U; }) | std::ranges::to<std::vector>();
     return {
         .plan = {scheduling_sum_plan, scheduling_sum{.capacity = count}},

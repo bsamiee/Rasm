@@ -20,6 +20,10 @@ enum { scheduling_group_threads = 256, scheduling_sum_block = 1024, scheduling_s
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct scheduling_list {
+    uint32_t capacity MEANING("Most links, one for each element");
+} scheduling_list;
+
 typedef struct scheduling_list_rank {
     uint32_t link MEANING("Next row to visit, all bits set at the end of a list");
     uint32_t last MEANING("Last element visited");
@@ -46,7 +50,7 @@ typedef struct scheduling_sort {
 } scheduling_sort;
 
 typedef struct scheduling_sum {
-    uint32_t capacity MEANING("Most counts. Their buffer holds one place more, where the total goes, rounded up to 16 bytes");
+    uint32_t capacity MEANING("Most counts. The sums hold one more place for the total, rounded up to 16 bytes");
 } scheduling_sum;
 
 typedef struct scheduling_sort_round {
@@ -62,6 +66,12 @@ typedef enum __attribute__((enum_extensibility(closed))) scheduling_index_role :
     scheduling_index_role_sorted MEANING("Pairs by bucket, those of one bucket in the order they came")
 } scheduling_index_role;
 
+typedef enum __attribute__((enum_extensibility(closed))) scheduling_list_role : uint32_t {
+    scheduling_list_role_count MEANING("How many links there are, where the GPU counted them. Without it the capacity holds"),
+    scheduling_list_role_links MEANING("Index of the next element for each, all bits set at the end of a list"),
+    scheduling_list_role_ranks MEANING("One rank for each element, in the order of the links")
+} scheduling_list_role;
+
 typedef enum __attribute__((enum_extensibility(closed))) scheduling_sort_role : uint32_t {
     scheduling_sort_role_count MEANING("How many pairs there are, where the GPU counted them. Without it the capacity holds"),
     scheduling_sort_role_pairs,
@@ -75,7 +85,7 @@ typedef enum __attribute__((enum_extensibility(closed))) scheduling_sum_role : u
     scheduling_sum_role_places MEANING("Places of the entries that count, in order, where every count is 0 or 1")
 } scheduling_sum_role;
 
-static_assert(sizeof(scheduling_list_rank) == 16U);
+static_assert(sizeof(scheduling_list) == 4U && sizeof(scheduling_list_rank) == 16U);
 static_assert(sizeof(scheduling_index) == 8U && sizeof(scheduling_sort) == 16U && sizeof(scheduling_sum) == 4U && sizeof(scheduling_sort_round) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -83,6 +93,8 @@ static_assert(sizeof(scheduling_index) == 8U && sizeof(scheduling_sort) == 16U &
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]] size_t scheduling_index_plan(const scheduling_index* index, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] size_t scheduling_list_plan(const scheduling_list* list, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] size_t scheduling_sort_plan(const scheduling_sort* sort, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

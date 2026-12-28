@@ -21,10 +21,10 @@ struct Block_entries {
     uint first;
     uint4 own;
 
-    static auto of(const device uint4* const values, const uint count, const uint place) -> Block_entries {
+    static auto of(const device uint* const values, const uint count, const uint place) -> Block_entries {
         const uint first = place * uint(sizeof(uint4) / sizeof(uint));
-        const uint4 held = first < count ? values[place] : uint4(0U);
-        return {place, first, metal::select(uint4(0U), held, first + uint4(0U, 1U, 2U, 3U) < count)};
+        const auto at = [&](const uint lane) { return first + lane < count ? values[first + lane] : 0U; };
+        return {place, first, uint4(at(0U), at(1U), at(2U), at(3U))};
     }
 
     auto sum() const -> uint { return (own.x + own.y) + (own.z + own.w); }
@@ -57,6 +57,12 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
 
 // --- [LISTS]
 
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_list_starts(
+    device scheduling_list_rank* const starts [[buffer(0)]], const device uint* const links [[buffer(1)]], constant uint& count [[buffer(2)]]) {
+    const uint element = grid_index().x;
+    element < count ? void(starts[element] = scheduling_list_rank::from(element, links[element])) : void();
+}
+
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_list_ranks(device scheduling_list_rank* const ranks [[buffer(0)]],
     const device scheduling_list_rank* const held [[buffer(1)]],
     constant uint& count [[buffer(2)]],
@@ -78,7 +84,7 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
 // --- [SUMS]
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_reduce(device uint* const totals [[buffer(0)]],
-    const device uint4* const values [[buffer(1)]],
+    const device uint* const values [[buffer(1)]],
     constant uint& count [[buffer(2)]],
     const uint local_group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],
@@ -95,7 +101,7 @@ static inline auto sort_digit(const scheduling_sort_round round, const uint key)
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void scheduling_sum_scan(device uint4* const sums [[buffer(0)]],
-    const device uint4* const values [[buffer(1)]],
+    const device uint* const values [[buffer(1)]],
     const device uint* const carries [[buffer(2)]],
     constant uint& count [[buffer(3)]],
     const uint local_group [[threadgroup_position_in_grid]],
