@@ -24,7 +24,7 @@ MATERIAL_STAGE(material_dust);
 
 MATERIAL_STAGE(material_weathering);
 MATERIAL_STAGE(material_fading);
-MATERIAL_STAGE(material_rising_damp);
+MATERIAL_LOSS(material_rising_damp);
 MATERIAL_STAGE(material_frost);
 MATERIAL_STAGE(material_growth);
 MATERIAL_STAGE(material_community);
