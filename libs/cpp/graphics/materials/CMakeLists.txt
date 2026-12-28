@@ -32,8 +32,18 @@ foreach(library IN LISTS libraries)
     target_exports(${library} material_)
     target_link_libraries(
         ${library}
-        PUBLIC rasm-meshes
-        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling-abi rasm-shading rasm-vector utf8proc::utf8proc
+        PRIVATE
+            "$<BUILD_LOCAL_INTERFACE:rasm-meshes-objects>"
+            cavalier-contours::cavalier-contours
+            glaze::glaze
+            magic_enum::magic_enum
+            rasm-imaging
+            rasm-outcomes
+            rasm-parameters
+            rasm-scheduling-abi
+            rasm-shading
+            rasm-vector
+            utf8proc::utf8proc
     )
     install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endforeach()

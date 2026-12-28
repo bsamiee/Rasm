@@ -255,7 +255,8 @@ Shared libraries serve runtimes outside C++ and Swift, which load one file:
 - Undefined symbols fail the link on every system. Sanitizer presets skip that check on Linux, where the program supplies their runtime
 - `target_components` loads static libraries whole, as nothing in the library calls the functions it exports for them
 - Components bring the packages they link publicly, and a consumer of the library needs none of them installed
-- Compose a library of one `OBJECT` target where its suites link the same units
+- Compose a library of one `OBJECT` target where its suites or other libraries link the same units
+- Both material libraries link `rasm-meshes-objects` privately. A host that calls `mesh_` functions links `rasm-meshes` directly. Only mesh records cross the material interface
 - Shared libraries of one project publish the same headers, as they share one `interface_digest.h`
 - Each looks for the shared libraries it links beside itself, installed or copied from the build. Put them in one folder
 
