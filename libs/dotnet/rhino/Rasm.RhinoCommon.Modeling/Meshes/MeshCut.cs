@@ -85,8 +85,8 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     private Seq<GeometryBase> Guides
         => this switch {
-            ByMeshes cut => cut.Cutters.Map(static GeometryBase (cutter) => cutter).Strict(),
-            ByPolylines cut => cut.Curves.Map(static GeometryBase (curve) => curve).Strict(),
+            ByMeshes cut => [.. cut.Cutters],
+            ByPolylines cut => [.. cut.Curves],
             BySelf or ByPlane or Plain or Partitioned or Batched or ExtractNonManifoldEdges or Duplicates or ExtractFaces => [],
         };
 
@@ -147,6 +147,9 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) => Operations.Abandonable(meshes, held => Combined(conditions, held));
 
+    internal static IO<Mesh> Appended(Seq<Mesh> meshes)
+        => Scopes.Transfer(static () => new Mesh(), whole => IO.lift(() => whole.Append(meshes)).Bind(_ => Calls.Of(() => whole)));
+
     private unsafe IO<Shapes<Mesh>> Combined(Conditions conditions, Seq<Mesh> meshes) {
         Seq<int> indices = toSeq(Range(0, meshes.Count));
         Seq<IO<Mesh>> copies = meshes.Map(static mesh => Calls.Copied(mesh));
@@ -160,7 +163,7 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                     fixed (rhino_color* defaults = colors)
                         return ModelingNative.rhino_meshes_join((ON_Geometry**)first, (nuint)inputs.Length, defaults, (nuint)colors.Length, (ON_Geometry**)made);
                 }, meshes))
-                : Scopes.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Calls.Of(() => joined))))
+                : Appended(meshes))
                 .Map(joined => new Shapes<Mesh>(joined) { Sources = [indices] }),
             MatchedEdges match when !double.IsFinite(match.Distance) || match.Distance < 0d =>
                 IO.fail<Shapes<Mesh>>(Fault.Of(RhinoReason.OutOfRange, match.Distance)),

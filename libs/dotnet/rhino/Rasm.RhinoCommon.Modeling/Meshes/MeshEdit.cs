@@ -82,14 +82,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         int removed = mesh.Faces.RemoveZeroAreaFaces(ref repaired);
         return removed < 0 ? removed : removed + repaired;
     });
-    public static MeshEdit CullDuplicateFaces { get; } = new Plain(nameof(CullDuplicateFaces), static mesh => {
-        using Mesh? extracted = mesh.Faces.ExtractDuplicateFaces();
-        return extracted?.Faces.Count ?? 0;
-    });
-    public static MeshEdit CullHangingFaces { get; } = new Plain(nameof(CullHangingFaces), static mesh => {
-        using Mesh? extracted = mesh.ExtractNonManifoldEdges(selective: true);
-        return extracted?.Faces.Count ?? 0;
-    });
+    public static MeshEdit CullDuplicateFaces { get; } = new Plain(nameof(CullDuplicateFaces), static mesh => Dropped(mesh.Faces.ExtractDuplicateFaces()));
+    public static MeshEdit CullHangingFaces { get; } = new Plain(nameof(CullHangingFaces), static mesh => Dropped(mesh.ExtractNonManifoldEdges(selective: true)));
     public static MeshEdit FaceOutward { get; } = new Plain(nameof(FaceOutward), static mesh => Outward(mesh).Return(0L));
     public static MeshEdit UnifyNormals { get; } = new Plain(nameof(UnifyNormals), static mesh => mesh.UnifyNormals());
     public static MeshEdit ComputeNormals { get; } = new Plain(nameof(ComputeNormals), static mesh =>
@@ -110,13 +104,15 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
     public sealed record UnweldAt(Seq<ComponentIndex> Components) : MeshEdit {
         public bool ModifyNormals { get; init; } = true;
 
-        internal IO<Unit> Applied(Mesh mesh)
-            => IO.lift(() => mesh.Within(Components)).Bind(held => (held, held.Map(static component => component.Index).Strict()) switch {
-                ([{ ComponentIndexType: ComponentIndexType.MeshTopologyEdge and var kind }, ..], var at) when held.ForAll(component => component.ComponentIndexType == kind) =>
-                    Calls.Accepted(() => mesh.UnweldEdge(at, ModifyNormals)),
-                ([{ ComponentIndexType: ComponentIndexType.MeshTopologyVertex and var kind }, ..], var at) when held.ForAll(component => component.ComponentIndexType == kind) =>
-                    Calls.Accepted(() => UnweldTopologyVertices(owner: null, Interop.NativeGeometryNonConstPointer(mesh), at.Count, [.. at], ModifyNormals)),
-                _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, Components)),
+        internal Fin<Unit> Applied(Mesh mesh)
+            => mesh.Within(Components).Bind(held => {
+                int[] at = [.. held.Map(static component => component.Index)];
+                return held.Map(static component => component.ComponentIndexType).Distinct().Strict() switch {
+                    [ComponentIndexType.MeshTopologyEdge] => Fault.Unless(mesh.UnweldEdge(at, ModifyNormals), RhinoReason.Declined, this),
+                    [ComponentIndexType.MeshTopologyVertex] =>
+                        Fault.Unless(UnweldTopologyVertices(owner: null, Interop.NativeGeometryNonConstPointer(mesh), at.Length, at, ModifyNormals), RhinoReason.Declined, this),
+                    _ => Fault.Of(RhinoReason.Mismatched, Components),
+                };
             });
     }
 
@@ -190,9 +186,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 from shells in Scopes.Acquired(Calls.Many(() => mesh.SplitDisjointPieces()))
                 let kept = shells.Filter(shell => shell.Faces.Count >= Faces && shell.GetBoundingBox(accurate: false).Diagonal.Length >= Diameter).Strict()
                 from present in IO.lift(Fault.Unless(!kept.IsEmpty, RhinoReason.Missing, this))
-                from joined in kept.Count == shells.Count
-                    ? IO.pure(mesh)
-                    : Scopes.Transfer(static () => new Mesh(), whole => IO.lift(() => whole.Append(kept)).Map(_ => whole))
+                from joined in kept.Count == shells.Count ? IO.pure(mesh) : MeshCombination.Appended(kept)
                 select joined).Bracket();
     }
 
@@ -268,7 +262,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         public Option<LoopFormula> Loop { get; init; }
         public CreaseEdges NakedEdges { get; init; } = CreaseEdges.Auto;
 
-        public IO<(Mesh Mesh, Seq<int> Vertices)> Tracked(Mesh mesh) => Calls.OnGeometry([mesh], MeshRefinement.Refined(mesh, this, track: true));
+        public IO<(Mesh Mesh, Seq<int> Vertices)> Tracked(Mesh mesh) => Operations.Detached(Seq(mesh), held => MeshRefinement.Refined(held[0], this, track: true));
     }
 
     public sealed record Reduce(int Faces) : MeshEdit {
@@ -350,7 +344,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                         return Edited(mesh, rhino_mesh_edit_kind.weld_edges, new() { weld = new() { edges = first, count = (nuint)held.Count } });
                 }))),
             Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
-            UnweldAt unweld => Step.Write<Mesh>(unweld.Applied),
+            UnweldAt unweld => Step.Write<Mesh>(mesh => IO.lift(() => unweld.Applied(mesh))),
             CombineIdentical combine => Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
             Align { Vertices.IsEmpty: true } align => Counted(mesh => mesh.Vertices.Align(align.Distance, align.OnlyNaked, align.Average)),
             Align align => Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) => {
@@ -447,6 +441,10 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
     private static Fin<Seq<ComponentIndex>> Corners(Mesh mesh, Seq<ComponentIndex> corners)
         => Calls.Each(corners, static (corner, index) => Fault.Ensure(corner,
             static held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, index)).Bind(held => mesh.Within(held));
+
+    private static long Dropped(Mesh? extracted) {
+        using (extracted) return extracted?.Faces.Count ?? 0L;
+    }
 
     private static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
 

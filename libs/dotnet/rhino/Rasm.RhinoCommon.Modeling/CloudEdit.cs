@@ -79,12 +79,15 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     private static Fin<Vector3d[]> Estimated(PointCloud cloud, int count, double tolerance, CancellationToken token) {
         Point3d[] points = cloud.GetPoints() ?? [];
         return Fault.Unless(count > 0 && count <= points.Length, RhinoReason.OutOfRange, (count, points.Length)).Bind(_ => {
-            int[] near = Nearest(cloud, points, count, token);
+            int[] near = new int[checked(points.Length * count)];
+            IEnumerable<int[]> found = RTree.PointCloudKNeighbors(cloud, points.TakeWhile(_ => !token.IsCancellationRequested), count);
+            using (found as IDisposable) found.ForEach((row, at) => row.CopyTo(near, at * count));
+            token.ThrowIfCancellationRequested();
             Vector3d[] normals = new Vector3d[points.Length];
             ignore(Parallel.For(0, points.Length, new ParallelOptions { CancellationToken = token }, at =>
                 normals[at] = Normal(System.Array.ConvertAll(near[(at * count)..((at + 1) * count)], index => points[index]))));
             Seq<int> flat = toSeq(normals.Index().Where(static row => row.Item.IsZero).Select(static row => row.Index)).Strict();
-            return Fault.Unless(flat.IsEmpty, RhinoReason.Declined, flat).Map(_ => Outward(points, Aligned(normals, near, count, token), normals, token));
+            return Fault.Unless(flat.IsEmpty, RhinoReason.Declined, flat).Map(_ => Oriented(points, normals, near, count, token));
         });
 
         Vector3d Normal(Point3d[] near)
@@ -95,19 +98,10 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
                     : Vector3d.Zero;
     }
 
-    private static int[] Nearest(PointCloud cloud, Point3d[] points, int count, CancellationToken token) {
-        int[] near = new int[checked(points.Length * count)];
-        IEnumerable<int[]> found = RTree.PointCloudKNeighbors(cloud, points.TakeWhile(_ => !token.IsCancellationRequested), count);
-        using IDisposable? tree = found as IDisposable;
-        found.ForEach((row, at) => row.CopyTo(near, at * count));
-        token.ThrowIfCancellationRequested();
-        return near;
-    }
-
-    private static int[] Aligned(Vector3d[] normals, int[] near, int count, CancellationToken token) {
+    private static Vector3d[] Oriented(Point3d[] points, Vector3d[] normals, int[] near, int count, CancellationToken token) {
         const int Bends = 1024;
-        int[] parent = [.. Enumerable.Range(0, normals.Length)];
-        bool[] turned = new bool[normals.Length];
+        int[] parent = [.. Enumerable.Range(0, points.Length)];
+        bool[] turned = new bool[points.Length];
         int[] starts = new int[Bends + 1];
         int[] order = new int[near.Length];
 
@@ -116,14 +110,20 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
         for (int slot = 0; slot < near.Length; slot++) order[starts[Bend(slot)]++] = slot;
         token.ThrowIfCancellationRequested();
         foreach (int slot in order) Join(slot / count, near[slot]);
-        token.ThrowIfCancellationRequested();
-        return [.. normals.Select((normal, at) => {
-            (int root, bool opposed) = Root(at);
-            normals[at] = opposed ? -normal : normal;
-            return root;
-        })];
+
+        foreach (IGrouping<int, int> patch in Enumerable.Range(0, points.Length).GroupBy(at => Root(at).Root)) {
+            token.ThrowIfCancellationRequested();
+            Point3d origin = points[patch.Key];
+            Point3d center = origin + patch.Aggregate(Vector3d.Zero, (sum, at) => sum + (points[at] - origin)) / patch.Count();
+            int far = patch.MaxBy(at => points[at].DistanceToSquared(center));
+            bool inward = Aligned(far) * (points[far] - center) < 0d;
+            foreach (int at in patch) normals[at] = inward ? -Aligned(at) : Aligned(at);
+        }
+        return normals;
 
         int Bend(int slot) => int.Clamp((int)(Bends * (1d - double.Abs(normals[slot / count] * normals[near[slot]]))), 0, Bends - 1);
+
+        Vector3d Aligned(int at) => Root(at).Opposed ? -normals[at] : normals[at];
 
         void Join(int from, int to) {
             (int first, bool left) = Root(from);
@@ -142,17 +142,5 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             }
             return (at, opposed);
         }
-    }
-
-    private static Vector3d[] Outward(Point3d[] points, int[] patches, Vector3d[] normals, CancellationToken token) {
-        foreach (IGrouping<int, int> patch in Enumerable.Range(0, points.Length).GroupBy(at => patches[at])) {
-            token.ThrowIfCancellationRequested();
-            Point3d origin = points[patch.Key];
-            Point3d center = origin + patch.Aggregate(Vector3d.Zero, (sum, at) => sum + (points[at] - origin)) / patch.Count();
-            int far = patch.MaxBy(at => points[at].DistanceToSquared(center));
-            bool inward = normals[far] * (points[far] - center) < 0d;
-            foreach (int at in patch) normals[at] = inward ? -normals[at] : normals[at];
-        }
-        return normals;
     }
 }

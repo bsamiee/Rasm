@@ -68,7 +68,8 @@ public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : ISingl
         => from token in cancelToken
            from steps in IO.lift(() => Steps.Map(edit => edit.Stepped(conditions.Until(token))).Strict())
            from edited in Steps.ForAll(static edit => edit.SelfContained)
-               ? Operations.Abandonable(Seq(subject), held => Edited(held[0], steps))
+               ? Operations.Abandonable(Seq(subject), held => Edited(held[0], steps),
+                   owned: held => (Stage with { Copy = IO.pure, Unchanged = static (_, _) => false }).Apply(held[0], steps))
                : Apply(subject, steps)
            select edited;
 
@@ -107,13 +108,14 @@ public static class Operations {
             ? sources.MapM(static source => source.IsDocumentControlled ? Scopes.Acquired(Calls.Copied(source)) : IO.pure(source)).Bind(work).Bracket()
             : Calls.OnGeometry([.. sources], work(sources)));
 
-    internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase where TOut : IDisposable
+    internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work, Func<Seq<T>, IO<TOut>>? owned = null) where T : GeometryBase where TOut : IDisposable
         => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled
             ? Detached(sources, work)
             : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => (long)source.MemoryEstimate())))
                from room in IO.liftAsync(() => Room(size, scope.Token))
                from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
-               from running in Session.Detached(Scopes.Acquired(IO.pure(copies)).Bind(work).Bracket()).Scoped(Some(scope))
+               from running in Session.Detached((owned ?? work)(copies).Ensuring(ended =>
+                   IO.lift(() => Calls.Disposed(copies.Filter(copy => !ended.Map(made => ReferenceEquals(made, copy)).IfFail(false)))))).Scoped(Some(scope))
                from outcome in IO.liftAsync(() => Awaited(running, size, scope.Token))
                from made in IO.lift(outcome)
                select made).Uninterrupted);
