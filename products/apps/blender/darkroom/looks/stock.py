@@ -117,7 +117,7 @@ looks: Final[Mapping[str, Look[LayerStack]]] = MappingProxyType({
             graded(1.12),
             Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=replace(Halftone().mono, color=(0.08, 0.075, 0.07, 1.0))),
         ),
-        "High Key": (mixed(Bloom(scatter=0.04, size=0.22), 0.4), Exposure(stops=0.85), balanced(5800.0), graded(0.88, offset=0.015), Saturation(saturation=0.82)),
+        "High Key": (mixed(Bloom(size=0.22), 0.4), Exposure(stops=0.85), balanced(5800.0), graded(0.88, offset=0.015), Saturation(saturation=0.82)),
         "Archival Print": (graded(0.96, offset=0.012, gain=(1.02, 1.0, 0.96)), Saturation(saturation=0.86), mixed(FilmGrain(strength=0.035), 0.4), film("Film Nostalgia")),
         "Warm Plaster": (mixed(Bloom(scatter=0.035, size=0.2), 0.35), Exposure(stops=0.3), balanced(7100.0), graded(0.95, gain=(1.04, 1.0, 0.94)), Saturation(saturation=0.88, vibrance=0.06)),
         "Cool Steel": (Exposure(stops=0.1), balanced(4900.0), TonalZones(contrast=1.1), graded(1.15, gain=(0.94, 0.98, 1.04)), Saturation(saturation=0.82)),

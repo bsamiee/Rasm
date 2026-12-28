@@ -17,8 +17,7 @@ from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.baking import CorrectionFile
 from rasm.compositing.color.luts import reloaded
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
-from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, stated
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.datablocks.rna.enums import enum_items, EnumItem
@@ -51,7 +50,7 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
     @property
     def correction(self) -> PyOpenColorIO.CDLTransform:
         """The same values as a transform of OpenColorIO."""
-        return PyOpenColorIO.CDLTransform(slope=self.slope, offset=self.offset, power=self.power, sat=self.saturation)
+        return PyOpenColorIO.CDLTransform(slope=stated(self.slope), offset=stated(self.offset), power=stated(self.power), sat=stated(self.saturation))
 
     @property
     @override
@@ -69,10 +68,9 @@ class Imported(EffectForm):
     correction: Annotated[str, bpy.props.EnumProperty(name="Correction", items=())]
 
 
-class Exported(CorrectionFile):
+class Exported(CorrectionFile, EffectForm):
     """Correction written to a file, alone or between its conversions."""
 
-    name: Annotated[str, bpy.props.StringProperty(name="Entry", description="Compositor entry name")]
     convert: Annotated[
         bool, bpy.props.BoolProperty(name="Include Colorspaces", description="Write the conversions from scene linear and back as well, for programs that apply the file to scene-linear pictures")
     ]
@@ -121,7 +119,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
     return (
         EffectForm
         .placed(call, cdl)
-        .bind(PlacedEffect.read)
+        .bind(lambda placed: placed.read())
         .bind(lambda held: operations(held.record))
         .bind(lambda built: CorrectionFile.output(properties).written({call.paths[0]: built}))
         .map(Finished.wrote)

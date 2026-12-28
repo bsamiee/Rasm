@@ -298,7 +298,7 @@ def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
         return lens.st_map(camera).bind(saved)
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
-        lens = EffectForm.placed(call, lens_distortion).bind(PlacedEffect.read).map(lambda held: held.record)
+        lens = EffectForm.placed(call, lens_distortion).bind(lambda placed: placed.read()).map(lambda held: held.record)
         whole = msgspec.structs.replace(Framing.of(scene.render), extent=Whole()).rendered()
         return combined(lens, whole.map(lambda framing: framing.rasters(framing)[1])).bind(written)
 

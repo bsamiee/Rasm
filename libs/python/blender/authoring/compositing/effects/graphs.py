@@ -14,7 +14,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix, ResultOverBase
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix, ResultOverBase, stated
 from rasm.compositing.operations.blending import mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
 from rasm.datablocks.ids.references import IdName
@@ -79,7 +79,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
 
     def window(self, spec: OpenImageIO.ImageSpec, /) -> tuple[Rectangle, tuple[float, float]]:
         """Returns the rectangle a captured image covers in the camera frame, and the size of that frame, over its greater side."""
-        aspect, scale = float(self.aspect), float(self.scale)
+        aspect, scale = stated(self.aspect), stated(self.scale)
         greater = max(spec.full_width * aspect, spec.full_height) * scale
         margin = (1.0 - scale) / 2.0
         return (

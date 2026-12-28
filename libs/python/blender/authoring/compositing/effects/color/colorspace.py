@@ -16,7 +16,6 @@ from rasm.compositing.color.luts import reloaded, TILES
 from rasm.compositing.color.transform_nodes import transform_nodes
 from rasm.compositing.color.transforms import converted_color, pointwise_color
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, FromFile, Mix
-from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.panels.fields import FilePath
@@ -136,7 +135,7 @@ def reference(config: PyOpenColorIO.Config, space: str, /) -> Outcome[PyOpenColo
 
 def reload_lut(call: Call[EffectForm]) -> Outcome[OperatorResult]:
     """Read the file of this effect again."""
-    rebuilt = EffectForm.placed(call, lut).bind(PlacedEffect.rebuild)
+    rebuilt = EffectForm.placed(call, lut).bind(lambda placed: placed.rebuild())
     return rebuilt.map(lambda changed: Finished() if changed else Cancelled(reason=f"The file of {call.properties.name} has not changed"))
 
 

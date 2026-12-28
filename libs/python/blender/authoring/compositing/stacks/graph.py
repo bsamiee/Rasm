@@ -11,9 +11,9 @@ from expression import Ok, option, Some
 import msgspec
 
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.compositing.effects.declaration import CompositorEffect, Entry, LightTermEffect
 from rasm.compositing.effects.graphs import effect_group, FRAME_INPUTS, FRAME_SOCKETS, GroupContext
-from rasm.compositing.operations.blending import mixed_back
+from rasm.compositing.operations.blending import Blend, mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import luminance_group
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, LayerStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
@@ -110,12 +110,12 @@ def _composed(
         ports = offered.get(layer.node, {})
 
         def filtered(source: Recombined) -> Outcome[TermFilter | None]:
-            found = next(((entry, effect.terms) for entry, effect, _ in held if effect.terms is not None), None)
+            found = next(((entry, entry.record) for entry, _, _ in held if isinstance(entry.record, LightTermEffect)), None)
             if found is None:
                 return Ok(None)
-            entry, terms = found
-            blend = None if entry.blend is None else replace_controls(entry.blend, reads, entry.key, Entry.blend)
-            return terms(source, Entry(replace_controls(entry.record, reads, entry.key), blend=blend, key=entry.key), luminance)
+            entry, record = found
+            blend = replace_controls(Blend() if entry.blend is None else entry.blend, reads, entry.key, Entry.blend)
+            return replace_controls(record, reads, entry.key).term_filter(source, blend.opacity, luminance)
 
         match layer.source:
             case Adjustment():

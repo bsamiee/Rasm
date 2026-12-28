@@ -11,7 +11,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.compositing.effects.declaration import DerivedInputs
+from rasm.compositing.effects.declaration import DerivedInputs, stated
 from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Keyframes
@@ -54,11 +54,8 @@ class RandomPattern(msgspec.Struct, frozen=True, kw_only=True):
 
     def at(self, scene: bpy.types.Scene, /) -> tuple[int, int]:
         """Returns the seed, and the number of the pattern at the current frame of a scene, from a record holding values."""
-        match self.seed, self.hold:
-            case int(seed), int(hold):
-                return seed, scene.frame_current // hold if hold else 0
-            case bound:
-                raise TypeError(f"seed and hold read {bound}, not values")
+        hold = stated(self.hold)
+        return stated(self.seed), scene.frame_current // hold if hold else 0
 
 
 class Clock(msgspec.Struct, frozen=True, kw_only=True):
@@ -74,11 +71,8 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, frame: float) -> float:
         """Returns scene `frame` held to the first frame of its hold, from a clock holding values."""
-        match self.hold:
-            case int(hold):
-                return float(hold * floor(frame / hold))
-            case bound:
-                raise TypeError(f"hold reads {bound.kind.__name__}, not a value")
+        hold = stated(self.hold)
+        return float(hold * floor(frame / hold))
 
     def clock(self, frame: float, rate_fps: float) -> float:
         """Returns clock units at held scene `frame` under `rate_fps` scene frames per second, from a clock holding values."""
@@ -86,11 +80,7 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def elapsed(self, frames: float, rate_fps: float) -> float:
         """Returns clock units that pass in `frames` under `rate_fps` scene frames per second, from a clock holding values."""
-        match self.speed:
-            case float() | int() as speed:
-                return speed * frames / rate_fps
-            case bound:
-                raise TypeError(f"speed reads {bound.kind.__name__}, not a value")
+        return stated(self.speed) * frames / rate_fps
 
     def timed(self, scene: bpy.types.Scene) -> float:
         """Returns clock units at the scene's current frame, subframe included, under its frame rate."""

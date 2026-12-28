@@ -1,6 +1,6 @@
 """Curves and color ramps artists draw on an effect, read by compositor nodes and marked at measured values."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from itertools import starmap
 from typing import Final
@@ -10,7 +10,7 @@ from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.structs import find_struct
-from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, math
+from rasm.nodes.expressions.values import clamp, combine_color, elementwise, Expr, Input, math
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import ColorRamp, CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
@@ -41,11 +41,12 @@ def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
             raise TypeError(shape)
 
 
-def ramp(shape: Input[ColorRamp], position: Input, /) -> Expr:
+def ramp(shape: Input[ColorRamp], position: Input[float], /) -> Expr:
     """Returns the color a ramp has at a position, whether the closure of its socket or the stops themselves."""
     match shape:
         case Expr():
-            return Closure(value=shape, arguments={"Value": 0.0}, results={"Value": (0.0, 0.0, 0.0, 1.0)})({"Value": position})["Value"]
+            taken: Mapping[str, Input[float]] = {"Value": 0.0}
+            return Closure(value=shape, arguments=taken, results={"Value": combine_color(0.0, 0.0, 0.0)})({"Value": position})["Value"]
         case ColorRamp():
             return shape.node(position)
 
@@ -65,7 +66,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
 # --- [EDITING]
 
 
-def mark_curves(owner: GroupUser, namespace: str, places: dict[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
+def mark_curves(owner: GroupUser, namespace: str, places: Mapping[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
     """Adds a point at each place of each curve an owner shows, on the curve as it stands, so the picture stays until a point moves.
 
     `places` holds one row of positions per curve of a control. A place beside a point gets none.
