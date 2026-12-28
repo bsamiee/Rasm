@@ -77,7 +77,14 @@ typedef struct SUBJECT(variation) imaging_print_press {
     auto deepened(float tone) const -> float;
     auto laid(float inside, float texel, float variation) const -> float;
     auto starved(float2 uv) const -> float;
-    auto reach() const -> float;
+#endif
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+    auto reach() const -> float {
+        const float ridge = rim_gain != 0.0F ? 5.0F * rim : 0.0F;
+        const float pale = gap_loss > 0.0F ? 2.2F * gap : 0.0F;
+        const float edge = ridge > pale ? ridge : pale;
+        return edge > rounding ? edge : rounding;
+    }
 #endif
 } imaging_print_press;
 
@@ -313,9 +320,10 @@ template <typename Value>
 
 template <typename State, typename Look, typename Step>
 [[gnu::always_inline]] static inline auto fold_plates(const device imaging_print_process& process, const State start, const Look look, const Step step) -> State {
-    return fold(Steps<(imaging_plate_limit_count + 3U) / 4U>(print_groups(process)), start, [&](const uint group, const State held) {
+    return fold(Steps<(imaging_plate_limit_count + 3U) / 4U>(print_groups(process)), start, [&](const uint group, const State& held) __attribute__((always_inline)) {
         const auto seen = look(group);
-        return fold(Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const State under) { return step(4U * group + lane, lane, seen, under); });
+        return fold(
+            Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const State& under) __attribute__((always_inline)) { return step(4U * group + lane, lane, seen, under); });
     });
 }
 
@@ -375,8 +383,6 @@ inline auto imaging_print_press::starved(const float2 uv) const -> float {
     const float2 side(lean);
     return starvation + metal::dot(metal::abs(side), metal::select(1.0F - uv, uv, side > 0.0F));
 }
-
-inline auto imaging_print_press::reach() const -> float { return metal::max3(rim_gain != 0.0F ? 5.0F * rim : 0.0F, gap_loss > 0.0F ? 2.2F * gap : 0.0F, rounding); }
 
 inline auto imaging_print_plate::tinted(const float tone) const -> float {
     const float3 flat(tints);
@@ -552,8 +558,9 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
     const float texel = process.texel_size;
     const float2 place = point * texel + float2(halftone.corner);
     const uint chance = seeded(process.screen);
-    const auto struck = [&](const uint index, const float tone, const Laid_inks held) {
+    const auto struck = [&](const uint index, const uint lane, const float4 tones, const Laid_inks& held) __attribute__((always_inline)) {
         const device imaging_print_plate& plate = plates[index];
+        const float tone = plate.tinted(tones[lane]);
         const imaging_print_screen screen = plate.screen;
         const float spread = plate.press.spread;
         const float2 at = plate_place(process, index, place);
@@ -570,7 +577,7 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, plate.press.area(tone), spread), share, screen.contrast(process.stock.spread));
-        const auto over = [&] {
+        const auto over = [&]() __attribute__((always_inline)) {
             const Ink_layer ink = solved_ink(halftone.inks, index);
             const float film = plate.press.deepened(tone);
             const Laid_ink near = laid_ink(plate, ink, held.near, share, film);
@@ -580,9 +587,7 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         return share > 0.0F || around > 0.0F ? over() : held;
     };
     const auto toned = [&](const uint group) { return separated(color.rgb, halftone.films, imaging_separation_table_side, group); };
-    const Printed_light light = fold_plates(process, Laid_inks{}, toned, [&](const uint index, const uint lane, const float4 tones, const Laid_inks under) {
-        return struck(index, plates[index].tinted(tones[lane]), under);
-    }).light;
+    const Printed_light light = fold_plates(process, Laid_inks{}, toned, struck).light;
     return float4(printed_reflectance(sheet_bands(process.stock), light).color(), color.a);
 }
 
@@ -602,7 +607,7 @@ template <typename Table, typename Look>
     const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
-    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) __attribute__((always_inline)) {
+    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face& held) __attribute__((always_inline)) {
         const device imaging_print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
