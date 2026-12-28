@@ -7,7 +7,7 @@
 #include <expected>
 #include <limits>
 #include <numbers>
-#include <optional>
+#include <ranges>
 #include <utility>
 
 #include "graphics/scheduling/ordering.hpp"
@@ -91,9 +91,9 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
             {argument(0U, elements, scheduling_access_written), argument(2U, draw, scheduling_access_read), argument(3U, starts, scheduling_access_read)},
             {.records = {Record{emission}}});
         const auto& sizes = emission.population.elements;
-        const auto apart =
-            emission.clearance > 0.0F || emission.contact > 0.0F ? std::optional{emission.contact * metal_scatter_end(sizes.size, sizes.size_spread, sizes.variation.x, 1.0F)} : std::nullopt;
-        std::ranges::for_each(apart, [&](float reach) {
+        const auto parts = emission.clearance > 0.0F || emission.contact > 0.0F;
+        const auto farthest = emission.contact * metal_scatter_end(sizes.size, sizes.size_spread, sizes.variation.x, 1.0F);
+        std::ranges::for_each(std::views::repeat(farthest, parts ? 1 : 0), [&](float reach) {
             plan.add({.function = "population_part",
                          .grid = {capacity / population_batch + 1U, 1U, 1U},
                          .unit = scheduling_unit_groups,
