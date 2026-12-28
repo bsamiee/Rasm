@@ -52,7 +52,7 @@ public sealed record MeasuredObject(
             from graphics in walls.Zip(plain).Strict().MapM(row =>
                 from mesh in Scopes.Acquired(Calls.Copied(row.First.Mesh, static copy => ignore(SurfaceMeasurement.DropUnplaced(copy))))
                 from shaded in (row.Second with { Colors = fitted }).On(mesh)
-                select (Graphic)new Graphic.Held(new DrawState { ModelTransform = row.First.Placement }, [shaded]))
+                select (Graphic)new Graphic.Held(new DrawState { ModelTransform = row.First.Placement, StandsFor = row.First.Path }, [shaded]))
             select (fitted, (Graphic)new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, graphics))).OffMainThread;
 }
 
