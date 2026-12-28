@@ -229,7 +229,7 @@ struct Bed_reading {
 
 [[gnu::always_inline]] inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
     constexpr float quarry = 32.0F;
-    const Lattice_repeat lattice = Lattice_repeat::fitted(held.period, float2(extent), row());
+    const Lattice_repeat lattice = Lattice_repeat::fitted(held.period.on(held.stock), float2(extent), row());
     const float2 point = held.stock.point.xy;
     const bool2 cut = lattice.pitch > 0.0F;
     const float2 at = safe_div(point, lattice.pitch);

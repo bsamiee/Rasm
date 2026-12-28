@@ -334,7 +334,7 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
     const auto raised = [&] {
         constexpr float returning = 1.0F;
         const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
-        const float2 toward = nap.closing(held.period).lying({held.stock}).lean * rotation(nap.direction);
+        const float2 toward = nap.closing(held.period.on(held.stock)).lying({held.stock}).lean * rotation(nap.direction);
         const auto swung = with<&material_strands::orientation, &material_strands::repeat>(
             fibers, fibers.orientation + (metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F), fibers.repeat > 0.0F ? fibers.repeat : returning);
         const Strand_sample found =

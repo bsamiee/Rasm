@@ -141,7 +141,7 @@ inline auto material_crests::traveled(const Surface_location at, const Pattern_p
     };
     const auto drawn = [&] {
         const float span = metal::max(at.footprint(), finest_relief);
-        const Dual<2> come = way(Surface_location{at.point, float3(span, 0.0F, 0.0F), float3(0.0F, span, 0.0F)});
+        const Dual<2> come = way(with<&Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(at, float3(span, 0.0F, 0.0F), float3(0.0F, span, 0.0F), metal::float3x3(0.0F)));
         return come.pulled_back(Dual<2>::diagonal(pitch / span)) * (1.0F / wavelength);
     };
     const Dual<2> crests = way.field != 0U ? drawn() : straight();

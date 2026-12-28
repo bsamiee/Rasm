@@ -124,7 +124,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const Surface_state beneath = wool.fuzz > 0.0F || wool.strands.active() ? wooled() : bare;
 
     const auto covered = [&] {
-        const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(locks.pitch));
+        const Lattice_repeat grid = Lattice_repeat::fitted(held.period.on(at), float2(locks.pitch));
         const Tuft_yarn bundle{guard.diameter * metal::sqrt(hairs * grid.pitch.x * grid.pitch.y / packed), 1.0F - guard.clumping, guard.diameter};
         const float reach = whole * left;
         const float slope = metal::length(lie.lean);

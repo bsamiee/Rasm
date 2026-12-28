@@ -178,7 +178,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
 
 [[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
     const Ground_frame frame = Ground_frame::of(held);
-    const Nucleation field = Nucleation::laid(sites, seed, frame.pull * drift, scoring, held.period.length, frame.flat);
+    const Nucleation field = Nucleation::laid(sites, seed, frame.pull * drift, scoring, held.period.on(held.site).length, frame.flat);
     const float stretch = metal::sqrt(1.0F + field.carry);
     const metal::float2x2 turned = rotation(field.axis);
     const float longest = grain > 0.0F ? grain : sites.spacing;

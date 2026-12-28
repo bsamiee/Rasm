@@ -196,7 +196,7 @@ inline auto material_folding::laid(const Surface_state held) const -> Folded_she
         const Sheet_crease line = folds.first[index];
         return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
     });
-    const Creased_sheet found = crushed(folded, with<&Sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period);
+    const Creased_sheet found = crushed(folded, with<&Sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period.on(at));
 
     const auto within = [&](const float reach) { return metal::abs(found.away.value) < farthest * reach; };
     const auto nearing = [&](const float reach) { return exp(squared(found.away * (1.0F / reach)) * -0.5F); };

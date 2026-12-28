@@ -880,7 +880,7 @@ MEANING("Share of the open sky a fiber loses to those it lies under, by how many
 inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
     const auto raised = [&] {
         const Surface_location at = held.stock;
-        const Nap_tuft tuft = closing(held.period).tufted({at});
+        const Nap_tuft tuft = closing(held.period.on(at)).tufted({at});
         const Dual<2> stand = tuft.lie.upright();
         const float shaded = 1.0F - cover * hollow * stand.value * stand.value;
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
