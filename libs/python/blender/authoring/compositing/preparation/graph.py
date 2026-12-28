@@ -45,7 +45,7 @@ from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, render_effects, without_outputs
-from rasm.render.execution.render import private, rendered_scenes
+from rasm.render.execution.render import private_render, rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
 
@@ -109,7 +109,7 @@ class StagedScene:
             return msgspec.structs.replace(authored, group=group).assigned()
 
         scope.enter_context(staged(*self.sources))
-        scope.enter_context(private(*self.sources))
+        scope.enter_context(private_render(*self.sources))
         seq.iter(locked)(self.sources)
         swaps = (combined(Authored.of(entry), silent(tree)).bind(swapped) for source in self.sources for entry in render_effects(source) if (tree := entry.node_group) is not None)
         return private_slot(scope, self.scene).bind(lambda _: accumulated(swaps)).map(lambda _: None)

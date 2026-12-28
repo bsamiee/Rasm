@@ -33,7 +33,7 @@ from rasm.records.hashes import content_hash, file_hash
 from rasm.records.progress import continued, each
 from rasm.render.cameras import render_views
 from rasm.render.capture.slots import private_slot
-from rasm.render.execution.render import driven, framed_region, render_scope, render_steps, RenderCall, rendered_scenes, RenderSteps
+from rasm.render.execution.render import framed_region, render_scope, render_steps, RenderCall, rendered_scenes, RenderSteps, run_render_steps
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.formats import OutputFormat
 from rasm.render.resolution.framing import Framing, pixel_region
@@ -82,7 +82,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
     def read(self, scene: bpy.types.Scene, frame: int, /) -> Outcome[ScenePasses]:
         """Returns the passes of a frame as a `RenderCall` takes them, at the size the scene is set to."""
-        return driven(self.steps(scene, frame))
+        return run_render_steps(self.steps(scene, frame))
 
     def steps(self, scene: bpy.types.Scene, frame: int, /) -> RenderSteps[ScenePasses]:
         """Reads the passes of a frame as `read` does, asking for each run of Blender's own."""
@@ -94,7 +94,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
         def kept(source: bpy.types.Scene) -> Outcome[StoredTile]:
             regions = self._regions(source)
-            return driven(self._stored(source, frame, tile, regions[tile])) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
+            return run_render_steps(self._stored(source, frame, tile, regions[tile])) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
 
         with render_scope(scene, RenderCall()) as ready:
             return ready.bind(lambda _: accumulated(map(kept, rendered_scenes(scene)))).map(lambda _: None)
@@ -267,7 +267,7 @@ def capture_passes(
     passes: frozenset[str] = frozenset(),
     region: Rectangle | None = None,
 ) -> RenderSteps[Path]:
-    """Renders a frame of a scene alone, without its effects, sequencer or own output, into a 32-bit multilayer EXR. `driven` runs it inside a call.
+    """Renders a frame of a scene alone, without its effects, sequencer or own output, into a 32-bit multilayer EXR. `run_render_steps` runs it inside a call.
 
     Args:
         scene: Scene to render, back at its own frame afterwards.

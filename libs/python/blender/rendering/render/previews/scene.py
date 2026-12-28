@@ -42,7 +42,7 @@ from rasm.records.transactions import remove_on_exit
 from rasm.render.cameras import framed
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.engines import ENGINE_SAMPLES
-from rasm.render.execution.render import driven, NATIVE_RENDERER, private, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, private_render, Renderer, run_render_steps
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
 from rasm.render.previews.compositor import compose_preview, INPUT_GROUP, INPUT_IMAGE, RoutedEntry, Staging
@@ -83,7 +83,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     def rendered(self, addon: Addon, staging: Staging) -> Outcome[Readback]:
         """Sets the scene up, renders it and reads what its compositor made."""
         source = staging.source
-        with private(source), ExitStack() as release:
+        with private_render(source), ExitStack() as release:
 
             def shown(item: bpy.types.Object, mesh: bpy.types.Mesh) -> Outcome[None]:
                 release.callback(mesh.materials.clear)
@@ -136,7 +136,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
             def prepared(scene: bpy.types.Scene) -> Outcome[Readback]:
-                release.enter_context(private(scene))
+                release.enter_context(private_render(scene))
                 (width, height), aspect = staging.size, 1.0 if staging.rasters is None else float(staging.rasters[0].step[0] / staging.rasters[0].step[1])
                 settings: dict[str, Value] = {
                     "render.resolution_percentage": 100,
@@ -197,7 +197,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
 
                 added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
-                return added.bind(attached).bind(lambda _: driven(self.render.steps(scene, namespace=addon.manifest.id))).bind(readback)
+                return added.bind(attached).bind(lambda _: run_render_steps(self.render.steps(scene, namespace=addon.manifest.id))).bind(readback)
         except OSError as cause:
             return Error(Fault.of(Reason.FAILED, scene, cause))
 

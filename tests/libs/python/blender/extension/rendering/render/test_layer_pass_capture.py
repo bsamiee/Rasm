@@ -11,7 +11,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.render.capture.stored_passes import capture_passes
-from rasm.render.execution.render import driven
+from rasm.render.execution.render import run_render_steps
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -49,7 +49,7 @@ def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(camer
 
     original = render_state()
 
-    settled(driven(capture_passes(scene, SceneFrame(7, 0.5), path, ocio_config, layers=(requested.name,), passes=frozenset({"use_pass_z"}))))
+    settled(run_render_steps(capture_passes(scene, SceneFrame(7, 0.5), path, ocio_config, layers=(requested.name,), passes=frozenset({"use_pass_z"}))))
 
     file = settled(Multilayer.read(path))
     assert {layer.name for layer in file.layers} == {f"{requested.name}.Combined", f"{requested.name}.Depth"}

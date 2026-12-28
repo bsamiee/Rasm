@@ -48,7 +48,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, present, 
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import Enabled
 from rasm.render.dependencies import content_fingerprint
-from rasm.render.execution.render import private
+from rasm.render.execution.render import private_render
 from rasm.render.formats import OutputFormat
 from rasm.render.previews.scene import PreviewScene
 
@@ -308,7 +308,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def rendered(scene: bpy.types.Scene, plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
             height, width = plane.shape[:2]
-            with private(scene):
+            with private_render(scene):
                 return (
                     ImageFile(pixels=plane, colorspace=space)
                     .written(folder / "nodes.exr", Storage(), {}, config)

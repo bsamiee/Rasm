@@ -47,7 +47,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, present, 
 from rasm.records.files import remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.dependencies import content_fingerprint
-from rasm.render.execution.render import private
+from rasm.render.execution.render import private_render
 from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
 from rasm.render.previews.compositor import Staging
 from rasm.render.previews.feeds import PreviewPriority
@@ -251,7 +251,7 @@ def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: i
     """Renders a geometry or field target through routed copies in the preview scene, as the view shows it."""
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
-        with private(scene), ExitStack() as copies:
+        with private_render(scene), ExitStack() as copies:
             match target.kind:
                 case RenderKind.GEOMETRY_CLAY:
                     staging = _clayed(addon, copies, target).map(lambda subject: Staging(source=scene, input=(size, size), lighting=lighting, viewpoint=subject))

@@ -15,7 +15,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Outcome
 from rasm.render.capture.stored_passes import capture_passes, StoredPasses
-from rasm.render.execution.render import driven, render, RenderCall
+from rasm.render.execution.render import render, RenderCall, run_render_steps
 from rasm.render.files.written import Written
 from rasm.testing.outcomes import settled
 
@@ -120,7 +120,7 @@ def test_a_capture_keeps_the_last_picture_of_a_scene_that_keeps_no_previous_ones
     picture, slots = shown("before.exr"), (len(image.render_slots), image.render_slots.active_index)
     material.diffuse_color = (0.8, 0.1, 0.6, 1.0)
 
-    settled(driven(capture_passes(lit_scene, SceneFrame.of(lit_scene), tmp_path / "private.exr", ocio_config)))
+    settled(run_render_steps(capture_passes(lit_scene, SceneFrame.of(lit_scene), tmp_path / "private.exr", ocio_config)))
 
     assert float(picture[8, 4, 1]) > 0.1
     numpy.testing.assert_array_equal(shown("after.exr"), picture)

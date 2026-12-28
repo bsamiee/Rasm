@@ -35,7 +35,7 @@ from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender, FrameCapture, picture_hash, RenderOrigin, source_file
 from rasm.render.capture.slots import active_slot, save_lossless, save_render, selected, shown_slot, slot_picture, slots_of
 from rasm.render.compositor_effects import render_effects
-from rasm.render.execution.render import is_private, rendering
+from rasm.render.execution.render import is_private_render, rendering
 from rasm.render.execution.replay import own_settings
 from rasm.render.files.written import frame_files, Written
 from rasm.render.formats import EXR, OutputFormat
@@ -254,7 +254,7 @@ class Renders:
         return base_framing(scene, self.addon.manifest.id).bind(displayed) if files and self.finishers else Ok(None)
 
     def _delivered(self, scene: bpy.types.Scene, files: tuple[Written, ...], request: _Request, /) -> Outcome[None]:
-        if is_private(scene):
+        if is_private_render(scene):
             return Ok(None)
         placed = self._finished(scene, files).bind(lambda _: Ok(files) if request.publish is None else request.publish(files))
         finished, kept = placed.map(lambda _: None), placed.default_value(files)
@@ -316,7 +316,7 @@ class Renders:
         return self
 
     def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return bool(self.readers) and not is_private(scene) and not rendering(scene)
+        return bool(self.readers) and not is_private_render(scene) and not rendering(scene)
 
     def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
         """Reads the picture in a slot, leaving out one removed since it was rendered."""

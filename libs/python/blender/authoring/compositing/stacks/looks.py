@@ -41,7 +41,7 @@ from rasm.records.fields import Name
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
 from rasm.render.compositor_effects import Enabled, move_effect, render_effects
-from rasm.render.execution.render import private, RenderCall
+from rasm.render.execution.render import private_render, RenderCall
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
 from rasm.render.formats import OutputFormat
 
@@ -404,7 +404,7 @@ def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Conf
         scope.callback(lambda: unwrap(remove_ids(tuple(block for block in bpy.data.all_ids if block.session_uid not in before))))
         target = Path(folder, "graded.exr")
         scene, camera = bpy.data.scenes.new(PICTURE), bpy.data.objects.new(PICTURE, bpy.data.cameras.new(PICTURE))
-        scope.enter_context(private(scene))
+        scope.enter_context(private_render(scene))
         scene.collection.objects.link(camera)
         scene.view_layers[0].name = names[0]
         for name in names[1:]:

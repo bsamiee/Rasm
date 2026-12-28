@@ -48,7 +48,7 @@ from rasm.records.progress import continued, each, within
 from rasm.records.transactions import unwrap
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, Enabled
-from rasm.render.execution.render import driven, FrameFinished, held_call, listening, placed, render_steps, RenderCall, RenderSteps
+from rasm.render.execution.render import FrameFinished, render_context, render_handlers, render_overrides, render_steps, RenderCall, RenderSteps, run_render_steps
 from rasm.render.execution.replay import PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
 from rasm.render.resolution.framing import render_rasters, stated_rasters
@@ -125,7 +125,7 @@ class _StagedJob:
 
         def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> RenderSteps[tuple[Written, ...]]:
             hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
-            with self.staging.held(), ExitStack() as rollback, listening(scene, *hooks) as faults:
+            with self.staging.held(), ExitStack() as rollback, render_handlers(scene, *hooks) as faults:
                 rollback.callback(lambda: unwrap(self.restored(authored)))
 
                 def run(span: range | None) -> RenderSteps[tuple[Written, ...]]:
@@ -197,7 +197,7 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Every file the render wrote, or the faults of an effect, the render, a path or `finished`.
         """
-        return driven(self.steps(scene, call, namespace=namespace, finished=finished))
+        return run_render_steps(self.steps(scene, call, namespace=namespace, finished=finished))
 
     def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
         """Renders as `render` does, asking for each run of Blender's own."""
@@ -210,9 +210,9 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
             return (yield from continued(ready, lambda entries: job.rendered(held, entries, finished) if entries else render_steps(scene, held, namespace=namespace, finished=finished)))
 
         def entered() -> RenderSteps[tuple[Written, ...]]:
-            with held_call(scene, part) as ready:
+            with render_overrides(scene, part) as ready:
                 found = combined(ready, self._targets(scene, namespace), stated_rasters(scene, namespace)).outcome
-                return (yield from continued(found, lambda rows: within(partial(placed, scene), prepared(*rows))))
+                return (yield from continued(found, lambda rows: within(partial(render_context, scene), prepared(*rows))))
 
         return within(lambda: bpy.context.temp_override(scene=scene), entered())
 

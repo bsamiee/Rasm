@@ -1,4 +1,4 @@
-"""Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
+"""Render a scene, track the files written per frame and implement custom renderers."""
 
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Mapping
@@ -100,7 +100,7 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     silent: bool = False
 
     def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
-        return call_operator(self.operator, self.properties, context=context, override=placed(self.scene))
+        return call_operator(self.operator, self.properties, context=context, override=render_context(self.scene))
 
     def answered(self, *, job: bool) -> Generator[float, None, Outcome[object]]:
         """Renders inside the call, or as a `job` of Blender's, which draws its windows meanwhile and ends on Escape.
@@ -109,7 +109,7 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             What the operator answered, or a fault where the render was cancelled.
 
         Yields:
-            Nothing done yet, for as long as the job runs.
+            Zero while the render job is running.
         """
         if self.instant or not job:
             return self._run("EXEC_DEFAULT")
@@ -119,7 +119,7 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             cancelled.append(scene)
             return Ok(None)
 
-        with listening(self.scene, (bpy.app.handlers.render_cancel, heard)):
+        with render_handlers(self.scene, (bpy.app.handlers.render_cancel, heard)):
             started = self._run("INVOKE_DEFAULT")
             while bpy.app.is_job_running("RENDER"):
                 yield 0.0
@@ -128,7 +128,7 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
-"""A render that asks for each run of Blender's own and goes on with its answer. `driven` runs it inside a call, `awaited` over the main loop."""
+"""Yields native render requests and receives each operator's outcome. Use `run_render_steps` in scripts or `render_job_steps` in modal operators."""
 
 
 class Renderer(Protocol):
@@ -144,7 +144,7 @@ class Renderer(Protocol):
 
 
 class _Listener(msgspec.Struct, frozen=True, eq=False):
-    """Function of `listening`. Blender calls it on the thread that renders, which knows nothing of what this one holds, so it takes that along."""
+    """Runs a scene handler on the render thread with a copy of the caller's context."""
 
     scene: int
     body: Callable[[bpy.types.Scene], Outcome[object]]
@@ -176,7 +176,7 @@ def render(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespa
     Returns:
         Every file the scene's output and its File Output nodes wrote, or the faults of a render, a path or `finished`.
     """
-    return driven(render_steps(scene, call, namespace=namespace, finished=finished))
+    return run_render_steps(render_steps(scene, call, namespace=namespace, finished=finished))
 
 
 def render_steps(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
@@ -185,31 +185,33 @@ def render_steps(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, n
     run = partial(_rendered, scene, part, namespace, finished)
 
     def entered() -> RenderSteps[tuple[Written, ...]]:
-        with held_call(scene, part) as ready:
+        with render_overrides(scene, part) as ready:
             spans = ready.bind(lambda _: part.spans(scene))
-            groups = yield from continued(spans, lambda held: within(partial(placed, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run))))
+            groups = yield from continued(
+                spans, lambda held: within(partial(render_context, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run)))
+            )
             return groups.map(lambda found: tuple(chain.from_iterable(found)))
 
     return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
-def driven[T](steps: RenderSteps[T], /) -> Outcome[T]:
-    """Runs a render to its end inside the call, as a script and a Blender without a window do."""
+def run_render_steps[T](steps: RenderSteps[T], /) -> Outcome[T]:
+    """Runs the steps synchronously and returns their final outcome, including in background mode."""
     answer = list[Outcome[T]]()
     run_steps(replied(steps, partial(NativeRender.answered, job=False), answer))
     return answer[0]
 
 
-def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
-    """Runs a render over the main loop, each run of Blender's own as a job that Escape ends, for an operator that goes on in steps.
+def render_job_steps[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
+    """Runs the steps from a modal operator. Escape cancels the active render job. Instant requests run synchronously.
 
-    What the render holds of the scene goes back once it is done, before an undo replaces the scene, and when the generator is closed, though not before a run of Blender's own is over.
+    Undo and redo close the steps. Closing this generator during a job defers cleanup until Blender finishes the job.
 
     Returns:
         What the render returns, or a fault where it was cancelled.
 
     Yields:
-        Nothing done yet, for as long as Blender renders.
+        Zero while a render job is running.
 
     Raises:
         GeneratorExit: When it is closed.
@@ -306,7 +308,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
     with ExitStack() as scope:
         done = handlers.render_complete if span is None else handlers.render_post
-        faults = scope.enter_context(listening(scene, (handlers.render_pre, begun), (done, ended)))
+        faults = scope.enter_context(render_handlers(scene, (handlers.render_pre, begun), (done, ended)))
         saved = Ok(None) if call.write is None or span is None else write(settings, {"save_output": call.write}, scope=scope)
         movie = {"frame_start": span[0], "frame_end": span[-1]} if span is not None and settings.is_movie_format else {}
         stepped = Ok(None) if span is None else write(scene, {**movie, "frame_step": span.step}, scope=scope)
@@ -325,19 +327,19 @@ def rendering(scene: bpy.types.Scene, /) -> bool:
 # --- [SCOPES]
 
 
-def private(*scenes: bpy.types.Scene) -> AbstractContextManager[None]:
-    """Keeps scenes to their caller for the scope. What they render is a step of another picture, which nothing finishes or reads."""
+def private_render(*scenes: bpy.types.Scene) -> AbstractContextManager[None]:
+    """Marks intermediate renders so result and preview handlers can ignore them until the scope ends."""
     return marked(_PRIVATE, *(scene.session_uid for scene in scenes))
 
 
-def is_private(scene: bpy.types.Scene, /) -> bool:
-    """Whether `private` keeps a scene, which every handler then leaves alone, one on the thread that renders too."""
+def is_private_render(scene: bpy.types.Scene, /) -> bool:
+    """Whether the scene or its original is marked by `private_render`, including on the render thread."""
     return _PRIVATE[(scene.original or scene).session_uid] > 0
 
 
 @contextmanager
-def listening(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
-    """Calls each function with the scene at its `bpy.app.handlers` event for the scope, and yields the faults they answer as they come."""
+def render_handlers(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
+    """Registers callbacks for this scene until the scope ends. The yielded list collects their faults as Blender dispatches each event."""
     faults: list[Fault] = []
     with ExitStack() as scope:
         for event, body in hooks:
@@ -347,8 +349,8 @@ def listening(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]]
         yield faults
 
 
-def placed(scene: bpy.types.Scene, /) -> bpy.types.ContextTempOverride:
-    """Puts the context on a scene and a view layer it renders, the open one before the first in the list."""
+def render_context(scene: bpy.types.Scene, /) -> bpy.types.ContextTempOverride:
+    """Overrides the scene and uses its active view layer if enabled, otherwise the first enabled layer or, if none, the scene's first layer."""
     layers = rendered_layers(scene)
     with bpy.context.temp_override(scene=scene):
         active = bpy.context.view_layer
@@ -357,14 +359,14 @@ def placed(scene: bpy.types.Scene, /) -> bpy.types.ContextTempOverride:
 
 @contextmanager
 def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
-    """Holds a call as `held_call` does, with the context on its scene and the first view layer it renders, for work that ends inside the scope."""
-    with bpy.context.temp_override(scene=scene), held_call(scene, call) as ready, placed(scene):
+    """Applies `render_overrides` and selects the scene and view layer with `render_context` for the duration of the call."""
+    with bpy.context.temp_override(scene=scene), render_overrides(scene, call) as ready, render_context(scene):
         yield ready
 
 
 @contextmanager
-def held_call(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
-    """Holds the layers, camera, region and values a call asks for while Blender's interface is locked, then puts every scene it renders back at its frame and camera.
+def render_overrides(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
+    """Applies the call's layers, camera, region and data-block values, then restores the scenes when the scope ends.
 
     The context has to be on the scene as the scope is entered. A scene the compositor reads takes the size and border of the one that reads it, as Blender has it do when it renders both.
 
@@ -454,15 +456,15 @@ __all__ = [
     "RenderCall",
     "RenderSteps",
     "Renderer",
-    "awaited",
-    "driven",
-    "held_call",
-    "is_private",
-    "listening",
-    "placed",
-    "private",
+    "is_private_render",
+    "private_render",
     "render",
+    "render_context",
+    "render_handlers",
+    "render_job_steps",
+    "render_overrides",
     "render_scope",
     "render_steps",
     "rendered_scenes",
+    "run_render_steps",
 ]

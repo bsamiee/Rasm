@@ -50,7 +50,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.files import read_with, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.render.execution.render import is_private
+from rasm.render.execution.render import is_private_render
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Operation, Result, Stream, StreamResource
 
@@ -275,7 +275,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         scene, number = stage.scene, stage.scene.frame_current
         if not self._runs(number):
             return Ok(NOTHING)
-        library, private = open_library(), is_private(scene)
+        library, private = open_library(), is_private_render(scene)
         saved = bool(bpy.data.filepath) or not self.folder.startswith("//")
         view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
         path = Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr") if self.folder and saved and not private else None

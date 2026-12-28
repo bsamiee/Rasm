@@ -39,7 +39,7 @@ from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.preflight import preflight
-from rasm.render.execution.render import awaited, driven, NATIVE_RENDERER, NativeRender, RenderCall, Renderer, RenderSteps
+from rasm.render.execution.render import NATIVE_RENDERER, NativeRender, render_job_steps, RenderCall, Renderer, RenderSteps, run_render_steps
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.selection import layer_of
@@ -168,7 +168,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).map(lambda layer: (scene, layer))
 
         steps = continued(context_member(call.context, bpy.types.Scene).bind(placed), lambda place: started(*place))
-        return (yield from awaited(steps)) if call.options is not None and call.options.is_invoke and not bpy.app.background else driven(steps)
+        return (yield from render_job_steps(steps)) if call.options is not None and call.options.is_invoke and not bpy.app.background else run_render_steps(steps)
 
     # --- [REGISTRATION]
 
