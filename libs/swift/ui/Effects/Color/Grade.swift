@@ -31,8 +31,7 @@ public struct Grade: DrawnEffect {
     public init<Value: Hashable & Sendable>(
         following value: Value, drivers: EffectDriver = [], colors: Set<Color> = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
     ) {
-        self.steps = .following(ConcurrencyExtras.AnyHashableSendable(value)) { frame in steps(value, frame) }
-        (self.drivers, authoredColors) = (drivers, colors)
+        (self.steps, self.drivers, authoredColors) = (.following(ConcurrencyExtras.AnyHashableSendable(value), { frame in steps(value, frame) }), drivers, colors)
     }
 
     private static func records(of steps: [ColorStep]) -> [AuthoredRecord] {
