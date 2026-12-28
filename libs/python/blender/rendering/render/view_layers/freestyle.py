@@ -1,34 +1,24 @@
-"""Freestyle settings, line sets, and line styles of a view layer as one preset value, copied across used layers."""
+"""Freestyle settings, line sets, and line styles of a view layer as one value."""
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
 import itertools
-import operator
-from typing import Final
+from typing import Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.addons.addon import Addon
-from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import OperatorResult
-from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.panels import Panel
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.render.view_layers.selection import layer_listing, spread, used
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -66,99 +56,103 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
     settings: Snapshot
     linesets: tuple[LineSet, ...] = ()
 
+    @classmethod
+    def read(cls, layer: bpy.types.ViewLayer, /) -> Outcome[Self]:
+        """Reads the settings of a layer and its line sets in order."""
+        settings = layer.freestyle_settings
+
+        def lineset(held: bpy.types.FreestyleLineSet) -> Outcome[LineSet]:
+            match option.of_optional(held.linestyle):
+                case Some(linestyle):
+                    modifiers = {stack: tuple(StyleModifier(name=item.name, kind=item.type) for item in getattr(linestyle, stack)) for stack in STACKS}
+                    return combined(Snapshot.capture(held, Some(LINESET)), Snapshot.capture(linestyle)).map(
+                        lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers)
+                    )
+                case _:
+                    return Snapshot.capture(held, Some(LINESET)).map(lambda values: LineSet(name=held.name, values=values))
+
+        return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: cls(settings=capture, linesets=linesets))
+
+    def write(self, layer: bpy.types.ViewLayer, namespace: str, /) -> Outcome[WriteReport]:
+        """Writes the settings onto a layer and makes its line sets these, matched by name in order.
+
+        A line style another layer or a library also uses stays as it is, and the layer gets one of its own under the namespace. A fault takes back the line sets and styles it added.
+
+        Returns:
+            What was written, or the fault of the first setting, line set or style Blender refused.
+        """
+        settings = layer.freestyle_settings
+        linesets = settings.linesets
+        first = self.settings.apply(settings)
+
+        def stacked(style: bpy.types.FreestyleLineStyle, identifier: str, wanted: tuple[StyleModifier, ...]) -> Outcome[None]:
+            held = getattr(style, identifier)
+
+            def dropped(modifier: bpy.types.LineStyleModifier) -> Outcome[None]:
+                return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, style))
+
+            def added(item: Option[bpy.types.LineStyleModifier], modifier: StyleModifier) -> Outcome[None]:
+                if item.is_some():
+                    return Ok(None)
+                try:
+                    held.new(name=modifier.name, type=modifier.kind)
+                except TypeError as error:
+                    return Error(Fault.of(Reason.OUTSIDE, f"{style!r}.{identifier}", error))
+                except RuntimeError as error:
+                    return Error(Fault.of(BlenderReason.REFUSED, f"{style!r}.{identifier}", error))
+                return Ok(None)
+
+            return _reconciled(held, wanted, lambda item, row: (item.name, item.type) == (row.name, row.kind), dropped, added).map(lambda _: None)
+
+        with ExitStack() as rollback:
+
+            def created(row: LineSet) -> Outcome[bpy.types.FreestyleLineSet]:
+                made = catch(linesets.new, exception=RuntimeError)(row.name).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
+                return remove_on_exit(rollback, linesets.remove, made)
+
+            def removed(held: bpy.types.FreestyleLineSet) -> Outcome[None]:
+                return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
+
+            def styled(held: bpy.types.FreestyleLineSet, row: LineSet, *, fresh: bool) -> Outcome[WriteReport]:
+                style = row.style
+                if style is None:
+                    values = row.values.apply(held)
+                    return values.outcome.map(lambda _: values)
+
+                current = held.linestyle
+
+                def filled(block: bpy.types.FreestyleLineStyle) -> Outcome[WriteReport]:
+                    def attached(_: tuple[None, ...]) -> Outcome[WriteReport]:
+                        result = WriteReport.join((style.apply(block), row.values.apply(held)))
+                        return (
+                            result.outcome
+                            .bind(lambda _: written(held, ("linestyle",), block))
+                            .map(lambda prior: prior.map(lambda _: rollback.callback(setattr, held, "linestyle", current)))
+                            .map(lambda _: result)
+                        )
+
+                    return accumulated(stacked(block, identifier, row.modifiers.get(identifier, ())) for identifier in STACKS).bind(attached)
+
+                name = f"{layer.name} {row.name}"
+                match current:
+                    case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if fresh:
+                        current.name = name
+                        return LINE_STYLES.adopt(namespace, current, scope=Some(rollback)).bind(filled)
+                    case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if LINE_STYLES.tag(namespace, current).is_some():
+                        return filled(current)
+                    case _:
+                        return LINE_STYLES.acquire(
+                            namespace, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
+                        ).bind(filled)
+
+            def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:
+                return held.map(Ok).default_with(lambda: created(row)).bind(lambda item: styled(item, row, fresh=held.is_none()))
+
+            result = first.outcome.bind(lambda _: _reconciled(linesets, self.linesets, lambda held, row: held.name == row.name, removed, configured))
+            return commit(result.map(lambda parts: WriteReport.join((first, *parts))), rollback)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def captured(layer: bpy.types.ViewLayer) -> Outcome[Freestyle]:
-    """Captures layer Freestyle settings and line sets in layer order."""
-    settings = layer.freestyle_settings
-
-    def lineset(held: bpy.types.FreestyleLineSet) -> Outcome[LineSet]:
-        match option.of_optional(held.linestyle):
-            case Some(linestyle):
-                modifiers = {stack: tuple(StyleModifier(name=item.name, kind=item.type) for item in getattr(linestyle, stack)) for stack in STACKS}
-                return combined(Snapshot.capture(held, Some(LINESET)), Snapshot.capture(linestyle)).map(
-                    lambda capture, style: LineSet(name=held.name, values=capture, style=style, modifiers=modifiers)
-                )
-            case _:
-                return Snapshot.capture(held, Some(LINESET)).map(lambda values: LineSet(name=held.name, values=values))
-
-    return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: Freestyle(settings=capture, linesets=linesets))
-
-
-def applied(addon: Addon, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[WriteReport]:
-    """Writes Freestyle settings onto layer, then reconciles line sets by name in order, each line style's modifier stacks by name and type."""
-    settings = layer.freestyle_settings
-    linesets = settings.linesets
-    ownership = LINE_STYLES
-
-    def stacked(style: bpy.types.FreestyleLineStyle, identifier: str, wanted: tuple[StyleModifier, ...]) -> Outcome[None]:
-        held = getattr(style, identifier)
-
-        def removed(modifier: bpy.types.LineStyleModifier) -> Outcome[None]:
-            return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, style))
-
-        def applied(item: Option[bpy.types.LineStyleModifier], modifier: StyleModifier) -> Outcome[None]:
-            if item.is_some():
-                return Ok(None)
-            try:
-                held.new(name=modifier.name, type=modifier.kind)
-            except TypeError as error:
-                return Error(Fault.of(Reason.OUTSIDE, f"{style!r}.{identifier}", error))
-            except RuntimeError as error:
-                return Error(Fault.of(BlenderReason.REFUSED, f"{style!r}.{identifier}", error))
-            return Ok(None)
-
-        return _reconciled(held, wanted, lambda item, row: (item.name, item.type) == (row.name, row.kind), removed, applied).map(lambda _: None)
-
-    first = freestyle.settings.apply(settings)
-    with ExitStack() as rollback:
-
-        def created(row: LineSet) -> Outcome[bpy.types.FreestyleLineSet]:
-            made = catch(linesets.new, exception=RuntimeError)(row.name).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
-            return remove_on_exit(rollback, linesets.remove, made)
-
-        def removed(held: bpy.types.FreestyleLineSet) -> Outcome[None]:
-            return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
-
-        def styled(held: bpy.types.FreestyleLineSet, row: LineSet, *, fresh: bool) -> Outcome[WriteReport]:
-            style = row.style
-            if style is None:
-                values = row.values.apply(held)
-                return values.outcome.map(lambda _: values)
-
-            current = held.linestyle
-
-            def filled(block: bpy.types.FreestyleLineStyle) -> Outcome[WriteReport]:
-                def attached(_: tuple[None, ...]) -> Outcome[WriteReport]:
-                    result = WriteReport.join((style.apply(block), row.values.apply(held)))
-                    return (
-                        result.outcome
-                        .bind(lambda _: written(held, ("linestyle",), block))
-                        .map(lambda prior: prior.map(lambda _: rollback.callback(setattr, held, "linestyle", current)))
-                        .map(lambda _: result)
-                    )
-
-                return accumulated(stacked(block, identifier, row.modifiers.get(identifier, ())) for identifier in STACKS).bind(attached)
-
-            name = f"{layer.name} {row.name}"
-            match current:
-                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if fresh:
-                    current.name = name
-                    return ownership.adopt(addon.manifest.id, current, scope=Some(rollback)).bind(filled)
-                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if ownership.tag(addon.manifest.id, current).is_some():
-                    return filled(current)
-                case _:
-                    return ownership.acquire(
-                        addon.manifest.id, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
-                    ).bind(filled)
-
-        def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:
-            return held.map(Ok).default_with(lambda: created(row)).bind(lambda item: styled(item, row, fresh=held.is_none()))
-
-        result = first.outcome.bind(lambda _: _reconciled(linesets, freestyle.linesets, lambda held, row: held.name == row.name, removed, configured))
-        return commit(result.map(lambda parts: WriteReport.join((first, *parts))), rollback)
 
 
 def _reconciled[H, W, T](
@@ -170,24 +164,6 @@ def _reconciled[H, W, T](
     return accumulated(map(remove, live[count:])).bind(lambda _: accumulated(map(apply, rows, wanted)))
 
 
-@Operator.of()
-def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
-    """Copy active layer Freestyle settings and line sets to other used layers."""
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(
-        lambda scene, view_layer: captured(view_layer).bind(
-            lambda value: spread(value, tuple(layer for layer in used(scene) if layer != view_layer), captured, operator.eq, partial(applied, call.addon), "Used view layers match Freestyle settings")
-        )
-    )
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-FREESTYLE: Final = Panel(
-    key="freestyle",
-    items=(Layout(layer_listing(Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), captured, operator.eq, applied), Button(freestyle_copy), prerequisites=(LINE_STYLES,)),),
-    default_closed=True,
-)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FREESTYLE", "Freestyle", "LineSet", "StyleModifier", "applied", "captured", "freestyle_copy"]
+__all__ = ["Freestyle", "LineSet", "StyleModifier"]

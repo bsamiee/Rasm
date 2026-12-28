@@ -1,9 +1,12 @@
-"""View layer selection, render use, and preset application."""
+"""View layers of a scene: which of them render, and what they are named."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
+from itertools import count
 
 import bpy
+from expression import option
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -12,8 +15,11 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member, owning_id
+from rasm.datablocks.rna.writes import edited
 from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import commit
+from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -39,11 +45,40 @@ def assign_use(entry: tuple[bpy.types.ViewLayer, bool], /) -> None:
     layer.use = use
 
 
-def soloed(layer: bpy.types.ViewLayer) -> bool:
-    """Turns `use` on for the given layer alone, answering whether any layer's `use` changed."""
+def render_alone(layer: bpy.types.ViewLayer, /) -> bool:
+    """Turns `use` on for one layer of its scene and off for the others, answering whether any changed."""
     changed = tuple((held, use) for held, use in solo_uses(layer) if held.use != use)
     seq.iter(assign_use)(changed)
     return bool(changed)
+
+
+def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack | None = None) -> Outcome[int]:
+    """Names the layers of a scene from a template.
+
+    `{order:2}` is the place in the list in two digits. `{layer}` is the name a layer has now, without what the template gave it before, so a second run after a move only renumbers.
+    A fault keeps every name, and the scope restores them when it closes.
+
+    Returns:
+        How many names changed.
+    """
+
+    def composed(grammar: OutputName) -> Outcome[tuple[tuple[bpy.types.ViewLayer, str], ...]]:
+        def base(layer: bpy.types.ViewLayer) -> str:
+            return grammar.parse(layer.name).to_option().map(lambda fields: fields.texts.get(TextKey.LAYER, layer.name)).default_value(layer.name)
+
+        return accumulated(
+            grammar.compose(Fields(texts={TextKey.LAYER: base(layer)}, numbers={NumberKey.ORDER: index})).map(lambda name: (layer, name)) for index, layer in enumerate(scene.view_layers, 1)
+        )
+
+    def renamed(names: tuple[tuple[bpy.types.ViewLayer, str], ...]) -> Outcome[int]:
+        changes = tuple((layer, name) for layer, name in names if name != layer.name)
+        taken = {name for layer, target in names for name in (layer.name, target)}
+        spare = (name for number in count() if (name := f"_{number}_") not in taken)
+        with ExitStack() as rollback:
+            swapped = (*zip((layer for layer, _ in changes), spare), *changes)
+            return commit(accumulated(edited(rollback, layer, {"name": name}) for layer, name in swapped).map(lambda _: len(changes)), rollback, option.of_optional(scope))
+
+    return OutputName.of(template).bind(composed).bind(renamed)
 
 
 def spread[T](
@@ -83,4 +118,4 @@ def layer_listing[T: msgspec.Struct](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["assign_use", "layer_listing", "layer_of", "solo_uses", "soloed", "spread", "used"]
+__all__ = ["rename_layers", "render_alone", "used"]

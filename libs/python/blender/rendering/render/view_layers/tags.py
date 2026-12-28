@@ -1,21 +1,15 @@
-"""View layer roles, palette tags, order and material overrides."""
+"""What a view layer is for, and the color that marks it in lists and on its nodes."""
 
 import colorsys
 from enum import auto, Enum
-from functools import partial
 from itertools import batched, cycle, islice
 from typing import Annotated, Final
 
 import bpy
-from expression.extra.result import catch
 import mathutils
 
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import context_member
-from rasm.datablocks.rna.writes import written
-from rasm.records.faults import Fault, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -56,13 +50,6 @@ class LayerTag(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def moved_layer(context: bpy.types.Context, current: int, row: int) -> Outcome[None]:
-    """Moves the context scene's view layer at `current` to `row`."""
-    return context_member(context, bpy.types.Scene).bind(
-        lambda scene: catch(scene.view_layers.move, exception=RuntimeError)(current, row).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, scene.view_layers))
-    )
-
-
 def colors(count: int, palette: Palette = Palette.SPECTRUM, *, saturation: float = SATURATION, value: float = VALUE) -> tuple[tuple[float, float, float], ...]:
     """Returns scene-linear palette colors in list order, a published palette cycled and the spectrum spacing hues evenly on the color wheel."""
     encoded = (
@@ -73,16 +60,10 @@ def colors(count: int, palette: Palette = Palette.SPECTRUM, *, saturation: float
     return tuple((red, green, blue) for red, green, blue in (mathutils.Color(rgb).from_srgb_to_scene_linear()[:] for rgb in encoded))
 
 
-def toggled_override(layer: bpy.types.ViewLayer, material: bpy.types.Material, /) -> Outcome[bool]:
-    """Toggles the selected material override and returns whether it is active."""
-    requested = material if layer.material_override != material else None
-    return written(layer, ("material_override",), requested).map(lambda _: requested is not None)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLayer)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LAYER_TAG", "SATURATION", "VALUE", "LayerTag", "Palette", "Role", "colors", "moved_layer", "toggled_override"]
+__all__ = ()
