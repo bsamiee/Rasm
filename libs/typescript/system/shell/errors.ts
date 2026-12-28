@@ -1,5 +1,5 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { Duration, Exit, Match, Option, Schema } from 'effect';
+import { Match, Option, Schema } from 'effect';
 import { createSourceIndex, ErrorCode, ParseError } from 'sh-syntax';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,8 +18,6 @@ class ShellError extends ReasonError.tagged<ShellError>()(
         Match.when({ cause: { code: ErrorCode.Language } }, ({ cause, binary }) => ShellError.of({ _tag: 'Dialect' }, binary, cause)),
         Match.orElse(({ cause, binary }) => ShellError.of({ _tag: 'Unavailable' }, binary, cause)),
     );
-
-    static readonly timeToLive = <A>(exit: Exit.Exit<A, ShellError>): Duration.Duration => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

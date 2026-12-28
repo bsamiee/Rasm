@@ -29,10 +29,10 @@ const plugin = Plugin({
     module: import.meta.url,
     glob: Plugin.configFile('playwright'),
     technology: 'playwright',
+    cleanSharedCache: (cwd, exec) => ({ cwd, cacheCommands: [['playwright', 'clear-cache']], metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${exec} playwright clear-cache --help`, '--config', '<file>') } }),
     options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
-        const { options, workspaceRoot, configFiles, commands, nxExecutor, targetName, isProject, relativize, readProjectSettings, resolveOutput, browserInputs } = context;
-        const primaryCacheOwner = configFiles.toSorted().find((file) => isProject(posix.dirname(file)));
+        const { options, workspaceRoot, commands, nxExecutor, targetName, isProject, relativize, readProjectSettings, resolveOutput, browserInputs } = context;
         return (file: string) => {
             const home = posix.dirname(file);
             return isProject(home)
@@ -72,13 +72,14 @@ const plugin = Plugin({
                       };
                       const packClosure = new Set(reach(packSuites).map(Struct.get('name')));
                       const testSuites = packSuites.length > 0 ? suites.filter((suite) => suite.default && suite.files.length > 0 && !packClosure.has(suite.name)) : suites;
-                      const hasVitest = [home, ...(NxWorkspace.dependencyNames(sections).includes('vitest') ? NxWorkspace.ancestors(home) : [])].some((dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
+                      const vitestFolders = Array.match(testSuites, { onEmpty: Array.empty<string>, onNonEmpty: () => (NxWorkspace.dependencyNames(sections).includes('vitest') ? NxWorkspace.ancestorsOrSelf(home) : [home]) });
+                      const vitest = Array.findFirst(vitestFolders, (dir) => Plugin.hasConfig(join(workspaceRoot, dir), 'vitest'));
                       const dependsOn = [...config.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = [...Array.difference(resolved.environment, ['CI', 'GITHUB_ACTIONS']), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])].map((name) => ({ env: name }));
                       const rows = [
                           {
                               verb: 'test',
-                              merge: hasVitest,
+                              merge: Option.isSome(vitest),
                               rowSuites: testSuites,
                               flags: output?.testFlags ?? [],
                               variables: output?.testEnv,
@@ -128,21 +129,9 @@ const plugin = Plugin({
                       }));
                       const suiteGlobs = suites.flatMap(({ testDir, patterns }) => (NxWorkspace.isContained(testDir) ? patterns.map((pattern) => posix.join(escapeGlob(testDir), pattern)) : []));
                       return {
-                          projects: {
-                              [home]: {
-                                  targets,
-                                  ...(file === primaryCacheOwner && {
-                                      clean: {
-                                          cacheCommands: [{ command: Array.make('playwright', 'clear-cache'), cwd: home }],
-                                          metadata: { description: 'Under configuration cache, empties the Playwright transform cache every config shares', help: Plugin.help(`${commands().exec} playwright clear-cache --help`, '--config', '<file>') },
-                                      },
-                                  }),
-                              },
-                          },
-                          sources: config.sources,
-                          folders: configFiles.map(posix.dirname),
-                          listings: [...suiteGlobs, Plugin.configFile('playwright'), Plugin.configFile('vitest')],
-                          installed: config.installed,
+                          projects: { [home]: { targets } },
+                          ...Struct.pick(config, ['externalNodes', 'sources', 'installed']),
+                          listings: [...suiteGlobs, ...Option.match(vitest, { onNone: () => vitestFolders, onSome: Array.of<string> }).map((dir) => Plugin.configFile('vitest', escapeGlob(dir)))],
                           environment: resolved.environment,
                           warnings: unparsed.flatMap((line) => (NX_COMMAND.test(line) ? [`${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`] : [])),
                       };

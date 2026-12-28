@@ -17,14 +17,11 @@ const registerMod = <A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void
     MutableRef.set(mod.options, options);
     const { agents = {}, commands = {}, render, toolkit } = mod.declared;
     on('session.start', {}, ($, e, next) => runHook($, mod, next, (proceed) => proceed(e)));
-    on('session.end', {}, ($, e, next) =>
-        Effect.runPromise(
-            Effect.ensuring(
-                Effect.promise(() => runHook($, mod, next, (proceed) => SessionState.use(({ endings, running }) => runHandlers(endings, e.reason).pipe(Effect.andThen(SubscriptionRef.set(running, HashSet.empty())), Effect.andThen(proceed(e)))))),
-                Effect.suspend(() => (e.reason === 'clear' || e.reason === 'resume' ? Effect.void : Option.match(MutableRef.getAndSet(mod.runtime, Option.none()), { onNone: () => Effect.void, onSome: ({ disposeEffect }) => disposeEffect }))),
-            ),
-        ),
-    );
+    on('session.end', {}, ($, e, next) => {
+        const end = Effect.promise(() => runHook($, mod, next, (proceed) => SessionState.use(({ endings, running }) => runHandlers(endings, e).pipe(Effect.andThen(SubscriptionRef.set(running, HashSet.empty())), Effect.andThen(proceed(e))))));
+        const dispose = Effect.suspend(() => MutableRef.getAndSet(mod.runtime, Option.none()).valueOrUndefined?.disposeEffect ?? Effect.void);
+        return Effect.runPromise(e.reason === 'clear' || e.reason === 'resume' ? end : Effect.ensuring(end, dispose));
+    });
     on('session.compact', { messages: {} }, ($, e, next) => runHook($, mod, next, (proceed) => Effect.tap(proceed(e), ({ skip }) => (skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? SessionState.use(({ compactions }) => runHandlers(compactions, e.trigger)) : Effect.void))));
     on('turn.start', {}, ($, e, next) =>
         runHook($, mod, next, (proceed) =>

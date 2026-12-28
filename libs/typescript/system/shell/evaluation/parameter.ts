@@ -1,4 +1,4 @@
-import { Array, Data, flow, HashSet, Iterable, Number, Option, Record, String } from 'effect';
+import { Array, Data, flow, HashSet, Iterable, Number, Option, Order, Record, String } from 'effect';
 import { Field } from '#/evaluation/field';
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
@@ -11,20 +11,21 @@ const literal = HashSet.make(Origin.Literal());
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Span = readonly [start: number, end: number];
+type Slots = readonly (readonly [index: bigint, text: string])[];
 
-class Parameter extends Data.Class<{ readonly items: Option.Option<readonly string[]>; readonly list: boolean; readonly spread: boolean; readonly origins: HashSet.HashSet<Origin> }> {
-    static readonly unset = new Parameter({ items: Option.some([]), list: false, spread: false, origins: literal });
+class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; readonly list: boolean; readonly spread: boolean; readonly origins: HashSet.HashSet<Origin> }> {
+    static readonly unset = new Parameter({ slots: Option.some([]), list: false, spread: false, origins: literal });
 
     static of(text: string): Parameter {
-        return new Parameter({ ...Parameter.unset, items: Option.some([text]) });
+        return new Parameter({ ...Parameter.unset, slots: Option.some(indexed([text])) });
     }
 
     static fromItems(items: readonly string[]): Parameter {
-        return new Parameter({ ...Parameter.unset, items: Option.some(items), list: true });
+        return new Parameter({ ...Parameter.unset, slots: Option.some(indexed(items)), list: true });
     }
 
     static unknown(origins: Iterable<Origin> = [], list = false): Parameter {
-        return new Parameter({ items: Option.none(), list, spread: false, origins: HashSet.fromIterable(origins) });
+        return new Parameter({ slots: Option.none(), list, spread: false, origins: HashSet.fromIterable(origins) });
     }
 
     static from(text: Option.Option<string>, origins?: Iterable<Origin>): Parameter {
@@ -32,11 +33,11 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
     }
 
     static collect(items: readonly Parameter[]): Parameter {
-        const texts = Option.all(items.map(({ text }) => text));
+        const texts = Option.all(items.values().map(({ text }) => text));
         return Option.match(texts, {
             onNone: () =>
                 Parameter.unknown(
-                    Iterable.flatMap(items, ({ origins }) => origins),
+                    items.values().flatMap(({ origins }) => origins),
                     true,
                 ),
             onSome: Parameter.fromItems,
@@ -45,74 +46,103 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
 
     // --- [READING]
 
+    get items(): Option.Option<readonly string[]> {
+        return Option.map(this.slots, (slots) => slots.map(([, text]) => text));
+    }
+
     get text(): Option.Option<string> {
-        return this.list ? Option.none() : Option.flatMap(this.items, Array.head);
+        return this.list ? Option.none() : Option.flatMap(this.slots, (slots) => Option.fromUndefinedOr(slots[0]?.[1]));
     }
 
     isEmpty(colon: boolean, { isZsh }: Dialect): Option.Option<boolean> {
-        return Option.map(this.items, (items) => (items.length === 0 ? colon || !this.list || !isZsh : colon && items.length === 1 && items[0] === '' && !(isZsh && this.list && this.spread)));
+        return Option.map(this.slots, (slots) => (slots.length === 0 ? colon || !this.list || !isZsh : colon && slots.length === 1 && slots[0]?.[1] === '' && !(isZsh && this.list && this.spread)));
     }
 
     referTo(name: string): Parameter {
-        return this.#with({ spread: name === '@', origins: HashSet.make(Origin.Variable({ name, origins: Option.isSome(this.items) ? HashSet.empty() : this.origins })) });
+        return this.#with({ spread: name === '@', origins: HashSet.make(Origin.Variable({ name, origins: Option.isSome(this.slots) ? HashSet.empty() : this.origins })) });
     }
 
     // --- [WRITING]
 
     set(text: Option.Option<string>): Parameter {
-        return this.#with({ items: Option.map(text, Array.of), list: false });
+        return this.#with({ slots: Option.map(text, (value) => indexed([value])), list: false });
     }
 
     toUnknown({ list = this.list, origins = this.origins }: Partial<Pick<Parameter, 'list' | 'origins'>> = {}): Parameter {
-        return this.#with({ items: Option.none(), list, origins });
+        return this.#with({ slots: Option.none(), list, origins });
     }
 
     append(added: Parameter): Parameter {
         const list = added.list || this.list;
-        return this.#write(added, list, (items, more) => Option.some(list ? [...items, ...more] : [[...items, ...more].join('')]));
+        const slots = Option.zipWith(this.slots, added.items, (current, more) => (list ? [...current, ...indexed(more, extent(current))] : indexed([(current[0]?.[1] ?? '') + more.join('')])));
+        return this.#written(slots, list, [added]);
+    }
+
+    assign(entries: readonly (readonly [position: Option.Option<bigint> | undefined, value: Parameter])[], dialect: Dialect): Parameter {
+        const slots = Option.flatMap(this.slots, (current) => {
+            const start = extent(current);
+            const [, assignments] = Array.mapAccum(entries, { next: start, end: start }, ({ next, end }, [position, value]) => {
+                const key = position === undefined ? Option.some(next) : Option.map(position, (index) => keyOf(index, end, dialect));
+                const cursor = Option.getOrElse(key, () => next) + 1n;
+                const valid = Option.filter(key, (index) => index >= 0n && (!dialect.isZsh || index <= end));
+                return [{ next: cursor, end: cursor > end ? cursor : end }, Option.zipWith(valid, value.items, (index, [text = '']) => [index, text] as const)] as const;
+            });
+            return Option.map(Option.all(assignments), (writes) => Array.sortWith(new Map([...current, ...writes]), ([index]) => index, Order.BigInt));
+        });
+        return this.#written(
+            slots,
+            true,
+            entries.map(([, value]) => value),
+        );
     }
 
     put(position: Option.Option<bigint>, added: Parameter, append: boolean, dialect: Dialect): Parameter {
-        const { source, slot, isText } = this.#locate(position, dialect);
-        return source.#write(added, !isText, (items, [text = '']) => {
-            const valid = isText ? slot : Option.filter(slot, Number.between({ minimum: -items.length, maximum: items.length }));
-            return Option.map(valid, (index) => {
-                const before = append ? (items.at(index) ?? '') : '';
-                const changed = items.toSpliced(index, index < -items.length ? 0 : 1, before + text);
-                return isText ? [changed.join('')] : changed;
+        const value = append ? this.index(position, dialect).append(added) : added;
+        const replace = () => {
+            const slots = Option.map(Option.all([Option.flatMap(this.text, ascii), Option.filter(position, (index) => index !== 0n || dialect.options.ksharrays), value.items]), ([text, index, [part = '']]) => {
+                const slot = Number.Number(keyOf(index, BigInt(text.length), dialect));
+                return indexed([[...text].toSpliced(Math.max(slot, 0), slot < 0 ? 0 : 1, part).join('')]);
             });
-        });
+            return this.#written(slots, false, [value]);
+        };
+        return this.#isText(dialect) ? replace() : this.assign([[position, value]], dialect);
     }
 
-    #write(added: Parameter, list: boolean, change: (items: readonly string[], more: readonly string[]) => Option.Option<readonly string[]>): Parameter {
-        const items = Option.flatMap(Option.all([this.items, added.items]), ([current, more]) => change(current, more));
-        return new Parameter({ ...Parameter.unset, items, list, origins: Option.isSome(items) ? literal : HashSet.union(this.origins, added.origins) });
+    without(position: Option.Option<bigint>, dialect: Dialect): Parameter {
+        const slots = this.#at(position, dialect, (entries, key) => entries.filter(([slot]) => slot !== key));
+        return this.#with({ slots });
     }
 
-    #with(change: Partial<Pick<Parameter, 'items' | 'list' | 'spread' | 'origins'>>): Parameter {
+    #written(slots: Option.Option<Slots>, list: boolean, added: readonly Parameter[]): Parameter {
+        const origins = Option.isSome(slots) ? literal : added.reduce((all, value) => HashSet.union(all, value.origins), this.origins);
+        return new Parameter({ slots, list, origins, spread: false });
+    }
+
+    #with(change: Partial<Pick<Parameter, 'slots' | 'list' | 'spread' | 'origins'>>): Parameter {
         return new Parameter({ ...this, ...change });
     }
 
     // --- [SELECTING]
 
-    first(): Parameter {
-        return this.#with({ items: Option.map(this.items, Array.take(1)), list: false });
-    }
-
-    all(spread: boolean): Parameter {
-        return this.#with({ list: true, spread });
+    all(spread: boolean, keys = false): Parameter {
+        const slots = keys ? Option.map(this.slots, (entries) => indexed(entries.map(([key]) => `${key}`))) : this.slots;
+        return this.#with({ slots, list: true, spread });
     }
 
     index(position: Option.Option<bigint>, dialect: Dialect): Parameter {
-        const { source, slot, isText } = this.#locate(position, dialect);
-        return this.#with({ items: Option.zipWith(source.items, slot, (items, index) => Array.fromNullishOr(items.at(index) ?? (isText ? '' : undefined))), list: false });
+        const character = () => Option.zipWith(Option.flatMap(this.text, ascii), position, (text, index) => indexed([text[Number.Number(keyOf(index, BigInt(text.length), dialect))] ?? '']));
+        const element = () => this.#at(position, dialect, (slots, key) => indexed(Array.fromNullishOr(slots.find(([slot]) => slot === key)?.[1])));
+        const invalid = !dialect.options.ksharrays && Option.contains(position, 0n);
+        const select = this.#isText(dialect) ? character : element;
+        return this.#with({ slots: invalid ? Option.none() : select(), list: false });
     }
 
-    #locate(position: Option.Option<bigint>, { isZsh, options: { ksharrays } }: Dialect) {
-        const isText = isZsh && !this.list && !Option.exists(this.items, Array.isReadonlyArrayEmpty);
-        const source = isText ? this.#with({ items: this.text.pipe(Option.flatMap(ascii), Option.map(Array.fromIterable)) }) : this;
-        const slot = Option.flatMap(position, (value) => (value === 0n && !ksharrays ? Option.none() : Option.some(Number.Number(value) - (value < 0n || ksharrays ? 0 : 1))));
-        return { source, slot, isText };
+    #at(position: Option.Option<bigint>, dialect: Dialect, project: (slots: Slots, key: bigint) => Slots) {
+        return Option.zipWith(this.slots, position, (slots, index) => project(slots, keyOf(index, extent(slots), dialect)));
+    }
+
+    #isText({ isZsh }: Dialect) {
+        return isZsh && !this.list && !Option.exists(this.slots, Array.isReadonlyArrayEmpty);
     }
 
     slice([from = 0n, count]: readonly bigint[], zero: Option.Option<string>, { isZsh }: Dialect): Parameter {
@@ -124,7 +154,19 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
             return (isWithin || isZsh) && end < begin ? Option.none() : Option.some(whole.slice(isWithin ? begin : whole.length, end));
         };
         const leading = !isZsh || from === 0n ? Option.toArray(zero) : [];
-        return this.list ? this.#with({ items: Option.flatMap(this.items, (items) => cut(leading.length === 0 ? items : [...leading, ...items])) }) : this.map(flow(ascii, Option.flatMap(cut)));
+        const array = () =>
+            Option.map(this.slots, (slots) => {
+                const start = from < 0n ? extent(slots) + from : from;
+                const items = start < 0n ? [] : slots.filter(([key]) => key >= start).map(([, text]) => text);
+                return indexed(items.slice(0, count === undefined ? undefined : Number.Number(count)));
+            });
+        const positional = () =>
+            Option.map(
+                Option.flatMap(this.items, (items) => cut([...leading, ...items])),
+                (texts) => indexed(texts),
+            );
+        const select = isZsh || Option.isSome(zero) ? positional : array;
+        return this.list ? this.#with({ slots: select() }) : this.map(flow(ascii, Option.flatMap(cut)));
     }
 
     exists(dialect: Dialect): Parameter {
@@ -132,13 +174,13 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
     }
 
     measure(): Parameter {
-        return this.set(this.list ? Option.map(this.items, ({ length }) => `${length}`) : Option.flatMap(this.items, ([text = '']) => Option.map(ascii(text), ({ length }) => `${length}`)));
+        return this.set(this.list ? Option.map(this.slots, ({ length }) => `${length}`) : Option.flatMap(this.slots, (slots) => Option.map(ascii(slots[0]?.[1] ?? ''), ({ length }) => `${length}`)));
     }
 
     // --- [TRANSFORMING]
 
     map(change: (text: string) => Option.Option<string>): Parameter {
-        return this.#with({ items: Option.flatMap(this.items, (items) => Option.all(Iterator.from(items).map(change))) });
+        return this.#with({ slots: Option.flatMap(this.slots, (slots) => Option.all(slots.values().map(([index, text]) => Option.map(change(text), (value) => [index, value] as const)))) });
     }
 
     remove(pattern: Field, cut: (step: number, length: number) => readonly [start: number, end: number]): Parameter {
@@ -149,7 +191,7 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
     }
 
     replace(pattern: Field, mode: 'First' | 'All' | 'Prefix' | 'Suffix' | 'Whole', put: (match: string) => Option.Option<string>, { isZsh }: Dialect): Parameter {
-        const literals = Option.isNone(pattern.matching) ? pattern.text : Option.none<string>();
+        const literals = pattern.isPattern ? Option.none<string>() : pattern.text;
         const begins = mode === 'Prefix' || mode === 'Whole';
         const ends = mode === 'Suffix' || mode === 'Whole';
         const anchored = begins || ends;
@@ -206,7 +248,7 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
                 const parts = items.flatMap((item) => item.split(by));
                 return quoted && splitFlag === undefined ? parts.filter((item, index) => item !== '' || index === 0 || index === parts.length - 1) : parts;
             };
-            const split = separator === undefined ? parameter : parameter.#with({ items: separator === '' ? Option.none() : Option.map(parameter.items, cut(separator)) });
+            const split = separator === undefined ? parameter : parameter.#with({ slots: separator === '' ? Option.none() : Option.map(parameter.items, (items) => indexed(cut(separator)(items))) });
             const spread = separator !== undefined || (splitFlag !== undefined && parameter.list) ? split.all(true) : split;
             const toUpper = U === undefined ? undefined : String.toUpperCase;
             const change = toUpper ?? (L === undefined ? undefined : String.toLowerCase);
@@ -217,6 +259,9 @@ class Parameter extends Data.Class<{ readonly items: Option.Option<readonly stri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const indexed = (items: readonly string[], start = 0n): Slots => items.map((text, index) => [start + BigInt(index), text]);
+const extent = (slots: Slots) => (slots.at(-1)?.[0] ?? -1n) + 1n;
+const keyOf = (index: bigint, end: bigint, { options }: Dialect) => (index < 0n ? end + index : index - BigInt(!options.ksharrays));
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/v.test(text));
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(finalComponent.exec(text)?.groups?.['name'] ?? ''),

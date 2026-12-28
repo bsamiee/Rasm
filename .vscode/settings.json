@@ -190,9 +190,9 @@
     // --- [YAML] ------------------------------------------------------------------------
 
     "yaml.schemas": {
-        "./.config/clangd.schema.json": ".clangd",
         "https://json.schemastore.org/clang-format-23.x.json": ".clang-format",
         "https://json.schemastore.org/clang-tidy.json": ".clang-tidy",
+        "https://json.schemastore.org/clangd.json": ".clangd",
         "https://json.schemastore.org/pnpm-workspace.json": "pnpm-workspace.yaml",
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": "sgconfig.yml",
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": "tools/ast-grep/{rules,utils}/**",

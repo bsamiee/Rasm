@@ -117,6 +117,7 @@ layer(bindingLayer)('arguments', (suite) => {
     );
 
     suite.effect.each([
+        { source: "jq --arg title draft '.title' paper", reads: ['/paper'], writes: [] },
         { source: 'paint --global ink mix canvas', reads: ['/ink'], writes: ['/canvas'] },
         { source: 'paint mix --global ink canvas', reads: ['/ink'], writes: ['/canvas'] },
         { source: 'paint preview -g canvas', reads: [], writes: ['/canvas'] },

@@ -20,32 +20,24 @@ class ProcessTree extends Data.Class<{ readonly processes: Effect.Success<Proces
 
     // --- [TRAVERSAL]
 
-    get(pid: number) {
-        return Option.fromUndefinedOr(this.#byPid.get(pid));
+    get(pid: number, instance?: string) {
+        return Option.filter(Option.fromUndefinedOr(this.#byPid.get(pid)), (row) => instance === undefined || row.instance === instance);
     }
 
-    subtree(pid: number, options?: Pick<Graph.SearchConfig, 'radius'>) {
-        return this.#walk(pid, 'outgoing', options).pipe(Option.map((nodes) => new ProcessTree({ processes: [...nodes] })));
+    subtree(pid: number, { instance, ...options }: Pick<Graph.SearchConfig, 'radius'> & { readonly instance?: string | undefined } = {}) {
+        return Option.map(this.get(pid, instance), () => new ProcessTree({ processes: [...this.#walk(pid, 'outgoing', options)] }));
     }
 
     ancestor(pid: number, predicate: Predicate.Predicate<ProcessTree['processes'][number]> = Function.constTrue, options?: Pick<Graph.SearchConfig, 'radius'>) {
-        return this.#walk(pid, 'incoming', options).pipe(Option.flatMap((nodes) => Iterable.findFirst(Iterable.drop(nodes, 1), predicate)));
+        return Option.flatMap(this.get(pid), () => Iterable.findFirst(Iterable.drop(this.#walk(pid, 'incoming', options), 1), predicate));
     }
 
     static readonly #index = Function.memoize((tree: ProcessTree) =>
-        Graph.fromSnapshot({
-            type: 'directed',
-            nodes: tree.processes.map((entry) => ({ index: entry.pid, data: entry })),
-            edges: tree.processes
-                .values()
-                .filter(({ pid, parentPid }) => parentPid !== pid && tree.#byPid.has(parentPid))
-                .map(({ pid, parentPid }, index) => ({ index, source: parentPid, target: pid, data: undefined }))
-                .toArray(),
-        }),
+        Graph.fromSnapshot({ type: 'directed', nodes: tree.processes.map((entry) => ({ index: entry.pid, data: entry })), edges: tree.processes.flatMap(({ pid, parentPid }) => (parentPid !== pid && tree.#byPid.has(parentPid) ? [{ index: pid, source: parentPid, target: pid, data: undefined }] : [])) }),
     );
 
     #walk(pid: number, direction: Graph.Direction, options?: Pick<Graph.SearchConfig, 'radius'>) {
-        return Option.map(this.get(pid), () => Graph.values(Graph.dfs(ProcessTree.#index(this), { ...options, start: [pid], direction })));
+        return Graph.values(Graph.dfs(ProcessTree.#index(this), { ...options, start: [pid], direction }));
     }
 
     // --- [LIVE_PROCESSES]

@@ -4,11 +4,11 @@ import { Context, Effect, Function, HashSet, Layer, Option, PubSub, Record, Ref,
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type PlacedRow = { readonly requestId: string; readonly onScreen: Partial<Record.ReadonlyRecord<RenderSurface, Option.Option<OnScreen>>>; readonly fullscreen: boolean };
-type Handlers<E extends 'session.compact' | 'session.end', K extends keyof Args<E>> = HashSet.HashSet<(fact: Args<E>[K]) => Effect.Effect<void>>;
 type ShownTheme = { readonly plugin: string; readonly attributes: Frozen<ThemeSetArgs> };
 
 class SessionState extends Context.Service<SessionState>()('@rasm/claude-mods/host/session-state/SessionState', {
     make: Effect.gen(function* () {
+        const handlers = <A>() => Ref.make(HashSet.empty<(fact: A) => Effect.Effect<void>>());
         const placedRows = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, PlacedRow>>({});
         return {
             placedRows,
@@ -25,8 +25,8 @@ class SessionState extends Context.Service<SessionState>()('@rasm/claude-mods/ho
             theme: yield* Ref.make<{ readonly standing: Option.Option<ShownTheme>; readonly previews: readonly ShownTheme[] }>({ standing: Option.none(), previews: [] }),
             running: yield* SubscriptionRef.make(HashSet.empty<string | undefined>()),
             completions: yield* PubSub.unbounded<Frozen<Args<'turn.complete'>>>(),
-            compactions: yield* Ref.make<Handlers<'session.compact', 'trigger'>>(HashSet.empty()),
-            endings: yield* Ref.make<Handlers<'session.end', 'reason'>>(HashSet.empty()),
+            compactions: yield* handlers<Args<'session.compact'>['trigger']>(),
+            endings: yield* handlers<Frozen<Args<'session.end'>>>(),
         };
     }),
 }) {
