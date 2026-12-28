@@ -10,7 +10,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_outline_parts = 8 };
+enum { material_silhouette_parts = 8 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float softest_ground = 1.0e4F;
@@ -19,19 +19,19 @@ constexpr constant float hardness_growth = 30.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_outline_part {
+typedef struct material_silhouette_part {
     packed_float2 near PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its near end, to the right and ahead of the middle of the outline, over the length of the outline");
     packed_float2 far PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Middle of its far end");
     float breadth PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Breadth at the near end over that length, 0 for no part");
     float taper PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Breadth at the far end over the near one, 0 for a point");
     float load PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth it presses over the depth of the part that presses deepest");
     uint32_t reserved;
-} material_outline_part;
+} material_silhouette_part;
 
-static_assert(sizeof(material_outline_part) == 32U);
+static_assert(sizeof(material_silhouette_part) == 32U);
 
-typedef struct material_outline {
-    material_outline_part parts MEANING("Rounded bars that make up the outline, as heel, arch and ball, two claws, or a pad and four toes")[material_outline_parts];
+typedef struct material_silhouette {
+    material_silhouette_part parts MEANING("Rounded bars that make up the outline, as heel, arch and ball, two claws, or a pad and four toes")[material_silhouette_parts];
     float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance over which two parts run together, over the length of the outline") USUAL(0.0F, 0.15F);
     float crown PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth lost toward the rim, 0 for a flat face and 1 for a round one") USUAL(0.0F, 1.0F);
 #ifdef __METAL_VERSION__
@@ -39,19 +39,7 @@ typedef struct material_outline {
 
     auto measured(const float size) const -> struct Outline_measure;
 #endif
-} material_outline;
-
-typedef struct material_tread {
-    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars that press, 0 for a plain face") USUAL(0.01F, 0.2F);
-    float height PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the ground keeps in the gaps between them") USUAL(0.001F, 0.04F);
-    float land PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that presses") USUAL(0.25F, 0.7F);
-    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Turn of a bar from straight across, both halves trailing from the middle") USUAL(0.0F, 0.8F);
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of one half against the other over the distance between bars");
-    float groove PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between grooves that run along the face, 0 for none") USUAL(0.01F, 0.06F);
-#ifdef __METAL_VERSION__
-    auto operator()(const Dual<2>& along, const Dual<2>& across) const -> Dual<2>;
-#endif
-} material_tread;
+} material_silhouette;
 
 typedef struct material_bearing {
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 1.0e9F, "Pressure that sinks a foot one centimeter into the ground while loose and dry, 0 for ground nothing marks")
@@ -152,10 +140,10 @@ struct Impression_section {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [OUTLINE]
+// --- [SILHOUETTE]
 
-inline auto material_outline::operator()(const Dual_vector<2, 2>& place, const float size) const -> Outline_sample {
-    const auto barred = [&](const material_outline_part part) {
+inline auto material_silhouette::operator()(const Dual_vector<2, 2>& place, const float size) const -> Outline_sample {
+    const auto barred = [&](const material_silhouette_part part) {
         const float2 start = float2(part.near) * size;
         const float2 run = float2(part.far) * size - start;
         const float square = metal::length_squared(run);
@@ -164,14 +152,14 @@ inline auto material_outline::operator()(const Dual_vector<2, 2>& place, const f
         const Dual<2> radius = (along * (part.taper - 1.0F) + 1.0F) * (0.5F * part.breadth * size);
         return Outline_sample{length(from[0] - along * run.x, from[1] - along * run.y) - radius, part.load, radius};
     };
-    return fold(Steps<material_outline_parts>(), Outline_sample{INFINITY, 0.0F, 0.0F}, [&](const uint index, const Outline_sample held) {
+    return fold(Steps<material_silhouette_parts>(), Outline_sample{INFINITY, 0.0F, 0.0F}, [&](const uint index, const Outline_sample held) {
         return parts[index].breadth > 0.0F ? held.joined(barred(parts[index]), joining * size) : held;
     });
 }
 
-inline auto material_outline::measured(const float size) const -> Outline_measure {
-    const Outline_measure whole = fold(Steps<material_outline_parts>(), Outline_measure{}, [&](const uint index, const Outline_measure held) {
-        const material_outline_part part = parts[index];
+inline auto material_silhouette::measured(const float size) const -> Outline_measure {
+    const Outline_measure whole = fold(Steps<material_silhouette_parts>(), Outline_measure{}, [&](const uint index, const Outline_measure held) {
+        const material_silhouette_part part = parts[index];
         const float2 radii = 0.5F * part.breadth * float2(1.0F, part.taper);
         const float run = metal::distance(float2(part.near), float2(part.far));
         const float farthest = metal::max(metal::length(float2(part.near)) + radii.x, metal::length(float2(part.far)) + radii.y);
@@ -183,25 +171,6 @@ inline auto material_outline::measured(const float size) const -> Outline_measur
         return part.breadth > 0.0F ? added() : held;
     });
     return {whole.area * size * size, whole.girth * size, whole.reach * size};
-}
-
-// --- [TREAD]
-
-inline auto material_tread::operator()(const Dual<2>& along, const Dual<2>& across) const -> Dual<2> {
-    constexpr float flank = 0.12F;
-    const Place<2, 2, true> face{.pixel = metal::float2x2(1.0F)};
-    const auto gapped = [&](const Dual<2>& phase, const float open) {
-        const float ramp = metal::min(flank, 0.5F * open);
-        return face.averaged(wave_form(ramp, open - 2.0F * ramp, ramp), phase - metal::floor(phase.value));
-    };
-    const auto barred = [&] {
-        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch;
-        const Dual<2> even = gapped(trailing, 1.0F - land);
-        return stagger > 0.0F ? mix(gapped(trailing + stagger, 1.0F - land), even, coverage(across)) : even;
-    };
-    const Dual<2> gaps = pitch > 0.0F ? barred() : Dual<2>();
-    const Dual<2> grooves = groove > 0.0F ? gapped(across / groove, 0.5F * (1.0F - land)) : Dual<2>();
-    return height * max(gaps, grooves);
 }
 
 // --- [GROUND_STRENGTH]
