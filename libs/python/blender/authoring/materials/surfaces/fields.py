@@ -253,7 +253,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         )
         stated = {name: term for name, term in held.items() if name in own and (name, term) not in {("thickness", 0.0), ("haze", 0.0)}}
         turned = {name: Orientation(*axis) for name, axis in axes.items() if any(axis)}
-        return msgspec.structs.replace(surface, **stated, **turned, geometry_thin_walled=thin > 0.5 if isinstance(thin, float) else thin)
+        return msgspec.structs.replace(surface, **{**stated, **turned, "geometry_thin_walled": thin > 0.5 if isinstance(thin, float) else thin})
 
     @property
     def outermost(self) -> Input[float]:
@@ -546,7 +546,9 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
                 planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.top : window.top + window.height]})
                 shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
                 blank = {pack: numpy.zeros((1, 1, int(lanes[pack] == 2)), numpy.float32) for pack in shapes}
-                return completed(outputs[pack].write(window.top, beside(*(planes[name][:down, :across] for name in pack.names), blank[pack], shape=(down, across))) for pack, (down, across) in shapes.items())
+                return completed(
+                    outputs[pack].write(window.top, beside(*(planes[name][:down, :across] for name in pack.names), blank[pack], shape=(down, across))) for pack, (down, across) in shapes.items()
+                )
 
             yield 1.0
             return file.maps(window=window).bind(laid).map(lambda _: held)
