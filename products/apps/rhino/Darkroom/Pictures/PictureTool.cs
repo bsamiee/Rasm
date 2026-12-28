@@ -66,10 +66,7 @@ internal sealed partial class VaryBy {
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
-    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool {
-        internal static bool IsVertical(FrameKey.Line line)
-            => float.Abs(line.Across.To.Vector.Y - line.Across.From.Vector.Y) >= float.Abs(line.Across.To.Vector.X - line.Across.From.Vector.X);
-    }
+    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool;
     internal sealed record Stops : PictureTool;
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }
