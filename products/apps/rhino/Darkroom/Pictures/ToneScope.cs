@@ -170,7 +170,7 @@ internal static class ToneScope {
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, SKSize size)
         => [
             Row.Choose<Workspace, ScopeKind>(Wording.Write(LocalText.Culture, "Strip.Scope"), static _ => toSeq(ScopeKind.Items),
-                static (state, scope) => state with { View = state.View with { Scope = scope, ScopeColumn = None } })
+                static (state, scope) => state with { View = state.View with { Scope = scope, Tool = Some<PictureTool>(new PictureTool.Stops()) } })
                 .Styled(icon: Overlays.IconFor("Levels")) with {
                 Name = None,
                 Help = workspace.View.Scope.Title(LocalText.Culture),
@@ -332,7 +332,7 @@ internal static class ToneScope {
         };
         ColorValue ink = signal.Color.Filter(_ => scope is VideoScope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(signal.Caption).Under(s_field), PhysicalAxis.Horizontal);
-        Option<LinkedCursor> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
+        Option<LinkedCursor> linked = from selected in workspace.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(static cell => cell.FromPicture)
                                       where selected.Signal == signal
                                       from cell in WaveformAt(levels, signal, held => held.At(workspace.View.Spot, signal.Key))
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
@@ -346,12 +346,10 @@ internal static class ToneScope {
             PlotStyle = new(s_plot) { Rules = s_styles },
             Legend = None,
             Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is VideoScope.Waveform, nearest =>
-                Workspace.Write(workspace.Document, view => view.Scope.Signal == Some(signal) && view.Held<PictureTool.Stops>().IsSome
-                    ? view with {
-                        ScopeColumn = nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
-                            .Filter(static cell => cell.Count > 0f) || view.ScopeColumn.Filter(static cell => cell.FromPicture)
-                    }
-                    : view)),
+                Workspace.Write(workspace.Document, view => view.Held<PictureTool.Stops>().Filter(_ => view.Scope.Signal == Some(signal)).Map(stops => view with {
+                    Tool = Some<PictureTool>(new PictureTool.Stops(nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
+                        .Filter(static cell => cell.Count > 0f) || stops.Cell.Filter(static cell => cell.FromPicture))),
+                }).IfNone(view))),
             Readout = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
                 nearest.Data.Find(s_field).Map(sample => Reading(plane, sample.Index, sample.Value)).IfNone(View.Empty)),
         };

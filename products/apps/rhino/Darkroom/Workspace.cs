@@ -65,7 +65,6 @@ internal sealed record WorkspaceView {
     public HashSet<Guid> LeftOut { get; init; }
     internal Option<Guid> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
-    public Option<WaveformCell> ScopeColumn { get; init; }
     public Option<Guid> Entry { get; init; }
     [Description("The camera stands at a frame of the move of the chosen view, the one its moment counts")]
     internal bool AtFrame { get; init; }
@@ -259,7 +258,6 @@ internal sealed record Workspace(
                 Tool = tool,
                 SeenRun = ShowsResults ? Run.Work.Map(static work => work.Id) : View.SeenRun,
                 Preview = None,
-                ScopeColumn = None,
                 Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio is FrameRatio.Whole || held.Ratio.Aspect != frame.Ratio.Aspect)
                     ? frame.Ratio is FrameRatio.Crop ? area : frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
                     : area),

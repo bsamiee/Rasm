@@ -72,7 +72,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                from papered in opened.Frame.Traverse(frame => Paper(doc, frame)).As()
                from held in opened.Frame.Traverse(frame => measured.Read(grade, prior => Measure(frame, grade, prior))).As().Map(static found => found.Flatten())
                select held.Map(static last => last.Value).IfNone(opened) with {
-                   Revision = grade.Revision, Changes = edits, Measuring = opened.Frame.IsSome && held.Map(static last => last.Key) != Some(grade),
+                   Revision = grade.Revision,
+                   Changes = edits,
+                   Measuring = opened.Frame.IsSome && held.Map(static last => last.Key) != Some(grade),
                };
 
         private IO<Unit> Paper(RhinoDoc doc, GradedFrame frame)
