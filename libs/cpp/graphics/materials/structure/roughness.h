@@ -136,6 +136,13 @@ static inline auto uneven(const Surface_location& at, const float patch, const f
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
+MEANING("Susceptibility shared by color, loss and deposits. Oxides, broken edges and earlier wear weaken the face, hard inclusions resist") static inline auto surface_weakness(
+    const Surface_state& held) -> Dual<2> {
+    const Dual<2> broken = max(held.unit.broken.field(), metal::max(held.wear, held.oxide));
+    const Dual<2> soft = held.body_hardness > 0.0F ? 1.0F - held.hardness / held.body_hardness : Dual<2>();
+    return broken + max(soft, -1.0F);
+}
+
 MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in meters, local relief and independent variation in point standard deviations") static inline auto surface_exposure(
     const Surface_state& held, const float reach, const float relief, const float variation = 0.0F) -> float {
     const auto& around = held.surroundings;
@@ -147,7 +154,7 @@ MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in me
     };
     const float edge = metal::min(-held.edge.value, held.boundary_distance);
     const float rim = metal::saturate(1.0F - metal::abs(edge) / radius);
-    const float exposed = metal::max(held.wear, metal::max(held.unit.broken.value, rim * float(edge >= 0.0F)));
+    const float exposed = metal::max(surface_weakness(held).value, rim * float(edge >= 0.0F));
     const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - around.visibility.value * held.local_visibility);
     const float form = relief + (around.narrowest > 0.0F ? bend() : 0.0F) + exposed - retained - float(edge < 0.0F) * rim;
     return metal::precise::tanh(form + 0.125F * variation);

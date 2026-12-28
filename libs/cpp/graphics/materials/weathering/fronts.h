@@ -556,7 +556,7 @@ inline auto material_preference::operator()(const Surface_state& held, const Dua
             .seed = seed,
             .starts = starts,
             .at = held.site,
-            .rate = preference(held, vigor) * max(sites.sizes.rate(held, seed), FLT_EPSILON),
+            .rate = preference(held, vigor) * max(sites.sizes.rate(held), FLT_EPSILON),
             .waves = waves,
             .span = sites.sizes.most > 0.0F ? sites.sizes.most : longest,
             .scoring = scoring,

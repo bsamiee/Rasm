@@ -87,7 +87,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float green = 0.55F;
             const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
             const float2 runoff(held.surroundings.runoff[0].value, held.surroundings.runoff[1].value);
-            const float damp = metal::saturate(held.moisture.value + held.deposit + metal::length(runoff));
+            const float damp = metal::saturate(held.moisture.value + held.deposit + safe_div(metal::length(runoff), size));
             const float exposure = surface_tone(held, size, -sheltered - damp, M_LN2_F * spread);
             const auto wiped = [&] {
                 const Surface_location along = lay_axes(direction, stretch) * held.stock;

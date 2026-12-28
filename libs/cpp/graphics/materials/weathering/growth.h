@@ -457,7 +457,7 @@ inline auto material_cover::living(const Surface_state& held, const Dual<2> sinc
     const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
     const auto renewed = [&] {
         const auto sizes = crust.aging.most > 0.0F ? crust.aging : fronts.sites.sizes;
-        return mix(patches(sizes.field(held.site, branch(fronts.seed, 8U), patch_wavelength), saturate(regrowth * sizes.rate(held, branch(fronts.seed, 8U)))), 1.0F, left);
+        return mix(patches(sizes.field(held.site, branch(fronts.seed, 8U), patch_wavelength), saturate(regrowth * sizes.rate(held))), 1.0F, left);
     };
     return regrowth > 0.0F && left.value < 1.0F ? renewed() : left;
 }

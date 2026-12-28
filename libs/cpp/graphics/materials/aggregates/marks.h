@@ -115,15 +115,17 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
 
     auto fraction(const uint grade) const -> float { return metal::exp2((exponent - 2.0F) * float(grade)); }
 
-    static auto weakness(const Surface_location& at, const uint seed) -> Dual<2> { return rough(at, 1.0F, brownian, branch(seed, 2U)).without_unresolved_variance(); }
+    static auto origin(const Surface_state& held) -> uint { return branch(branch(held.object.object, held.object.instance), held.unit.own.element); }
+
+    static auto weakness(const Surface_location& at, const Surface_state& held) -> Dual<2> { return rough(at, 1.0F, brownian, branch(origin(held), 2U)); }
 
     auto distribution() const -> material_clustering { return {.reach = packed_float3(float3(reach)), .contrast = contrast}; }
 
-    auto rate(const Surface_state& held, const uint seed) const -> Dual<2> {
+    auto rate(const Surface_state& held) const -> Dual<2> {
         const auto gathered = [&] {
-            const Dual<2> weak = weakness(held.site, seed) + max(held.opened(), held.wear);
+            const Dual<2> weak = weakness(held.site, held) + max(held.opened(), surface_weakness(held));
             const Dual<2> open = patches(weak, 1.0F - bare, 0.5F);
-            return open * distribution().crowd(held.site, branch(seed, 3U)).content * uneven(weak, brownian);
+            return open * distribution().crowd(held.site, branch(origin(held), 3U)).content * uneven(weak, brownian);
         };
         return reach * contrast > 0.0F || bare > 0.0F ? gathered() : Dual<2>(1.0F);
     }
@@ -133,11 +135,11 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
         return most > 0.0F ? rough(at, scale * most, 1.0F - 0.5F * exponent, seed, scale * least) : Dual<2>();
     }
 
-    auto loading(const Surface_state& held, const uint seed) const -> float { return rate(held, seed).value * uneven(field(held.site, seed), contrast).value; }
+    auto loading(const Surface_state& held, const uint seed) const -> float { return rate(held).value * uneven(field(held.site, seed), contrast).value; }
 
     auto level(const Surface_state& held, const Surface_location& at, const uint seed, const float hurst) const -> Dual<2> {
         const Dual<2> outline = rough(at, most, hurst, branch(seed, 1U), least);
-        return (field(at, seed) + outline) * M_SQRT1_2_F + log(max(rate(held, seed), FLT_EPSILON));
+        return (field(at, origin(held)) + outline) * M_SQRT1_2_F + log(max(rate(held), FLT_EPSILON));
     }
 
     template <uint Visits, typename State, typename Paint, typename Merge>
@@ -156,12 +158,12 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
         const auto placed = [&](const State& before, const Boolean_element<2>& body) __attribute__((always_inline)) {
             const float2 offset = float2(body.local[0].value, body.local[1].value) * body.radius;
             const Surface_location middle = at.shifted(float3(-offset, 0.0F)).widened(0.0F);
-            const float open = bare > 0.0F ? patches(weakness(middle, seed), 1.0F - bare, 0.5F).value : 1.0F;
-            const float accepted = clusters.accepted(middle, 2.0F * body.radius, branch(seed, 3U)) * open;
+            const float open = bare > 0.0F ? patches(weakness(middle, held), 1.0F - bare, 0.5F).value : 1.0F;
+            const float accepted = clusters.accepted(middle, 2.0F * body.radius, branch(origin(held), 3U)) * open;
             return body.draw.x < accepted ? paint(before, with<&Boolean_element<2>::draw>(body, float4(body.draw.x / accepted, body.draw.yzw))) : before;
         };
         const auto combined = [&](const State& before, const State& after, const Boolean_level level) __attribute__((always_inline)) {
-            const float share = level.seen < 1.0F ? level.share * rate(held, seed).value / density : level.share;
+            const float share = level.seen < 1.0F ? level.share * rate(held).value / density : level.share;
             return merged(before, after, with<&Boolean_level::share>(level, share));
         };
         return boolean_fold<2, Visits>(law, at, seed, empty, placed, combined);

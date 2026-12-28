@@ -229,10 +229,7 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
         const auto trodden = [&]() __attribute__((always_inline)) {
-            return (gauge
-                       - saturate(traffic.rate(held, branch(shapes.rows.seed, 1U))
-                                  * (traffic.field(Strand_guide{shape.place[0], shape.place[1], false}.location(), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F))
-                             * worn)
+            return (gauge - saturate(traffic.rate(held) * (traffic.field(Strand_guide{shape.place[0], shape.place[1], false}.location(), branch(shapes.rows.seed, 1U)) * 0.5F + 0.5F)) * worn)
                    * visible;
         };
         const Dual<2> crest = worn * traffic.most > 0.0F ? trodden() : Dual<2>(INFINITY);
