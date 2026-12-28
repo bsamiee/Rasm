@@ -385,11 +385,14 @@ public:
     }
 
     auto keep(std::uint64_t key, Transients made) -> void {
+        std::vector<Entry> idle;
         const std::unique_lock held{lock_};
         entries_.insert(entries_.begin(), {.key = key, .kept = std::move(made)});
         std::vector<std::uint64_t> totals(entries_.size());
         std::transform_inclusive_scan(entries_.begin(), entries_.end(), totals.begin(), std::plus{}, [](const Entry& entry) static { return entry.kept.bytes; }, std::uint64_t{});
-        entries_.resize(static_cast<std::size_t>(std::ranges::distance(totals.begin(), std::ranges::upper_bound(totals, limit_))));
+        const auto count = std::ranges::distance(totals.begin(), std::ranges::upper_bound(totals, limit_));
+        idle.append_range(entries_ | std::views::drop(count) | std::views::as_rvalue);
+        entries_.resize(static_cast<std::size_t>(count));
     }
 
 private:
@@ -458,7 +461,7 @@ public:
     }
 
 private:
-    auto planned(const Operation& operation, const std::vector<Stream::Pair>& pairs, std::uint64_t kept) -> std::expected<std::reference_wrapper<const scheduling_plan>, Failure>;
+    auto planned(const Operation& operation, const std::vector<Stream::Pair>& pairs, std::uint64_t& kept) -> std::expected<std::reference_wrapper<const scheduling_plan>, Failure>;
     auto placed(const Operation& operation, std::size_t index, const scheduling_plan& plan, const std::vector<Stream::Pair>& pairs, std::optional<Made> made, std::uint64_t kept = 0U)
         -> std::expected<void, Failure>;
     auto supplied(const Operation& operation, const scheduling_resource& content, const Use& use) -> std::expected<Placed, Failure>;
@@ -521,7 +524,7 @@ private:
 
 // --- [PLANS]
 
-auto Queue::Lowering::planned(const Operation& operation, const std::vector<Stream::Pair>& pairs, std::uint64_t kept) -> std::expected<std::reference_wrapper<const scheduling_plan>, Failure> {
+auto Queue::Lowering::planned(const Operation& operation, const std::vector<Stream::Pair>& pairs, std::uint64_t& kept) -> std::expected<std::reference_wrapper<const scheduling_plan>, Failure> {
     const auto known = [&](const scheduling_plan& plan) {
         return valid(
             {{.holds = in_range(plan), .reason = "a pass names a resource its plan lacks"}, {.holds = ahead_ || lost(plan, pairs) == 0U, .reason = "a plan reads a frame its stream does not hold"}})
@@ -529,17 +532,21 @@ auto Queue::Lowering::planned(const Operation& operation, const std::vector<Stre
     };
     const auto answer = [&](this const auto& self, scheduling_request request, std::vector<std::byte> storage) -> std::expected<std::reference_wrapper<const scheduling_plan>, Failure> {
         scheduling_refusal refusal{};
-        const auto needed = ask(operation, request, storage, refusal);
-        const auto again = [&](std::uint64_t bits) {
-            request.kept = bits;
-            storage.resize(std::max(needed, storage.size()));
-            return self(request, std::move(storage));
+        const auto size = ask(operation, request, storage, refusal);
+        const auto resized = [&] {
+            storage.resize(size);
+            return ask(operation, request, storage, refusal);
         };
+        const auto needed = size > storage.size() ? resized() : size;
         const auto stated = [&] {
             const auto changed = ahead_ ? 0U : lost(plan_in(storage), pairs) & request.kept;
-            return changed != 0U ? again(request.kept & ~changed) : known(plan_in(plans_.emplace_back(std::move(storage))));
+            kept = request.kept & ~changed;
+            request.kept = kept;
+            return changed != 0U ? self(request, std::move(storage)) : known(plan_in(plans_.emplace_back(std::move(storage))));
         };
-        return needed == 0U ? refused(refusal) : needed > storage.size() ? again(request.kept) : stated();
+        return needed == 0U                                                  ? refused(refusal)
+               : needed > storage.size() || needed < sizeof(scheduling_plan) ? failure(Cause::invalid, "a planner did not fit its plan in the size it requested")
+                                                                             : stated();
     };
     const auto asked = [&] {
         auto request = operation.request;
@@ -887,9 +894,10 @@ auto Queue::Lowering::timed(const Queue& queue, const Submission& trial, const S
                 side -= side / 2U;
                 const Operation small{.planner = operation.planner, .record = operation.record, .request = request, .library = operation.library, .resources = operation.resources};
                 Lowering probe{queue, true, false};
-                const auto model = probe.planned(small, {}, section.kept);
+                auto kept = section.kept;
+                const auto model = probe.planned(small, {}, kept);
                 const auto measure = [&](const scheduling_plan& plan) -> std::expected<void, Failure> {
-                    const Section reduced{.operation = small, .index = section.index, .plan = plan, .uses = {}, .placed = std::vector<Placed>(plan.resource_count), .kept = section.kept};
+                    const Section reduced{.operation = small, .index = section.index, .plan = plan, .uses = {}, .placed = std::vector<Placed>(plan.resource_count), .kept = kept};
                     const auto passes = passes_of(plan);
                     const auto matches = [&](const scheduling_pass& pass) {
                         const auto wanted = kernel_of(section, stated);
