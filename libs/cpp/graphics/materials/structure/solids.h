@@ -237,12 +237,12 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
     const float bounded = 1.0F + farthest_deviation * raggedness;
     const float drawn_out = 1.0F + elongation;
     const auto suspended = [&] {
-        const float pixel = at.footprint();
         const float falloff = metal::exp2(spread);
         const float largest = diameter * falloff;
-        const float filling = content / float(grades) * metal::max(deepest - shallowest, 0.0F) * uneven(at.point, cluster, brownian, clustering, pixel, branch(seed, 2U));
+        const float filling = content / float(grades) * metal::max(deepest - shallowest, 0.0F) * uneven(at, cluster, clustering, branch(seed, 2U)).value;
         const float share = shadow_of_ball * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
-        const float2 strayed = raggedness > 0.0F ? raggedness * wander(at.point, diameter, brownian, 1.0F, pixel, branch(seed, 3U)).standard().xy : float2(0.0F);
+        const auto stray = [&](const uint lane) { return raggedness > 0.0F ? raggedness * rough(at, diameter, brownian, branch(branch(seed, 3U), lane)).value : 0.0F; };
+        const float2 strayed(stray(0U), stray(1U));
         const float3 shown = metal::mix(float3(1.0F), float3(color), matter);
         const float stopping = metal::mix(wall.turned(), 1.0F, matter);
         const auto swallowed = [&](const Suspension over, const Boolean_element<2> place) {
@@ -303,11 +303,11 @@ inline auto material_clefts::over(const Surface_state held, const material_const
             const auto sheet = [&] {
                 const float3 strike = safe_normalize(metal::cross(found.normal, pole));
                 const float3 dip = metal::cross(found.normal, strike);
-                const float3 place = held.stock.point + run * pole;
-                const float3 stepped(metal::dot(place, strike), metal::dot(place, dip) / (1.0F + stretch), float(found.name & 0xFFFU) * hackle);
-                const float4 broken = wander(stepped, hackle, cracks.network.walls.hurst, 1.0F, frame.blur, branch(cracks.network.seed, 60U)).standard();
-                const float ended = 1.0F - smootherstep(1.0F - fraying, 1.0F, run / deep + ragged * broken.x);
-                return ended * air_gap_reflectance(metal::sqrt(1.0F - facing * facing) / facing, host.index()) * metal::saturate(air * (1.0F + contrast * broken.y));
+                const auto sheet_axes = metal::transpose(metal::float3x3(strike, dip * (1.0F / (1.0F + stretch)), float3(0.0F)));
+                const Surface_location place = sheet_axes * held.stock.moved(pole, (found.edge + found.opening) * (1.0F / metal::max(facing, FLT_EPSILON)));
+                const auto stepped = [&](const uint lane) { return rough(place, hackle, cracks.network.walls.hurst, branch(branch(cracks.network.seed, 60U + lane), found.name)).value; };
+                const float ended = 1.0F - smootherstep(1.0F - fraying, 1.0F, run / deep + ragged * stepped(0U));
+                return ended * air_gap_reflectance(metal::sqrt(1.0F - facing * facing) / facing, host.index()) * metal::saturate(air * (1.0F + contrast * stepped(1U)));
             };
             const auto seen = [&] {
                 const Dual<2> line = shape_coverage(found.edge) * found.presence;

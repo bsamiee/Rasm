@@ -86,6 +86,7 @@ static inline float material_capillary_height(const material_capillary_rise wall
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -132,7 +133,6 @@ struct Risen_damp {
     const float swing = material_capillary_swing(wall);
     const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
     const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
-    const auto gathered = [&] { return uneven(at.point, patch, brownian, patchiness, at.footprint(), branch(seed, 3U)); };
     const auto strayed = [&](const uint lane) { return ground_noise(at, held.period.length, reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
     return {
         .damp = *this,
@@ -141,7 +141,7 @@ struct Risen_damp {
         .drying = material_capillary_drying(wall, 0.0F),
         .above = above,
         .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
-        .supply = wet ? min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * gathered() * wall.evaporation * salinity / crystal_density) : Dual<2>()
+        .supply = wet ? min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * uneven(at, patch, patchiness, branch(seed, 3U)) * wall.evaporation * salinity / crystal_density) : Dual<2>()
     };
 }
 

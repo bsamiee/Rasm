@@ -114,12 +114,7 @@ static inline auto submerged(const metal_surface_properties bed, const material_
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
     constexpr float ripened_area = 2.0F / 3.0F;
     const auto floating = [&] {
-        const auto scattered = [&] {
-            const Wander rafts = wander(wet.site.point, raft, brownian, 1.0F, wet.site.footprint(), branch(seed, 1U));
-            return along(rafts.relief(0), wet.site) * (parting / rafts.deviation) - 0.5F * parting * parting * rafts.seen;
-        };
-        const Dual<2> spread = parting > 0.0F && raft > 0.0F ? scattered() : Dual<2>();
-        const Dual<2> dense = min(max(amount * exp(spread - depth * safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
+        const Dual<2> dense = min(max(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
         const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - shape_coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
         const auto laced = [&] {
             return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
@@ -202,7 +197,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
 
     const Surface_location at = held.site;
-    const float pixel = at.footprint();
     const float widest = 0.5F * largest;
     const float cap = 1.0F / metal::tan(contact);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
@@ -247,8 +241,9 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 
     const float margin = 1.15F + farthest_deviation * unevenness;
     const float border = 1.0F - 1.0F / (margin * margin);
-    const Wander outline = wander(at.point, largest, brownian, 1.0F, pixel, branch(seed, 1U));
-    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) { return along(outline.relief(lane), at) * (unevenness / (outline.deviation * margin)); });
+    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) {
+        return unevenness > 0.0F ? rough(at, largest, brownian, branch(branch(seed, 1U), uint(lane))).without_unresolved_variance() * (unevenness / margin) : Dual<2>();
+    });
     const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * margin * margin * float(grades);
     const auto grown = [&](const Drops over, const Boolean_element<2> place) {

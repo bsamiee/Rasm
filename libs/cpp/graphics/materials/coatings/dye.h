@@ -18,8 +18,8 @@ typedef struct ROLE(finish, 0.3F) material_dye {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,7 +33,7 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 }
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
-    const float taken = depth * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock.point, reach, brownian, mottling, held.stock.footprint(), seed);
+    const float taken = depth * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
     const Band_spectrum own = metal::any(float3(ground) > 0.0F) ? Pigment::from(float3(ground)).absorption : Band_spectrum();
     const Band_spectrum bath = Pigment::from(float3(color)).absorption.mapped(own, [&](const float4 wanted, const float4 had) { return metal::fdim(wanted, had) * taken; });
     return depth > 0.0F ? redyed(held, [&](const Band_spectrum before) { return before + bath; }) : held;

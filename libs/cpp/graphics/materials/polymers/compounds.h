@@ -75,12 +75,6 @@ typedef struct ROLE(substance, 0.1F) material_compound {
         surface, rougher(surface.roughness, bare), rougher(surface.haze_roughness, bare), rougher(surface.coat_roughness, share * surface.coat.a));
 }
 
-// --- [UNEVENNESS]
-
-static inline auto uneven(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
-    return deviation * patch > 0.0F ? uneven(rough(at, patch, brownian, seed), deviation) : Dual<2>(1.0F);
-}
-
 // --- [COMPOUND]
 
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {

@@ -77,6 +77,10 @@ static inline auto rough(const Surface_location at, const float3 wavelength, con
     return self_affine<Octaves>(at.coordinates(), wavelength, hurst, seed, finest).height;
 }
 
+static inline auto uneven(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
+    return deviation * patch > 0.0F ? uneven(rough(at, patch, brownian, seed), deviation) : Dual<2>(1.0F);
+}
+
 template <uint Octaves>
 inline auto material_roughness::fields(const Surface_location at, const uint seed, const float smoothing, const float3 origin) const -> Self_affine_fields {
     const auto axes = lay_axes(direction, stretch);
