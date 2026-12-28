@@ -91,7 +91,7 @@ public sealed partial record FlareScene : IEffect<FlareScene>, IDomains<FlareSce
                from coverage in Gathers ? From.Plane(input, context) : Option<Picture>.None
                from opening in Opening.Traverse(context.Image).As()
                let first = new ProceduralField.Flare(this, lamps, context.Working) {
-                   Camera = context.Camera, Opening = opening.Map(Picture.Of), Seconds = (float)time.TotalSeconds, Draw = context.Seeded(Shafts.Seed, period),
+                   Camera = context.Camera, Opening = opening.Map(static frame => Picture.Of(frame)), Seconds = (float)time.TotalSeconds, Draw = context.Seeded(Shafts.Seed, period),
                    Scene = lamps.Exists(static lamp => lamp.Lamp.Measured > 0f) ? Some(light) : None,
                    Source = Gathers ? Some<Picture>(new Picture.Filtered(light, new ImageFilter.BrightPass(Threshold, Knee) { From = coverage })) : None,
                    Depth = lamps.ForAll(static lamp => lamp.Foremost) ? None : context.Guide(PlaneRole.Depth),
