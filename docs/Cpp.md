@@ -25,25 +25,25 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [15]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
 |  [16]   | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
 |  [17]   | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
-|  [19]   | `libs/cpp/data/parameters/listing/`               | Listings and preset constants from package headers and JSON                      |
-|  [20]   | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
-|  [21]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
-|  [22]   | `tests/libs/cpp/<package path>/`                   | Suites of one package                                                            |
-|  [23]   | `tests/benchmarks/cpp/<category>/<package>/`       | Benchmarks of one package                                                        |
-|  [24]   | `tests/support/cpp/sources.cmake`                  | Executable from the units and headers of a folder                                |
-|  [25]   | `tests/support/cpp/testing/`                       | Catch2 support, suites, case discovery, and fuzzers                              |
-|  [26]   | `tests/support/cpp/metal/`                         | Metal support, suites, benchmarks, and executables                               |
-|  [27]   | `tests/support/cpp/package/`                       | Outside project that installs, moves and reads a package                         |
-|  [28]   | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library       |
-|  [29]   | `tests/support/cpp/{materials,meshes}/`            | Material references and solid mesh fixtures                                      |
-|  [30]   | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                       |
-|  [31]   | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                           |
-|  [32]   | `.clangd`                                          | Compile database per folder, editor diagnostics, index scope                     |
-|  [33]   | `.config/hk.pkl` step `gersemi`                    | CMake format: line length, command definitions                                   |
-|  [34]   | `products/developer/nx/cpp/`                       | `@rasm/nx-cpp` plugin, executors, version actions                                |
-|  [35]   | `.config/nx.json` `@rasm/nx-cpp` options           | Output path of reports and archives, host packages                               |
-|  [36]   | `.config/nix/shells.nix` C++ and `sysroot`         | Tools, environment variables, LLVM major                                         |
-|  [37]   | `flake.lock`                                       | Forge releases of every C++ tool and the Rhino C++ SDK                           |
+|  [18]   | `libs/cpp/data/parameters/listing/`               | Listings and preset constants from package headers and JSON                      |
+|  [19]   | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
+|  [20]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
+|  [21]   | `tests/libs/cpp/<package path>/`                   | Suites of one package                                                            |
+|  [22]   | `tests/benchmarks/cpp/<category>/<package>/`       | Benchmarks of one package                                                        |
+|  [23]   | `tests/support/cpp/sources.cmake`                  | Executable from the units and headers of a folder                                |
+|  [24]   | `tests/support/cpp/testing/`                       | Catch2 support, suites, case discovery, and fuzzers                              |
+|  [25]   | `tests/support/cpp/metal/`                         | Metal support, suites, benchmarks, and executables                               |
+|  [26]   | `tests/support/cpp/package/`                       | Outside project that installs, moves and reads a package                         |
+|  [27]   | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library       |
+|  [28]   | `tests/support/cpp/{materials,meshes}/`            | Material references and solid mesh fixtures                                      |
+|  [29]   | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                       |
+|  [30]   | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                           |
+|  [31]   | `.clangd`                                          | Compile database per folder, editor diagnostics, index scope                     |
+|  [32]   | `.config/hk.pkl` step `gersemi`                    | CMake format: line length, command definitions                                   |
+|  [33]   | `products/developer/nx/cpp/`                       | `@rasm/nx-cpp` plugin, executors, version actions                                |
+|  [34]   | `.config/nx.json` `@rasm/nx-cpp` options           | Output path of reports and archives, host packages                               |
+|  [35]   | `.config/nix/shells.nix` C++ and `sysroot`         | Tools, environment variables, LLVM major                                         |
+|  [36]   | `flake.lock`                                       | Forge releases of every C++ tool and the Rhino C++ SDK                           |
 
 Generated paths, which Git ignores:
 
@@ -511,7 +511,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
 - `rasm-shading` installs the language, loop and arithmetic flags of `.config/metal.cfg` as `share/rasm-shading/metal.cfg`, for shader builds outside this tree
-- Outside projects call `target_listing` after finding `rasm-shading`
+- Outside projects call `target_listing` after finding `rasm-parameters`, which `rasm-shading` finds too
 - Component `Symbols` holds the `.metallibsym` of each shader library, embedded ones included. A full install and the `TXZ` leave it out
 - Manifests install other runtime files themselves
 - Each shared library installs CPS through `install(PACKAGE_INFO)` as `<target>::<target>`
