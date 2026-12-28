@@ -39,7 +39,7 @@ typedef struct SUBJECT(form) effect_sprite {
     uint32_t number MEANING("Identity, which the picture of identities holds");
     packed_float4 axes MEANING("Two half axes in pixels to the right and down. A disc seen at a slant has a short one");
     packed_float2 slope MEANING("Meters the piece lies farther for each pixel to the right and down");
-    float blur PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius already measured in pixels, used without a focus setting");
+    float blur PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Blur radius without lens focus");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way in from its rim over which it fades");
     packed_float3 travel MEANING("Way it went while the shutter was open, in pixels to the right and down and in meters away");
     effect_sprite_shape shape;
@@ -66,9 +66,9 @@ typedef struct SUBJECT(form) effect_sprites {
     packed_float3 sun SUPPLIED("Unit direction from a sphere to its light: right, up and toward the eye");
     shading_camera_view view SUPPLIED("Camera the sprites were placed by, and how the depth already drawn is stored");
     effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
-    effect_bokeh bokeh MEANING("What the lens makes of a sprite its blur is wider than");
+    effect_bokeh bokeh MEANING("Aperture profile for defocused sprites");
     effect_flash flash;
-    imaging_lens_focus focus SUPPLIED("Focus of the camera. At a positive f-number each sprite takes its blur from its depth and the lens instead of a supplied radius");
+    imaging_lens_focus focus SUPPLIED("A positive f-number sets blur from sprite depth");
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {

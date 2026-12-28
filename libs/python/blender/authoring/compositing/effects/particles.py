@@ -46,17 +46,6 @@ class ParticleCover(Coloring, frozen=True, kw_only=True):
     kind: Annotated[Input[SpectrumKind], msgspec.Meta(description="What colors each particle, from the first of them to the last")] = SpectrumKind.TINT
 
 
-class ParticleLens(ThinLens, frozen=True, kw_only=True):
-    """Physical lens in meters. Sensor spans the greater frame side and the first layer begins at `nearest`."""
-
-    use: PanelToggle = False
-    nearest: Positive = 1.0
-    focal_length: Positive = 0.05
-    f_number: Positive = 2.8
-    focus: Positive = 3.0
-    sensor: Positive = 0.036
-
-
 class Moment(msgspec.Struct, frozen=True, kw_only=True):
     """Frame the particles are drawn at.
 
@@ -93,7 +82,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     turbulence: Annotated[NonNegative, msgspec.Meta(description="Sway of the nearest particles over greater frame side", extra={"usual": (0.0, 0.1)})] = 0.0
     focus: Annotated[Unit, msgspec.Meta(description="Depth in focus, the nearest layer at 0 and the farthest at 1")] = 1.0
     defocus: Annotated[NonNegative, msgspec.Meta(description="Blur away from that depth", extra={"usual": (0.0, 0.05)})] = 0.0
-    lens: Annotated[ParticleLens, msgspec.Meta(description="Use the lens and the distance of each layer for defocus")] = ParticleLens()
+    nearest: Annotated[NonNegative, msgspec.Meta(description="Near plane in meters. Zero uses relative focus and defocus")] = 0.0
+    lens: Annotated[ThinLens, msgspec.Meta(description="Sensor spans the longer frame side")] = ThinLens(focal_length=0.05, f_number=2.8, focus=3.0, sensor=0.036)
     motion_blur: Annotated[bool, msgspec.Meta(description="Streak each particle while the scene's shutter is open")] = True
     fade: Annotated[Unit, msgspec.Meta(description="How much a streak fades toward its tail")] = 0.0
     twinkle: Annotated[Unit, msgspec.Meta(description="Share of the light that flickers")] = 0.0
@@ -138,13 +128,10 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Unit travel direction."""
         return numpy.array((cos(self.direction), sin(self.direction)))
 
-    @property
-    def focal(self) -> float:
-        """Depth scale of the focused depth."""
-        return float(self.depth ** (-self.focus))
-
     def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        return self.lens.confusion(self.lens.nearest / scales, ARRAYS) if self.lens.use is True and self.lens.focus > self.lens.focal_length else self.defocus * numpy.abs(scales - self.focal)
+        if self.nearest and self.lens.focus > self.lens.focal_length:
+            return self.lens.confusion(self.nearest / scales, ARRAYS)
+        return self.defocus * numpy.abs(scales - self.depth ** (-self.focus))
 
     def moment(self, scene: bpy.types.Scene, /) -> Moment:
         """The scene's current frame, under its frame rate and shutter."""
@@ -225,8 +212,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         emitted, emission = numpy.zeros_like(light), self.light
         if emission is not None and len(keys):
             unit_area, _ = self.iris.integral(self.population.softness, epsabs=stage.precision.absolute, epsrel=stage.precision.relative)
-            flux = exp2(emission[1]) * gains[:, None] * numpy.square(radii[:, None]) * (pi * self.squeeze / unit_area)
-            numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
+            flux = exp2(emission[1]) * coverage[:, None] * (pi * self.squeeze / unit_area)
+            numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(channels), out=emitted, where=channels > 0.0)
         splats = Splats(
             keys=keys,
             centers=rest + moment.traveled * heading * scales[:, None],
@@ -317,4 +304,4 @@ particles: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ParticleLens", "Particles", "particles"]
+__all__ = ["Particles", "particles"]

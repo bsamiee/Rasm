@@ -126,13 +126,11 @@ struct Placed_sprite {
 
     [[gnu::always_inline]] static auto of(effect_sprite sprite, constant effect_sprites& drawing) -> Placed_sprite {
         const shading_camera_lens lens = drawing.view.camera.lens;
-        const imaging_lens_focus focus = drawing.focus;
-        const auto defocused = [&] {
-            const imaging_lens camera{.projection = lens, .focus = focus};
-            const float sharp = camera.sharp(float2(sprite.place) - float2(drawing.view.jitter));
-            return float(lens.height) * imaging_lens_spread(focus) * metal::abs(sharp - inverse_distance(sprite.depth));
-        };
-        sprite.blur = focus.f_number > 0.0F && focus.sensor_height > 0.0F && focus.distance > focus.focal_length && sprite.depth > 0.0F ? defocused() : sprite.blur;
+        const imaging_lens camera{.projection = lens, .focus = drawing.focus};
+        const auto focus = camera.focus;
+        const float spread = focus.f_number > 0.0F && focus.sensor_height > 0.0F ? imaging_lens_spread(focus) * float(lens.height) : 0.0F;
+        const float2 pixel = float2(sprite.place) - float2(drawing.view.jitter);
+        sprite.blur = spread > 0.0F && sprite.depth > 0.0F ? spread * metal::abs(camera.sharp(pixel) - inverse_distance(sprite.depth)) : sprite.blur;
         const bool bell = sprite.shape == effect_sprite_shape_gaussian;
         const float support = bell ? drawing.support : 0.0F;
         const float4 stated = (bell ? support / stated_deviations : 1.0F) * float4(sprite.axes);
