@@ -195,7 +195,7 @@ extension EffectDraw {
         return switch function.usage {
         case _ where !extent.width.isFinite || !extent.height.isFinite: throw .samplingExtent
         case .layerEffect: .layer(shader, maxSampleOffset: extent, spread: spread)
-        case _ where placed.reach > 0: throw .samplingExtent
+        case _ where placed.reach > 0 || spread != .zero: throw .samplingExtent
         default: .color(shader)
         }
     }
