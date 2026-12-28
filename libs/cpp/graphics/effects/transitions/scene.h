@@ -397,8 +397,9 @@ static inline float effect_transition_stepped(const float share, const uint32_t 
 
 #ifndef __METAL_VERSION__
 
-MEANING("Seconds for the outline to cross the given frame at its speed, including the time each front takes. With cells or zero speed, the stated seconds")
-[[gnu::nothrow]] float effect_transition_duration(const effect_transition_scene* _Nonnull scene, float width, float height);
+[[gnu::nothrow]]
+MEANING("Seconds for the outline to cross the given frame at its speed, including the time each front takes. With cells or zero speed, the stated seconds") float effect_transition_duration(
+    const effect_transition_scene* _Nonnull scene, float width, float height);
 
 MEANING("Farthest a place of the finished picture reads from itself, right and down, in the unit of the extent") static inline packed_float2 effect_transition_reach(
     const effect_transition* _Nonnull transition, const packed_float2 extent) {
@@ -457,7 +458,7 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     }
 }
 
-MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry") [[gnu::nothrow]] size_t effect_transition_plan(
+[[gnu::nothrow]] MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry") size_t effect_transition_plan(
     const effect_transition* _Nonnull transition, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif

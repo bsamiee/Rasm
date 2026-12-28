@@ -4,7 +4,23 @@ utils:
     limited: { all: [{ matches: { swift-labelled-call: { label: { regex: '^on$' }, value: { regex: '' } } } }, { has: { nthChild: 1, kind: navigation_expression, regex: '\.run$' } }] }
 rule:
     pattern: $WAIT
-    not: { inside: { stopBy: { kind: function_declaration }, any: [{ matches: limited }, { kind: call_expression, has: { nthChild: 1, any: [{ matches: limited }, { kind: 'try_expression, await_expression', has: { field: expr, stopBy: { not: { kind: await_expression } }, matches: limited } }] } }] } }
+    not:
+        inside:
+            stopBy: { kind: function_declaration }
+            any:
+                - matches: limited
+                - kind: call_expression
+                  has:
+                      nthChild: 1
+                      any:
+                          - matches: limited
+                          - kind: try_expression, await_expression
+                            has:
+                                field: expr
+                                any:
+                                    - matches: limited
+                                    - kind: await_expression
+                                      has: { stopBy: { not: { kind: await_expression } }, matches: limited }
     any:
         - { kind: call_expression, has: { nthChild: 1, kind: navigation_expression, regex: '\.waitUntil(?:Completed|Scheduled)$' } }
         - matches: { swift-labelled-call: { label: { regex: '^timeoutMS$' }, value: { regex: '^(?:U?Int(?:64)?)?\.max$' } } }
