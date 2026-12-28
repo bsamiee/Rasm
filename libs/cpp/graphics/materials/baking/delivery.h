@@ -24,7 +24,7 @@ typedef struct Delivery_lanes {
 } Delivery_lanes;
 
 typedef struct Texel_range {
-    uint32_t least[material_texel_lanes] MEANING("Least value of each lane so far, as a whole number in the order of the values");
+    uint32_t least MEANING("Least value of each lane so far, as a whole number in the order of the values")[material_texel_lanes];
     uint32_t most[material_texel_lanes];
 } Texel_range;
 

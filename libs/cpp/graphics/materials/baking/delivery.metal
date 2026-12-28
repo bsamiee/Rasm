@@ -12,10 +12,6 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto coverage_at(metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel) -> float {
-    return read_or(slots, pixel, uint4(region.slot)).x == region.slot ? read_or(positions, pixel, float4(1.0F)).a : 0.0F;
-}
-
 auto source_pixel(const constant Material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
 
 auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant Material_region& region, const Bake_pixel texel, const thread material_texel& held) -> void {
@@ -92,6 +88,6 @@ template <typename Channel>
     output.write(delivered<Channel>(lanes, [&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }), texel.pixel);
 }
 
-INSTANTIATE_KERNEL("material_export", material_export, float);
-INSTANTIATE_KERNEL("material_export_integer", material_export, int);
-INSTANTIATE_KERNEL("material_export_counts", material_export, uint);
+INSTANTIATE("material_export", kernel, material_export, float);
+INSTANTIATE("material_export_integer", kernel, material_export, int);
+INSTANTIATE("material_export_counts", kernel, material_export, uint);
