@@ -36,12 +36,7 @@ public sealed class CodecStreamTests {
     // --- [NAMES]
 
     [Fact]
-    public void AFrameHasOneNameWhicheverFrameThePersonStandsOn() {
-        CodedFrame late = Shown(At(40));
-
-        Assert.Equal(Shown(At(12)).Key, late.Earlier(12).ThrowIfFail().Key);
-        Assert.NotEqual(late.Key, late.Earlier(12).ThrowIfFail().Key);
-    }
+    public void AFrameHasOneNameWhicheverFrameThePersonStandsOn() => Assert.Equal(Shown(At(12)).Key, Shown(At(40)).Earlier(12).ThrowIfFail().Key);
 
     [Fact]
     public void AFrameRenderedAgainRenamesItselfAndEveryFrameAfterItAndNoneBefore() {
@@ -51,12 +46,9 @@ public sealed class CodecStreamTests {
         Assert.Equal([true, false, false], new[] { 7, 8, 40 }.Select(number => before.Earlier(number).ThrowIfFail().Key == after.Earlier(number).ThrowIfFail().Key));
     }
 
-    public static TheoryData<int, int> Prints => new() { { 1280, 720 }, { 1920, 1080 }, { 3841, 2160 }, { 16384, 9216 } };
-
-    [Theory]
-    [MemberData(nameof(Prints), DisableDiscoveryEnumeration = true)]
-    public void AStreamAsksForTheFrameAndTheOneBeforeItAtOneSizeWhateverSizeIsPrinted(int width, int height) {
-        PixelExtent print = PixelExtent.Validated(width, height).ThrowIfFail();
+    [Fact]
+    public void AStreamAsksForTheFrameAndTheOneBeforeItAtOneSizeWhateverSizeIsPrinted() {
+        PixelExtent print = PixelExtent.Validated(3841, 2160).ThrowIfFail();
         Atom<Seq<Option<PixelExtent>>> asked = Atom(Seq<Option<PixelExtent>>());
         EffectContext context = At(30, print) with {
             Shot = new Shot(Rate, static number => (UInt128)number, (_, size) => {

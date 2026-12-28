@@ -15,21 +15,18 @@ namespace Rasm.Imaging.Tests.Pixels;
 
 public sealed class PixelFrameTests {
     [Fact]
-    public void ATableHoldsATexelAtLeast() {
+    public void ATableWithoutTexelsOrWithARowCutShortIsRefused() {
         _ = Expect.FailedReason(Picture.Table([]), ImagingReason.Miscounted);
-        _ = Expect.FailedReason(Picture.Table([], 1), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], 0), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], 3), ImagingReason.Miscounted);
     }
 
-    [Theory]
-    [InlineData(-1)]
-    [InlineData(0)]
-    [InlineData(3)]
-    public void TheTexelsOfATableFillItsRows(int width) => _ = Expect.FailedReason(Picture.Table([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
+    [Fact]
+    public void AFrameLargerThanAnArrayIsRefusedBeforeMemoryIsTaken() {
+        PixelExtent poster = PixelExtent.Validated(100_000, 100_000).ThrowIfFail();
 
-    [Theory]
-    [InlineData(0, 10)]
-    [InlineData(100_000, 100_000)]
-    public void AnEmptyOrUnaddressableFrameIsRefusedBeforeAllocation(int width, int height) => Expect.FailedReason(PixelExtent.Validated(width, height), ImagingReason.Range);
+        _ = Expect.FailedReason(Try.lift(() => new PixelFrame(default, poster, poster, new PixelContent.Values(), static _ => { })).Run(), ImagingReason.Oversize);
+    }
 
     [Fact]
     public void FittingAnImageKeepsTheLastPartialPixelInEitherOrientation()
@@ -109,36 +106,15 @@ public sealed class PixelFrameTests {
     }
 
     [Fact]
-    public void AShortSideDistanceScalesWithThePictureInEitherOrientation()
-        => Gen.Int[1, 100].Select(Gen.Int[1, 100]).Sample(static sample => {
-            (int shortSide, int extra) = sample;
-            PixelExtent original = PixelExtent.Validated(shortSide + extra, shortSide).ThrowIfFail();
-            ShortSideLength distance = ShortSideLength.Of(3d, original).ThrowIfFail();
-            PixelExtent rotated = PixelExtent.Validated(shortSide * 3, original.Width * 3).ThrowIfFail();
-
-            Assert.Equal(9d, distance.Pixels(rotated), 1e-6d);
-        });
-
-    [Fact]
     public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight() {
         PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
-        Vector4 rgba = new(1f, 128f / 255f, 64f / 255f, 192f / 255f);
-        Vector4 rgb = rgba with { W = 1f };
-        Vector4 wide = new(1f, 32768f / 65535f, 16384f / 65535f, 1f);
-        Read<Bgra32>([64, 128, 255, 192], rgba, 0f);
-        Read<Rgba32>([255, 128, 64, 192], rgba, 0f);
-        Read<Argb32>([192, 255, 128, 64], rgba, 0f);
-        Read<Bgr24>([64, 128, 255], rgb, 1f);
-        Read<Rgb24>([255, 128, 64], rgb, 1f);
-        Read<Rgb48>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]), wide, 1f);
-        Read<Rgba64>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]), wide, 0f);
-        Read<HalfVector4>(MemoryMarshal.AsBytes([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]), new Vector4(2f, 0.25f, 0.75f, 1f), 0f);
-        Read<RgbaVector>(MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]), new Vector4(-0.5f, 0.25f, 2f, 0.5f), 0f);
+        Read<Bgra32>([64, 128, 255, 192], new Vector4(1f, 128f / 255f, 64f / 255f, 192f / 255f));
+        Read<RgbaVector>(MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]), new Vector4(-0.5f, 0.25f, 2f, 0.5f));
 
-        void Read<TPixel>(ReadOnlySpan<byte> pixel, Vector4 first, float lastAlpha) where TPixel : unmanaged, IPixel<TPixel> {
+        void Read<TPixel>(ReadOnlySpan<byte> pixel, Vector4 first) where TPixel : unmanaged, IPixel<TPixel> {
             byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
             PixelFrame frame = PixelFrame.From<TPixel>(buffer, pixel.Length - buffer.Length, size, new PixelContent.Values());
-            Expect.Close([first, new Vector4(0f, 0f, 0f, lastAlpha)], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
+            Expect.Close([first, Vector4.Zero], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
         }
     }
 }

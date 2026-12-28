@@ -1,7 +1,9 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Imaging.Color;
+using Rasm.Testing;
 using Wacton.Unicolour;
+using Wacton.Unicolour.Datasets;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Color;
@@ -26,6 +28,15 @@ public sealed class PaletteTests {
                 },
                 static second => Assert.Equal(0.25f, second.Share, 1e-6f));
         });
+
+    [Fact]
+    public void AMixKeepsItsProportionsWithoutOneColorAndNeverLosesItsLast() {
+        Palette mix = Palette.Of([(Css.Black, 10d), (Css.Red, 60d), (Css.White, 30d)]).ThrowIfFail();
+
+        Assert.Equal([2f / 3f, 1f / 3f], mix.Without(mix.Colors[2]).ThrowIfFail().Colors.Map(static color => color.Share));
+        _ = Expect.FailedReason(Palette.Of(Css.Red).Without(Palette.Of(Css.Red).Colors[0]), ImagingReason.Degenerate);
+        _ = Expect.FailedReason(Palette.Of([(Css.Red, 0d)]), ImagingReason.Range);
+    }
 
     private static PaletteColor Shown(Vector3 light, float share, Vector2 place)
         => new(new Unicolour(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, light.X, light.Y, light.Z), share) { Place = Some(place) };

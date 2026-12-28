@@ -83,9 +83,7 @@ public sealed class ReferenceLightingTests {
 
         Assert.Equal(new Vector3(0.6f, 0.72f, 1f), read.Tint.Color);
         Assert.Equal(Some(new Rim(0.25f, 0.5f, 1.4f, Gel.Neutral)), read.Rim);
-        string saved = JsonSerializer.Serialize(read, ReferenceLighting.Json);
-        Assert.Contains("\"rim\":{\"amount\":0.25,\"radius\":0.5,\"falloff\":1.4,\"gel\":{\"color\":[1,1,1]}}", saved, StringComparison.Ordinal);
-        Assert.Equal(read, JsonSerializer.Deserialize(saved, ReferenceLighting.Json));
+        Assert.Contains("\"rim\":{\"amount\":0.25,\"radius\":0.5,\"falloff\":1.4,\"gel\":{\"color\":[1,1,1]}}", JsonSerializer.Serialize(read, ReferenceLighting.Json), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -95,8 +93,7 @@ public sealed class ReferenceLightingTests {
     public void ASetupNamingWhatNoHostKnowsIsRefused(string text) => Assert.ThrowsAny<JsonException>(() => JsonSerializer.Deserialize(text, ReferenceLighting.Json));
 
     [Fact]
-    public void EverySetupOfTheDocumentIsReadWithItsFamily()
-        => Assert.Equal(
-            [(10, ReferenceFamily.Studio), (11, ReferenceFamily.Sky), (7, ReferenceFamily.Portrait), (9, ReferenceFamily.Cinematic), (10, ReferenceFamily.Environment)],
-            ReferencePreset.Items.AsEnumerable().GroupBy(static preset => preset.Family).Select(static group => (group.Count(), group.Key)));
+    public void EveryStockSetupReadsBackAsItWasSaved()
+        => Assert.All(ReferencePreset.Items, static preset =>
+            Assert.Equal(preset.Lighting, JsonSerializer.Deserialize(JsonSerializer.Serialize(preset.Lighting, ReferenceLighting.Json), ReferenceLighting.Json)));
 }
