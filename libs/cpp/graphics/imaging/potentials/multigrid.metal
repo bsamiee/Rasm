@@ -280,8 +280,8 @@ static inline auto applied(const multigrid_box box, const uint3 index, const Cel
 
 static inline auto subtotal(device float2* const pieces, const uint3 size, const float2 value, const uint lane, const Worker wave, threadgroup float2* const scratch, threadgroup float2& whole)
     -> void {
-    const uint2 tile = grid_index().xy / multigrid_tile;
-    const uint2 tiles = (size.xy + multigrid_tile - 1U) / multigrid_tile;
+    const uint2 tile = grid_index().xy / uint(multigrid_tile);
+    const uint2 tiles = (size.xy + uint(multigrid_tile) - 1U) / uint(multigrid_tile);
     const uint index = tile.x + tiles.x * (tile.y + tiles.y * grid_index().z);
     const float2 sum = group_sum(value, scratch, whole, wave);
     lane == 0U ? void(pieces[index] = sum) : void();
