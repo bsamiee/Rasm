@@ -31,7 +31,8 @@ public class PictureGraphBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _support = MetalRenderer.Default.Run().Support;
+        using MetalRenderer renderer = MetalRenderer.Default.Run();
+        _support = renderer.Support;
         (_pass, _readings) = RetainsIntermediates ? RetainedLook(Stages) : (FusedChain(Stages), []);
         PictureGraph probe = Lower(_pass);
         Seq<(Node Node, bool Required)> identified = probe.Identified();

@@ -27,7 +27,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
     private readonly PacedQueue _queue;
-    private readonly List<IO<Unit>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, TaskCompletionSource<Fin<Unit>> Completion)> _segments = [];
     private readonly Dictionary<NativeHandle, (Seq<Picture.Measured> Readings, IMTLBuffer Shared, Either<HistogramScale, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -39,6 +38,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Submission _submission;
     private int _closed;
     private int _publishing;
+    private CancellationToken _cancellation;
     private HashMap<WorkKey, double> _work;
     private double _seconds;
     private double _added;
@@ -51,9 +51,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
 
-    internal CommandStream(IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace) : base(first) {
+    internal CommandStream(
+        IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, GpuPace pace, CancellationToken cancellation) : base(first) {
         (Resources, Pipelines) = (resources, pipelines);
-        (_queue, Pace) = (queue, pace);
+        (_queue, Pace, _cancellation) = (queue, pace, cancellation);
     }
 
     internal static Fin<IMTLCommandBuffer> Opened(IMTLCommandQueue queue) {
@@ -229,11 +230,13 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => ignore(Interlocked.CompareExchange(ref _submission, Submission.Submitted, Submission.Open) is Submission.Open ? Submitted() : unit);
 
     private Unit Submitted() {
+        using NSAutoreleasePool pool = new();
+        _cancellation = CancellationToken.None;
         try {
             Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
             ignore(Settled());
             AddCompletedHandler(Completed);
-            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, base.Commit));
+            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, base.Commit, _cancellation));
             return unit;
         } catch (Exception error) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
@@ -331,17 +334,13 @@ internal sealed class CommandStream : MPSCommandBuffer {
     // --- [SEGMENTS]
 
     public override void CommitAndContinue() {
+        using NSAutoreleasePool pool = new();
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ObserveCompletion(segment, completion);
-        ignore(_queue.Commit(segment, _work, _added, Pace, base.CommitAndContinue));
+        ignore(_queue.Commit(segment, _work, _added, Pace, base.CommitAndContinue, _cancellation));
         _segments.Add((segment, completion));
         (_work, _seconds, _added) = ([], 0d, 0d);
-    }
-
-    internal Unit Awaiting(IO<Unit> completion) {
-        _completions.Add(completion);
-        return unit;
     }
 
     internal Unit Spent(WorkKey work, double threads) {
@@ -388,7 +387,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         => Fault.Unless(_queue.Timings.Predicted(work, threads) <= Pace.Timeout.TotalSeconds, MetalReason.Timeout, (work.Function, threads));
 
     internal IO<Unit> Joined()
-        => _segments.Count is 0 && _completions.Count is 0 ? IO.pure(unit)
+        => _segments.Count is 0 ? IO.pure(unit)
             : IO.liftAsync(environment => Task.WhenAll(_segments.Select(segment => segment.Completion.Task.WaitAsync(environment.Token))))
                 .Bind(results => IO.lift(() => Joined(toSeq(results))));
 
@@ -398,9 +397,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             (_segments is [var first, ..] ? Some((GpuStart: first.Buffer.GpuStartTime, ScheduleStart: first.Buffer.KernelStartTime)) : None))).Run();
         Seq<Fin<Unit>> released = toSeq(_segments).Map(static segment => Try.lift(segment.Buffer.Dispose).Run()).Strict();
         _segments.Clear();
-        Seq<Fin<Unit>> completed = toSeq(_completions).Map(static completion => completion.RunSafe()).Strict();
-        _completions.Clear();
-        return (results.Add(timing) + released + completed).Traverse(identity).As().Map(static _ => unit);
+        return (results.Add(timing) + released).Traverse(identity).As().Map(static _ => unit);
     }
 
     // --- [CLEANUP]

@@ -61,7 +61,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         internal bool Matches(FrameSource next) => Source.Window == next.Window && Source.Digest == next.Digest && next.Guides.Count == Guides.Count
             && next.Guides.ForAll(row => Holds(row.Role, row.Frame)) && Source.Owners == next.Owners;
 
-        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(TexturePool.Digest(frame)));
+        private bool Holds(GuideRole role, PixelFrame frame) => Guides.Find(role).Exists(held => held.Texture.Digest == Some(frame.Digest));
 
         internal static IO<Exposure> Open(MetalRenderer renderer, FrameSource source, double far, Option<Exposure> prior = default) {
             IO<TextureLease> Leased(PixelFrame frame, Option<TextureLease> held)
@@ -358,10 +358,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 Encoded(frame, pass, target, reading).Map(value => (Picture: target, Value: value))));
 
     private IO<T> Encoded<T>(Exposure frame, Picture pass, TextureLease target, Reading<T> reading)
-        => (from buffer in use(_renderer.Encode(pass, frame.Into(target), readings: reading.Measured))
-            from completed in MetalRenderer.Completed(buffer).Uninterrupted
-            from measured in IO.lift(() => MetalRenderer.Measured(buffer, reading))
-            select measured).Bracket();
+        => use(_renderer.Submit(pass, frame.Into(target), reading.Measured)).Bind(submission => submission.Measured(reading).Uninterrupted).Bracket();
 
     // --- [GRAPHS]
 

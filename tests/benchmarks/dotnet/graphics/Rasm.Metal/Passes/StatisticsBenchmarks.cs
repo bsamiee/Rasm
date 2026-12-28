@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -42,7 +41,7 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
                 }));
 
     [Benchmark]
-    public MTLCommandBufferStatus Measure() => SubmitNextFrame();
+    public Unit Measure() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);

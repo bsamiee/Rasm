@@ -11,6 +11,8 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">

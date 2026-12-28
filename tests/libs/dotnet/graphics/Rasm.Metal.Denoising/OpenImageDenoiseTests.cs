@@ -1,7 +1,6 @@
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
@@ -86,8 +85,8 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Allocate(host.Renderer.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
         Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
         FrameTextures frame = new(input.Texture, output, []);
-        using MPSCommandBuffer buffer = await host.Renderer.Encode(pass, frame).RunAsync(token);
-        await MetalRenderer.Completed(buffer).RunAsync(token);
+        using Submission submission = await host.Renderer.Submit(pass, frame).RunAsync(token);
+        _ = await submission.Completed.RunAsync(token);
 
         Vector4[] texels = TextureSamples.Read(output);
         Assert.Equal(samples.Select(static pixel => pixel.W), texels.Select(static pixel => pixel.W));
@@ -141,16 +140,14 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Renderer.Device, extent, first);
         using IMTLTexture output = TextureSamples.Texture(host.Renderer.Device, extent, new Vector4[first.Length]);
         FrameTextures supplied = new(input, output, []);
-        using MPSCommandBuffer before = host.Renderer.Encode(pass, supplied).Run();
-        before.Commit();
-        before.WaitUntilCompleted();
+        using Submission before = host.Renderer.Submit(pass, supplied).Run();
+        _ = before.Completed.Run();
         int center = extent.Height / 2 * extent.Width + extent.Width / 2;
         Assert.True(Vector3.Distance(TextureSamples.Read(output)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
 
         _ = TexturePool.Written(input, replacement).ThrowIfFail();
-        using MPSCommandBuffer after = host.Renderer.Encode(pass, supplied).Run();
-        after.Commit();
-        after.WaitUntilCompleted();
+        using Submission after = host.Renderer.Submit(pass, supplied).Run();
+        _ = after.Completed.Run();
 
         Expect.Close(detached, TextureSamples.Read(output), 1e-4f);
     }

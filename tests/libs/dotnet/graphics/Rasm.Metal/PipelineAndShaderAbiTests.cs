@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
 using Metal;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -113,11 +112,9 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         });
 
         CancellationToken token = TestContext.Current.CancellationToken;
-        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(token);
-        using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, []), Some(progress)).RunAsync(token);
-        await MetalRenderer.Completed(command).RunAsync(token);
+        using Submission submission = await TestHost.Renderer.Submit(pass, new FrameTextures(input, output, []), progress: Some(progress)).RunAsync(token);
+        _ = await submission.Completed.RunAsync(token);
         await terminal.Task.WaitAsync(token);
-        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
         double[] readings = [.. reported];
 
         Assert.InRange(readings[0], double.Epsilon, double.BitDecrement(1d));
@@ -132,9 +129,6 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.5f, 0.75f, 1f));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
-        MetalRenderer renderer = await MetalRenderer.For(host.Device).RunAsync(cancellation);
-        TaskCompletionSource bothEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        int commands = 0;
 
         Vector4[][] results = await Fixtures.TogetherAsync(
             () => DispatchAsync(new Vector3(2f, 0.5f, 1f)),
@@ -150,10 +144,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
                 new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
             ]);
             Picture pass = new Picture.Point(new Picture.Frame(), transform);
-            using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
-            _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
-            await bothEncoded.Task.WaitAsync(cancellation);
-            _ = await MetalRenderer.Completed(command).RunAsync(cancellation);
+            _ = await TestHost.Drawn(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
             return TextureSamples.Read(output);
         }
     }

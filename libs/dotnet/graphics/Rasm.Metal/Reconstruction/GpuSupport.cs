@@ -19,11 +19,11 @@ public sealed record ScaleRange(float Least, float Most) {
 }
 
 public sealed record GpuSupport {
-    [Description("Longest side of a picture in pixels")]
-    public required int LargestSide { get; init; }
+    [Description("Largest picture a texture holds")]
+    public required PixelExtent Largest { get; init; }
 
-    [Description("Whether the renderer was given a denoiser")]
-    public required bool Denoising { get; init; }
+    [Description("Whether the renderer was given a denoiser, which no GPU brings by itself")]
+    public bool Denoising { get; internal init; }
 
     [Description("Whether one picture can be enlarged on its own")]
     public required bool SpatialScaling { get; init; }
@@ -37,20 +37,22 @@ public sealed record GpuSupport {
     [Description("Whether a frame can be made between two others")]
     public required bool FrameInterpolation { get; init; }
 
-    internal static GpuSupport Of(IMTLDevice device, bool denoising)
-        => new() {
-            LargestSide = TexturePool.MaximumExtent,
-            Denoising = denoising,
-            SpatialScaling = MTLFXSpatialScalerDescriptor.SupportsDevice(device),
-            TemporalScaling = MTLFXTemporalScalerDescriptor.SupportsDevice(device)
-                ? Some(new ScaleRange(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device)))
-                : None,
-            DenoisedScaling = MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device)
-                ? Some(new ScaleRange(
-                    MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device)))
-                : None,
-            FrameInterpolation = MTLFXFrameInterpolatorDescriptor.SupportsDevice(device),
-        };
+    [Description("What a renderer on this GPU can run, asked without opening one. A GPU no renderer runs on is refused")]
+    public static Fin<GpuSupport> Of(IMTLDevice device)
+        => from runs in Fault.Unless(device.SupportsFamily(MTLGpuFamily.Metal4), MetalReason.Unsupported, device.Name)
+           from largest in PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent)
+           select new GpuSupport {
+               Largest = largest,
+               SpatialScaling = MTLFXSpatialScalerDescriptor.SupportsDevice(device),
+               TemporalScaling = MTLFXTemporalScalerDescriptor.SupportsDevice(device)
+                   ? Some(new ScaleRange(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device)))
+                   : None,
+               DenoisedScaling = MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device)
+                   ? Some(new ScaleRange(
+                       MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device)))
+                   : None,
+               FrameInterpolation = MTLFXFrameInterpolatorDescriptor.SupportsDevice(device),
+           };
 
     internal Fin<Unit> Accepts(Picture step)
         => step switch {

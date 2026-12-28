@@ -118,7 +118,7 @@ public sealed class TexturePool : IDisposable {
     }
 
     internal Fin<TextureLease> Leased(PixelTable table)
-        => PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Leased(extent, texture => Replaced(texture, table.Texels.AsSpan(), extent)));
+        => PixelExtent.Validated(table.Width, table.Texels.Length / table.Width).Bind(extent => Leased(extent, texture => Replaced(texture, 0, table.Texels.AsSpan())));
 
     internal Fin<TextureLease> Leased(Lut3D table) => Leased(table, static lattice => lattice.Data);
 
@@ -130,7 +130,7 @@ public sealed class TexturePool : IDisposable {
             ReadOnlySpan<float> data = colors(table);
             ReadOnlySpan2D<float> rows = data.AsSpan2D(data.Length / 3, 3);
             rows.CopyTo(MemoryMarshal.Cast<Vector4, float>(texels.Span[..rows.Height]).AsSpan2D(rows.Height, 4)[.., ..3]);
-            return Replaced(texture, texels.Span, extent);
+            return Replaced(texture, 0, texels.Span);
         }));
 
     private Fin<TextureLease> Leased(PixelExtent extent, Func<IMTLTexture, IMTLTexture> write)
@@ -316,34 +316,27 @@ public sealed class TexturePool : IDisposable {
                 texture is { StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed, PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D }
                     && texture.Width == (nuint)frame.Extent.Width && texture.Height == (nuint)frame.Extent.Height,
                 MetalReason.Mismatch, (texture.StorageMode, texture.PixelFormat, texture.Width, texture.Height, frame.Extent))
-            .Bind(_ => frame.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, pixels => Replaced(texture, pixels, frame.Extent), straight));
+            .Bind(_ => frame.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => Replaced(texture, top, rows), straight))
+            .Map(_ => texture);
 
     private static Fin<TextureLease> Filled(TextureLease lease, Func<IMTLTexture, Fin<IMTLTexture>> write)
         => Try.lift(() => write(lease.Texture)).Run().Map(_ => lease).MapFail(error => fun(lease.Dispose)().Return(error));
 
-    private static IMTLTexture Replaced(IMTLTexture texture, ReadOnlySpan<Vector4> texels, PixelExtent extent) {
-        fixed (Vector4* start = texels)
-            texture.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, (nint)start, (nuint)extent.Width * (nuint)sizeof(Vector4));
+    private static IMTLTexture Replaced(IMTLTexture texture, int top, ReadOnlySpan<Vector4> rows) {
+        nuint stride = texture.Width * (nuint)Unsafe.SizeOf<Vector4>();
+        fixed (Vector4* start = rows)
+            texture.ReplaceRegion(MTLRegion.Create2D(0, top, (nint)texture.Width, rows.Length / (nint)texture.Width), 0, (nint)start, stride);
         return texture;
     }
 
     // --- [DIGESTS]
 
-    public static UInt128 Digest(PixelFrame frame)
-        => TextureCache.Memoized(frame, static held => {
-            XxHash128 digest = new XxHash128().Integer(held.Origin.X).Integer(held.Origin.Y).ExtentValue(held.Size).ExtentValue(held.Extent);
-            ColorMetadata.FromContent(held.Content).AppendDigest(digest);
-            for (int y = 0; y < held.Size.Height; y++)
-                digest.Append(MemoryMarshal.AsBytes(held.View.Span.GetRowSpan(y)));
-            return digest;
-        });
-
     private static UInt128 Digest(PixelFrame frame, Option<ColorEncoding> straight)
         => straight.Map(encoding => {
-            XxHash128 digest = new XxHash128().Integer(Digest(frame));
+            XxHash128 digest = new XxHash128().Integer(frame.Digest);
             encoding.AppendDigest(digest);
             return digest.GetCurrentHashAsUInt128();
-        }).IfNone(() => Digest(frame));
+        }).IfNone(() => frame.Digest);
 
     // --- [CLEANUP]
 

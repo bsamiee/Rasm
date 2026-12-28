@@ -30,14 +30,13 @@ internal static class CameraGuides {
         return Monoid.combine(targets.Choose(target => EntryPath(entry, target).Map(path => Draw(path, target))));
 
         Widget Draw(CameraPath.FromPoints path, bool target) {
-            string title = Wording.Write(LocalText.Culture, target ? "Camera.TargetPath" : "Camera.EyePath");
-            Key rail = new Key.Named(target ? "Camera.TargetPath" : "Camera.EyePath").Under(PanelInterface.KeyOf(entry.Id));
+            (Key rail, string title) = Identity(entry.Id, target);
             Seq<Bound<Point3d>> points = path.Vertices.Map((_, index) => {
                 string label = Wording.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
                 return state.Of(new Property<Workspace, Point3d>(new Key.Ordinal((uint)index).Under(rail), $"{title} · {label}",
                     workspace => workspace.Chosen.Filter(held => held.Id == entry.Id).Bind(held => EntryPath(held, target)).Bind(held => held.Vertices.At(index))) {
-                    Write = Some<Func<Workspace, Point3d, Fin<Workspace>>>((workspace, position) => Moved(workspace, entry.Id, target, index, position,
-                        state.Units.Tolerances.Absolute)),
+                    Write = Some<Func<Workspace, Point3d, Fin<Workspace>>>((workspace, position) => Routed(workspace, entry.Id, target,
+                        held => held.Moved(index, position, state.Units.Tolerances.Absolute))),
                 });
             }).Strict();
             return Monoid.combine(points.Map(point => (Widget)Handles.Point(point).Gripped(grip => grip with {
@@ -51,33 +50,48 @@ internal static class CameraGuides {
         }
     }
 
-    private static Fin<Workspace> Moved(Workspace workspace, Guid entry, bool target, int index, Point3d position, double tolerance)
+    internal static Option<Bound<Seq<Point3d>>> Stations(Workspace workspace, Snapshot<Workspace> state)
+        => from held in workspace.View.PlanPath
+           from entry in workspace.Chosen.Filter(chosen => chosen.Id == held.Entry && workspace.View.CameraPlayback.IsNone)
+           from path in EntryPath(entry, held.Target)
+           let named = Identity(entry.Id, held.Target)
+           select new Property<Workspace, Seq<Point3d>>(named.Key, named.Title, shown => shown.Chosen.Filter(chosen => chosen.Id == entry.Id)
+               .Bind(chosen => EntryPath(chosen, held.Target)).Map(static drawn => drawn.Vertices)) {
+               Write = Some<Func<Workspace, Seq<Point3d>, Fin<Workspace>>>((shown, points) => Routed(shown, entry.Id, held.Target, prior =>
+                   CameraRail.Through(points, prior.Smooth, prior.IsClosed).Map(_ => prior with { Points = points, Closed = prior.IsClosed }))),
+           }.In(state);
+
+    private static (Key Key, string Title) Identity(Guid entry, bool target) {
+        string title = target ? "Camera.TargetPath" : "Camera.EyePath";
+        return (new Key.Named(title).Under(PanelInterface.KeyOf(entry)), Wording.Write(LocalText.Culture, title));
+    }
+
+    private static Fin<Workspace> Routed(Workspace workspace, Guid entry, bool target, Func<CameraPath.FromPoints, Fin<CameraPath.FromPoints>> change)
         => from selected in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone)
                .ToFin(Fault.Of(FinishingReason.Missing, entry))
            from series in selected.Series.ToFin(Fault.Of(FinishingReason.NoAnimation, entry))
-           from rail in RailAt(series.Sequence.Kind, target).ToFin(Fault.Of(RhinoReason.Missing, entry))
+           from rail in RailAt(series.Sequence.Kind, target).Map(Planned).ToFin(Fault.Of(RhinoReason.Missing, entry))
            from prior in Optional(rail.Path as CameraPath.FromPoints).ToFin(Fault.Of(RhinoReason.Mismatched, entry))
-           from moved in prior.Moved(index, position, tolerance)
+           from moved in change(prior)
            select workspace with {
                Queue = workspace.Queue.Replaced(selected with { Series = Some(series with { Sequence = series.Sequence with { Kind = rail.Replace(moved) } }) }),
                View = workspace.View with { PinnedPrints = [], PinnedGrade = None },
            };
 
     private static Option<CameraPath.FromPoints> EntryPath(QueuedRender entry, bool target)
-        => entry.Series.Bind(series => RailAt(series.Sequence.Kind, target)).Bind(static rail => Optional(rail.Path as CameraPath.FromPoints));
+        => entry.Series.Bind(series => RailAt(series.Sequence.Kind, target)).Map(Planned).Bind(static rail => Optional(rail.Path as CameraPath.FromPoints));
 
-    internal static Option<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)> RailAt(AnimationKind kind, bool target) {
-        return ((kind, target) switch {
+    internal static Option<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)> RailAt(AnimationKind kind, bool target)
+        => (kind, target) switch {
             (AnimationKind.Flythrough flight, false) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>(
                 (flight.Path, path => flight with { Path = path, RecordedTargets = None })),
             (AnimationKind.CameraAndTarget pair, false) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>((pair.Camera, path => pair with { Camera = path })),
             (AnimationKind.CameraAndTarget pair, true) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>((pair.Target, path => pair with { Target = path })),
             (AnimationKind.Flythrough, true) or (AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.Keyframes or AnimationKind.Sun, _) => None,
-        }).Map(Planned);
+        };
 
-        static (CameraPath Path, Func<CameraPath, AnimationKind> Replace) Planned((CameraPath Path, Func<CameraPath, AnimationKind> Replace) rail)
-            => rail.Path is CameraPath.AboveGround walk ? Planned((walk.Plan, plan => rail.Replace(walk with { Plan = plan }))) : rail;
-    }
+    internal static (CameraPath Path, Func<CameraPath, AnimationKind> Replace) Planned((CameraPath Path, Func<CameraPath, AnimationKind> Replace) rail)
+        => rail.Path is CameraPath.AboveGround walk ? Planned((walk.Plan, plan => rail.Replace(walk with { Plan = plan }))) : rail;
 
     internal static Widget CueStations(Workspace workspace, QueuedRender entry, Seq<KeyPlanCue> cues) {
         Func<Guid, int, string> label = CameraMotion.CueLabels(workspace, entry);

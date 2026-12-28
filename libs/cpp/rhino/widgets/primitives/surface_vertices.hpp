@@ -9,11 +9,11 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_widget_surface_vertex {
+struct rhino_widget_surface_vertex {
     packed_float4 clip;
     packed_float3 world;
     packed_float2 plane;
-} rhino_widget_surface_vertex;
+};
 
 static_assert(sizeof(rhino_widget_surface_vertex) == 36U && alignof(rhino_widget_surface_vertex) == 4U);
 

@@ -7,6 +7,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
@@ -69,7 +70,8 @@ public sealed class MaterialProgramTests : IDisposable {
     private IO<Unit> Encoded(MaterialProgram program, MaterialBaking baking)
         => (from command in use(IO.lift(() => Optional(_renderer.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, nameof(_renderer.Queue)))))
             from encoded in program.Encode(command, baking)
-            from completed in MetalRenderer.Completed(command)
+            from submission in Submission.Of(command)
+            from completed in submission.Completed
             select completed).Bracket();
 
     [Fact]

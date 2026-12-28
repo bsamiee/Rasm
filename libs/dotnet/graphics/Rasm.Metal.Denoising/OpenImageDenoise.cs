@@ -17,28 +17,32 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     private readonly Lock _gate = new();
     private Option<nint> _opened;
-    private Lazy<Fin<Unit>> _queued = new(static () => unit);
 
     private static metal_denoiser_interface* Table => (metal_denoiser_interface*)s_interface.Value;
 
     private OpenImageDenoise(nint denoiser) => _opened = denoiser;
 
-    public static Fin<IDenoiser> Open(MetalRenderer renderer)
-        => Try.lift(() => Called(error => {
-            metal_denoiser* made = null;
-            metal_status status = Table->create(NativeMethods.InterfaceDigest, (void*)(nint)renderer.Queue.Handle, &made, error);
-            return (status, (nint)made);
-        }, renderer.Device.Name)).Run()
+    public static Fin<IDenoiser> Open(IMTLDevice device)
+        => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Bind(static queue => {
+            using (queue)
+                return Try.lift(() => Called(error => {
+                    metal_denoiser* made = null;
+                    metal_status status = Table->create(NativeMethods.InterfaceDigest, (void*)(nint)queue.Handle, &made, error);
+                    return (status, (nint)made);
+                }, queue.Device.Name)).Run();
+        })
             .Map(static IDenoiser (denoiser) => new OpenImageDenoise(denoiser))
             .MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
                 ? Fault.Of(MetalReason.Missing, nameof(OpenImageDenoise), inner: Some(error)) : error);
 
     // --- [EXECUTION]
 
-    public Fin<IO<Unit>> Denoise(DenoiseRequest request) {
+    public IO<Unit> Denoise(DenoiseRequest request)
+        => IO.liftAsync(() => Task.Run(() => Try.lift(() => Denoised(request)).Run(), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
+
+    private Fin<Unit> Denoised(DenoiseRequest request) {
         (metal_denoise_kind kind, metal_denoise_flags flags, float scale, Option<DenoiseGuides<IMTLTexture>> guides) = Configured(request.Filter);
-        lock (_gate) {
-            ignore(_queued.Value);
+        lock (_gate)
             return from denoiser in _opened.ToFin(Error.New(new ObjectDisposedException(nameof(OpenImageDenoise))))
                    from picture in Plane(request.Picture)
                    from albedo in guides.Traverse(static held => Plane(held.Albedo)).As()
@@ -62,16 +66,8 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
                        };
                        return (Table->execute((metal_denoiser*)denoiser, &native, error), unit);
                    }, kind)
-                   select Outcome(denoiser);
-        }
-    }
-
-    private IO<Unit> Outcome(nint denoiser) {
-        Lazy<Fin<Unit>> queued = _queued = new(() => Called(error => (Table->sync((metal_denoiser*)denoiser, error), unit), nameof(OpenImageDenoise)));
-        return IO.lift(() => {
-            lock (_gate)
-                return queued.Value;
-        });
+                   from ended in Called(error => (Table->sync((metal_denoiser*)denoiser, error), unit), kind)
+                   select ended;
     }
 
     private static (metal_denoise_kind Kind, metal_denoise_flags Flags, float Scale, Option<DenoiseGuides<IMTLTexture>> Guides) Configured(DenoiseFilter<IMTLTexture> filter)
@@ -120,7 +116,6 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     public void Dispose() {
         lock (_gate) {
-            ignore(_queued.Value);
             _opened.Iter(static denoiser => Table->destroy((metal_denoiser*)denoiser));
             _opened = None;
         }

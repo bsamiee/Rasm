@@ -4,6 +4,7 @@ using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Capture;
@@ -41,7 +42,9 @@ internal sealed record KeyPlanCue(CameraCue Cue, int Frame, Point3d Eye);
 internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<KeyPlanCamera> Cameras, DocumentUnits Units) {
     private sealed record Site(long Revision, DocumentUnits Units, Option<Rhino.Geometry.Plane> Compass, BoundingBox Model);
 
-    internal sealed record Request((long Model, long Cameras) Revision, Seq<Source> Sources, Option<CameraView> Live, Option<Guid> Moving);
+    internal sealed record Request((long Model, long Cameras) Revision, Seq<Source> Sources, Option<CameraView> Live, Option<Guid> Moving) {
+        internal bool Steady { get; init; }
+    }
 
     internal sealed record Source(Guid Entry, RenderView View, Option<Guid> Id, Option<AnimationSeries> Motion, Option<CameraFraming> Framing, Option<Size> Pixels, Option<long> Projection);
 
@@ -94,7 +97,9 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                 workspace.Queue.Entries.IsEmpty ? workspace.View.ShowViewport ? workspace.Picture.LiveCamera || workspace.Picture.Frame.Map(static frame => frame.Camera)
                     : workspace.Picture.Frame.Map(static frame => frame.Camera) || workspace.Picture.LiveCamera
                     : workspace.Queue.Entries.Exists(static entry => entry.Opening.IsNone && entry.View is RenderView.Active) ? workspace.Picture.LiveCamera : None,
-                workspace.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)));
+                workspace.Chosen.Filter(entry => entry.Series.Exists(static series => series.Moves)).Map(static entry => entry.Id)) {
+                Steady = workspace.View.PlanPath.Exists(held => workspace.View.Entry == Some(held.Entry)),
+            });
 
     internal static IO<KeyPlanSnapshot> Read(Workspace workspace, Request key) {
         Cache cache = For(workspace.Document);
@@ -108,7 +113,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     internal static Option<KeyPlanSnapshot> Held(Workspace workspace) => Held(workspace.Document, KeyOf(workspace));
 
     internal static Option<KeyPlanSnapshot> Held(RhinoDoc doc, Request key)
-        => For(doc).Plan.Value.Ready.Filter(held => held.Key == key).Map(static held => held.Plan);
+        => For(doc).Plan.Value.Ready.Filter(held => held.Key == key || (key.Steady && held.Key.Steady)).Map(static held => held.Plan);
 
     private static Cache For(RhinoDoc doc) => s_plans.GetValue(doc, static _ => new());
 
@@ -131,7 +136,9 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
                               select (Entry: entry, Motion: motion.Map(entry.OutputCamera))
                let travel = selected.Map(held => Trace(held.Entry, held.Motion.Map(view => In(view, units.Length)))).IfNone(static () => new Travel([], []))
                let bounds = BoundingBox.Union(site.Model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin) + travel.Extents))
-               from plan in IO.lift(() => bounds.IsValid
+               from prior in cache.Plan.ValueIO
+               let steady = prior.Ready.Filter(_ => key.Steady).Bind(static held => held.Plan.Projection).Filter(held => held.Camera.Unit == units.Length)
+               from plan in steady.IsSome ? IO.pure(steady) : IO.lift(() => bounds.IsValid
                    ? PlanProjection.Fit(site.Compass.IfNone(Rhino.Geometry.Plane.WorldXY), bounds, Pixels, units.Length,
                        units.Tolerances.Absolute, 1d / (1d - 2d * Reach / Points.Height)).Map(Some)
                    : Option<PlanProjection>.None)
@@ -194,6 +201,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
 internal sealed record KeyPlan(Workspace Room) : View.Component {
     internal Option<Key> Hover { get; init; }
+    internal Option<Bound<Seq<Point3d>>> Stations { get; init; }
     internal static Sizing Width { get; } = new Sizing.Fixed(new StyleLength { Controls = 2.5f });
 
     public override View Drawn(Context context) {
@@ -221,6 +229,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
             Model = Some(image),
             Traces = interactive ? snapshot.Tracks : [],
             Marks = toSeq(cues).Map(static row => new PlanMark(row.Key, row.Value.Eye)).Strict(),
+            Stations = Stations,
             Fields = Room.View.CameraFields && interactive,
             Interactive = interactive,
             Hovered = Hover,

@@ -16,8 +16,8 @@ internal static class DenoisedPicture {
            from picture in Mapped(scope, source, extent)
            from filter in pass.Filter.MapM(guide => Guide(scope, guide, extent))
            from committed in IO.lift(scope.Stream.CommitAndContinue)
-           from outcome in IO.lift(() => denoiser.Denoise(new DenoiseRequest(picture, filter, pass.Quality) { MemoryBudgetMiB = pass.MemoryBudgetMiB }))
-           from awaited in IO.lift(() => scope.Stream.Awaiting(outcome))
+           from written in scope.Stream.Joined()
+           from denoised in denoiser.Denoise(new DenoiseRequest(picture, filter, pass.Quality) { MemoryBudgetMiB = pass.MemoryBudgetMiB })
            from cleaned in scope.Wrap(picture)
            from shown in cleaned.PixelFormat == destination.PixelFormat
                ? scope.Copy(cleaned, destination, extent) : scope.Dispatch("present_copy", destination, [cleaned])

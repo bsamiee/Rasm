@@ -102,7 +102,8 @@ internal static class EffectStack {
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class GradeEffect : StackEffect<GradeEffect>, IDefined<StackDefinition> {
-    private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () => MetalRenderer.Default.Map(static shared => shared.With(OpenImageDenoise.Open)).RunSafe());
+    private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () =>
+        use(MetalRenderer.Default).Bind(static renderer => renderer.With(OpenImageDenoise.Open)).Bracket().RunSafe());
 
     internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
 

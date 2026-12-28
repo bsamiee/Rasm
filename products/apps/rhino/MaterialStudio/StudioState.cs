@@ -209,7 +209,7 @@ internal sealed record StudioState {
 
     internal static IO<bool> Visible(RhinoDoc doc) => Mounted(doc).Visible.ValueIO;
 
-    private Key Identity => Bench.Subject switch {
+    internal Key Identity => Bench.Subject switch {
         Subject.Draft { Id: var id } => Item.KeyOf(id),
         Subject.Stored { Id: var id } => Item.KeyOf(id),
         Subject.Selection => Worn.Map(static entry => entry.Key).IfNone(static () => new Key.Named(nameof(Subject.Selection))),

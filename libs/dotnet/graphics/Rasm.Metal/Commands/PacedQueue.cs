@@ -1,6 +1,6 @@
 using System.Collections.Generic;
+using System.Threading.Channels;
 using CoreFoundation;
-using Foundation;
 using Metal;
 
 namespace Rasm.Metal.Commands;
@@ -49,22 +49,21 @@ internal sealed class WorkTimings {
         };
 }
 
-internal sealed class PacedQueue(IMTLCommandQueue queue) {
+internal sealed class PacedQueue {
     private static readonly DispatchQueue s_rests = DispatchQueue.GetGlobalQueue(DispatchQualityOfService.UserInitiated);
 
-    private readonly Lock _commits = new();
-    private Task _ready = Task.CompletedTask;
+    private readonly Channel<Unit> _turn = Channel.CreateBounded<Unit>(1);
 
     internal WorkTimings Timings { get; } = new();
 
+    internal PacedQueue() => _ = _turn.Writer.TryWrite(unit);
+
     // --- [SUBMISSION]
 
-    internal Unit Commit(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, GpuPace pace, Action commit) {
-        lock (_commits) {
-            Option<TaskCompletionSource> rest = pace.Share switch {
-                < 1d => Some(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)),
-                _ => None,
-            };
+    internal Unit Commit(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, GpuPace pace, Action commit, CancellationToken cancellation) {
+        using EnvIO waiting = EnvIO.New(token: cancellation);
+        ignore(pace.Rests ? IO.liftVAsync(turn => _turn.Reader.ReadAsync(turn.Token)).Run(waiting) : unit);
+        try {
             command.AddCompletedHandler(done => {
                 double seconds = done.GpuEndTime - done.GpuStartTime;
                 NodaTime.Duration ran = (done.Status, seconds) switch {
@@ -72,24 +71,15 @@ internal sealed class PacedQueue(IMTLCommandQueue queue) {
                     _ => NodaTime.Duration.Zero,
                 };
                 _ = Timings.Measured(work, added, ran, pace);
-                _ = rest.Iter(signal => s_rests.DispatchAfter(new DispatchTime(DispatchTime.Now, pace.Rest(ran).ToTimeSpan()), signal.SetResult));
+                ignore(pace.Rests ? fun(() => s_rests.DispatchAfter(new DispatchTime(DispatchTime.Now, pace.Rest(ran).ToTimeSpan()), Rested))() : unit);
             });
-            _ = _ready.IsCompleted switch { true => unit, false => Wait(_ready) };
             commit();
-            _ready = rest.Map(static signal => signal.Task).IfNone(Task.CompletedTask);
             return unit;
+        } catch {
+            ignore(pace.Rests ? fun(Rested)() : unit);
+            throw;
         }
     }
 
-    private Unit Wait(Task ready) {
-        using NSAutoreleasePool pool = new();
-        IMTLCommandBuffer gate = queue.CommandBuffer() ?? throw new InvalidOperationException(queue.Device.Name);
-        gate.Enqueue();
-        ready.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => {
-            using NSAutoreleasePool completion = new();
-            using (gate)
-                gate.Commit();
-        });
-        return unit;
-    }
+    private void Rested() => _ = _turn.Writer.TryWrite(unit);
 }
