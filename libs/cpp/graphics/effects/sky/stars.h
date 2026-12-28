@@ -2,13 +2,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
 #include "air.h"
-#include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
@@ -519,6 +519,26 @@ extern "C" {
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_star_field_fits(const effect_star_field* field, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+
+typedef enum __attribute__((enum_extensibility(open))) effect_star_field_role : uint32_t {
+    effect_star_field_role_picture MEANING("The scene with the stars before it, premultiplied"),
+    effect_star_field_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they shine before black"),
+    effect_star_field_role_sites MEANING("Places of the stars, for shading_scatter_settings.sites"),
+    effect_star_field_role_stream MEANING("Directions they align to, for shading_scatter_settings.stream"),
+    effect_star_field_role_cluster_sites MEANING("The same for the clusters"),
+    effect_star_field_role_cluster_stream,
+    effect_star_field_role_instrument MEANING("Light a telescope spreads a star over, as imaging_diffraction_role_picture holds it"),
+    effect_star_field_role_reach MEANING("The most of it on each ring, as imaging_diffraction_role_reach holds it"),
+    effect_star_field_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
+} effect_star_field_role;
+
+typedef struct effect_star_field_scene {
+    effect_star_field field MEANING("Its tables stay empty, as their roles bind them");
+    effect_canvas canvas MEANING("Colors of the stars, then those of the gas");
+} effect_star_field_scene;
+
+[[gnu::nothrow]] MEANING("Pass that draws a field of stars over a picture") size_t effect_star_field_plan(
+    const effect_star_field_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -17,7 +18,6 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
@@ -42,6 +42,12 @@ typedef struct effect_picture_part {
     uint32_t lanes PARAMETER(parameter_unit_one, 1U, 4U, "Floats of a texel. The lanes it leaves out read 0, and 1 for the fourth, as those of a texture do");
 } effect_picture_part;
 
+typedef enum __attribute__((enum_extensibility(closed))) effect_backing : uint32_t {
+    effect_backing_white MEANING("Opaque white, as a view fills its shape before an effect colors it"),
+    effect_backing_black MEANING("Opaque black, on which light alone shows"),
+    effect_backing_clear MEANING("Nothing, for elements that are laid over something later")
+} effect_backing;
+
 typedef struct effect_placement {
     float mix PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the effect in the result. A mask is a field this follows");
     uint32_t masked PARAMETER(parameter_unit_one, 0U, 1U, "1 where mix follows a field, so an effect that moves content reads it at each place it samples");
@@ -60,8 +66,25 @@ typedef struct effect_placement {
     shading_texture_wrap across MEANING("What the effect reads to the left and right of its picture, which ends where the layer does, or the canvas where that ends first. A view holds its own "
                                         "content alone and reads its last pixel");
     shading_texture_wrap down MEANING("The same above and below it");
-    uint32_t reserved[2];
+    effect_backing backing MEANING("What the effect lies on where no picture is given");
+    uint32_t apart MEANING("1 where the controls count from the record of the effect, so none drives this one. 0 where they count from this record on");
 } effect_placement;
+
+#ifndef __METAL_VERSION__
+
+typedef struct effect_canvas {
+    shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The drawing and the pictures of its fields lie over the whole");
+    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time its fields are read at");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
+    float reach SUPPLIED("Pixels from its point any field reads what lies under the drawing, as field_lowered.reach answers it. 0 where none does");
+    shading_color_encoding encoding MEANING("Form of the colors of the picture, of those below and of what lies under it");
+    uint32_t color_count COUNTS("colors");
+    const simd_half4* _Nullable colors MEANING("Colors the record names by their place, premultiplied");
+    const void* _Nullable fields MEANING("Chain field_graph_lower wrote for controls of the record, which count from it alone. Null where nothing follows");
+} effect_canvas;
+
+#endif
 
 static_assert(sizeof(effect_picture_part) == 32U && alignof(effect_picture_part) == 4U);
 static_assert(sizeof(effect_placement) == 112U && alignof(effect_placement) == 4U);
@@ -295,6 +318,8 @@ struct Placed_rows {
     }
 };
 
+static inline auto controls_before(const thread effect_placement& placed) -> uint { return placed.apart != 0U ? 0U - uint(sizeof(effect_placement)) : 0U; }
+
 template <typename Read>
 struct Effect_mask {
     float amount;
@@ -339,7 +364,7 @@ struct Followed_effect {
 
     [[gnu::always_inline]] auto operator()(const float2 place) const -> Effect {
         if constexpr (Varied) {
-            return fields.driven(chain, place, Placed_effect<effect_placement, Effect>{placed, effect}, field_reach_element).effect;
+            return fields.driven(chain, place, Placed_effect<effect_placement, Effect>{placed, effect}, field_reach_element, controls_before(placed)).effect;
         } else {
             return effect;
         }
@@ -349,7 +374,7 @@ struct Followed_effect {
     [[gnu::always_inline]] auto rows(const float2 place, const uint first, const uint size) const -> Field_answers<Most> {
         constexpr uint row = sizeof(parameter_step);
         if constexpr (Varied) {
-            return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
+            return fields.template answered<Most>(chain, place, controls_before(placed) + sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
         } else {
             return {};
         }
@@ -357,7 +382,7 @@ struct Followed_effect {
 
     auto scatter(const uint first, const float2 center, const metal::float2x2 axes) const {
         if constexpr (Varied) {
-            return fields.scattered(chain, center, axes, sizeof(effect_placement) + first);
+            return fields.scattered(chain, center, axes, controls_before(placed) + sizeof(effect_placement) + first);
         } else {
             return Scatter_plain{};
         }
@@ -482,7 +507,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     const Effect_fields fields{site.bounds, site.pixel, placed.time, placed.shutter, textures, content, pictures};
     const auto share = [&](const float2 place) -> float {
         if constexpr (Varied) {
-            return metal::saturate(fields.driven(chain, place, placed).mix);
+            return metal::saturate(fields.driven(chain, place, placed, field_reach_texel, controls_before(placed)).mix);
         } else {
             return metal::saturate(placed.mix);
         }
@@ -509,7 +534,7 @@ template <typename Effect, bool Varied, typename At, typename Pictures>
     };
     const auto held = [&](const thread Effect& effect) -> float4 {
         if constexpr (Varied) {
-            const auto driven = fields.driven(chain, site.position, Placed_effect<effect_placement, Effect>{placed, effect});
+            const auto driven = fields.driven(chain, site.position, Placed_effect<effect_placement, Effect>{placed, effect}, field_reach_texel, controls_before(placed));
             return laid(driven.placement, driven.effect);
         } else {
             return laid(placed, effect);
@@ -558,7 +583,8 @@ template <typename Effect, bool Varied>
         placed.encoding,
         placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}
     };
-    const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
+    const float4 empty(float3(placed.backing == effect_backing_white), float(placed.backing != effect_backing_clear));
+    const float4 color = metal::is_null_texture(source) ? empty : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
     const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.pixel, placed.across, placed.down};
     const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});

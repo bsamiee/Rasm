@@ -10,6 +10,10 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -187,5 +191,25 @@ template <typename Table>
     });
     return source_over(color, float4(passed.rgb, 1.0F - passed.a));
 }
+
+#else
+
+// --- [PLANS] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_flame_picture_role : uint32_t {
+    effect_flame_picture_role_picture MEANING("The flame over nothing, premultiplied. Its frame places a part of a larger picture"),
+    effect_flame_picture_role_glow MEANING("Colors along a row, for effect_flame_picture.glow")
+} effect_flame_picture_role;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(
+    const effect_flame_picture* _Nonnull flame, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

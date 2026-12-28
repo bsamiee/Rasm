@@ -81,16 +81,14 @@ public static class Populations {
 
     internal static IO<Unit> Relaxed(CommandScope scope, (ProceduralField.ScatterSites Sites, PixelExtent Extent) state, MPSImage destination) {
         ((uint seed, Relaxation relaxation), PixelExtent extent) = state;
+        KernelRecord pushed = KernelRecord.Of(new effect_population_relaxation { seed = seed, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
         return (from valid in IO.lift(Fault.Unless(relaxation is { Rounds: >= 0, Reach: > 0f and <= 2f, Step: >= 0f and <= 1f }, ImagingReason.Range, relaxation))
                 from filled in scope.Scratch(extent)
-                from drawn in scope.Dispatch(Round(0), filled, [])
-                from held in toSeq(Range(1, relaxation.Rounds)).FoldM(filled, (prior, round) =>
-                    scope.Chain(extent, prior, (read, write) => scope.Dispatch(Round(round), write, [read])))
+                from drawn in scope.Dispatch(pushed, filled, [])
+                from held in toSeq(Range(1, relaxation.Rounds)).FoldM(filled, (prior, _) =>
+                    scope.Chain(extent, prior, (read, write) => scope.Dispatch(pushed, write, [read])))
                 from settled in scope.Copy(held, destination, extent)
                 select settled).Bracket();
-
-        KernelRecord Round(int round)
-            => KernelRecord.Of(new effect_population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
     }
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]

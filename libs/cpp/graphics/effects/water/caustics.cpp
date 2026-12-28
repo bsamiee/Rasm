@@ -9,10 +9,10 @@
 #include <functional>
 #include <numbers>
 #include <ranges>
-#include <vector>
 
 #include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
+#include "graphics/effects/effect.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
@@ -21,10 +21,9 @@ namespace graphics::effects {
 
 namespace {
 
-using scheduling::as_role;
+using scheduling::around;
 using scheduling::every;
 using scheduling::Plan;
-using scheduling::Reach;
 using scheduling::Record;
 using scheduling::supplies;
 using scheduling::within_limits;
@@ -85,13 +84,17 @@ auto planned(const effect_light_net_scene& scene, const scheduling_request& requ
         const effect_placement placement{
             .mix = 1.0F, .reads = 1U, .blending = {.white = 1.0F}, .margin = margin, .pixel = 1.0F, .encoding = scene.encoding, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp
         };
-        const std::vector colors{simd_half4{static_cast<_Float16>(tint.x), static_cast<_Float16>(tint.y), static_cast<_Float16>(tint.z), 1.0F16}};
+        const std::array colors{simd_half4{static_cast<_Float16>(tint.x), static_cast<_Float16>(tint.y), static_cast<_Float16>(tint.z), 1.0F16}};
         Plan plan{request, effect_light_net_role_picture};
-        plan.output({.function = "effect_caustics", .weight = 4.0F},
-            as_role(effect_light_net_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {plan.supplied(effect_light_net_role_scene), scheduling::Resource::none},
-                .records = {Record{placement}, Record{thrown(scene.net, scene.seconds, side)}, Record{colors}, Record{std::vector<std::uint64_t>{}}},
-                .reach = {Reach{.across = reach, .down = reach}}});
+        draw(plan,
+            effect_light_net_role_picture,
+            {.kernels = {.even = "effect_caustics", .varied = "effect_caustics_varied"},
+                .placement = placement,
+                .record = Record{thrown(scene.net, scene.seconds, side)},
+                .colors = colors,
+                .beneath = plan.supplied(effect_light_net_role_scene),
+                .reach = around(reach),
+                .weight = 4.0F});
         return plan;
     });
 }

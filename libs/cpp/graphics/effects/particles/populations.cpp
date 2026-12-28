@@ -1,6 +1,7 @@
 #include "populations.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -8,9 +9,13 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
+#include "graphics/effects/effect.h"
+#include "graphics/effects/effect.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -128,7 +133,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
 
 // --- [LAYERS]
 
-auto drawable(const effect_population_layer& layer, std::uint32_t width, std::uint32_t height) -> std::expected<void, scheduling_refusal> {
+auto drawable(const effect_population_layer& layer, std::uint32_t width, std::uint32_t height, const Population_controls& controls) -> std::expected<void, scheduling_refusal> {
     const auto pixel = 1.0F / static_cast<float>(std::min(width, height));
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
@@ -136,8 +141,64 @@ auto drawable(const effect_population_layer& layer, std::uint32_t width, std::ui
     const auto reach = [&](const shading::Element_seen& element) {
         return shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F};
     };
-    constexpr Population_controls controls{.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"};
     return within_visits(layer.population, float{effect_population_most_painted}, controls, [&](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
+}
+
+auto outlined(const effect_population_layer_scene& scene) -> std::span<const std::byte> {
+    const auto* const first = static_cast<const std::byte*>(scene.outline);
+    const auto after = [&](std::size_t place, std::uint32_t) { return place + read_at<parameter_step>(data::outcomes::borrowed(first, place + sizeof(parameter_step)), place).stride; };
+    const auto steps = first == nullptr ? 0U : scene.layer.sprite.program.count;
+    return data::outcomes::borrowed(first, std::ranges::fold_left(std::views::indices(steps), 0UZ, after));
+}
+
+auto planned(const effect_population_layer_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    constexpr Population_controls controls{.elements = "layer.population.elements.spacing", .clusters = "layer.population.clusters.spacing", .members = "layer.population.clusters.gain"};
+    const auto& canvas = scene.canvas;
+    const auto& sprite = scene.layer.sprite;
+    const auto whole = scheduling::whole_of(canvas, request);
+    constexpr auto elements = offsetof(effect_population_layer, population.elements);
+    constexpr auto clusters = offsetof(effect_population_layer, population.clusters);
+    constexpr std::array tables{
+        Effect_table{.role = effect_population_layer_role_sites, .offset = elements + offsetof(shading_scatter_settings, sites)},
+        Effect_table{.role = effect_population_layer_role_stream, .offset = elements + offsetof(shading_scatter_settings, stream)},
+        Effect_table{.role = effect_population_layer_role_cluster_sites, .offset = clusters + offsetof(shading_scatter_settings, sites)},
+        Effect_table{.role = effect_population_layer_role_cluster_stream, .offset = clusters + offsetof(shading_scatter_settings, stream)}
+    };
+    auto asked = with_tables(scene.layer, tables, request);
+    asked.sprite.crowding = follows(canvas, offsetof(effect_population_layer, population.elements.density)) ? 0.0F : sprite.crowding;
+    return every(canvas_fits(canvas, request, effect_population_layer_role_followed, sprite.colors + 1U),
+        within("layer.sprite.program.count", sprite.program.count, 0.0, scene.outline == nullptr ? 0.0 : double{field_limit_instructions}))
+        .and_then([&] { return drawable(asked, whole.x, whole.y, controls); })
+        .transform([&] {
+            Plan plan{request, effect_population_layer_role_picture};
+            auto handles = tables_of(plan, tables);
+            draw_on(plan,
+                canvas,
+                request,
+                {.picture = effect_population_layer_role_picture, .scene = effect_population_layer_role_scene, .followed = effect_population_layer_role_followed},
+                effect_backing_clear,
+                {.kernels = {.even = "effect_population_layer", .varied = "effect_population_layer_varied"},
+                    .record = behind(scene.layer, outlined(scene)),
+                    .handles = std::move(handles),
+                    .weight = static_cast<float>(strata(scene.layer.population.elements))});
+            return plan;
+        });
+}
+
+// --- [SITES]
+
+auto planned(const effect_population_relaxation& relaxation, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(scheduling::sized(request), within_limits(relaxation, relaxation.rounds, relaxation.reach, relaxation.step)).transform([&] {
+        Plan plan{request, effect_population_sites_role_sites};
+        const auto content = [&](std::uint32_t round) {
+            return round == relaxation.rounds ? scheduling::as_role(effect_population_sites_role_sites, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba32_float);
+        };
+        const auto drawn = plan.run({.function = "population_relax"}, content(0U), {.resources = {Resource::none}, .records = {Record{relaxation}}});
+        static_cast<void>(std::ranges::fold_left(std::views::iota(1U, relaxation.rounds + 1U), drawn, [&](Resource sites, std::uint32_t round) {
+            return plan.run({.function = "population_relax", .weight = 25.0F}, content(round), {.resources = {sites}, .records = {Record{relaxation}}});
+        }));
+        return plan;
+    });
 }
 
 }
@@ -149,7 +210,20 @@ extern "C" auto effect_population_plan(const effect_population* population, cons
 }
 
 extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
-    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return drawable(*layer, width, height); }), refusal);
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] {
+        return drawable(*layer, width, height, {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
+    }),
+        refusal);
+}
+
+extern "C" auto effect_population_layer_plan(const effect_population_layer_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
+}
+
+extern "C" auto effect_population_sites_plan(const effect_population_relaxation* relaxation, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*relaxation, *request); }, storage, size, refusal);
 }
 
 }

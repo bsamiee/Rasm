@@ -161,7 +161,7 @@ extension EffectDraw {
         let placement = effect_placement(
             mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
-            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down, reserved: (0, 0))
+            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down, backing: .white, apart: 0)
         let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
         switch (heading.refusals + refusals).first(where: { refusal in refusal.reason == .invalid }) {
         case let refusal?: throw .refused(refusal)

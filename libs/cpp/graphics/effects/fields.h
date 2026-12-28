@@ -63,8 +63,9 @@ struct Effect_fields {
     auto located(const float2 place) const -> Field_site { return Field_site(Surface_location{float3(place - bounds.xy, 0.0F), float3(pixel, 0.0F, 0.0F), float3(0.0F, pixel, 0.0F)}, time, shutter); }
 
     template <typename Record>
-    [[gnu::always_inline]] auto driven(const device uchar* const chain, const float2 place, const thread Record& plain, const field_reach reach = field_reach_texel) const -> Record {
-        return fields_followed(chain, effect_field_types, located(place), *this, plain, reach);
+    [[gnu::always_inline]] auto driven(const device uchar* const chain, const float2 place, const thread Record& plain, const field_reach reach = field_reach_texel, const uint first = 0U) const
+        -> Record {
+        return fields_followed(chain, effect_field_types, located(place), *this, plain, reach, first);
     }
 
     template <uint Most>

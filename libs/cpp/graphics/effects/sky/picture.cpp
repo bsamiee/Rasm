@@ -26,6 +26,7 @@
 #include "ephemeris.h"
 #include "fog.h"
 #include "graphics/effects/billows.h"
+#include "graphics/effects/effect.hxx"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/particles/sprites.hxx"
 #include "graphics/effects/seen_scene.hxx"
@@ -292,36 +293,16 @@ auto following_of(const Seen_sky& sky, std::size_t deck) -> std::optional<effect
     return deck < rows.size() && rows[deck].fields != nullptr ? std::optional{rows[deck]} : std::nullopt;
 }
 
-template <typename Item>
-auto read_at(std::span<const std::byte> bytes, std::size_t offset) -> Item {
-    Item item{};
-    std::ranges::copy(bytes.subspan(offset, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
-    return item;
-}
-
 auto answers_of(const effect_cloud_following& following, std::size_t control) -> std::optional<Span> {
-    struct Walk {
-        std::size_t place;
-        std::optional<Span> found;
-    };
-
     constexpr auto anywhere = Span{.least = -std::numeric_limits<float>::infinity(), .most = std::numeric_limits<float>::infinity()};
     const auto chain = chain_of(following.fields).bytes;
-    const Walk start{.place = sizeof(field_chain_header), .found = std::nullopt};
-    return std::ranges::fold_left(std::views::indices(read_at<field_chain_header>(chain, 0UZ).steps), start, [&](const Walk& walk, std::uint32_t) {
-        const auto step = read_at<field_step>(chain, walk.place);
-        const auto rows = std::views::indices(std::size_t{step.followers})
-                          | std::views::transform([&](std::size_t index) { return walk.place + sizeof(field_step) + ((step.own + index) * sizeof(field_follower)); });
-        const auto answer = [&](std::size_t row) {
-            const auto follower = read_at<field_follower>(chain, row);
-            const auto levels = std::views::indices(std::size_t{follower.knots})
-                                | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; })
-                                | std::ranges::to<std::vector>();
-            return levels.empty() ? anywhere : Span{.least = std::ranges::min(levels), .most = std::ranges::max(levels)};
-        };
-        const auto match = std::ranges::find_if(rows, [&](std::size_t row) { return read_at<field_follower>(chain, row).offset == control; });
-        return Walk{.place = walk.place + step.stride, .found = match != rows.end() ? std::optional{answer(*match)} : walk.found};
-    }).found;
+    return follower_of(chain, control).transform([&](std::size_t row) {
+        const auto follower = read_at<field_follower>(chain, row);
+        const auto levels = std::views::indices(std::size_t{follower.knots})
+                            | std::views::transform([&](std::size_t knot) { return read_at<field_knot>(chain, row + follower.first + (knot * sizeof(field_knot))).value.x; })
+                            | std::ranges::to<std::vector>();
+        return levels.empty() ? anywhere : Span{.least = std::ranges::min(levels), .most = std::ranges::max(levels)};
+    });
 }
 
 auto range_of(const Seen_sky& sky, std::size_t deck, float stated, std::size_t control) -> Span {

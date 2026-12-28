@@ -2,13 +2,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/exposure.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/effects/effect.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
@@ -91,7 +91,7 @@ typedef enum __attribute__((enum_extensibility(open))) effect_population_role : 
 
 typedef struct SUBJECT(motion) effect_population_relaxation {
     uint32_t seed;
-    uint32_t round MEANING("Rounds run so far. The first one draws the sites");
+    uint32_t rounds PARAMETER(parameter_unit_one, 0, 1024, "Times every site is pushed. 0 leaves them as they are drawn") USUAL(0, 64);
     float reach PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Distance over which sites push each other apart");
     float step PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a site moves in one round");
 } effect_population_relaxation;
@@ -617,6 +617,32 @@ extern "C" {
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "
                          "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
+
+typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_role : uint32_t {
+    effect_population_layer_role_picture MEANING("The scene with the elements before it, premultiplied"),
+    effect_population_layer_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they lie on nothing"),
+    effect_population_layer_role_sites MEANING("Places of the elements, as effect_population_sites_plan pushes them apart, for shading_scatter_settings.sites"),
+    effect_population_layer_role_stream MEANING("Directions they align to, for shading_scatter_settings.stream"),
+    effect_population_layer_role_cluster_sites MEANING("The same for the clusters"),
+    effect_population_layer_role_cluster_stream,
+    effect_population_layer_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
+} effect_population_layer_role;
+
+typedef struct effect_population_layer_scene {
+    effect_population_layer layer MEANING("Its tables stay empty, as their roles bind them");
+    const void* _Nullable outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
+    effect_canvas canvas MEANING("Colors of the ramp, then that of the outline");
+} effect_population_layer_scene;
+
+[[gnu::nothrow]] MEANING("Pass that draws the elements of a population over a picture") size_t effect_population_layer_plan(
+    const effect_population_layer_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_population_sites_role : uint32_t {
+    effect_population_sites_role_sites MEANING("Offset of the element of each cell from its middle, its rank and 1. The picture repeats, and a texel is a cell")
+} effect_population_sites_role;
+
+[[gnu::nothrow]] MEANING("Passes that draw a tile of sites and push them apart") size_t effect_population_sites_plan(
+    const effect_population_relaxation* relaxation, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

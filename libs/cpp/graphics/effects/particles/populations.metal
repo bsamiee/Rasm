@@ -141,5 +141,5 @@ INSTANTIATE_EFFECT(effect_population_layer);
         });
         return float4(metal::clamp(held.xy + push * metal::min(relaxation.step / metal::max(metal::length(push), FLT_MIN), relaxation.step), -1.0F, 1.0F), held.zw);
     };
-    output.write(relaxation.round == 0U ? drawn() : relaxed(), position);
+    output.write(metal::is_null_texture(sites) ? drawn() : relaxed(), position);
 }

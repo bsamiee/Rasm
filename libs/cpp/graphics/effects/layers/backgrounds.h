@@ -3,17 +3,20 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
+#include <stddef.h>
 #include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/effects/effect.h"
 #include "graphics/imaging/color/step_arguments.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/color/blending.h"
@@ -369,5 +372,32 @@ static inline auto drawn(const thread effect_background_strands& record, const S
     const float4 terrain = fold(Steps<effect_background_most_ridges>(record.layers), float4(0.0F), range, [](const float4 gathered) { return gathered.a < 1.0F; });
     return {at.color.a * source_over(premultiply(sky), terrain), float3(0.0F)};
 }
+
+#else
+
+// --- [PLANS] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(open))) effect_background_points_role : uint32_t {
+    effect_background_points_role_picture MEANING("The colors as they run together, premultiplied"),
+    effect_background_points_role_scene MEANING("What they are drawn over, premultiplied, which the caller gives. Without it they fill the picture"),
+    effect_background_points_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
+} effect_background_points_role;
+
+typedef struct effect_background_points_scene {
+    effect_background_points background MEANING("It counts the points");
+    const effect_background_point* _Nullable points;
+    effect_canvas canvas MEANING("A color for each point");
+} effect_background_points_scene;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Pass that fills a picture with colors that run together from points") size_t effect_background_points_plan(
+    const effect_background_points_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

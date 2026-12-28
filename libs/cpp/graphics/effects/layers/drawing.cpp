@@ -22,6 +22,7 @@
 #include "finishes.h"
 #include "forms.h"
 #include "graphics/effects/effect.h"
+#include "graphics/effects/effect.hxx"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
@@ -48,7 +49,6 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::any_size;
-using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -554,8 +554,9 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             return rows.behind(finish);
         };
         const auto record = finished(drawing) ? finishing() : rows.behind(body);
-        const auto* const kernel = finished(drawing) ? "effect_layer_finish" : covers(drawing) ? "effect_layer_body" : "effect_layer_styles";
-        const auto pictures = beside == Resource::none ? 0U : 1U;
+        const auto kernels = finished(drawing) ? Effect_kernels{.even = "effect_layer_finish", .varied = "effect_layer_finish_varied"}
+                             : covers(drawing) ? Effect_kernels{.even = "effect_layer_body", .varied = "effect_layer_body_varied"}
+                                               : Effect_kernels{.even = "effect_layer_styles", .varied = "effect_layer_styles_varied"};
         const effect_placement placement{
             .mix = 1.0F,
             .reads = drawing.reads,
@@ -564,18 +565,20 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
             .spread = {styles.thrown, styles.thrown},
             .pixel = drawing.pixel,
             .encoding = drawing.encoding,
-            .image = pictures,
             .across = drawing.across,
             .down = drawing.down
         };
-        const std::vector whole_picture(pictures, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
-        const std::vector images(pictures, std::uint64_t{});
-        plan.output({.function = kernel, .weight = 1.0F + static_cast<float>(rows.styles.size())},
-            as_role(effect_layer_role_picture, whole),
-            {.resources = {layer, levels},
-                .records = {Record{placement, whole_picture}, record, Record{rows.colors}, Record{images}},
-                .handles = std::vector(pictures, scheduling::Handle{.record = 3U, .offset = 0U, .texture = beside}),
-                .reach = {reach, reach}});
+        draw(plan,
+            effect_layer_role_picture,
+            {.kernels = kernels,
+                .placement = placement,
+                .record = record,
+                .colors = rows.colors,
+                .beneath = layer,
+                .levels = levels,
+                .own = beside,
+                .reach = reach,
+                .weight = 1.0F + static_cast<float>(rows.styles.size())});
         return std::move(plan);
     });
 }
