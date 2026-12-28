@@ -60,7 +60,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Map<View>(query => new TextField(query) {
             Key = Slots.Search,
-            Form = ControlKind.Search,
+            Kind = ControlKind.Search,
             Clears = true,
             PreserveOnBlur = true,
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),

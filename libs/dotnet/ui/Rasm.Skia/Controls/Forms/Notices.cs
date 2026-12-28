@@ -36,7 +36,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
         bool failed = toast.Progress.Exists(static progress => progress is Progress.Failed);
         IO<Unit> dismiss = Dismissed(key);
         return new(PhysicalAxis.Horizontal,
-            toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlKind.Gauge }).ToSeq()
+            toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
             + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
             + toast.Action.Map<View>(action => Form.Button(action.Name, Some(action.Run)) with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),

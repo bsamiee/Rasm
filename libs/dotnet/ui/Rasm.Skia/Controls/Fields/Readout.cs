@@ -17,7 +17,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnull {
-    public Option<ControlKind> Form { get; init; }
+    public Option<ControlKind> Kind { get; init; }
     public Option<ColorRamp> Thresholds { get; init; }
     public Option<T> Prior { get; init; }
     public Option<Polarity> Polarity { get; init; }
@@ -37,8 +37,8 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
             .Filter(static text => text.Length > 0).IfNone(() => Value.Domain.Written(format, value)));
         View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
-        View shown = (Form || series.Map(static _ => ControlKind.Spark)).Match(
-            Some: form => form.SwitchPartially(
+        View shown = (Kind || series.Map(static _ => ControlKind.Spark)).Match(
+            Some: kind => kind.SwitchPartially(
                 (Readout: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Format: format, Label: label),
                 @default: static (held, _) => held.Text,
                 meter: static held => new Flex(PhysicalAxis.Horizontal, Readout.Track(Fractioned(held.Scale, held.Number), held.Tint, [], PhysicalAxis.Horizontal), held.Text) {
@@ -170,9 +170,9 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
 }
 
 public sealed record ProgressIndicator(Progress Progress) : View.Component {
-    public ControlKind Form { get; init; } = ControlKind.Meter;
+    public ControlKind Kind { get; init; } = ControlKind.Meter;
 
-    public override View Drawn(Context context) => Readout.Of(Progress, Form);
+    public override View Drawn(Context context) => Readout.Of(Progress, Kind);
 }
 
 [SmartEnum]
@@ -202,12 +202,12 @@ public static class Readout {
 
     // --- [PROGRESS]
 
-    public static View Of(Progress progress, ControlKind form)
+    public static View Of(Progress progress, ControlKind kind)
         => progress switch {
             Progress.Running running => running.Share.Match(
-                Some: share => Filled(share, form, running.Work),
-                None: () => Busy(form)),
-            Progress.Waiting => Busy(form),
+                Some: share => Filled(share, kind, running.Work),
+                None: () => Busy(kind)),
+            Progress.Waiting => Busy(kind),
             Progress.Done => new View.Layers {
                 Style = new(StyleRole.Status) { States = [StyleState.Good] },
                 Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar, Value = new AccessValue.Ranged(1d, 0d, 1d) },
@@ -219,8 +219,8 @@ public static class Readout {
             },
         };
 
-    private static View Filled(Fraction share, ControlKind form, Option<(long Done, long Total)> work) {
-        View drawn = form == ControlKind.Gauge
+    private static View Filled(Fraction share, ControlKind kind, Option<(long Done, long Total)> work) {
+        View drawn = kind == ControlKind.Gauge
             ? new View.Plotted(PlotPlane.Polar.Unit, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
                 Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
                 .Somes().Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))) {
@@ -237,9 +237,9 @@ public static class Readout {
         };
     }
 
-    private static View.Layers Busy(ControlKind form)
+    private static View.Layers Busy(ControlKind kind)
         => new() {
-            Style = new(form == ControlKind.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
+            Style = new(kind == ControlKind.Gauge ? StyleRole.Spinner : StyleRole.Track) { States = [StyleState.Busy] },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
         };
 

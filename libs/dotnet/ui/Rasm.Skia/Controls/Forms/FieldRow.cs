@@ -85,8 +85,8 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
 
     internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new CellSpan(columns.Sizes.Count, 1) } };
 
-    internal static bool UsesFullWidth(Option<ControlKind> form, Option<Arrangement> arrangement)
-        => form == Some(ControlKind.Scrub) || arrangement.Exists(static layout => layout is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
+    internal static bool UsesFullWidth(Option<ControlKind> kind, Option<Arrangement> arrangement)
+        => kind == Some(ControlKind.Scrub) || arrangement.Exists(static layout => layout is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
 
     internal static View Laid(Seq<Seq<View>> rows, Tracks columns) {
         Seq<Seq<View>> cells = rows.Strict();

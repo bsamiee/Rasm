@@ -327,7 +327,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                     Name = Readout.Words.Write(culture, "Table.Pin", ("column", column.Name)),
                 }) {
                     Key = new Key.Named(nameof(StyleRole.Pin)).Under(column.Key),
-                    Form = ControlKind.Button,
+                    Kind = ControlKind.Button,
                     Content = [new Layers { Style = StyleRole.Pin }],
                 }).ToSeq())) {
             Key = column.Key,

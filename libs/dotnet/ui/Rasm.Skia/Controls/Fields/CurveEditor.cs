@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveEditor(Bound<ResponseCurve> Value) : View.Component {
-    public ControlKind Form { get; init; } = ControlKind.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<ResponseCurve, Func<double, double>> Fit { get; init; } = static curve => input => curve.At(Fraction.Clamped((float)input));
     public Seq<Func<double, double>> References { get; init; }
@@ -38,7 +38,7 @@ public sealed record CurveEditor(Bound<ResponseCurve> Value) : View.Component {
             Placed = unit.Placed.Map<Func<ResponseCurve, Vector2, Option<Key>, KeyModifiers, Option<(ResponseCurve Value, Key Key)>>>(place =>
                 (curve, at, nearest, modifiers) => place(curve, Unprojected(at), nearest, modifiers)),
         };
-        View drawn = Form == ControlKind.Pad
+        View drawn = Kind == ControlKind.Pad
             ? Editor()
             : new Opening(graph.Map<View>(mark => new Plotted(Plane, new Pinned(Plane.Center, mark)) {
                 Style = new(StyleRole.Field) { States = Value.Marks },

@@ -117,11 +117,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             };
             return (View)new Toggle(shown) {
                 Key = shown.Key,
-                Form = ControlKind.Button,
+                Kind = ControlKind.Button,
                 Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
                     new Text(group.Count.ToString(culture)) { Role = TypeRole.Note }],
             };
-        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Slots.Search.Under(query.Key), Form = ControlKind.Search, Clears = true }).ToSeq();
+        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Slots.Search.Under(query.Key), Kind = ControlKind.Search, Clears = true }).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
             Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },

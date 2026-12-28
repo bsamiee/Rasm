@@ -19,7 +19,7 @@ namespace Rasm.Skia.Controls.Fields;
 public sealed record TextField(Bound<string> Value) : View.Component {
     private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })));
 
-    public ControlKind Form { get; init; } = ControlKind.Entry;
+    public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<Icon> Icon { get; init; }
     public bool Clears { get; init; }
     public Option<Bound<TextSelection>> Selection { get; init; }
@@ -33,15 +33,15 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
         };
-        ControlKind form = Form != ControlKind.Entry ? Form : stated switch {
+        ControlKind kind = Kind != ControlKind.Text ? Kind : stated switch {
             { Secret: true } => ControlKind.Secret,
             { Language.IsSome: true } => ControlKind.Code,
             { Lines: > 1 } => ControlKind.Paragraph,
-            _ => ControlKind.Entry,
+            _ => ControlKind.Text,
         };
-        bool secret = Masked(Value.Domain, Some(form));
-        bool search = form == ControlKind.Search;
-        bool multiLine = form == ControlKind.Paragraph || form == ControlKind.Code;
+        bool secret = Masked(Value.Domain, Some(kind));
+        bool search = kind == ControlKind.Search;
+        bool multiLine = kind == ControlKind.Paragraph || kind == ControlKind.Code;
         TextRules rules = stated with { Secret = secret, Lines = multiLine ? int.Max(2, stated.Lines) : 1 };
         Part.Enter editor = new(Value, rules) {
             Selection = Selection,
@@ -66,7 +66,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         Key suggestKey = new Key.Named(nameof(TextRules.Suggestions)).Under(Value.Key);
         View textNode = new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
             Key = Value.Key,
-            Role = form == ControlKind.Code ? TypeRole.Code : TypeRole.Body,
+            Role = kind == ControlKind.Code ? TypeRole.Code : TypeRole.Body,
             MaxLines = rules.Lines,
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -129,8 +129,8 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = text.Name, Value = text.Value.Map<AccessValue>(static held => new AccessValue.Text(held)) },
         };
 
-    internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> form) where T : notnull
-        => domain is Domain<T>.Text { Rules.Secret: true } || form.Exists(static held => held == ControlKind.Secret);
+    internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> kind) where T : notnull
+        => domain is Domain<T>.Text { Rules.Secret: true } || kind.Exists(static held => held == ControlKind.Secret);
 
     internal static TextField Projected<T>(Bound<T> bound, Func<T, string> displayed, Func<Option<T>, string, Fin<T>> parsed) where T : notnull {
         return new(bound.Focused(value => Some(displayed(value)), (value, text) => Edited(Some(value), text), restored: bound.Restored)) {

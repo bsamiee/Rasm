@@ -113,18 +113,18 @@ public sealed record Specimen(
                 new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { EmptyText = nameof(PickerField<>) },
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
-                .. Editors(static held => held.Switch, static (bound, form) => new Toggle(bound) { Form = form, Content = [Caption(Item.Of(form).Name)] },
+                .. Editors(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind, Content = [Caption(Item.Of(kind).Name)] },
                     ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
-                .. Editors(static held => held.Amount, static (bound, form) =>
-                    form == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Form = form },
+                .. Editors(static held => held.Amount, static (bound, kind) =>
+                    kind == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Kind = kind },
                     ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter),
-                .. Editors(static held => held.Color, (bound, form) => new ColorPicker(bound) { Form = form, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
-                .. Editors(static held => held.Gear, static (bound, form) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Form = form },
-                    ControlKind.Menu, ControlKind.Radio, ControlKind.Ring),
-                .. Editors(static held => held.Text, static (bound, form) => new TextField(bound) { Form = form, Clears = form == ControlKind.Search },
+                .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
+                .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
+                    ControlKind.Menu, ControlKind.Radio, ControlKind.Radial),
+                .. Editors(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = kind == ControlKind.Search },
                     ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
-                .. Editors(static held => held.Reading, (bound, form) => new Readout<double>(bound) {
-                    Form = form,
+                .. Editors(static held => held.Reading, (bound, kind) => new Readout<double>(bound) {
+                    Kind = kind,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),
                     Polarity = Polarity.Positive,
                     Trend = state.Targets.Head.Map(static held => Seq(held.Span.Low, held.Span.High, held.Amount, held.Reading)),
@@ -134,7 +134,7 @@ public sealed record Specimen(
                     .Map(static content => content.Drawn(Caption))) { Wraps = true }, title: nameof(Content<>)),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None),
                     new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(), new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
-                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))) {
+                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(kind => (View)new ProgressIndicator(progress) { Kind = kind }))) {
                     Wraps = true,
                 }, title: nameof(ProgressIndicator)),
             ]),
@@ -182,9 +182,9 @@ public sealed record Specimen(
             => (controls.Map(static control => Show(control)) + variants)
                 .Map(exhibit => exhibit with { Key = exhibit.Key.Under(Scoped(section)), Item = exhibit.Item with { Section = StateShape.Worded(section) } });
 
-        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> forms) where T : notnull {
+        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> kinds) where T : notnull {
             Bound<T> value = Bind(field);
-            return forms.Map(form => Show(draw(value, form), Item.Of(form).Name));
+            return kinds.Map(kind => Show(draw(value, kind), Item.Of(kind).Name));
         }
 
         static Exhibit Show(View content, Option<string> variant = default, Option<string> title = default, Seq<string> terms = default) {

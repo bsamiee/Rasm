@@ -115,7 +115,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     private Seq<View> Trailing(Key key, Item<T> face, Snapshot<T> held)
-        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlKind.Gauge }).ToSeq()
+        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
             + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption())).ToSeq()
             + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
 

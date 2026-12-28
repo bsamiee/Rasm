@@ -142,7 +142,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             Shown = Some(toggled),
         }));
         Seq<View> status = layers.Choose(static layer => layer.Source.Entities switch {
-            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ControlKind.Gauge }),
+            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Kind = ControlKind.Gauge }),
             Content<Seq<T>>.Failed failed => Some(failed.Drawn(static _ => Empty)),
             Content<Seq<T>>.Ready or Content<Seq<T>>.Empty => None,
         }) + (layers.ForAll(static layer => layer.Source.Entities is Content<Seq<T>>.Empty)

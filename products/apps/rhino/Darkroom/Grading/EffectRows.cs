@@ -159,7 +159,7 @@ internal static class EffectRows {
                 return new Item<Effect>(effect.Kind.Name) {
                     Section = Some(Wording.Stage(effect.Kind.Stage, culture)),
                     On = Some(Row.Of(static (Effect held) => held.On).Drawn(bound => new Toggle(bound with { Name = power }) {
-                        Form = ControlKind.Button,
+                        Kind = ControlKind.Button,
                         Icon = Overlays.IconFor("Power"),
                         Style = new(None) { Opacity = ink },
                         Behavior = Behavior.None with { Help = new View.Text(power) },

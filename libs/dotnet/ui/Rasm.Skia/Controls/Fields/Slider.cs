@@ -22,7 +22,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
 
-    public ControlKind Form { get; init; } = ControlKind.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public bool Filled { get; init; } = true;
     public bool Ends { get; init; }
@@ -60,7 +60,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
 
         View face = Presentation.Match(
             Some: draw => draw((Barred(field, None), entry)),
-            None: () => Form.SwitchPartially(
+            None: () => Kind.SwitchPartially(
                 (Slider: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
                 @default: static (held, _) => held.Standard(held.Entry),
                 scrub: static held => held.Slider.Scrubbed(held.Field, held.Entry),
@@ -69,7 +69,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
         return Readout.Marked(face with {
             Key = Value.Key,
             Style = Presentation.IsSome ? face.Style : new(Filled ? StyleRole.Field : StyleRole.Track),
-            Behavior = face.Behavior with { Help = Form == ControlKind.Meter ? Some(field.Text) : face.Behavior.Help },
+            Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(field.Text) : face.Behavior.Help },
             Spoken = face.Spoken.Combine(Accessible.Derived with {
                 Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Orientation = Along,
@@ -137,7 +137,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
             Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
             Style = new(StyleRole.Chevron) {
                 States = Value.Settable ? [] : [StyleState.Disabled],
-                Transform = Along == PhysicalAxis.Vertical && Form != ControlKind.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
+                Transform = Along == PhysicalAxis.Vertical && Kind != ControlKind.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
                     : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
             },
             Behavior = Behavior.None with {

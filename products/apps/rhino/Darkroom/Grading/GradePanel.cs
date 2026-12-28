@@ -224,7 +224,7 @@ internal static class GradePanel {
                 Settable = workspace.Picture.Frame.IsSome,
             };
             Toggle button = new(shown) {
-                Form = ControlKind.Momentary, Icon = Overlays.IconFor("Original"),
+                Kind = ControlKind.Momentary, Icon = Overlays.IconFor("Original"),
                 Behavior = Behavior.None with { Help = new View.Text(workspace.Picture.Frame.IsSome ? name : Wording.Write(culture, "Layers.NoPicture")) },
             };
             return new View.Fitted(button with { Content = [new View.Text(name)] }, button) { Along = PhysicalAxis.Horizontal };

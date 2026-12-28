@@ -269,7 +269,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
             node.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq(new Text(node.Title) { Role = TypeRole.Label, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
             + (node.States.Contains(StyleState.Busy)
-                ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ControlKind.Gauge })
+                ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Kind = ControlKind.Gauge })
                 : s_signals.Find(node.States.Contains).Map(static signal => (View)new Layers { Style = new(StyleRole.Status) { States = [signal] } })).ToSeq()
             + Toggle(node.Key, node.Title, node.Collapsed, static (graph, key, collapsed) => graph with {
                 Nodes = graph.Nodes.Map(held => held.Key == key ? held with { Collapsed = collapsed } : held).Strict(),

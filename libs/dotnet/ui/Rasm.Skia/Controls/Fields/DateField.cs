@@ -19,7 +19,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlKind Form { get; init; } = ControlKind.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Option<LocalDate> Min { get; init; }
     public Option<LocalDate> Max { get; init; }
     public Option<LocalTime> MinTime { get; init; }
@@ -45,7 +45,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
         View drawn = Value switch {
             Bound<LocalDate> date => Daily(date, Min, Max),
-            Bound<LocalTime> time => Clock.Times(MinTime.IsNone && MaxTime.IsNone).Dated(time, Form, Fine,
+            Bound<LocalTime> time => Clock.Times(MinTime.IsNone && MaxTime.IsNone).Dated(time, Kind, Fine,
                 basis => new CompositePatternBuilder<LocalTime> {
                     { LocalTimePattern.Create(Pattern.IfNone("T"), culture, basis), static _ => true },
                     { LocalTimePattern.Create("T", culture, basis), static _ => false },
@@ -64,7 +64,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = Calendar(seed, lower, upper);
             Bound<LocalDate> projected = date.Focused(held => Clock.InCalendar(held, calendar).ToOption(),
                 static (held, day) => Clock.InCalendar(day, held.Calendar), restored: date.Restored);
-            return Clock.Dates.Dated(projected, Form, Fine, basis => new CompositePatternBuilder<LocalDate> {
+            return Clock.Dates.Dated(projected, Kind, Fine, basis => new CompositePatternBuilder<LocalDate> {
                 { LocalDatePattern.Create(Pattern.IfNone("d"), culture, basis), static _ => true },
                 { LocalDatePattern.Create("d", culture, basis), static _ => false },
                 { LocalDatePattern.Create("D", culture, basis), static _ => false },
@@ -80,7 +80,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 => Try.lift(() => held.WithCalendar(to)).Run().MapFail(error => Fault.Of(SkiaReason.Range, held, inner: error));
             Bound<LocalDateTime> projected = moment.Focused(held => InCalendar(held, calendar).ToOption(),
                 (held, next) => InCalendar(next, held.Calendar), restored: moment.Restored);
-            return Clock.Moments.Dated(projected, Form, Fine, basis => new CompositePatternBuilder<LocalDateTime> {
+            return Clock.Moments.Dated(projected, Kind, Fine, basis => new CompositePatternBuilder<LocalDateTime> {
                 { LocalDateTimePattern.Create(Pattern.IfNone("G"), culture, basis), static _ => true },
                 { LocalDateTimePattern.Create("G", culture, basis), static _ => false },
                 { LocalDateTimePattern.Create("g", culture, basis), static _ => false },
@@ -99,12 +99,12 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = seed.Calendar;
             Option<YearMonth> low = In(Min, calendar).Map(static day => day.ToYearMonth());
             Option<YearMonth> high = In(Max, calendar).Map(static day => day.ToYearMonth());
-            View entry = Clock.Months.Dated(month, Form, Fine, basis => new CompositePatternBuilder<YearMonth> {
+            View entry = Clock.Months.Dated(month, Kind, Fine, basis => new CompositePatternBuilder<YearMonth> {
                 { YearMonthPattern.Create(Pattern.IfNone("G"), culture, basis), static _ => true },
                 { YearMonthPattern.Iso.WithTemplateValue(basis), static _ => false },
             }.Build(), low, high, seed, context,
                 held => Clock.InCalendar(held.OnDayOfMonth(1), calendar).Map(static day => day.ToYearMonth()));
-            return Form == ControlKind.Scrub || !month.Settable ? entry
+            return Kind == ControlKind.Scrub || !month.Settable ? entry
                 : new Opening(entry, () => Months(month.Value.IfNone(seed))) { Key = new Key.Named(nameof(Months)).Under(month.Key) };
 
             View Months(YearMonth shown) {
@@ -157,7 +157,7 @@ file sealed record Clock<TDate>(
     Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
-    internal View Dated(Bound<TDate> bound, ControlKind form, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
+    internal View Dated(Bound<TDate> bound, ControlKind kind, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
         Option<TDate> min, Option<TDate> max, TDate seed, Context context, Func<TDate, Fin<TDate>>? normalize = null) {
         Option<LocalDate> minDay = from days in Days from low in min select days.Get(low);
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
@@ -168,7 +168,7 @@ file sealed record Clock<TDate>(
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
             var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
         });
-        return form == ControlKind.Scrub ? Scrub() : Days
+        return kind == ControlKind.Scrub ? Scrub() : Days
             .Filter(_ => bound.Settable)
             .Bind(days => bound.Value.Map<View>(held => new View.Opening(entry, () => Month(bound, days, held, minDay, maxDay, Bounded, context)) {
                 Key = new Key.Named("Calendar").Under(bound.Key),

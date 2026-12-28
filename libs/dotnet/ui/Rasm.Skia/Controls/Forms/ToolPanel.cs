@@ -56,7 +56,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         };
         Option<TextField> field = Query.Map(query => new TextField(query) {
             Key = new Key.Named(nameof(Search)).Under(tool.Key),
-            Form = ControlKind.Search,
+            Kind = ControlKind.Search,
             Clears = true,
             PreserveOnBlur = true,
             Spoken = Accessible.Derived with { Shortcut = Declared.Search },

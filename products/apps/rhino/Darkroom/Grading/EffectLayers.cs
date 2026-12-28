@@ -186,7 +186,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 new Text(label) { Role = TypeRole.Label, MaxLines = 2 },
                 .. note.Map<View>(static text => new Text(text) { Role = TypeRole.Note, MaxLines = 3 }).ToSeq(),
                 new Flex(PhysicalAxis.Horizontal, Conversions.Present<View>(visibility.Settable, new Toggle(visibility) {
-                    Key = visibility.Key, Form = ControlKind.Check,
+                    Key = visibility.Key, Kind = ControlKind.Check,
                     Behavior = Behavior.None with { Help = new Text(visibility.Name) },
                 }).ToSeq() + tools) { Gap = Gap.Inner },
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)) {
@@ -214,7 +214,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 ViewportComparison = selected ? None : view.ViewportComparison,
             }))) { Settable = true };
         return new Toggle(current) {
-            Key = current.Key, Form = ControlKind.Button,
+            Key = current.Key, Kind = ControlKind.Button,
             Content = [new Text(label)],
             Behavior = Behavior.None with { Help = new Text(label) },
         };

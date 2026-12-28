@@ -95,7 +95,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     public void AButtonCannotTakeItsAccessibleNameFromAMaskedField() {
         View button = new View.Layers(new View.Text("Show"), new TextField(
             new Bound<string>(new Key.Named("password"), "Password", Some("swordfish"), static _ => unitIO)) {
-            Form = ControlKind.Secret,
+            Kind = ControlKind.Secret,
         }) { Spoken = Accessible.Derived with { Role = AccessRole.Button } };
 
         AccessibilityTree tree = raster.Open(button, new SKSize(300f, 80f)).Spoken[RasterFixture.Pane];

@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlKind Form { get; init; } = ControlKind.Pad;
+    public ControlKind Kind { get; init; } = ControlKind.Pad;
     public Seq<View> Behind { get; init; }
     public Option<Factor> Fine { get; init; }
     public bool Snaps { get; init; }
@@ -46,7 +46,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         View Numeric(Numbers<T> numbers) {
             NumericField<T> field = new(numbers, Value, format, Fine, Neutral);
             View entry = field.Entry;
-            View face = Form == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(numbers), new Vector2(24f, 10f))) {
+            View face = Kind == ControlKind.Sphere ? new Part.Drag<T>(Value, FieldGrips.Geared(Directed(numbers), new Vector2(24f, 10f))) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),

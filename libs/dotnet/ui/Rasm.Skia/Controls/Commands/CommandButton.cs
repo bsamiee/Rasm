@@ -36,7 +36,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
             Bound<bool> bound = flag.Member.In(State);
             Accessible refused = Readout.Refused(bound.Refused);
             return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
-                Form = flag.Kind == Some(ControlKind.Momentary) ? ControlKind.Momentary : ControlKind.Button,
+                Kind = flag.Kind == Some(ControlKind.Momentary) ? ControlKind.Momentary : ControlKind.Button,
                 Content = [Faced(flag, None)],
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(refused.Help) },
                 Spoken = refused,

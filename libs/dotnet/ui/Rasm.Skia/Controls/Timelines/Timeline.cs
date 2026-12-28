@@ -366,7 +366,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             Key key = new Key.Named(message).Under(new Key.Path(row.Path));
             return new(Focused(row, key, Readout.Words.Write(culture, message, ("lane", name)), read, write)) {
                 Key = key,
-                Form = ControlKind.Button,
+                Kind = ControlKind.Button,
                 Content = [new Layers { Style = new(glyph) { States = inactive ? [StyleState.Disabled] : [] } }],
             };
         }

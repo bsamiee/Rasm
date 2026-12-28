@@ -21,7 +21,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
-    public ControlKind Form { get; init; } = ControlKind.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public bool Alpha { get; init; } = true;
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
@@ -50,7 +50,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {
             Spoken = Accessible.Derived with { Role = Value.Settable ? AccessRole.PopUpButton : AccessRole.Status },
         };
-        View drawn = Form.SwitchPartially(
+        View drawn = Kind.SwitchPartially(
             (Editor: this, Shown: shown, Face: face, Offered: offered, Culture: culture),
             @default: static (held, _) => held.Shown.Filter(_ => held.Editor.Value.Settable)
                 .Map<View>(color => new Opening(held.Face, () => held.Editor.Picker(color, held.Offered, held.Culture))).IfNone(held.Face),
@@ -73,7 +73,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
         => new(new Chosen<Unicolour>.One(Value)) {
-            Form = ControlKind.Swatches,
+            Kind = ControlKind.Swatches,
             Offered = offered,
             Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),
         };

@@ -335,18 +335,18 @@ public static class Form {
 
     public static View Control<TState>(Field<TState> field, Snapshot<TState> state) where TState : notnull => field.Read(new FieldControls<TState>(state));
 
-    public static View Control<T>(Bound<T> value, Option<ControlKind> form = default, Option<Arrangement> arrangement = default,
+    public static View Control<T>(Bound<T> value, Option<ControlKind> kind = default, Option<Arrangement> arrangement = default,
         Option<Func<T, Item<T>>> face = default, Seq<(string Name, T Value)> presets = default) where T : notnull
-        => new FieldControls().Build(value, form, arrangement, face, presets);
+        => new FieldControls().Build(value, kind, arrangement, face, presets);
 
-    public static FieldRow Row<T>(Bound<T> value, Option<ControlKind> form = default, Option<Arrangement> arrangement = default,
+    public static FieldRow Row<T>(Bound<T> value, Option<ControlKind> kind = default, Option<Arrangement> arrangement = default,
         Option<Func<T, Item<T>>> face = default, Option<ValidationPlacement> validation = default, Option<Key> sharedColumns = default) where T : notnull
-        => new(value.Name, new FieldControls { Labels = sharedColumns }.Build(value, form, arrangement, face)) {
+        => new(value.Name, new FieldControls { Labels = sharedColumns }.Build(value, kind, arrangement, face)) {
             Key = value.Key,
             Help = value.Help,
             Refused = value.Refused,
             Validation = validation.IfNone(ValidationPlacement.Note),
-            Wide = FieldRow.UsesFullWidth(form, arrangement),
+            Wide = FieldRow.UsesFullWidth(kind, arrangement),
             SharedColumns = sharedColumns,
         };
 

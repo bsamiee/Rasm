@@ -125,7 +125,7 @@ internal static class ViewportStyleEditor {
             => new Field<Workspace, bool>(Prop(key, labelKey, read, write, static () => new Domain<bool>.Any())) {
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            }.Styled(control: ControlKind.Lever);
+            }.Styled(control: ControlKind.ToggleSwitch);
 
         Field<Workspace, T> Choice<T>(string key, string labelKey, Seq<(T Value, string Label)> options,
             Func<StyleEdits, Option<T>> read, Func<StyleEdits, T, StyleEdits> write,

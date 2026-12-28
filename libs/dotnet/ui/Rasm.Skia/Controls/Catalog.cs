@@ -43,7 +43,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         bool offersMatrix = !Tiers.IsEmpty && !States.IsEmpty;
         Option<View> content = matching.IsEmpty ? None : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None);
         return Query.Map(bound => new Flex(PhysicalAxis.Vertical, [
-            new TextField(bound) { Key = Slots.Search, Form = ControlKind.Search, Clears = true, PreserveOnBlur = true },
+            new TextField(bound) { Key = Slots.Search, Kind = ControlKind.Search, Clears = true, PreserveOnBlur = true },
             .. content.ToSeq(),
         ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 

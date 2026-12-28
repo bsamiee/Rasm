@@ -17,7 +17,7 @@ public sealed partial class ControlKind {
     private static readonly Func<StateShape, bool> s_color = Holds<Unicolour>;
     private static readonly Func<StateShape, bool> s_text = Holds<string>;
 
-    public static readonly ControlKind Lever = new(s_flag);
+    public static readonly ControlKind ToggleSwitch = new(s_flag);
     public static readonly ControlKind Check = new(s_flag);
     public static readonly ControlKind Momentary = new(s_flag);
     public static readonly ControlKind Button = new(s_flag);
@@ -32,10 +32,10 @@ public sealed partial class ControlKind {
     public static readonly ControlKind Sphere = new(s_point);
     public static readonly ControlKind Menu = new(s_offered);
     public static readonly ControlKind Radio = new(s_offered);
-    public static readonly ControlKind Ring = new(s_offered);
+    public static readonly ControlKind Radial = new(s_offered);
     public static readonly ControlKind Wheel = new(s_color);
     public static readonly ControlKind Swatches = new(s_color);
-    public static readonly ControlKind Entry = new(static shape => CalendarField(shape) || Measured(shape) || s_text(shape));
+    public static readonly ControlKind Text = new(static shape => CalendarField(shape) || Measured(shape) || s_text(shape));
     public static readonly ControlKind Paragraph = new(s_text);
     public static readonly ControlKind Search = new(s_text);
     public static readonly ControlKind Secret = new(s_text);

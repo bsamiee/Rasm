@@ -109,7 +109,7 @@ internal static class PanelLayout {
         Key key = new Key.Named(name);
         Bound<T> selected = Bound.OnCommit(key, name, current, update) with { Domain = new Domain<T>.Offered(options) };
         return Line(name, options.Count is 1 ? new View.Text(label(current)) : new ChoiceField<T>(new Chosen<T>.One(selected)) {
-            Form = ControlKind.Menu,
+            Kind = ControlKind.Menu,
             Face = value => new Item<T>(label(value)),
         });
     }
