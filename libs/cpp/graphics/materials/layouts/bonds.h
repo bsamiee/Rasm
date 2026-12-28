@@ -75,7 +75,7 @@ ROWS(material_unit_size);
 
 typedef struct SUBJECT(joints) material_joint_width {
     uint32_t name WORD("Name a pointing finds the joint by");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units, 0 for that of the wall as far as its range allows, so a range of 0 stays closed") USUAL(0.0F, 0.02F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the gap between two units, 0 for that of the wall as far as its range allows, so a range of 0 stays closed") USUAL(0.0F, 0.02F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Narrowest it may become over that width where a row has to end on a line");
     float most PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Widest it may become there, over that width") USUAL(0.0F, 2.0F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it, 0 for that of the wall") USUAL(0.002F, 0.05F);

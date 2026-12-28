@@ -75,7 +75,7 @@ typedef struct SUBJECT(variation) material_gathering {
 typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(
         parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, which the bond counts, 0 for one undivided piece or for the units laid before, which take the lots stated here");
-    simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other, where a joint of the bond states none")
+    simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the gap between units beside each other and between units above each other, where a joint of the bond states none")
         USUAL(0.0F, 0.02F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it. A gap deeper than the breadth of its units runs through the wall, and nothing fills it")
         USUAL(0.002F, 0.05F);
