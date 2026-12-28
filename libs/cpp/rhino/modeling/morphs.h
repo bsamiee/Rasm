@@ -5,6 +5,7 @@
 
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,9 +35,9 @@ typedef struct rhino_morph_bend {
 } rhino_morph_bend;
 
 typedef struct rhino_morph_flow {
-    const void* origin;
-    const void* target;
-    const void* _Nullable surface;
+    const ON_Geometry* origin;
+    const ON_Geometry* target;
+    const ON_Geometry* _Nullable surface;
     rhino_interval radii;
     rhino_vector origin_up;
     rhino_vector target_up;
@@ -47,11 +48,11 @@ typedef struct rhino_morph_flow {
 } rhino_morph_flow;
 
 typedef union rhino_morph_source {
-    const void* host;
+    const ON_SpaceMorph* host;
     rhino_morph_function function;
     rhino_morph_bend bend;
     rhino_morph_flow flow;
-    const void* control;
+    const ON_Geometry* control;
 } rhino_morph_source;
 
 typedef struct rhino_morph_definition {
@@ -75,7 +76,7 @@ typedef struct rhino_morph_settings {
 
 [[gnu::nothrow]] rhino_status rhino_morph_points_apply(const rhino_morph* morph, rhino_point* _Nullable points, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhino_morph_settings settings, void* geometry);
+[[gnu::nothrow]] rhino_status rhino_morph_geometry_apply(const rhino_morph* morph, rhino_morph_settings settings, ON_Geometry* geometry);
 
 #pragma clang assume_nonnull end
 

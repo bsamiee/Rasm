@@ -350,13 +350,13 @@ auto read_control(const ON_MorphControl& control, const rhino_rows& receiver, co
 
 }
 
-extern "C" rhino_status rhino_morph_control_create(const rhino_control_definition* definition, void* _Nullable* _Nonnull control) noexcept {
+extern "C" rhino_status rhino_morph_control_create(const rhino_control_definition* definition, ON_Geometry* _Nullable* _Nonnull control) noexcept {
     return values::boundary(borrowed(control), create_control, borrowed(definition));
 }
 
-extern "C" rhino_status rhino_morph_control_read(const void* geometry, rhino_rows control, rhino_rows guides) noexcept {
+extern "C" rhino_status rhino_morph_control_read(const ON_Geometry* geometry, rhino_rows control, rhino_rows guides) noexcept {
     return values::boundary(
-        [](const ON_Object& lent, const rhino_rows& receiver, const rhino_rows& pair) static {
+        [](const ON_Geometry& lent, const rhino_rows& receiver, const rhino_rows& pair) static {
             const auto held = borrowed(ON_MorphControl::Cast(&lent));
             return held ? read_control(*held, receiver, pair) : values::as<ON_NurbsCage>(lent).and_then([&](const ON_NurbsCage& cage) {
                 return frame_of(cage).and_then([&cage](const ON_Xform& world_to_parameter) { return read_cage(cage, world_to_parameter); }).and_then([&](const Lattice& lattice) {
@@ -364,7 +364,7 @@ extern "C" rhino_status rhino_morph_control_read(const void* geometry, rhino_row
                 });
             });
         },
-        borrowed(static_cast<const ON_Object*>(geometry)),
+        borrowed(geometry),
         values::receiver_of(control),
         values::receiver_of(guides));
 }
