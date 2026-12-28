@@ -51,7 +51,7 @@ TEST_CASE("A clear picture hung in the opening leaves the star its blades alone 
     CAPTURE(blades, roundness, dispersion);
     @autoreleasepool {
         const test::metal::Operation_stage stage{129U, 97U};
-        const Diffraction diffraction{
+        const imaging_diffraction diffraction{
             .iris = {.blades = blades, .rotation = 0.2F, .roundness = roundness, .obstruction = 0.3F, .squeeze = 1.33F, .circumradius = 1.0F},
             .glass = {.closing = 1.0F},
             .radius = 4.0F,
@@ -59,11 +59,11 @@ TEST_CASE("A clear picture hung in the opening leaves the star its blades alone 
             .gamut = rec709_gamut
         };
         const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
-        const auto drawn = stage.picture(imaging_diffraction_plan, diffraction, diffraction_role_picture, {{.role = diffraction_role_aperture, .texture = clear}});
-        const auto alone = stage.picture(imaging_diffraction_plan, diffraction, diffraction_role_picture);
+        const auto drawn = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});
+        const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);
         const auto peak = std::ranges::max(alone | std::views::transform([](const auto& texel) static { return texel[1]; }));
         std::ranges::for_each(std::views::indices(alone.size()), [&](std::size_t at) {
-            CAPTURE(at % stage.width, at / stage.width);
+            CAPTURE(at % stage.size.width, at / stage.size.width);
             CHECK_THAT(drawn[at][1], Catch::Matchers::WithinAbs(alone[at][1], 0.01 * peak));
         });
     }
@@ -80,14 +80,14 @@ TEST_CASE("Two holes hung in the opening draw fringes one wave of path apart", "
             const auto open = std::abs(std::abs(across) - 0.5 * apart) < 0.05 && std::abs(down) < 0.05 ? 1.0F : 0.0F;
             return std::array{open, open, open, 1.0F};
         });
-        const Diffraction diffraction{
+        const imaging_diffraction diffraction{
             .iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F},
             .glass = {.closing = 1.0F},
             .radius = radius,
             .dispersion = 0.0F,
             .gamut = rec709_gamut
         };
-        const auto star = stage.picture(imaging_diffraction_plan, diffraction, diffraction_role_picture, {{.role = diffraction_role_aperture, .texture = holes}});
+        const auto star = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = holes}});
         const auto light = [&](double fringes) {
             const auto period = 2.0 * std::numbers::pi * double{radius} / (3.8317 * apart);
             return star[std::size_t{64U * 128U + 64U} + static_cast<std::size_t>(std::lround(fringes * period))][1];

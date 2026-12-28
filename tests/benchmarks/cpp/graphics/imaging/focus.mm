@@ -61,7 +61,7 @@ struct Given {
 
 struct Work {
     scheduling_planner planner;
-    std::variant<Defocus_shot, Diffraction> record;
+    std::variant<imaging_defocus_shot, imaging_diffraction> record;
     std::uint32_t picture;
     std::vector<Given> given;
     std::function<bool(std::span<const Texel>)> holds;
@@ -98,7 +98,7 @@ auto defocused(Extent extent, float limit, std::function<float(std::uint32_t, st
     return {
         .planner = reinterpret_cast<scheduling_planner>(imaging_defocus_plan),
         .record =
-            Defocus_shot{
+            imaging_defocus_shot{
                 .fields = nullptr,
                 .defocus =
                     {.lens =
@@ -112,10 +112,10 @@ auto defocused(Extent extent, float limit, std::function<float(std::uint32_t, st
                         .detail = 8.0F,
                         .border = metal_wrap_mode_code_clamp}
             },
-        .picture = defocus_role_picture,
+        .picture = imaging_defocus_role_picture,
         .given =
-            {{.role = defocus_role_scene, .texel = [scene](std::uint32_t, std::uint32_t) { return scene; }},
-                {.role = defocus_role_depth, .texel = [distance = std::move(distance)](std::uint32_t x, std::uint32_t y) { return texel_of(distance(x, y), 0.0F, 0.0F); }}},
+            {{.role = imaging_defocus_role_scene, .texel = [scene](std::uint32_t, std::uint32_t) { return scene; }},
+                {.role = imaging_defocus_role_depth, .texel = [distance = std::move(distance)](std::uint32_t x, std::uint32_t y) { return texel_of(distance(x, y), 0.0F, 0.0F); }}},
         .holds = [scene](std::span<const Texel> texels) {
             return std::ranges::all_of(texels, [&](const Texel& texel) {
                 return std::ranges::equal(texel.lanes, scene.lanes, [](_Float16 found, _Float16 wanted) { return std::abs(float{found} - float{wanted}) <= 0.02F * float{wanted}; });
@@ -143,14 +143,14 @@ auto starred(float dust) {
         return {
             .planner = reinterpret_cast<scheduling_planner>(imaging_diffraction_plan),
             .record =
-                Diffraction{
+                imaging_diffraction{
                     .iris = {.blades = 6, .rotation = 0.2F, .roundness = 0.25F, .squeeze = 1.0F, .circumradius = 1.0F},
                     .glass = {.closing = 1.0F, .dust = dust, .speck = 0.05F, .seed = default_seed(0U)},
                     .radius = 3.0F,
                     .dispersion = 1.0F,
                     .gamut = rec709_gamut
                 },
-            .picture = diffraction_role_picture,
+            .picture = imaging_diffraction_role_picture,
             .given = {},
             .holds = [](std::span<const Texel> texels) static {
                 const auto light = std::ranges::fold_left(texels, 0.0, [](double held, const Texel& texel) static { return held + static_cast<double>(texel.lanes[1]); });

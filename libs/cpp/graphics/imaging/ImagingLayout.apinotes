@@ -2,7 +2,6 @@
 Name: ImagingLayout
 Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
-    - { Name: defocus_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
