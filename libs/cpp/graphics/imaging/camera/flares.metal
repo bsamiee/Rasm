@@ -9,7 +9,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool cylindrical_stated [[function_constant(imaging_flare_constant_cylindrical)]];
-constant bool cylindrical = is_function_constant_defined(cylindrical_stated) && cylindrical_stated;
+
+static inline auto cylindrical() -> bool { return is_function_constant_defined(cylindrical_stated) && cylindrical_stated; }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -133,8 +134,8 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
 
 [[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index, const int axis) -> Row {
     return by_reference([&]() __attribute__((always_inline)) -> Row {
-        const float small = cylindrical ? 0x1p-12F : 0x1p-7F;
-        const uint last = cylindrical ? 1U : 0U;
+        const float small = cylindrical() ? 0x1p-12F : 0x1p-7F;
+        const uint last = cylindrical() ? 1U : 0U;
         const Steps<2U> axes(last + 1U);
         const Wavelengths at = reflection_light().at;
         const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
@@ -171,7 +172,7 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             });
         });
         const float4 opening = passing[last].opening;
-        const float widened = axis == 0 && cylindrical ? 0.25F * metal::dot(safe_div(passing[0].ray[2], passing[1].ray[2], float4(1.0F)), float4(1.0F)) : 1.0F;
+        const float widened = axis == 0 && cylindrical() ? 0.25F * metal::dot(safe_div(passing[0].ray[2], passing[1].ray[2], float4(1.0F)), float4(1.0F)) : 1.0F;
         const auto most = [](const float4 values) {
             const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
             return metal::max(pair.x, pair.y);
@@ -209,13 +210,13 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
                 });
             });
         });
-        const thread Crossed& ended = crossed[cylindrical ? uint(axis) : 0U];
+        const thread Crossed& ended = crossed[cylindrical() ? uint(axis) : 0U];
         const auto pupil_of = [&](const uint own) {
             const metal::float2x4 rim = crossed[own].rim;
             return metal::float2x4(metal::select(float4(1.0F), rim[0], rim[0] != 0.0F), rim[1]);
         };
         const metal::float2x4 front(float4(1.0F), float4(0.0F));
-        const metal::array<metal::float2x4, 2> pupils{{cylindrical ? pupil_of(0U) : front, cylindrical ? pupil_of(1U) : front}};
+        const metal::array<metal::float2x4, 2> pupils{{cylindrical() ? pupil_of(0U) : front, cylindrical() ? pupil_of(1U) : front}};
         const auto centered = [&](const uint own, const metal::float2x4 clip) {
             const float4 height = clip[0] / pupils[own][0];
             return metal::float2x4(height, clip[1] - height * pupils[own][1]);
@@ -234,8 +235,8 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
             const float2 shifts = metal::abs(safe_div(blades.yw, blades.xz));
             return metal::max3(held, most(safe_div(stop[1], stop[0])), metal::max(shifts.x, shifts.y));
         };
-        const float edge = cylindrical ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
-        const float lean = metal::min(cylindrical ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
+        const float edge = cylindrical() ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
+        const float lean = metal::min(cylindrical() ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
         const Reflection_path path{lens, at, near, far};
         const float4 height = ended.ray[0] / small;
         const float4 slope = ended.ray[1] / small;
@@ -268,7 +269,7 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
         const float4 growth = (missed[aslant] - straight) / (edge * lean * lean);
         const metal::float2x4 landing = centered(uint(axis), metal::float2x4(height, slope));
         const metal::float2x4 stop = centered(uint(axis), ended.stop);
-        const metal::float2x4 rim = cylindrical ? metal::float2x4(0.0F) : ended.rim;
+        const metal::float2x4 rim = cylindrical() ? metal::float2x4(0.0F) : ended.rim;
         return {
             {{widened * landing[0],
                 widened * landing[1],
@@ -300,7 +301,7 @@ struct Ghost {
     [[gnu::always_inline]] static auto of(const shading_texture_table table, const uint index, const metal::float2x4 angle, const float least) -> Ghost {
         const auto read = [&](const uint first) __attribute__((always_inline)) { return Row{collected<uint(Row::count)>([&](const uint lane) { return table.read(uint2(first + lane, index)); })}; };
         const Row wide = read(0U);
-        const Row tall = cylindrical ? read(uint(Row::count)) : wide;
+        const Row tall = cylindrical() ? read(uint(Row::count)) : wide;
         const float4 squared = dotted(angle, angle);
         const auto grown = [&](const thread Row& row) {
             const float4 size = row.lanes[Row::height] + row.lanes[Row::growth] * squared;
@@ -390,20 +391,20 @@ struct Lens_reflections {
                 return metal::min(metal::min(passed(Row::stop, opening), passed(Row::rim, 1.0F)), 1.0F);
             });
             const auto passes = [&](const int way) {
-                const float angled = cylindrical ? angle[way].x : metal::length(float2(angle[0].x, angle[1].x));
+                const float angled = cylindrical() ? angle[way].x : metal::length(float2(angle[0].x, angle[1].x));
                 const float2 rims = Clip_pair::remaining(ghost.rows[way].lanes[Row::rims], angled, 1.0F, spread);
                 const float2 blades = Clip_pair::remaining(ghost.rows[way].lanes[Row::blades], angled, opening, spread);
                 return metal::max(rims.x, blades.x) < metal::min(rims.y, blades.y);
             };
-            const float4 widest = cylindrical ? metal::min(metal::sqrt(dotted(radius, radius)), 1.0F) : radius[0];
+            const float4 widest = cylindrical() ? metal::min(metal::sqrt(dotted(radius, radius)), 1.0F) : radius[0];
             const metal::float2x4 landing = ghost.middle();
             const metal::float2x4 beside = by_axis([&](const int way) { return metal::max(metal::abs(point[way] - landing[way]) - pixel * half_size[way], 0.0F); });
             const metal::float2x4 reach = by_axis([&](const int way) {
                 const float4 bend = widest * size_of(Row::spherical, way) + leaning * (size_of(Row::coma, way) + size_of(Row::coma_growth, way));
                 return radius[way] * metal::abs(ghost.size[way]) + widest * (leaning * leaning * size_of(Row::astigmatism, way) + widest * bend) + metal::abs(ghost.shift[way]) * spread + 2.0F * pixel;
             });
-            const bool4 met = cylindrical ? beside[0] < reach[0] && beside[1] < reach[1] : dotted(beside, beside) < reach[0] * reach[0];
-            return metal::insert_bits(held, uint(metal::any(ghost.light() > 0.0F && met) && passes(0) && (!cylindrical || passes(1))), bit, 1U);
+            const bool4 met = cylindrical() ? beside[0] < reach[0] && beside[1] < reach[1] : dotted(beside, beside) < reach[0] * reach[0];
+            return metal::insert_bits(held, uint(metal::any(ghost.light() > 0.0F && met) && passes(0) && (!cylindrical() || passes(1))), bit, 1U);
         });
     }
 
@@ -432,7 +433,7 @@ struct Lens_reflections {
                 const float4 blades = ghost.rows[way].lanes[Row::blades];
                 return metal::any(blades.xy != blades.zw);
             };
-            const uint crossings = returns(0U) || (cylindrical && returns(1U)) ? 3U : 1U;
+            const uint crossings = returns(0U) || (cylindrical() && returns(1U)) ? 3U : 1U;
 
             // --- [OPENING]
 
@@ -477,21 +478,21 @@ struct Lens_reflections {
                     const float4 from = -safe_div(clip.slope[way] * angle[way], clip.height[way]);
                     return metal::float2x4(metal::max(held[0], from - reach), metal::min(held[1], from + reach));
                 };
-                return fold(Steps<5U>(cylindrical ? 5U : 0U), metal::float2x4(float4(-1.0F), float4(1.0F)), narrowed);
+                return fold(Steps<5U>(cylindrical() ? 5U : 0U), metal::float2x4(float4(-1.0F), float4(1.0F)), narrowed);
             };
             const metal::float2x4 across = ends(0);
             const metal::float2x4 down = ends(1);
             const metal::float2x4 center(0.5F * (across[0] + across[1]), 0.5F * (down[0] + down[1]));
             const metal::float2x4 span(0.5F * metal::max(across[1] - across[0], 0.0F), 0.5F * metal::max(down[1] - down[0], 0.0F));
             const metal::float2x4 image = by_axis([&](const int way) { return metal::abs(ghost.shift[way]) * spread + pixel; });
-            const auto stays = [&](const int way) { return cylindrical && metal::dot(metal::abs(ghost.size[way]) * span[way] / image[way], float4(0.25F)) < sharp; };
+            const auto stays = [&](const int way) { return cylindrical() && metal::dot(metal::abs(ghost.size[way]) * span[way] / image[way], float4(0.25F)) < sharp; };
             const bool2 summed(stays(0), stays(1));
             const bool solved = !metal::any(summed);
             const uint2 count = metal::select(uint2(1U), uint2(taps), summed);
             const metal::float2x4 turning = by_axis([&](const int way) { return summed[way] ? float4(0.0F) : ghost.shift[way] / ghost.size[way]; });
             const auto bounded = [&](const metal::float2x4 pupil) {
-                return cylindrical ? by_axis([&](const int way) { return metal::clamp(pupil[way], center[way] - 1.25F * span[way], center[way] + 1.25F * span[way]); })
-                                   : scaled(1.25F * metal::rsqrt(metal::max(dotted(pupil, pupil), 1.5625F)), pupil);
+                return cylindrical() ? by_axis([&](const int way) { return metal::clamp(pupil[way], center[way] - 1.25F * span[way], center[way] + 1.25F * span[way]); })
+                                     : scaled(1.25F * metal::rsqrt(metal::max(dotted(pupil, pupil), 1.5625F)), pupil);
             };
 
             // --- [LIGHT]
@@ -523,7 +524,7 @@ struct Lens_reflections {
                 });
                 const metal::float2x4 missed = ghost.landed(pupil) - point;
                 const metal::float4x4 slope = ghost.spreading(pupil);
-                const Lit_place lit = cylindrical ? uneven(missed, slope) : even(missed, slope);
+                const Lit_place lit = cylindrical() ? uneven(missed, slope) : even(missed, slope);
                 return metal::any(lit.light > 0.0F) ? sum + lit.light * admitted(pupil, lit.grain, turning) : sum;
             };
             const float4 landing = fold(Steps<taps * taps>(count.x * count.y), float4(0.0F), sampled);
