@@ -9,7 +9,6 @@
 #include <limits>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -79,15 +78,12 @@ auto numbers_of(const Layer_parameters& layer) -> std::array<std::uint64_t, 3> {
 }
 
 auto handles_of(std::span<const Layer_parameters> layers, std::span<const Resource> pictures) -> std::vector<Handle> {
-    const auto number = [layers](const auto& place) { return numbers_of(layers[std::get<0>(place)])[std::get<1>(place)]; };
-    const auto bound = [&](const auto& place) {
-        const auto [layer, lane] = place;
-        return Handle{.record = 0U, .offset = layer * sizeof(Layer_parameters) + lane * sizeof(metal_table_texture), .texture = pictures[number(place) - 1U]};
+    constexpr auto lanes = std::tuple_size_v<decltype(numbers_of(ground_layer))>;
+    const auto numbers = layers | std::views::transform(numbers_of) | std::views::join | std::ranges::to<std::vector>();
+    const auto bound = [&](std::size_t at) {
+        return Handle{.record = 0U, .offset = at / lanes * sizeof(Layer_parameters) + at % lanes * sizeof(metal_table_texture), .texture = pictures[numbers[at] - 1U]};
     };
-    return std::views::cartesian_product(std::views::indices(layers.size()), std::views::indices(3UZ))
-           | std::views::filter([&](const auto& place) { return number(place) != 0U; })
-           | std::views::transform(bound)
-           | std::ranges::to<std::vector>();
+    return std::views::indices(numbers.size()) | std::views::filter([&](std::size_t at) { return numbers[at] != 0U; }) | std::views::transform(bound) | std::ranges::to<std::vector>();
 }
 
 // --- [REFUSALS]
