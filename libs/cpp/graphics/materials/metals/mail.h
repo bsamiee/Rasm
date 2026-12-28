@@ -296,7 +296,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
 
     const auto linked = [&](const Extent extent) -> Surface_state {
         const float2 size(cell);
-        const auto swayed = [&](const uint stream) { return drift > 0.0F ? undulating(laid, reach, 1.0F, branch(seed, stream)) * (drift * noise_reach) : Dual<2>(); };
+        const auto swayed = [&](const uint stream) { return drift > 0.0F ? undulation(laid.location(), float3(reach), branch(seed, stream)) * drift : Dual<2>(); };
         const Dual<2> along = laid.along + swayed(1U);
         const Dual<2> across = laid.across + swayed(2U);
         const float2 site(along.value, across.value);

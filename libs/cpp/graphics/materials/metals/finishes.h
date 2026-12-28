@@ -83,7 +83,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Surfa
             };
         });
         const bool striking = blows.depth > 0.0F;
-        const Impression struck = striking ? landed(dents, rolled(at, tool.lay), tool.lay.direction) : Impression{};
+        const Impression struck = striking ? landed(dents, tool.lay.rolled(at), tool.lay.direction) : Impression{};
         const Dual<2> covered(tool.share, float2(0.0F), metal::float2x2(0.0F), tool.share * (1.0F - tool.share));
         const Dual<2> landing = striking ? loaded(contact.relief.standing(blows.size), metal::max(blows.depth, finest)) * covered : Dual<2>();
         const float beaten = landing.value * struck.pressed.value;
@@ -95,7 +95,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Surfa
 
         const auto mottled = [&] {
             const float stretch = metal::mix(1.0F, patch_stretch, tool.grit.alignment() * metal::abs(metal::cos(tool.grit.grooves.crossing)));
-            const Dual<2> patches = undulating(at, tool.lay.direction + tool.grit.grooves.orientation, mottle_size, stretch, branch(seed, 16U), held.period) * mottle;
+            const Dual<2> patches = material_waviness{mottle, mottle_size, stretch}(at, tool.lay.direction + tool.grit.grooves.orientation, branch(seed, 16U));
             return metal::saturate(roughness * metal::exp2(patches.value + 2.0F * M_LN2_F * patches.variance));
         };
         const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
@@ -121,9 +121,8 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Surfa
         const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
         const auto shown = phase_mixed(surface, finished, area);
 
-        const Dual<2> form = fold(Steps<field_rows_limit>(waves.count), Dual<2>(), [&](const uint index, const Dual<2> sum) {
-            return sum + undulating(at, tool.lay.direction, waves.first[index], branch(seed, 32U + index), held.period);
-        });
+        const Dual<2> form =
+            fold(Steps<field_rows_limit>(waves.count), Dual<2>(), [&](const uint index, const Dual<2> sum) { return sum + waves.first[index](at, tool.lay.direction, branch(seed, 32U + index)); });
         const Worked_relief made = contact.relief.marked(Dual<2>(relief.value, relief.slope, relief.curvature, relief.variance), 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size);
         const Dual<2> moved = (form + made.height + held.recess + taken).without_unresolved_variance();
         const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance - taken.variance, 0.0F);
