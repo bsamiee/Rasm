@@ -40,7 +40,7 @@ typedef enum rhino_depth_comparison : uint32_t {
 
 typedef enum rhino_depth_facing : uint32_t { rhino_depth_facing_both, rhino_depth_facing_front, rhino_depth_facing_back } rhino_depth_facing;
 
-typedef struct rhino_depth_band {
+typedef struct rhino_depth_request {
     rhino_region area;
     rhino_depth_comparison comparison;
     rhino_depth_facing facing;
@@ -48,7 +48,9 @@ typedef struct rhino_depth_band {
     uint32_t* _Nullable ids;
     size_t count;
     rhino_cancellation cancellation;
-} rhino_depth_band;
+    uint32_t workers;
+    uint32_t bands_per_worker;
+} rhino_depth_request;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,7 +65,7 @@ typedef struct rhino_depth_band {
 
 [[gnu::nothrow]] void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene);
 
-[[gnu::nothrow]] rhino_status rhino_depth_scene_sample(const rhino_depth_scene* scene, const rhino_depth_band* band);
+[[gnu::nothrow]] rhino_status rhino_depth_scene_sample(const rhino_depth_scene* scene, const rhino_depth_request* request);
 
 #pragma clang assume_nonnull end
 

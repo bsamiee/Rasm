@@ -545,7 +545,7 @@ auto draw_tile(const CRhinoPrintInfo& info, CDisplayPipelineAttributes used, con
 
 }
 
-extern "C" rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels) noexcept {
+extern "C" rhino_status rhino_print_tile_read(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels) noexcept {
     return values::boundary(
         [mode, &tile](const CRhinoPrintInfo& info, const rhino_rows& receiver) {
             return values::require_main_thread().and_then([&tile] { return rectangle(tile); }).and_then([&](const ON_4iRect& area) {
@@ -559,7 +559,7 @@ extern "C" rhino_status rhino_print_tile_draw(const void* print_info, const rhin
 
 // --- [INDICATORS]
 
-extern "C" rhino_status rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior) noexcept {
+extern "C" rhino_status rhino_uv_indicators_set(const bool* _Nullable shown, bool* prior) noexcept {
     return values::boundary(values::borrowed(prior), [shown] {
         return values::require_main_thread().transform([shown] {
             CRhinoAppSettings& settings = RhinoApp().AppSettings();

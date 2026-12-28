@@ -388,7 +388,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static unsafe bool Sighted(DisplayPipeline pipeline, Point3d place)
         => Native.Available
-            ? Native.Value<bool>(place, seen => HostNative.rhino_depth_seen((void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), place, seen), pipeline)
+            ? Native.Value<bool>(place, seen => {
+                Point3d at = place;
+                return HostNative.rhino_visible_points_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &at, seen, 1);
+            }, pipeline)
                 .IfFail(_ => pipeline.IsVisible(place))
             : pipeline.IsVisible(place);
 

@@ -247,7 +247,7 @@ public static class Appearance {
 
     private static unsafe rhino_status Shown(Option<bool> shown, bool* prior) {
         fixed (bool* wanted = shown.ToSeq().AsSpan())
-            return HostNative.rhino_surface_indicators_set(wanted, prior);
+            return HostNative.rhino_uv_indicators_set(wanted, prior);
     }
 
     // --- [GRAPHICS]
