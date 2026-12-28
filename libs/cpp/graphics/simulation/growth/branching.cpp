@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -169,7 +170,9 @@ public:
     Buckets(const Ground& ground, float reach)
         : Lattice{lattice_of(ground, reach)}, span_{(repeating & simd_min(counts, simd_make_int3(3, 3, 3))) | (~repeating & (1 - (2 * (counts > 1))))}, rows_(total()) {}
 
-    auto add(simd_float3 place, std::uint32_t item) -> void { rows_[*row(held(place))].push_back(item); }
+    auto add(simd_float3 place, std::uint32_t item) -> void {
+        std::ranges::for_each(row(held(place)), [&](std::size_t at) { rows_[at].push_back(item); });
+    }
 
     auto near(simd_float3 place, std::invocable<std::uint32_t> auto visit) const -> void {
         const auto first = held(place) - (span_ / 2);
@@ -237,18 +240,20 @@ struct Piece {
 };
 
 class Colonization {
-    enum class Use : std::uint32_t { fork, turn, side };
+    static constexpr auto fork_draw = 0U;
+    static constexpr auto turn_draw = 1U;
+    static constexpr auto side_draw = 2U;
 
 public:
     Colonization(const simulation_growth_scene& scene, const simulation_branch_parameters& asked)
-        : asked_{asked},
-          ground_{scene, asked_.step},
-          field_{metal_seed_hashed(asked_.seed)},
-          kept_{asked_.persistence > 0.0F ? std::exp(-asked_.step / asked_.persistence) : 0.0F},
-          sources_{ground_, asked_.reach},
-          pieces_{ground_, asked_.meeting == simulation_branch_meeting_joined ? std::max(asked_.reach, 2.0F * asked_.step) : 2.0F * asked_.step},
+        : ground_{scene, asked.step},
+          sources_{ground_, asked.reach},
+          pieces_{ground_, asked.meeting == simulation_branch_meeting_joined ? std::max(asked.reach, 2.0F * asked.step) : 2.0F * asked.step},
           tips_(std::from_range, data::outcomes::borrowed(scene.tips, scene.tip_count)),
-          targets_{data::outcomes::borrowed(scene.targets, scene.target_count)} {
+          targets_{data::outcomes::borrowed(scene.targets, scene.target_count)},
+          asked_{asked},
+          field_{metal_seed_hashed(asked.seed)},
+          kept_{asked.persistence > 0.0F ? std::exp(-asked.step / asked.persistence) : 0.0F} {
         std::ranges::stable_sort(tips_, {}, &simulation_growth_tip::time);
     }
 
@@ -330,10 +335,10 @@ private:
     // --- [STEPS]
 
     auto turned(simd_float3 heading, std::uint32_t name) const -> simd_float3 {
-        const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * drawn(name, std::to_underlying(Use::turn))) - 1.0F);
-        const auto around = 2.0F * std::numbers::pi_v<float> * drawn(name, std::to_underlying(Use::side));
-        const field_branch_bends bends{.facing = {0.0F, 0.0F, ground_.flat() ? 1.0F : 0.0F}};
-        return placed(field_branch_turned(&bends, {heading.x, heading.y, heading.z}, angle, around));
+        const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * drawn(name, turn_draw)) - 1.0F);
+        const auto around = 2.0F * std::numbers::pi_v<float> * drawn(name, side_draw);
+        const field_branch_bends bends{.facing = {.x = 0.0F, .y = 0.0F, .z = ground_.flat() ? 1.0F : 0.0F}};
+        return placed(field_branch_turned(&bends, {.x = heading.x, .y = heading.y, .z = heading.z}, angle, around));
     }
 
     auto crossed(std::uint32_t number, simd_float3 way) const -> std::optional<float> {
@@ -363,9 +368,10 @@ private:
             const auto after = before - way;
             return simd_length(after) <= simd_length(before) - (least_gain * asked_.step) && ground_.clear(from + way, after);
         });
-        const auto met = [&]() -> std::optional<Piece> {
+        const auto met = [&] {
             const auto share = ground_.flat() ? crossed(number, way) : std::nullopt;
-            return !share ? std::optional{Piece{.way = way}} : asked_.meeting == simulation_branch_meeting_stopped ? std::optional{Piece{.way = *share * way, .ended = true}} : std::nullopt;
+            const bool ends = share.has_value();
+            return !ends || asked_.meeting == simulation_branch_meeting_stopped ? std::optional{Piece{.way = share.value_or(1.0F) * way, .ended = ends}} : std::nullopt;
         };
         return nears && ground_.clear(from, way) ? met() : std::nullopt;
     }
@@ -385,7 +391,7 @@ private:
             const auto closest = toward(*std::ranges::min_element(felt, {}, [&](const auto& source) { return simd_length(toward(source)); }));
             const auto sought = unit(std::ranges::fold_left(felt, simd_float3{}, [&](simd_float3 held, const auto& source) -> simd_float3 { return held + unit(toward(source)); }));
             const bool starts = grown_[number].parent == field_none;
-            const bool free = !shoot.ended && (starts || shoot.children == 0U || drawn(shoot.name, std::to_underlying(Use::fork)) < asked_.forking);
+            const bool free = !shoot.ended && (starts || shoot.children == 0U || drawn(shoot.name, fork_draw) < asked_.forking);
             const bool turns = starts || shoot.children > 0U || simd_dot(unit(closest), shoot.heading) >= kept_;
             const auto steered = turned(unit(((1.0F - kept_) * (sought + ground_.laid(placed(asked_.pull)))) + (kept_ * shoot.heading)), name);
             const auto fitting = [&] {
@@ -404,7 +410,7 @@ private:
         std::ranges::for_each(feelings | std::views::chunk_by([](const auto& first, const auto& second) static { return first.first == second.first; }), grow_station);
     }
 
-    auto next(std::uint64_t tick, double interval, bool went_on) -> std::optional<std::uint64_t> {
+    auto next(std::uint64_t tick, double interval, bool went_on) const -> std::optional<std::uint64_t> {
         const auto start = started_ < tips_.size() ? tips_[started_].time : unreached;
         const auto now = static_cast<float>(static_cast<double>(tick) * interval);
         const auto opening = std::ranges::fold_left(
@@ -433,9 +439,9 @@ private:
                           | std::ranges::to<std::vector>();
         const auto across = ends | std::views::transform([&](std::uint32_t number) {
             struct Found {
+                simd_float3 way{};
                 std::uint32_t from;
                 std::uint32_t other{field_none};
-                simd_float3 way{};
                 float length;
                 float arrival{unreached};
             };
@@ -444,7 +450,7 @@ private:
                 const auto way = ground_.nearest(grown_[other].place - grown_[number].place);
                 const auto length = simd_length(way);
                 const bool nearer = length > 0.0F && length < nearest.length && apart(number, other) && ground_.clear(grown_[number].place, way);
-                nearest = nearer ? Found{.from = number, .other = other, .way = way, .length = length, .arrival = std::max(grown_[number].arrival + (length / asked_.speed), grown_[other].arrival)}
+                nearest = nearer ? Found{.way = way, .from = number, .other = other, .length = length, .arrival = std::max(grown_[number].arrival + (length / asked_.speed), grown_[other].arrival)}
                                  : nearest;
             });
             return nearest;
@@ -455,21 +461,21 @@ private:
         });
     }
 
-    simulation_branch_parameters asked_;
     Ground ground_;
-    std::uint32_t field_;
-    float kept_;
-    float scale_{1.0F};
-    std::vector<Place> places_{};
     Buckets sources_;
     Buckets pieces_;
     std::vector<simulation_growth_tip> tips_;
     std::span<const packed_float3> targets_;
+    std::vector<Place> places_{};
     std::vector<std::uint32_t> live_{};
     std::vector<Grown> grown_{};
     std::vector<Shoot> shoots_{};
     std::size_t started_{};
     std::uint64_t tick_{};
+    simulation_branch_parameters asked_;
+    std::uint32_t field_;
+    float kept_;
+    float scale_{1.0F};
 };
 
 // --- [DISCHARGE]
@@ -540,10 +546,7 @@ public:
                 open_row(next, [&](std::size_t row) { offer(row, settled[row] ? unreached : solved(next, 1.0F / ground.openness(next))); });
             });
         };
-        iterate(fronts.size(), [&](std::size_t left) -> std::optional<std::size_t> {
-            std::ranges::for_each(std::views::indices(std::min(left, 1UZ)), [&](std::size_t) { march(); });
-            return fronts.empty() ? std::nullopt : std::optional{fronts.size()};
-        });
+        std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&](int) { return !fronts.empty(); }), [&](int) { march(); });
     }
 
     auto stated() const -> bool { return !ways_.empty(); }
@@ -568,11 +571,13 @@ private:
 };
 
 class Leader {
-    enum class Use : std::uint32_t { turn, lift, pick };
+    static constexpr auto turn_draw = 0U;
+    static constexpr auto lift_draw = 1U;
+    static constexpr auto pick_draw = 2U;
 
 public:
     Leader(const simulation_growth_scene& scene, const simulation_discharge_parameters& asked)
-        : asked_{asked}, ground_{scene, asked_.step}, field_{metal_seed_hashed(asked_.seed)} {
+        : ground_{scene, asked.step}, asked_{asked}, field_{metal_seed_hashed(asked.seed)} {
         targets_.assign_range(data::outcomes::borrowed(scene.targets, scene.target_count) | std::views::transform([&](packed_float3 target) { return ground_.within(target); }));
         passage_ = Passage{ground_, targets_};
         wanted_ = std::min<std::size_t>(asked_.strikes, targets_.size());
@@ -581,11 +586,8 @@ public:
     }
 
     auto grow() -> std::vector<Grown> {
-        const auto goes_on = [&] { return !sites_.empty() && grown_.size() < asked_.most && (wanted_ == 0U || struck_ < wanted_); };
-        iterate(goes_on(), [&](bool on) -> std::optional<bool> {
-            std::ranges::for_each(std::views::indices(on ? 1 : 0), [&](int) { extend(); });
-            return on && goes_on() ? std::optional{true} : std::nullopt;
-        });
+        const auto goes_on = [&](int) { return !sites_.empty() && grown_.size() < asked_.most && (wanted_ == 0U || struck_ < wanted_); };
+        std::ranges::for_each(std::views::repeat(0) | std::views::take_while(goes_on), [&](int) { extend(); });
         return std::move(grown_);
     }
 
@@ -606,8 +608,8 @@ private:
     // --- [STATIONS]
 
     auto direction(std::uint32_t number, std::uint32_t index) const -> simd_float3 {
-        const auto turn = drawn(field_, number, std::to_underlying(Use::turn));
-        const auto lift = drawn(field_, number, std::to_underlying(Use::lift));
+        const auto turn = drawn(field_, number, turn_draw);
+        const auto lift = drawn(field_, number, lift_draw);
         const auto count = static_cast<float>(directions());
         const auto place = static_cast<float>(index);
         const auto height = ground_.flat() ? 0.0F : 1.0F - (2.0F * (place + lift) / count);
@@ -653,7 +655,7 @@ private:
             std::plus{},
             [&](const Site& site) { return double{site.openness} * std::pow(double{(level(site) - least) / span}, double{asked_.exponent}); },
             0.0);
-        const auto rank = double{drawn(field_, static_cast<std::uint32_t>(grown_.size()), std::to_underlying(Use::pick))} * sums.back();
+        const auto rank = double{drawn(field_, static_cast<std::uint32_t>(grown_.size()), pick_draw)} * sums.back();
         const auto found = std::ranges::upper_bound(sums, rank);
         return std::min(static_cast<std::size_t>(std::ranges::distance(sums.begin(), found)), sites_.size() - 1U);
     }
@@ -681,15 +683,15 @@ private:
         });
     }
 
-    simulation_discharge_parameters asked_;
     Ground ground_;
-    std::uint32_t field_;
     std::vector<simd_float3> targets_{};
     Passage passage_{};
     std::vector<Grown> grown_{};
     std::vector<Site> sites_{};
     std::size_t wanted_{};
     std::size_t struck_{};
+    simulation_discharge_parameters asked_;
+    std::uint32_t field_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -733,11 +735,14 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
         const auto& held = grown[node];
         const auto place = held.place + placed(scene.domain.origin);
         stations.rows.push_back(
-            {.position = {place.x, place.y, place.z}, .distance = held.distance, .arrival = held.arrival, .parent = starts(node) ? 0U : numbers[held.parent], .order = order[node]});
+            {.position = {.x = place.x, .y = place.y, .z = place.z}, .distance = held.distance, .arrival = held.arrival, .parent = starts(node) ? 0U : numbers[held.parent], .order = order[node]});
         numbers[node] = static_cast<std::uint32_t>(stations.rows.size());
         return next[node];
     };
-    std::ranges::for_each(heads, [&](std::uint32_t head) { data::outcomes::iterate(write(head), [&](std::uint32_t node) { return node != field_none ? std::optional{write(node)} : std::nullopt; }); });
+    std::ranges::for_each(heads, [&](std::uint32_t head) {
+        auto node = head;
+        std::ranges::for_each(std::views::repeat(0) | std::views::take_while([&](int) { return node != field_none; }), [&](int) { node = write(node); });
+    });
     field_branches_trim(stations.rows.data(), stations.rows.size(), unreached, &girth, stations.rows.data(), stations.rows.size());
     return stations;
 }
