@@ -11,7 +11,7 @@ import msgspec
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, length_units
 from rasm.textures.materialx.graph import component_count
-from rasm.textures.materialx.networks import connect, Network, node_definition, Operand
+from rasm.textures.materialx.networks import connect, Network, node_definition, Operand, stated_input
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -91,13 +91,13 @@ def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, .
         match placement:
             case Tile(size=None):
                 node = network.node("image", texture.kind, name, **file)
-            case Tile(size=size):
-                node = network.node("tiledimage", texture.kind, name, **file, realworldimagesize=size, realworldtilesize=size)
+            case Tile(size=(across, down)):
+                node = network.node("tiledimage", texture.kind, name, **file, realworldimagesize=(across, down), realworldtilesize=(across, down))
                 for key in ("realworldimagesize", "realworldtilesize"):
-                    _measured(node.getInput(key), "meter")
+                    _measured(stated_input(node, key), "meter")
             case Chart():
                 node = network.node("image", texture.kind, name, **file, texcoord=coordinates(), uaddressmode="clamp", vaddressmode="clamp")
-        node.getInput("file").setColorSpace("srgb_texture" if texture.color else "raw")
+        stated_input(node, "file").setColorSpace("srgb_texture" if texture.color else "raw")
         return node
 
     @cache
@@ -155,7 +155,7 @@ def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, .
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
         relief = network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=channel(height) if isinstance(height, SurfaceLane) else height)
-        _measured(relief.getInput("displacement"), "meter")
+        _measured(stated_input(relief, "displacement"), "meter")
         material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, relief)
     return document
 

@@ -28,8 +28,9 @@ class Network(msgspec.Struct, frozen=True):
         """Adds a node of a standard category returning `kind`, its overload chosen by what it reads."""
         definition = node_definition(self.graph, category, kind, inputs)
         node = self.graph.addNode(category, self.graph.createValidChildName(name or category), kind)
-        for key, value in inputs.items():
-            connect(node, definition.getActiveInput(key), value)
+        for port in definition.getActiveInputs():
+            if (value := inputs.get(port.getName())) is not None:
+                connect(node, port, value)
         return node
 
 
@@ -48,30 +49,41 @@ def node_definition(graph: GraphElement, category: str, kind: str, inputs: Mappi
 
 def connect(owner: InterfaceElement, port: Input, value: Operand, /) -> Input:
     """Writes a value on an input of a definition, or connects the node or interface input behind it."""
+    held = owner.addInput(port.getName(), port.getType())
     match value:
         case Node():
-            owner.setConnectedNode(port.getName(), value)
-            return owner.getInput(port.getName())
+            held.setConnectedNode(value)
         case Input():
-            held = owner.addInput(port.getName(), port.getType())
             held.setInterfaceName(value.getName())
-            return held
         case _:
-            held = owner.addInput(port.getName(), port.getType())
             held.setValueString(_text(value))
-            return held
+    return held
 
 
-def _text(value: Operand, /) -> str:
+def stated_input(node: InterfaceElement, name: str, /) -> Input:
+    """Finds an input a node states.
+
+    Returns:
+        The input as the node holds it.
+
+    Raises:
+        MaterialXError: The node leaves it to its default.
+    """
+    if (held := node.getInput(name)) is None:
+        raise MaterialXError(node.getNamePath(), "states no input", name)
+    return held
+
+
+def _text(value: float | str | tuple[float, ...], /) -> str:
     match value:
         case bool():
             return str(value).lower()
-        case tuple():
-            return ", ".join(map(_text, value))
         case float():
             return numpy.format_float_positional(numpy.float32(value), trim="0")
-        case _:
+        case int() | str():
             return str(value)
+        case _:
+            return ", ".join(_text(lane) for lane in value)
 
 
 def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
@@ -98,4 +110,4 @@ def _fits(kind: str, shape: str | int, /) -> bool:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Operand", "connect", "node_definition"]
+__all__ = ["Network", "Operand", "connect", "node_definition", "stated_input"]
