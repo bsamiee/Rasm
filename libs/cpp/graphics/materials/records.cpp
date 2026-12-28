@@ -1,6 +1,7 @@
 #include "records.hxx"
 
 #include <glaze/json/generic_fwd.hpp>
+#include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
 #include <magic_enum/magic_enum.hpp>
 
@@ -42,6 +43,8 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
+#include "graphics/vector/outlines.h"
+#include "graphics/vector/scrolls.h"
 #include "layouts/unit_list.h"
 #include "library.h"
 #include "slots.h"
@@ -563,18 +566,73 @@ auto response_members(Response& held, const material_parameter& parameter, std::
     };
 }
 
-auto traced(const std::string& path, const std::string& place) -> std::expected<glz::generic, Refusal> {
-    const auto text = std::vector<std::uint8_t>(path.begin(), path.end());
-    std::vector<field_waypoint> rows(field_path_read(text.data(), text.size(), nullptr, 0U).count);
-    const auto reading = field_path_read(text.data(), text.size(), rows.data(), static_cast<std::uint32_t>(rows.size()));
-    const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
-    const auto listed = [&](const field_waypoint& row) {
-        return json_object(
-            {{"position", lanes(row.position)}, {"facing", lanes(row.facing)}, {"pressure", double{row.pressure}}, {"from", static_cast<double>(row.from)}, {"smoothness", double{row.smoothness}}});
-    };
+auto traced(const std::string& path, const std::string& place) -> std::expected<std::vector<field_waypoint>, Refusal> {
+    auto text = std::vector<std::uint8_t>(path.begin(), path.end());
+    text.push_back(0U);
+    std::vector<field_waypoint> rows(field_path_read(text.data(), path.size(), nullptr, 0U).count);
+    const auto reading = field_path_read(text.data(), path.size(), rows.data(), static_cast<std::uint32_t>(rows.size()));
     return reading.stopped == 0U
-               ? std::expected<glz::generic, Refusal>{json_array(rows, listed)}
+               ? std::expected<std::vector<field_waypoint>, Refusal>{std::move(rows)}
                : refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, json_string(path.substr(reading.stopped - 1U, longest_offer))));
+}
+
+auto waypoints(std::span<const field_waypoint> rows) -> glz::generic {
+    const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
+    return json_array(rows, [&](const field_waypoint& row) {
+        return json_object({{"position", lanes(row.position)}, {"width", double{row.width}}, {"facing", lanes(row.facing)}, {"pressure", double{row.pressure}},
+            {"from", static_cast<double>(row.from)}, {"smoothness", double{row.smoothness}}});
+    });
+}
+
+struct Contour {
+    vector_path path{};
+    std::vector<vector_verb> verbs{};
+    std::vector<packed_float2> points{};
+
+    explicit Contour(std::span<const field_waypoint> rows) : path{.verb_count = static_cast<std::uint32_t>(rows.size())} {
+        std::ranges::for_each(rows, [&](const field_waypoint& row) {
+            verbs.push_back(row.from == field_none ? vector_verb_move : vector_verb_line);
+            points.push_back({row.position.x, row.position.y});
+        });
+    }
+
+    auto paths() const [[clang::lifetimebound]] -> vector_paths {
+        return {.paths = &path, .path_count = points.empty() ? 0UZ : 1UZ, .verbs = verbs.data(), .verb_count = verbs.size(), .points = points.data(), .point_count = points.size()};
+    }
+};
+
+auto fitted(const glz::generic& value, const std::string& place) -> std::expected<glz::generic, Refusal> {
+    struct Drawing {
+        vector_scroll scroll{};
+        std::string region{};
+        std::string leaf{};
+        float unit{1.0F};
+    };
+    Drawing design{};
+    const auto description = glz::write_json(value).value_or(std::string{});
+    const auto fault = glz::read_json(design, description);
+    const auto made = [&](const Contour& outline, const Contour& blade) -> std::expected<glz::generic, Refusal> {
+        const auto panel = outline.paths();
+        const auto leaf = blade.paths();
+        constexpr vector_paths guide{};
+        const auto write = [&](std::span<std::byte> room) {
+            return vector_paths_scroll(&design.scroll, &panel, &guide, &leaf, leaf.path_count, nullptr, 0U, room.data(), room.size(), nullptr);
+        };
+        std::vector<std::byte> storage(write({}));
+        const auto drawn = [&] {
+            const auto* const paths = static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
+            std::vector<field_waypoint> rows(paths->sample_count);
+            if (!rows.empty()) {
+                vector_scroll_waypoints(paths, design.unit, rows.data());
+            }
+            return waypoints(rows);
+        };
+        return !storage.empty() && write(storage) == storage.size() ? std::expected<glz::generic, Refusal>{drawn()} : refused(material_refusal_unfit, place, "cannot draw this scroll");
+    };
+    return fault ? unfit(value, place, ", expected a scroll, a region of SVG path data and optionally a leaf and a unit in meters")
+                 : traced(design.region, place + ".region").and_then([&](const auto& region) {
+                       return traced(design.leaf, place + ".leaf").and_then([&](const auto& leaf) { return made(Contour{region}, Contour{leaf}); });
+                   });
 }
 
 auto spelled(const Definition& part, const glz::generic& value, const std::string& place) -> std::optional<std::expected<glz::generic, Refusal>> {
@@ -595,7 +653,8 @@ auto spelled(const Definition& part, const glz::generic& value, const std::strin
             return entry(size == 1UZ ? held.front() : glz::generic(held | std::ranges::to<glz::generic::array_t>()));
         }) | std::ranges::to<glz::generic::array_t>();
     };
-    return path != nullptr ? std::optional{traced(*path, place)}
+    return part.name == "field_waypoint" && member(value, "scroll") ? std::optional{fitted(value, place)}
+           : path != nullptr ? std::optional{traced(*path, place).transform(waypoints)}
            : drawn         ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}}
            : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(numbers())}}
                                                                            : std::nullopt;

@@ -14,11 +14,28 @@
         "reference": "Ancient Patterns - Various Civilizations/Arabic/ATS_Arabic_6.png#render,hand",
         "width": 0.12,
         "families": ["ornament", "interlace", "eight-point star"],
-        "source": "Broad ivory bands enclose an eight-point star on a 12 cm black panel. Four squares meet it at the corners",
-        "missing": "Scrolls fit each gap of the reference. The octagon net draws the crossings and leaves those gaps open",
-        "fields": { "bands": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.05, "strap": { "width": 0.145, "gap": 0.024 } } },
+        "source": "Ivory straps over fitted brass scrolls on indigo. The diagonal fits the large central octagon, with a second run through the smaller corner lozenges. The repeat is (1 + sqrt(2)) times the 50 mm tile side. Pressure, outlines, colors and clearance are original design choices.",
+        "fields": {
+            "bands": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.05, "strap": { "width": 0.145, "gap": 0.024 } },
+            "scroll": {
+                "stage": "field_stroke", "period": [0.12071068, 0.12071068], "width": 1, "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001, "region": "M-19 -46H19L46 -19V19L19 46H-19L-46 19V-19Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z",
+                    "scroll": { "width": 1.3, "clearance": 1.4, "leaf": 9, "angle": 0.87, "turn": 8.7, "shrink": 0.72, "taper": 0.79, "bearing": 0.7853982, "crossing": 1, "ranks": 5 }
+                }
+            },
+            "corner": {
+                "stage": "field_stroke", "period": [0.12071068, 0.12071068], "width": 1, "reach": 0.002,
+                "waypoints": {
+                    "unit": 0.001, "region": "M60.355 33L87.71 60.355L60.355 87.71L33 60.355Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z",
+                    "scroll": { "width": 0.95, "clearance": 1.1, "leaf": 6, "angle": 0.87, "turn": -8.7, "shrink": 0.72, "taper": 0.79, "bearing": 0, "crossing": 1, "ranks": 4 }
+                }
+            }
+        },
         "formed": [
-            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.005, 0.008] } },
+            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.019, 0.061] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.8, 0.47, 0.12, 0], "share": { "field": "scroll", "knots": [[-0.00008, 1], [0.00008, 0]] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.19, 0.55, 0.49, 0], "share": { "field": "corner", "knots": [[-0.00008, 1], [0.00008, 0]] } },
             { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "bands" } }
         ]
     },
