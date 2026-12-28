@@ -69,7 +69,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         AccessibilityRequired = properties.Required;
         AccessibilityEnabled = node.Enabled;
         AccessibilityHidden = node.VisibleFrame.IsNone;
-        AccessibilityModal = node.Role == AccessibilityRole.Dialog;
+        AccessibilityModal = node.Role == Accessibility.AccessibilityRole.Dialog;
 
         bool expanded = properties.Expanded.Exists(identity);
         AccessibilityExpanded = expanded;
@@ -129,7 +129,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             .Bind(static held => held.Node.Text(held.Tree.Entering).Spoken(held.Tree.Tree.Format));
 
     public override NSObject? AccessibilityValue {
-        get => Node.Filter(static node => node.Role.Toggleable || node.Role == AccessibilityRole.Radio || node.Role == AccessibilityRole.Tab)
+        get => Node.Filter(static node => node.Role.Toggleable || node.Role == Accessibility.AccessibilityRole.Radio || node.Role == Accessibility.AccessibilityRole.Tab)
                 .Map<NSObject>(static node => NSNumber.FromInt32(node.Checked.Map(static on => on ? 1 : 0).IfNone(2))).ValueUnsafe()
             ?? Ranged(static range => range.Value) ?? Words.Map<NSObject>(static value => new NSString(value)).ValueUnsafe();
         set => ignore(value switch {
