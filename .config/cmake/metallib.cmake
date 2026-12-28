@@ -122,14 +122,23 @@ function(target_metallib target)
     # --- [LINKING]
 
     set(output "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
+    set(input "${output}")
+    set(strip -S --compress-sections=MODULE_LIST)
+    get_property(script TARGET ${target} PROPERTY METAL_PIPELINE_SCRIPT)
+    if(script)
+        set(intermediate "$<${released}:${CMAKE_CURRENT_BINARY_DIR}/${target}.metallib>")
+        set(input "$<IF:${released},${intermediate},${output}>")
+        set(destination "-o=${output}")
+        compile_metal_archive(${target})
+    endif()
     list(TRANSFORM library_LINK_LIBRARIES REPLACE "^(.+)$" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/\\1.metallib" OUTPUT_VARIABLE linked)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        BYPRODUCTS "$<${released}:${output}sym>"
-        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
-        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
-        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;-S;--compress-sections=MODULE_LIST;${output}>"
+        BYPRODUCTS "$<${released}:${output}sym>" ${intermediate}
+        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${input}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;-o;${output}sym;${input}>"
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${destination};${input}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS
@@ -147,9 +156,10 @@ function(target_metallib target)
 endfunction()
 
 function(target_metal_archive target)
+    find_program(script_shell bash REQUIRED)
     set(script "${CMAKE_CURRENT_SOURCE_DIR}/pipelines.mtl4-json")
+    set_property(TARGET ${target} PROPERTY METAL_PIPELINE_SCRIPT "${script}")
     if(BUILD_TESTING)
-        find_program(script_shell bash REQUIRED)
         set(folder "${CMAKE_BINARY_DIR}/metal/archives/${target}")
         set(capture "")
         foreach(program IN LISTS ARGN)
@@ -173,14 +183,22 @@ function(target_metal_archive target)
             VERBATIM
         )
     endif()
+endfunction()
 
-    set(library "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib")
+function(compile_metal_archive target)
     set(archive "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.mtl4archive")
+    set(library "${CMAKE_CURRENT_BINARY_DIR}/${target}.archive.metallib")
+    set(symbols [=[jq -r '[.function_descriptors.library_function_descriptors[]?.name, (.. | strings | select(startswith("#")) | .[1:])] | unique[] | "--keep-symbol=" + .' "$1" > "$2"]=])
     add_custom_command(
         OUTPUT "${archive}"
+        BYPRODUCTS "${library}" "${library}.rsp"
+        COMMAND "${script_shell}" -c "${symbols}" archive "${script}" "${library}.rsp"
+        COMMAND "${xcrun}" --sdk macosx metal-objcopy "@${library}.rsp" "${input}" "${library}"
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${library}>"
         COMMAND "${xcrun}" --sdk macosx metal-tt -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o "${archive}"
-        DEPENDS "${library}" "${script}"
+        DEPENDS "${output}" "${script}"
         DEPENDS_EXPLICIT_ONLY
+        COMMAND_EXPAND_LISTS
         VERBATIM
     )
     add_custom_target(${target}_archive DEPENDS "${archive}")

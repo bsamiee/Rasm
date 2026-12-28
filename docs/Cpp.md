@@ -485,7 +485,8 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
 - Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture, and compress its functions. An archive finds its pipelines by the hash of a function, which neither changes
-- Pass executable targets to `target_metal_archive`. On a Mac with Metal 4, `nx capture rasm-simulation` runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
+- Call `target_metal_archive` with the capture programs before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
+- On a Mac with Metal 4, `nx capture rasm-simulation` runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
 - Commit the resulting `pipelines.mtl4-json` beside `CMakeLists.txt`. The script names functions of the library supplied to `metal-tt`, so the release machine needs neither the capture paths nor a Metal device
 - Release packaging asks for `<target>_archive` to compile the script against the newly linked `.metallib` for every supported GPU. At run time the queue looks in the shipped archive, then its cache, then compiles a missing pipeline
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
