@@ -88,7 +88,7 @@ internal static class MaterialFiles {
     // --- [WEAVES]
 
     private static Option<string> Weave(StudioState state)
-        => state.Finish.Bind(static finish => finish.Design.Parts<material_weave>().Choose(static weave => weave.Place.ToOption()).Last);
+        => state.Finish.Bind(static finish => finish.Design.Controls<material_weave>().Choose(static weave => weave.Place.ToOption()).Last);
 
     private static IO<Unit> Rewoven(StudioState state, string place, FilePath file)
         => from text in IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))

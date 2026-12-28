@@ -61,9 +61,9 @@ internal sealed record HatchRow(double Angle, Vector2d Base, Vector2d Offset, Se
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class BondDrawing {
-    private const string Drawn = "joints-of";
-
     private static LineWidth Pen { get; } = LineGroup.Group035.Width(LineWeight.Narrow);
+
+    private static readonly WallGeometry s_lines = new("Joints", "joints-of") { Style = [Step.Set(static (Layer held) => held.PlotWeight, PlotWeight.Of(Pen).ToHost())] };
 
     private static UnitsNet.Length Detail(DrawingScale scale) => scale.ToModel(Pen.Width) / 2;
 
@@ -115,28 +115,13 @@ internal static class BondDrawing {
             .Filter(face => wall.Any(row => row.Placed.Object.Id == face.Face.Target.Object)).Map(face => (Owner: wall.Key, Face: face)).Strict())).Map(static walls => walls.Flatten().Strict());
 
     private static IO<int> Written(RhinoDoc doc, Seq<(Guid Owner, Seq<Polyline> Lines, bool Bent)> walls)
-        => from layer in Layers.Table.Put(doc, "Joints", [
-               Step.Set(static (Layer held) => held.PlotWeight, PlotWeight.Of(Pen).ToHost()),
-           ])
-           from earlier in walls.Map(static wall => wall.Owner).Distinct().Strict().MapM(owner => new ObjectTarget.UserString(Drawn, Some(owner.ToString())).In(doc)
-               .Map(static found => found.Map(static line => line.Id).Strict()))
-           let stale = earlier.Flatten().Strict()
-           from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           from added in walls.MapM(wall => Added(doc, layer.Index, wall.Owner, wall.Lines, wall.Bent))
-           select added.Sum(static held => held);
-
-    private static IO<int> Added(RhinoDoc doc, int layer, Guid owner, Seq<Polyline> lines, bool bent)
-        => (from attributes in use(doc.CreateDefaultAttributes)
-            from stated in Calls.Accepted(() => {
-                attributes.LayerIndex = layer;
-                return attributes.SetUserString(Drawn, owner.ToString());
-            })
-            from curves in Scopes.Acquired(IO.lift(() => lines.Map<Curve>(static line => new PolylineCurve(line)).Strict()))
-            from joined in bent
-                ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(curves, doc.ModelAbsoluteTolerance), minimum: 0))
-                : IO.pure(curves)
-            from added in ObjectEdits.Add(doc, joined.Map(curve => new GeometryPair(curve, Some(attributes))).Strict())
-            select added.Count).Bracket();
+        => (from drawn in walls.MapM(wall => from sides in Scopes.Acquired(IO.lift(() => wall.Lines.Map<Curve>(static line => new PolylineCurve(line)).Strict()))
+                                             from joined in wall.Bent
+                                                 ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(sides, doc.ModelAbsoluteTolerance), minimum: 0))
+                                                 : IO.pure(sides)
+                                             select (Wall: wall.Owner.ToString(), Parts: joined.Map(static curve => (Shape: (GeometryBase)curve, Drawn: (Action<ObjectAttributes>)(static _ => { }))).Strict()))
+            from written in s_lines.Replace(doc, drawn)
+            select written).Bracket();
 
     // --- [HATCH]
 
