@@ -5,8 +5,10 @@
 
 #pragma clang assume_nonnull begin
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue) {
-    const SEL key = sel_registerName("schedulingClock");
+    const SEL key = sel_registerName("schedulingUptime");
     @synchronized(queue) {
         NSMutableData* const found = objc_getAssociatedObject(queue, key);
         NSMutableData* const held = found != nil ? found : [NSMutableData dataWithLength:sizeof(scheduling_clock)];

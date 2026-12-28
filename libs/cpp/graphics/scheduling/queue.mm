@@ -2,6 +2,7 @@
 
 #include <dispatch/dispatch.h>
 #import <objc/runtime.h>
+#include <time.h>
 
 #include <algorithm>
 #include <array>
@@ -167,6 +168,8 @@ struct Queue::State {
 };
 
 namespace {
+
+auto uptime() noexcept -> std::chrono::steady_clock::time_point { return std::chrono::steady_clock::time_point{std::chrono::nanoseconds{clock_gettime_nsec_np(CLOCK_UPTIME_RAW)}}; }
 
 auto deadline_after(double seconds) -> dispatch_time_t { return dispatch_time(DISPATCH_TIME_NOW, static_cast<std::int64_t>(seconds * static_cast<double>(NSEC_PER_SEC))); }
 
@@ -389,7 +392,7 @@ private:
 
     auto begin() -> std::expected<void, Failure> {
         const auto opened = [&] {
-            auto turn = std::make_unique<Turn>(state_->clock, pace_, borrowed(submission_.cancelled));
+            auto turn = std::make_unique<Turn>(state_->clock, pace_, borrowed(submission_.cancelled), uptime);
             const auto start = [&](std::shared_ptr<Command_slot> slot) {
                 std::ranges::for_each(
                     sent_, [&](const std::shared_ptr<Frame>& before) { std::ranges::for_each(before->slot->own.sizes, [&](const auto& entry) { slot->in_flight.add(entry.first, entry.second); }); });
@@ -411,7 +414,7 @@ private:
             MTL4CommitOptions* const options = [MTL4CommitOptions new];
             [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
                 const auto start = feedback.GPUStartTime;
-                frame->taken = frame->turn->land(std::chrono::steady_clock::now(), start > 0.0 ? feedback.GPUEndTime - start : 0.0);
+                frame->taken = frame->turn->land(uptime(), start > 0.0 ? feedback.GPUEndTime - start : 0.0);
                 frame->error = feedback.error;
                 dispatch_group_notify(frame->returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                     frame->slot->retire();
@@ -428,7 +431,7 @@ private:
                     [queue commit:&recorded count:1U options:options];
                     return {};
                 }).transform_error([&](Failure cause) {
-                    frame->turn->land(std::chrono::steady_clock::now());
+                    frame->turn->land(uptime());
                     frame->slot->retire();
                     return cause;
                 });
