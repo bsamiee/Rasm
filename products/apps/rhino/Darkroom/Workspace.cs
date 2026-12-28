@@ -320,7 +320,7 @@ internal sealed record Workspace(
         };
 
     internal IO<Unit> Apply(EffectEdit edit)
-        => StackEffect.Of<GradeEffect>(Document).Write(new Commit<EffectChain>(Wording.Undo(edit,
+        => EffectList.Source<GradeEffect, EffectChain>(Document).Write(new Commit<EffectChain>(Wording.Undo(edit,
             Stack, Document, RhinoQuantities.Of(Document)), stack => stack.Applied(edit)));
 
     public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(unit));
