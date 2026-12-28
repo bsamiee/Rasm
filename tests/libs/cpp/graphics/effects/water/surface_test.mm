@@ -80,6 +80,27 @@ struct Pond : test::metal::Operation_stage {
         return made;
     }
 
+    auto half_lit(std::uint32_t levels) const -> id<MTLTexture> _Nonnull {
+        constexpr auto side = 64U;
+        constexpr auto dark = 36U;
+        MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:side height:side mipmapped:NO];
+        descriptor.mipmapLevelCount = levels;
+        descriptor.storageMode = MTLStorageModeShared;
+        const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
+        REQUIRE(made != nil);
+        std::ranges::for_each(std::views::indices(levels), [&](std::uint32_t level) {
+            const auto span = 1U << level;
+            const auto across = side / span;
+            const auto texels = std::views::indices(across * across) | std::views::transform([&](std::uint32_t at) {
+                const auto end = (at % across + 1U) * span;
+                const auto lit = 100.0F * static_cast<float>(std::min(end > dark ? end - dark : 0U, span)) / static_cast<float>(span);
+                return std::array{lit, lit, lit, 1.0F};
+            }) | std::ranges::to<std::vector>();
+            [made replaceRegion:MTLRegionMake2D(0U, 0U, across, across) mipmapLevel:level withBytes:texels.data() bytesPerRow:across * sizeof(texels.front())];
+        });
+        return made;
+    }
+
     auto light(const effect_water_scene& scene, std::initializer_list<test::metal::Supplied> supplied) const -> double {
         return double{picture(effect_water_plan, scene, effect_water_role_picture, supplied).front()[1]};
     }
@@ -122,6 +143,19 @@ TEST_CASE_METHOD(Pond, "Ripples lean the water by the slope of their heights", "
         scene.ripples = {.corner = {-0.5F * reach, met - (0.5F * reach)}, .size = {reach, reach}, .highest = 0.5F * reach};
         const auto heights = stack(MTLTextureType3D, 16U, 1U, [&](float, float down, std::uint32_t) { return std::array{slope * reach * (0.5F - down), 0.0F, 0.0F, 0.0F}; });
         CHECK_THAT(light(scene, {{effect_water_role_surroundings, even(1.0F)}, {effect_water_role_ripples, heights}}), WithinAbs(mirrored(radians(40.0)), 0.004));
+    }
+}
+
+TEST_CASE_METHOD(Pond, "Rough water mirrors as wide a part of the whole picture without smaller levels as with them", "[gpu][water]") {
+    @autoreleasepool {
+        auto scene = black_water(looking_down(0.0F));
+        scene.look.roughness = 0.3F;
+        scene.whole = looking_down(0.0F);
+        scene.whole.camera.lens = {.kind = shading_camera_projection_rectilinear, .width = 64U, .height = 64U, .size = {1.0F, 1.0F}};
+        const auto shown = [&](std::uint32_t levels) { return light(scene, {{effect_water_role_scene, even(0.0F)}, {effect_water_role_whole, half_lit(levels)}}); };
+        const auto leveled = shown(7U);
+        REQUIRE(leveled > 0.1);
+        CHECK_THAT(shown(1U), WithinRel(leveled, 0.25));
     }
 }
 

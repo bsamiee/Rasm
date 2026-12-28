@@ -55,7 +55,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_foam MEANING("A plane for each ring of the window. Age of the foam on the water, as simulation_foam_role_age holds it"),
     effect_water_role_sunlight MEANING("Share of the light of the lamps that reaches each pixel, as effect_sky_role_sunlight holds it"),
     effect_water_role_surroundings MEANING("Light around the scene past the edges of the picture, as metal_environment.radiance holds it. A photographic studio without it"),
-    effect_water_role_whole MEANING("Light of the whole picture with every level, which the water in a tile of it mirrors"),
+    effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same"),
     effect_water_role_ripples
     MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them")
@@ -98,23 +98,6 @@ static_assert(sizeof(effect_water_bands) == 140U && alignof(effect_water_bands) 
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET effect_water_look effect_water_look_sea = {
-    .color = {0.008F, 0.065F, 0.085F},
-    .absorption = {0.27F, 0.057F, 0.01F},
-    .asymmetry = 0.8F,
-    .ior = 1.34F,
-    .bed = {0.32F, 0.28F, 0.2F},
-    .depth = 80.0F,
-    .foam = {0.9F, 0.92F, 0.93F},
-    .foam_coverage = 0.6F,
-    .foam_scale = 0.35F,
-    .foam_relief = 0.02F,
-    .breaking = {0.35F, 0.9F},
-    .horizon = 0.002F
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Share of the water that foam of an age covers, from 0 to 1. An age counts half lives since foam there was whole, in steps of effect_water_foam_half_life") static inline float
@@ -138,7 +121,7 @@ typedef struct SUBJECT(light) effect_water_scene {
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     const metal_light* _Nullable lamps MEANING("Sun, moon and lamps");
-    uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_water_most_lamps, "Lamps given");
+    uint32_t lamp_count COUNTS("lamps");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the still water");
     uint32_t steps PARAMETER(parameter_unit_one, 1, 128, "Steps a ray takes to the relief, and a reflection through the scene. More keep far crests whole") USUAL(12, 48);
     uint32_t samples PARAMETER(parameter_unit_one, 1, 32, "Steps a ray takes through the water") USUAL(4, 12);

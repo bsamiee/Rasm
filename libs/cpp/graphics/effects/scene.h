@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
@@ -12,6 +13,19 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant metal::sampler scene_light(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline auto seen_wide(const metal::texture2d<float> picture, const metal::sampler by, const float2 place, const float texels, const uint reads = 32U) -> float4 {
+    const uint last = picture.get_num_mip_levels() - 1U;
+    const float held = metal::exp2(float(last));
+    const auto read = [&](const float2 at) { return picture.sample(by, at, metal::level(metal::log2(metal::clamp(texels, 1.0F, held)))); };
+    const auto gathered = [&] {
+        const float2 deviation = 0.5F * metal::sqrt(texels * texels - held * held) / float2(texture_extent(picture));
+        return blurs::gathered(read, place, metal::float2x2(float2(deviation.x, 0.0F), float2(0.0F, deviation.y)), reads, 0.0F);
+    };
+    return texels > held && metal::any(texture_extent(picture, last) > 1U) ? gathered() : read(place);
+}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -68,7 +82,7 @@ struct Scene_picture {
     auto shown(const float2 place, const float angle, const float pixel) const -> float4 {
         const auto blurred = [&] {
             const float texel = pixel * (seen.camera.lens.size.x / float(light.get_width())) / (view.camera.lens.size.x / float(view.camera.lens.width));
-            return light.sample(scene_light, place, metal::level(metal::log2(metal::max(angle / metal::max(texel, FLT_MIN), 1.0F))));
+            return seen_wide(light, scene_light, place, angle / metal::max(texel, FLT_MIN));
         };
         return metal::is_null_texture(light) ? float4(0.0F) : blurred();
     }
