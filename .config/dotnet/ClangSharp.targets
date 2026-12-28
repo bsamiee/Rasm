@@ -27,7 +27,7 @@
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--log=exclusions" />
-        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=__builtin_fabsf=float.Abs;--remap=__builtin_floorf=float.Floor;--remap=__builtin_sqrtf=float.Sqrt" />
+        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=__builtin_fabsf=float.Abs;--remap=__builtin_floorf=float.Floor;--remap=__builtin_fmaxf=float.MaxNumber;--remap=__builtin_sqrtf=float.Sqrt" />
         <_BindingBody Include="--remap=__builtin_hypotf=float.Hypot;--remap=__builtin_powf=float.Pow;--remap=__builtin_expf=float.Exp;--remap=__builtin_exp2f=float.Exp2;--remap=__builtin_logf=float.Log;--remap=__builtin_acosf=float.Acos" />
     </ItemGroup>
 
