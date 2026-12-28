@@ -172,6 +172,10 @@ public static class EditingViews {
                }.Describing(measured.Value);
     }
 
+    extension(Bound value) {
+        internal View Unset(Option<string> placeholder) => value.Mixed ? Bound.Blank : new View.Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = placeholder };
+    }
+
     extension<T>(Bound<T> value) where T : notnull {
         [Description("A track of stops with its tools beside it, as a ramp or a response has")]
         internal View Tracked(View track, Seq<View> tools)

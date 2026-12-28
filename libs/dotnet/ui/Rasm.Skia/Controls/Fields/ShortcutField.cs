@@ -15,8 +15,7 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Build(BuildContext context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Readout.Words));
-        return new FieldFrame(Value, label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap })
-            .IfNone(() => Value.Mixed ? Bound.Blank : new Text { Role = TypeRole.Body, MaxLines = 1, Placeholder = Placeholder })) {
+        return new FieldFrame(Value, label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = StyleRole.Keycap }).IfNone(() => Value.Unset(Placeholder))) {
             Behavior = Behavior.None with {
                 Interaction = Value.Settable
                     ? Some<Interaction>(new Interaction.Chord(Value with {

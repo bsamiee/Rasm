@@ -77,7 +77,6 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
 
 public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : View.Component where T : notnull {
     public Func<Bound<T>, View> Editor { get; init; } = static bound => Form.Control(bound);
-    public int Samples { get; init; } = 33;
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
 
@@ -109,5 +108,5 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
     private ColorRamp Ramped(Response<Unicolour> colors, Scale along)
         => colors.Blend == ResponseBlend.Step
             ? new ColorRamp.Stepped(colors.Knots.Map(knot => new RampStop(knot.Value, along.Share(knot.At))))
-            : new ColorRamp.Smooth(Fraction.Partition(Samples).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear };
+            : new ColorRamp.Smooth(Fraction.Partition(33).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear };
 }
