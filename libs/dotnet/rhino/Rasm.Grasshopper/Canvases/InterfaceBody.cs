@@ -407,7 +407,7 @@ public static class InterfaceBody {
         => Faced(clock, owner, () => source, Declared(owner, groups));
 
     private static Interface<TState> Declared<TState>(IDocumentObject owner, Seq<Group<TState>> groups) where TState : notnull
-        => new(new Tool<TState>(owner.Nomen.Name, groups)) { Collapses = false };
+        => new(new Tool<TState>(owner.Nomen.Name, groups)) { Collapsed = None };
 
     private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration) where TState : notnull
         => Session.Run(Scopes.Transfer(

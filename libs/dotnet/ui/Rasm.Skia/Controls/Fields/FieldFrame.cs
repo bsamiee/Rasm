@@ -17,6 +17,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
     internal Option<IO<Unit>> Cleared { get; init; }
     internal Seq<View> Actions { get; init; }
     internal Option<FieldList> Opens { get; init; }
+    internal StyleRole Role { get; init; } = StyleRole.Field;
     internal HashSet<StyleState> States { get; init; }
     internal StyleSheet Rules { get; init; } = StyleSheet.Empty;
     internal Behavior Behavior { get; init; } = Behavior.None;
@@ -33,7 +34,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
             Wraps = Wraps,
             Gap = Wraps ? Gap.Row : Gap.Cell,
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = States.Union(Value.States).Union(Value.Settable ? [] : [StyleState.Borderless]), Rules = Rules },
+            Style = new(Role) { States = States.Union(Value.States).Union(Value.Settable ? [] : [StyleState.Borderless]), Rules = Rules },
         };
         View field = opens.Map<View>(list => new View.Opening(face with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }, list.All) { Matching = list.Matching }).IfNone(face);
         return (field with {

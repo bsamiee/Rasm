@@ -269,7 +269,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 : Settled(held with { Pictures = held.Pictures.Presented(held.Snapshot.Held.IsSome, at, _declared.LivePictures.InteractiveFrameInterval) }, held.Mount.Advance(at)))
                 .Map(static _ => false),
             HostSignal.Closed closed => Responded(held => (closed.Pane == Slots.Tools, closed.Pane == Slots.Question, closed.Pane == Slots.Search) switch {
-                (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Closed })),
+                (true, _, _) when _declared.Collapsed.IsSome => Ran(held, Relaid(static layout => layout with { Panel = layout.Panel == PanelState.Flyout ? PanelState.Collapsed : PanelState.Closed })),
                 (true, _, _) => Ran(held, Relaid(identity)),
                 (false, true, _) => held.Questions.Last.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
                 (false, false, true) => Unsearched(held),
@@ -325,7 +325,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 .Map(effect => Ran(held, effect))
                 || SessionPanes<TState>.Visible(_declared, held.State, held.View, held.Snapshot).Rev().Find(pane => pane.Open.IsSome && SessionPanes<TState>.Opened(held.Snapshot, pane))
                     .Bind(static pane => pane.Open).Map(open => Ran(held,
-                        open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false) >> _refresh.Map(static _ => unit))),
+                        open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false) >> _refresh.Map(static _ => unit)))
+                || (held.State.Layout.Panel == PanelState.Flyout ? Some(Ran(held, Relaid(static layout => layout with { Panel = PanelState.Collapsed }))) : None),
         };
 
     private Seq<(Binding Target, Shortcut Keys)> Bindings(Held held, Func<Shortcut, bool> struck) {
@@ -333,10 +334,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Interface<TState> localized = _localized(held.Mount.Theme.Host.Format.Culture);
         Seq<(Binding Target, Shortcut Keys, bool Kept)> declared =
             Visible(localized.Commands).Choose(row => Bound(row.Key, row.Keys, keys => Acted(snapshot, row, keys)))
-            + localized.Shown(snapshot).Choose(tool => Bound(tool.Key, tool.Keys, _ => new Binding(next => Ran(next, Relaid(layout => layout with {
-                Tool = tool.Key,
-                Panel = layout.Panel == PanelState.Undocked ? layout.Panel : PanelState.Docked,
-            })))))
+            + localized.Shown(snapshot).Choose(tool => Bound(tool.Key, tool.Keys, _ => new Binding(next => Ran(next, Relaid(layout => localized.Opened(layout, tool.Key))))))
+            + Interface<TState>.Current(localized.Shown(snapshot), held.State.Layout.Tool).Bind(tool => Bound(tool.SearchField, tool.Search.Keys, _ =>
+                new Binding(next => Reshown(next, next.State, (Pane: Slots.Tools, Node: tool.SearchField))))).ToSeq()
             + SessionPanes<TState>.Visible(localized, held.State, held.View, snapshot).Choose(pane => Bound(pane.Key, pane.Keys || pane.Open.Bind(static open => open.Keys), keys => pane.Open.Match(
                 Some: open => Acted(snapshot, open, keys),
                 None: () => pane.Focus.Map(node => new Binding(next => Reshown(next, next.State, (Pane: pane.Key, Node: node)))))));

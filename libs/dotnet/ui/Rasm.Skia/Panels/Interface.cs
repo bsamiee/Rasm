@@ -1,17 +1,15 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
-using UnitsNet;
 
 namespace Rasm.Skia.Panels;
 
@@ -21,15 +19,18 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
-    public Option<Func<SessionView, Tool<TState>, Option<View>, Option<TextField>, Form<TState>, View>> Panel { get; init; }
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
-    public Place ToolsAt { get; init; } = new Place.Panel();
-    public Place.Floating UndockedAt { get; init; } = new(UnitPoint.Center) { Movable = true };
+    public PanelArrangement Docked { get; init; } = new(new Place.Panel());
+    [Description("Panel floating over the view, in place of its dock")]
+    public PanelArrangement Undocked { get; init; } = new(new Place.Floating(UnitPoint.Center) { Movable = true });
+    [Description("What stands in for the panel once it is collapsed. Without it the panel never collapses")]
+    public Option<CollapsedPanel> Collapsed { get; init; } = new CollapsedPanel.Handle();
+    [Description("Rows among the icons of a collapsed panel, given the tools as one group. Unstated, the commands follow the tools")]
+    public Option<Func<Group<TState>, Seq<Row<TState>>>> Bar { get; init; }
+    [Description("Look of the panel while it edits a state")]
+    public Func<Snapshot<TState>, ElementStyle> Style { get; init; } = static _ => StyleRole.Panel;
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
-    public Arrangement Switcher { get; init; } = new Arrangement.Icons();
-    public Side SwitcherSide { get; init; } = Side.Top;
-    public bool Collapses { get; init; } = true;
     public Option<Fraction> WhileHeld { get; init; }
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
@@ -44,7 +45,12 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     public Interface<TState> In(CultureInfo culture) {
         StateScope<TState, TState> scope = StateScope.Localized<TState>(Messages, culture);
-        return this with { Tools = Tools.Map(tool => tool.Under(scope)), Panes = Panes.Map(pane => pane.Under(scope)), Commands = Commands.Map(row => row.Under(scope)) };
+        return this with {
+            Tools = Tools.Map(tool => tool.Under(scope)),
+            Panes = Panes.Map(pane => pane.Under(scope)),
+            Commands = Commands.Map(row => row.Under(scope)),
+            Bar = Bar.Map<Func<Group<TState>, Seq<Row<TState>>>>(rows => tools => rows(tools).Map(row => ReferenceEquals(row, tools) ? row : row.Under(scope))),
+        };
     }
 
     internal Seq<Row<TState>> Rows(SessionView view)
@@ -54,10 +60,41 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
 
-    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen) {
-        Seq<Tool<TState>> shown = Shown(snapshot);
-        return pane.Tools.IsEmpty || (shown.Find(tool => tool.Key == chosen) || shown.Head).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
+    internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
+        => pane.Tools.IsEmpty || Current(Shown(snapshot), chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
+
+    // --- [PLACES]
+
+    [Description("Layout showing a tool where the panel is now, or bringing the panel back for it")]
+    public SessionLayout Opened(SessionLayout layout, Key tool) {
+        PanelState back = Icons.IsSome ? PanelState.Flyout : PanelState.Docked;
+        return layout with {
+            Tool = tool,
+            Panel = layout.Panel.Map(docked: PanelState.Docked, undocked: PanelState.Undocked, flyout: PanelState.Flyout, collapsed: back, closed: back),
+        };
     }
+
+    internal SessionLayout Toggled(SessionLayout layout, Key tool)
+        => layout.Panel == PanelState.Flyout && layout.Tool == tool ? layout with { Panel = PanelState.Collapsed } : Opened(layout, tool);
+
+    internal Option<CollapsedPanel.Icons> Icons
+        => Collapsed.Bind(static held => held switch {
+            CollapsedPanel.Icons icons => Some(icons),
+            CollapsedPanel.Handle => Option<CollapsedPanel.Icons>.None,
+        });
+
+    internal PanelState Afloat => Icons.IsSome ? PanelState.Flyout : PanelState.Undocked;
+
+    internal Option<PanelArrangement> Arranged(PanelState state)
+        => state.Switch<Interface<TState>, Option<PanelArrangement>>(
+            this,
+            docked: static held => Some(held.Docked),
+            undocked: static held => Some(held.Undocked),
+            flyout: static held => held.Icons.Map(static icons => icons.Flyout) || Some(held.Undocked),
+            collapsed: static held => held.Collapsed.IsNone ? Some(held.Docked) : None,
+            closed: static _ => None);
+
+    internal static Option<Tool<TState>> Current(Seq<Tool<TState>> shown, Option<Key> chosen) => chosen.Bind(key => shown.Find(tool => tool.Key == key)) || shown.Head;
 }
 
 public sealed record LivePicturePolicy {
@@ -71,150 +108,4 @@ public sealed record LivePicturePolicy {
 
     public FootprintPolicy Resolved(FootprintPolicy local)
         => ResolutionBudget.Fold(local.Inherit(Footprint), static (policy, budget) => policy.ConstrainedBy(budget));
-}
-
-public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
-    private readonly Option<Seq<Group<TState>>> _groups = Groups.IsEmpty ? None : Some(Groups);
-    private readonly Option<Option<Icon>> _icon;
-    public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
-
-    public Key Key { get => field ?? new Key.Named(Name); init; }
-    public Option<Icon> Icon { get => _icon.IfNone(() => Appearances.Embedded(typeof(TState).Assembly, Name)); init => _icon = Some(value); }
-    public Option<string> Help { get; init; }
-    public Option<Shortcut> Keys { get; init; }
-    public Option<Key> Focus { get; init; }
-    public Option<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>> Composed { get; init; }
-
-    internal Group<TState> Entry(Seq<Row<TState>> rows, Func<TState, bool> shown)
-        => new(rows) { Key = Key, Name = Name, Help = Help, Shown = shown, Appearance = new RowAppearance { Icon = Some(Icon), Keys = Keys } };
-
-    private protected TPage Lifted<TOuter, TPage>(TPage page, StateScope<TOuter, TState> scope) where TOuter : notnull where TPage : Page<TOuter>
-        => page with {
-            Name = scope.Worded(Name),
-            Groups = Groups.Map(group => group.Under(scope)),
-            Key = scope.Qualify(Key),
-            Icon = Icon,
-            Help = Help.Map(scope.Worded),
-            Keys = Keys,
-            Focus = Focus.Map(scope.Qualify),
-            Composed = Composed.Map<Func<Snapshot<TOuter>, SessionView, SolvedTheme, Seq<Group<TOuter>>>>(compose => (snapshot, session, theme) =>
-                compose(scope.In(snapshot), session, theme).Map(group => group.Under(scope))),
-        };
-}
-
-public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) : Page<TState>(Name, Groups) where TState : notnull {
-    public Seq<Command<TState>> Actions { get; init; }
-    public Func<TState, bool> Shown { get; init; } = static _ => true;
-
-    public Tool<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull
-        => Lifted(new Tool<TOuter>(Name) {
-            Actions = Actions.Map(action => action.Under(scope)),
-            Shown = outer => scope.Read(outer).Exists(Shown),
-        }, scope);
-}
-
-public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) : Page<TState>(Name, Groups) where TState : notnull {
-    public Option<Field<TState, bool>> Open { get; init; }
-    public Seq<Key> Tools { get; init; }
-    public Func<TState, SessionView, bool> Shown { get; init; } = static (_, _) => true;
-    public bool WhileHidden { get; init; }
-    public ElementStyle Style { get; init; } = ElementStyle.None;
-    public Sizing Width { get; init; } = Sizing.Content;
-    public Sizing Height { get; init; } = Sizing.Content;
-    public Arrangement Arrangement { get; init; } = new Arrangement.Form();
-    public Option<Tier> Tier { get; init; }
-    public Option<Entrance> Entrance { get; init; }
-    public Option<Fraction> WhileHeld { get; init; }
-    public bool Captured { get; init; }
-
-    public PaneContent Content(View view, Option<Spot> anchor = default)
-        => new(Key, Place.Anchored(anchor), Tier.IfNone(Styling.Tier.Card), view) {
-            Width = Width, Height = Height, Entrance = Entrance, WhileHeld = WhileHeld, Captured = Captured,
-        };
-
-    public Pane<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull
-        => Lifted(new Pane<TOuter>(Name, Place) {
-            Open = Open.Map(open => open.Under(scope)),
-            Tools = Tools.Map(scope.Qualify),
-            Shown = (outer, session) => scope.Read(outer).Exists(state => Shown(state, session)),
-            WhileHidden = WhileHidden,
-            Style = Style,
-            Width = Width,
-            Height = Height,
-            Arrangement = Arrangement,
-            Tier = Tier,
-            Entrance = Entrance,
-            WhileHeld = WhileHeld,
-            Captured = Captured,
-        }, scope);
-}
-
-public sealed record Question<TAnswer>(string Title, TAnswer Initial, params Seq<Group<TAnswer>> Groups) where TAnswer : notnull {
-    public Option<string> Accept { get; init; }
-    public Option<string> Cancel { get; init; }
-    public Option<Key> Focus { get; init; }
-    public Emphasis Emphasis { get; init; } = Emphasis.Primary;
-
-    public Question<TAnswer> In(Messages messages, CultureInfo culture) {
-        StateScope<TAnswer, TAnswer> scope = StateScope.Localized<TAnswer>(messages, culture);
-        return this with { Title = scope.Worded(Title), Accept = Accept.Map(scope.Worded), Cancel = Cancel.Map(scope.Worded), Groups = Groups.Map(group => group.Under(scope)) };
-    }
-}
-
-public sealed record Toast(string Text) {
-    public Option<Angle> Hue { get; init; }
-    public Option<Progress> Progress { get; init; }
-    public Option<(string Name, IO<Unit> Run)> Action { get; init; }
-
-    public Toast In(Messages messages, CultureInfo culture)
-        => this with {
-            Text = messages.Localized(culture, Text),
-            Action = Action.Map(action => (messages.Localized(culture, action.Name), action.Run)),
-        };
-
-    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * new StringInfo(Text).LengthInTextElements);
-}
-
-public closed record Place {
-    public sealed record Panel : Place;
-
-    public sealed record Beside(Option<Key> Source = default) : Place {
-        public Option<UnitPoint> Side { get; init; }
-        public StyleLength Gap { get; init; } = Styling.Gap.Row;
-        public bool Flips { get; init; } = true;
-    }
-
-    public sealed record Floating(params Seq<UnitPoint> At) : Place {
-        public Region Region { get; init; } = Region.Stage;
-        public bool Overlaps { get; init; }
-        public bool Movable { get; init; }
-    }
-
-    public sealed record Pointer : Place {
-        public Option<StyleLength> Offset { get; init; }
-        internal Option<Spot> Anchor { get; init; }
-    }
-
-    public sealed record Modal : Place;
-
-    public Place Anchored(Option<Spot> spot) => this is Pointer pointer ? pointer with { Anchor = spot || pointer.Anchor } : this;
-}
-
-[SmartEnum]
-public sealed partial class Region {
-    public static readonly Region Stage = new();
-    public static readonly Region Active = new();
-    public static readonly Region Each = new();
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Pane {
-    public static Pane<TState> Overlay<TState>(string name, Place place, Func<TState, Snapshot<TState>, SessionView, SolvedTheme, Option<View>> draw) where TState : notnull
-        => new(name, place) {
-            Groups = [],
-            Composed = Some<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>>((snapshot, session, theme) => [
-                new Group<TState>(new Display<TState, View>((state, _) => draw(state, snapshot, session, theme)) { Key = new Key.Named(name) }),
-            ]),
-        };
 }

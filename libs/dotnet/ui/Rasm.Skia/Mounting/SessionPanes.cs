@@ -62,7 +62,7 @@ internal sealed class SessionPanes<TState>(
             return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout);
         });
         return (state.Hidden ? panes : Received(declared, snapshot,
-            Tools(declared, snapshot, mount, state, view, dockEdge, visible, query, Composed) + panes
+            Tools(declared, snapshot, mount, layout, dockEdge, visible, query, Composed) + panes
             + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
                 new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
             + question.ToSeq()
@@ -104,41 +104,66 @@ internal sealed class SessionPanes<TState>(
         }, dismissed, mount.Keys.Focused.Bind(static path => path.Head.Map(pane => (Pane: pane, Node: (Key)new Key.Path(path)))));
     }
 
-    private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionState state, SessionView view, Option<UnitPoint> dockEdge,
+    private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionLayout layout, Option<UnitPoint> dockEdge,
         Seq<Pane<TState>> visible, Bound<string> query, Func<Page<TState>, Seq<Group<TState>>> compose) {
-        SessionLayout layout = state.Layout;
-        ToolPanel<TState> panel = new(declared with {
-            Tools = declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = compose(tool).Strict() } : tool),
-        }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
-            Session = view,
-            Query = Some(query),
-        };
-        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
-        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) {
-            WhileHeld = declared.WhileHeld,
-        }];
+        PanelState state = layout.Panel;
+        Seq<Tool<TState>> tools = declared.Shown(snapshot).Strict();
+        Option<Tool<TState>> current = Interface<TState>.Current(tools, layout.Tool);
         UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)
             .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
-        Side side = edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom
-            : edge == UnitPoint.Leading ? Side.Near : Side.Far;
-        Seq<PaneContent> Edge(PanelState panel)
-            => declared.Collapses
-                ? [new PaneContent(Slots.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
-                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side)) { WhileHeld = declared.WhileHeld }]
-                : [];
-        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Slots.Tools, place, Tier.Panel, panel) {
-            WhileHeld = declared.WhileHeld,
-        }, layout).Cons(edge + actions);
-        return layout.Panel.Switch(
-            (Declared: declared, Actions: actions, Edge: (Func<PanelState, Seq<PaneContent>>)Edge, Panel: (Func<Place, Seq<PaneContent>, Seq<PaneContent>>)Panel),
-            docked: static held => held.Panel(held.Declared.ToolsAt, held.Edge(PanelState.Docked)),
-            undocked: static held => held.Panel(held.Declared.UndockedAt, []),
-            collapsed: static held => (held.Declared.Tools.IsEmpty, held.Declared.Collapses) switch {
-                (true, _) => held.Actions,
-                (false, true) => held.Edge(PanelState.Collapsed) + held.Actions,
-                (false, false) => held.Panel(held.Declared.ToolsAt, []),
-            },
-            closed: static _ => []);
+        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
+        Seq<PaneContent> panel = declared.Tools.IsEmpty ? [] : Shown().ToSeq() + Collapsed().ToSeq();
+        return state == PanelState.Closed || switches.IsEmpty ? panel
+            : panel.Add(new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) { WhileHeld = declared.WhileHeld });
+
+        Option<PaneContent> Shown()
+            => declared.Arranged(state).Map(arranged => Kept(new PaneContent(Slots.Tools, Placed(arranged.Place), Tier.Panel, new ToolPanel<TState>(declared with {
+                Tools = declared.Tools.Map(tool => current.Exists(shown => shown.Key == tool.Key) ? tool with { Groups = compose(tool).Strict() } : tool),
+            }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
+                Arranged = arranged,
+                Query = Some(query),
+            }) {
+                Width = arranged.Width,
+                Height = Covering(arranged),
+                WhileHeld = declared.WhileHeld,
+            }, layout));
+
+        Place Placed(Place place)
+            => place is Place.Beside { Source.IsNone: true } beside && state == PanelState.Flyout ? beside with { Source = current.Map(IconKey) } : place;
+
+        Sizing Covering(PanelArrangement arranged) {
+            float most = (float)arranged.MaxHeight * mount.Stage.Active.Map(static region => region.Frame.Height).IfNone(mount.Stage.Bounds.Height);
+            Limits stated = arranged.Height.Limits;
+            return arranged.MaxHeight == Fraction.MaxValue ? arranged.Height
+                : arranged.Height with { Limits = stated with { Max = StyleLength.Validated(stated.Max.Map(length => mount.Theme.Points(length)).Fold(most, float.Min)).ToOption() } };
+        }
+
+        Option<PaneContent> Collapsed()
+            => declared.Collapsed.Bind(collapsed => collapsed switch {
+                CollapsedPanel.Icons icons when icons.Stays || state == PanelState.Collapsed || state == PanelState.Flyout => Some(Kept(Iconed(icons), layout)),
+                CollapsedPanel.Icons or CollapsedPanel.Handle => state == PanelState.Docked || state == PanelState.Collapsed ? Some(Handle()) : Option<PaneContent>.None,
+            });
+
+        PaneContent Handle()
+            => new(Slots.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip, new EdgeHandle(
+                Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(state), static (next, panel) => next with { Panel = panel }),
+                edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom : edge == UnitPoint.Leading ? Side.Near : Side.Far)) {
+                WhileHeld = declared.WhileHeld,
+            };
+
+        PaneContent Iconed(CollapsedPanel.Icons icons) {
+            Place place = icons.At.IfNone(() => new Place.Floating(edge) { Region = Region.Active });
+            Group<TState> group = new(tools.Map<Row<TState>>(tool => (Row.Run<TState>(tool.Name, _ => relaid(held => declared.Toggled(held, tool.Key))) with {
+                Key = IconKey(tool),
+                Help = tool.Help,
+            }).Styled(icon: tool.Icon, keys: tool.Keys))) { Key = Slots.Edge };
+            return new(Slots.Edge, place, Tier.Strip, new Toolbar<TState>(declared.Bar.Map(rows => rows(group)).IfNone(() => [group, .. declared.Commands]), snapshot) {
+                Axis = icons.Axis.IfNone(() => place is Place.Floating { At: [var at, ..] } && at != UnitPoint.Leading && at != UnitPoint.Trailing ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical),
+                Chosen = declared.Arranged(state).IsSome ? toHashSet(current.Map(IconKey).ToSeq()) : [],
+            }.Styled(icons.Style)) { WhileHeld = declared.WhileHeld };
+        }
+
+        static Key IconKey(Tool<TState> tool) => tool.Key.Under(Slots.Edge);
     }
 
     private static Seq<PaneContent> Received(Interface<TState> declared, Snapshot<TState> snapshot, Seq<PaneContent> contents)

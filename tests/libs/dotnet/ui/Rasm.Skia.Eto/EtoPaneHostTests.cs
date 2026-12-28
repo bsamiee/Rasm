@@ -151,7 +151,7 @@ public sealed class EtoPaneHostTests {
         => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
             Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
             Face = (_, frame) => new Item<Frame>(nameof(Frame)).Styled(picture: Some<ItemPicture>(new ItemPicture.Live(frame, size => render(frame, size)))),
-        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapses = false };
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapsed = None };
 
     // --- [CAPTURE_AND_WINDOWS]
 

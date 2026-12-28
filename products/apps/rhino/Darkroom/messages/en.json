@@ -85,7 +85,6 @@
     "Picture.EffectPresets": "Effect presets",
     "Picture.ExistingEffects": "{count, plural, one {In this look} other {# in this look}}",
     "Picture.Close": "Close",
-    "Picture.CloseSearch": "Close look and effect search",
     "Picture.Keep": "Keep",
     "Picture.Tone": "Tone",
     "Picture.ToneSettings": "More tone settings",

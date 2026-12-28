@@ -7,15 +7,30 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using UnitsNet;
 
 namespace Rasm.Skia.Panels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record Toast(string Text) {
+    public Option<Angle> Hue { get; init; }
+    public Option<Progress> Progress { get; init; }
+    public Option<(string Name, IO<Unit> Run)> Action { get; init; }
+
+    public Toast In(Messages messages, CultureInfo culture)
+        => this with {
+            Text = messages.Localized(culture, Text),
+            Action = Action.Map(action => (messages.Localized(culture, action.Name), action.Run)),
+        };
+
+    internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * new StringInfo(Text).LengthInTextElements);
+}
 
 public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
     private static readonly Key s_surface = Grips.Keyed(0);

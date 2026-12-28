@@ -85,28 +85,33 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
     // --- [FACES]
 
     private View Faced(Row<TState> row, Option<string> badge, Option<View> disclosure = default) {
-        View face = Face.IfNone(() => CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
+        View face = Shown(row).IfNone(() => CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
             Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half,
         }), Labels, disclosure));
         return badge.Map<View>(mark => new View.Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
     }
 
-    private Option<View> Hinted(Row<TState> row, Option<string> help)
-        => CommandAppearance.HelpTip(help || row.Name.Filter(_ => Face.IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && row.Icon.IsSome)));
+    private Option<View> Shown(Row<TState> row)
+        => Face || RowAppearance.Of(row).Face.Bind(held => held is RowFace<TState> { Draw: var draw } ? State.Targets.Head.Map(draw) : None);
+
+    private Option<View> Hinted(Row<TState> row, Option<string> help) {
+        Option<string> name = row.Name.Filter(_ => Shown(row).IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && row.Icon.IsSome));
+        return (from hidden in name
+                from tip in CommandAppearance.HelpTip(help)
+                select (View)new View.Flex(PhysicalAxis.Vertical, new View.Text(hidden) { Role = TypeRole.Label }, tip) { Gap = Gap.Row }) || CommandAppearance.HelpTip(help || name);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Buttons {
-    private static readonly Snapshot<Unit> s_stateless = new([unit], static (_, _) => unitIO);
-
     extension<TState>(Row<TState> row) where TState : notnull {
         public View Button(Snapshot<TState> state, Option<LabelPresentation> labels = default, Option<View> face = default)
             => new CommandButton<TState>(state) { Labels = labels.IfNone(LabelPresentation.Adaptive), Face = face }.Drawn(row);
     }
 
     extension(Row<Unit> row) {
-        public View Button(Option<LabelPresentation> labels = default, Option<View> face = default) => row.Button(s_stateless, labels, face);
+        public View Button(Option<LabelPresentation> labels = default, Option<View> face = default) => row.Button(CommandState.Stateless, labels, face);
     }
 
     public static View.Layers Pressable(Seq<View> face, Option<Interaction> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)

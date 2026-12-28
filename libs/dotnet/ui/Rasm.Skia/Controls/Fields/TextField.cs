@@ -95,6 +95,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 Readout.Words.Write(culture, "Item.Close", ("item", Value.Name)), close)).ToSeq() + Actions,
             Opens = Opens || (secret || multiLine || rules.Suggestions.IsEmpty ? None
                 : Some(Choices<string>.Of(Value, rules.Suggestions, Item.Of, culture).Listing(Value.Value, Commit))),
+            Role = search ? StyleRole.SearchField : StyleRole.Field,
             States = secret && !Value.Settable ? [StyleState.Disabled] : [],
             Rules = secret ? s_masked : StyleSheet.Empty,
             Behavior = Behavior.None with {

@@ -130,7 +130,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
 
         bool Allowed(Seq<Key> path)
             => !dragging || !path.Inits.Rev().Choose(map.Node)
-                .Filter(static node => node.View.Style.Role == Some(StyleRole.Field) || node.View.Spoken.Role == Some(AccessRole.Slider))
+                .Filter(static node => node.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)) || node.View.Spoken.Role == Some(AccessRole.Slider))
                 .Exists(node => slow || capture.Exists(owner => owner.StartsWith(node.Path) || path.StartsWith(owner))
                     || segments.Exists(key => !key.IsEmpty && new Key.Path(path).Segments.Window(key.Count).Any(run => run.SequenceEqual(key))));
 

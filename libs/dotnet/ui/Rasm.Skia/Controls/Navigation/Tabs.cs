@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -24,6 +25,8 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
+    [Description("Adaptive shows icons alone once the names no longer fit")]
+    public LabelPresentation Labels { get; init; } = LabelPresentation.Adaptive;
 
     public override View Drawn(Context context) {
         Seq<Destination> shown = toSeq(Destinations.DistinctBy(static destination => destination.Key))
@@ -42,9 +45,10 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             Ordered = Ordered,
             Removable = Removable,
         };
-        View tabs = (shown.Exists(static destination => destination.Face.Icon.IsSome)
-            ? new Fitted(Tablist(face => Faced(face), items => new Flex(Axis, items) { Gap = Gap.Row }), Tablist(face => Faced(face, compact: true), Overflowed))
-            : Tablist(face => Faced(face), Overflowed)).Stretched(Axis);
+        bool fits = Labels != LabelPresentation.IconOnly && Labels != LabelPresentation.Labeled && shown.Exists(static destination => destination.Face.Icon.IsSome);
+        View tabs = (fits
+            ? new Fitted(Tablist(compact: false, items => new Flex(Axis, items) { Gap = Gap.Row }), Tablist(compact: true, Overflowed))
+            : Tablist(Labels == LabelPresentation.IconOnly, Overflowed)).Stretched(Axis);
         return (from key in active
                 from content in byKey[key].Content
                 select new Flex(Axis.Cross, tabs, new Layers(content().Grown()) {
@@ -52,8 +56,8 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                     Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = Some(key) },
                 }.Grown()) { Gap = Gap.Row }.Grown()).IfNone(tabs);
 
-        View Tablist(Func<Item<Key>, View> draw, Func<Seq<View>, View> container)
-            => choice.Drawn(member => container(shown.Map((destination, index) => member(Tab(destination, index, draw), destination.Key)))) with {
+        View Tablist(bool compact, Func<Seq<View>, View> container)
+            => choice.Drawn(member => container(shown.Map((destination, index) => member(Tab(destination, index, compact), destination.Key)))) with {
                 Style = StyleRole.TabList,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.TabList,
@@ -67,13 +71,14 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
                 Kept = toHashSet((active || shown.Head.Map(static destination => destination.Key)).ToSeq()),
             };
 
-        Flex Tab(Destination destination, int index, Func<Item<Key>, View> draw) {
+        Flex Tab(Destination destination, int index, bool compact) {
             (Key key, Item<Key> face) = destination;
             bool selected = active == Some(key);
-            return new(PhysicalAxis.Horizontal, draw(face).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
+            return new(PhysicalAxis.Horizontal, Faced(face, compact).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
                 .Map(order => Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
                 Style = StyleRole.Tab,
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Some(face.Name).Filter(_ => compact && face.Icon.IsSome)) },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Tab,
                     Label = face.Name,

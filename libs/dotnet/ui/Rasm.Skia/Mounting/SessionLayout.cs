@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -15,6 +16,8 @@ namespace Rasm.Skia.Mounting;
 public sealed partial class PanelState {
     public static readonly PanelState Docked = new(nameof(Docked));
     public static readonly PanelState Undocked = new(nameof(Undocked));
+    [Description("One tool open beside the icon that opened it")]
+    public static readonly PanelState Flyout = new(nameof(Flyout));
     public static readonly PanelState Collapsed = new(nameof(Collapsed));
     public static readonly PanelState Closed = new(nameof(Closed));
 }

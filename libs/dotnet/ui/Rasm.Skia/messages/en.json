@@ -18,6 +18,8 @@
     "Share.Hold": "Hold \u2068{item}\u2069",
     "Panel.Show": "Show panel",
     "Panel.Hide": "Hide panel",
+    "Panel.Dock": "Dock panel",
+    "Panel.Float": "Float panel over the view",
     "Labels.Resize": "Resize label column",
     "Back": "Back",
     "Next": "Next",

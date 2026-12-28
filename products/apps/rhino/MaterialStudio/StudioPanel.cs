@@ -18,8 +18,10 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Commands;
 
@@ -71,12 +73,18 @@ internal static class StudioTools {
 
 [Guid("1d198876-8f59-4244-8826-48cca927f102")]
 internal static class StudioPanel {
-    internal static PanelDefinition<StudioState> Interface { get; } = new(new Interface<StudioState>(StudioTools.All) {
-        Switcher = new Arrangement.Tabs(),
-        Collapses = false,
+    private static readonly Seq<Seq<PanelPart>> s_sheet = [[PanelPart.Search, PanelPart.Dock], [PanelPart.Content], [PanelPart.Divider], [PanelPart.Actions]];
+
+    internal static PanelDefinition<StudioState> Interface { get; } = new(new Interface<StudioState>(StudioTools.All.Map(static tool => tool with { Search = new() { Prompt = tool.Help || Some(tool.Name) } })) {
+        Docked = new(new Place.Panel()) { Lines = [[PanelPart.Switcher], .. s_sheet], Gap = Gap.Inset },
+        Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
+            Lines = s_sheet,
+            Gap = Gap.Inset,
+            Width = new Sizing.Share(Fraction.Create(0.45f)) { Limits = new Limits(new StyleLength(240f), new StyleLength(300f)) },
+            MaxHeight = Fraction.Create(2f / 3f),
+        },
+        Collapsed = None,
         WhileHeld = Some(Fraction.MinValue),
-        Panel = Some(ToolSheet.Drawn),
-        UndockedAt = new(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true },
         Panes = [MaterialBar.Overlay],
         Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, MaterialBar.Original, Comparison.Flick],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
@@ -119,8 +127,6 @@ internal static class StudioPanel {
         => from docked in Definition.Host.Visible(doc, isSelectedTab: false)
            from opened in Arranged(doc, layout => layout with { Tool = tool, Panel = docked ? PanelState.Docked : PanelState.Undocked })
            select opened;
-
-    internal static IO<Unit> Dock(RhinoDoc doc, bool docked) => Arranged(doc, layout => layout with { Panel = docked ? PanelState.Docked : PanelState.Undocked });
 
     internal static IO<Unit> Close(RhinoDoc doc)
         => StudioState.Bring(doc, static bench => bench with { Tried = None, Hovered = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });

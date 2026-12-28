@@ -25,6 +25,8 @@ public sealed record RowAppearance : IconAppearance {
     public Option<Arrangement> Arrangement { get; init; }
     public Option<FieldControl> Control { get; init; }
     public Option<FieldSamples> Samples { get; init; }
+    [Description("What a button of the row shows, in place of its icon and name")]
+    public Option<RowFace> Face { get; init; }
     [Description("Changes to the row a form makes for this field, after those of the form's own style")]
     public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
 
@@ -35,7 +37,8 @@ public sealed record RowAppearance : IconAppearance {
             _ => new RowAppearance(),
         }).IfNone(static () => new RowAppearance());
 
-    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope) => this with { Samples = Samples.Map(held => held.Under(scope)) };
+    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
+        => this with { Samples = Samples.Map(held => held.Under(scope)), Face = Face.Map(held => held.Under(scope)) };
 }
 
 public sealed record ItemAppearance : IconAppearance {
@@ -64,6 +67,17 @@ public abstract record FieldSamples {
     private protected FieldSamples(int count) => Count = count;
 
     internal abstract FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
+}
+
+public abstract record RowFace {
+    private protected RowFace() { }
+
+    internal abstract RowFace Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
+}
+
+public sealed record RowFace<TState>(Func<TState, View> Draw) : RowFace where TState : notnull {
+    internal override RowFace Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
+        => scope is StateScope<TOuter, TState> held ? new RowFace<TOuter>(outer => held.Read(outer).Map(Draw).IfNone(View.Empty)) : this;
 }
 
 public sealed record FieldSamples<TState>(int Count, Func<TState, Option<ItemPicture>> Picture) : FieldSamples(Count) where TState : notnull {
@@ -123,6 +137,11 @@ public static class Appearances {
             => field with {
                 Appearance = RowAppearance.Of(field) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
             };
+    }
+
+    extension<TRow, TState>(TRow row) where TRow : Row<TState> where TState : notnull {
+        public TRow Faced(Func<TState, View> face)
+            => row with { Appearance = RowAppearance.Of(row) with { Face = Some<RowFace>(new RowFace<TState>(face)) } };
     }
 
     // --- [ITEMS]
