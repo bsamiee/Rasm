@@ -597,7 +597,7 @@ auto waypoints(std::span<const field_waypoint> rows) -> glz::generic {
 
 auto fitted(const glz::generic& value, const std::string& place) -> std::expected<glz::generic, Refusal> {
     Scroll_drawing design{};
-    const auto description = glz::write_json(value).value_or(std::string{});
+    const auto description = printed(value, 0UZ);
     const auto fault = glz::read_json(design, description);
     const auto contour = [](const std::string& svg, const std::string& at, const auto& draw) static {
         return traced(svg, at).and_then([&](const auto& rows) {
@@ -620,7 +620,7 @@ auto fitted(const glz::generic& value, const std::string& place) -> std::expecte
         };
         return !storage.empty() && write(storage) == storage.size() ? std::expected<glz::generic, Refusal>{drawn()} : refused(material_refusal_unfit, place, "cannot draw this scroll");
     };
-    return fault ? unfit(value, place, ", expected a scroll, a region of SVG path data and optionally a leaf and a unit in meters")
+    return fault ? refused(material_refusal_unfit, place, glz::format_error(fault, description))
                  : contour(
                        design.region, place + ".region", [&](const vector_paths& panel) { return contour(design.leaf, place + ".leaf", [&](const vector_paths& leaf) { return made(panel, leaf); }); });
 }
