@@ -9,10 +9,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <string_view>
 
 #include "functions.hpp"
 
@@ -107,6 +109,24 @@ TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits
     other.lanes[specular_weight] = (dark & 2U) != 0U ? 0.0F : 1.0F;
     CAPTURE(dark, share, one.lanes[roughness], other.lanes[roughness]);
     CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
+}
+
+TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
+    constexpr std::size_t side = 192;
+    constexpr float width = 96.0F;
+    const auto [name, marks] = GENERATE(table<std::string_view, functions::Marks>(
+        {{"sparse", {.share = 0.2F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U}},
+            {"crowded", {.share = 4.0F, .easing = 0.6F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 2U}},
+            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F, .halvings = 0U}}}));
+    const auto mean = [&](const float texel) {
+        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
+        const auto depths = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
+        return std::ranges::fold_left(depths, 0.0F, std::plus{}) / static_cast<float>(side * side);
+    };
+    const float fine = mean(0.05F);
+    const auto texel = GENERATE(0.3F, 0.7F, 1.5F, 48.0F);
+    CAPTURE(name, texel, fine);
+    CHECK(std::abs(mean(texel) / fine - 1.0F) < 0.12F);
 }
 
 TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {

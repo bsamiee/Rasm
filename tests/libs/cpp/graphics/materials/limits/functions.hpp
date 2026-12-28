@@ -28,6 +28,14 @@ struct Plane {
     std::array<float, 3> outward;
 };
 
+struct Marks {
+    float share;
+    float easing;
+    float stretch;
+    float contrast;
+    std::uint32_t halvings;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rounds(std::uint32_t wanted) -> std::uint32_t;
@@ -39,6 +47,8 @@ auto octaves(Octaves spectrum) -> std::uint32_t;
 auto octave_limit() -> std::uint32_t;
 
 auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
+
+auto pressed(const Marks& marks, std::array<float, 2> at, float texel) -> float;
 
 auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 

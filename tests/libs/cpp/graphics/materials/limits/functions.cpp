@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "graphics/materials/aggregates/marks.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -29,6 +30,23 @@ auto octave_limit() -> std::uint32_t { return metal_octaves_limit_count; }
 
 auto mixed(const Surface& first, const Surface& second, const float share) -> Surface {
     return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(metal_surface_properties, first), __builtin_bit_cast(metal_surface_properties, second), share));
+}
+
+auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> float {
+    const material_marks struck{
+        .clustering = {.reach = float3(2.5F, 2.5F, 0.0F), .contrast = marks.contrast},
+        .share = marks.share,
+        .size = 1.0F,
+        .least = 0.5F,
+        .abundance = 1.0F,
+        .depth = 0.25F,
+        .easing = marks.easing,
+        .stretch = marks.stretch,
+        .turn = 0.5F,
+        .halvings = marks.halvings,
+        .seed = 7U
+    };
+    return -struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}).rise.value;
 }
 
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {
