@@ -1,28 +1,6 @@
 [
-    {
-        "name": "concrete-tile",
-        "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "bond": "stack", "lap": [0, 0.045], "crown": { "base": "ribbed", "rise": [0, 0.007], "rolls": 2, "share": 0.18 } },
-            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.175, 0.141, 0.112] }, "pitch": 0.005, "speckle": 0.23, "mottle": 0.018 } }
-        ]
-    },
-    {
-        "name": "terracotta-tiles",
-        "reference": "Roofing Terracotta 2_Textures",
-        "width": 2.0,
-        "formed": [
-            {
-                "stage": "material_fired_clay",
-                "base": "plain_tile",
-                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.155, 0.077, 0.038] }, "mottle": 0.065, "relief": 0.00027 } } } },
-                "kiln": { "arris": 45, "base": "even" },
-                "units": { "size": [0.164, 0.333], "lap": [0, 0.034], "bond": "running", "lots": ["red", "salmon"] }
-            },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.26, 0.24, 0.25] } } }
-        ]
-    },
+    {"name": "concrete-tile", "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "interlocking_tile"}, {"stage": "material_concrete", "base": "washed_sand", "matrix": {"body": {"color": [0.175, 0.141, 0.112]}, "pitch": 0.005, "speckle": 0.23, "mottle": 0.018}}]},
+    {"name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{"stage": "material_fired_clay", "base": "plain_tile"}]},
     {
         "name": "polyhaven-bitumen",
         "reference": "Bitumen_Poly Haven",
@@ -122,27 +100,7 @@
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 }
         ]
     },
-    {
-        "name": "slate",
-        "reference": "Slate Roofing 1_Textures",
-        "width": 1.5,
-        "formed": [
-            { "stage": "material_units", "base": "fish_scale_slates", "angle": 3.141593, "size": [0.185, 0.234] },
-            {
-                "stage": "material_rock",
-                "base": "slate",
-                "slabs": { "dip": 0.06 },
-                "splitting": { "walls": { "amplitude": 0 } },
-                "minerals": { "mica": { "body": { "color": [0.084, 0.078, 0.07] } }, "quartz": { "body": { "color": [0.115, 0.108, 0.093] } } },
-                "veins": [],
-                "strata": { "slate": { "lamination": 0.26 } },
-                "mottle": { "size": 0.091, "contrast": 0.63, "stretch": 2.2 }
-            },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.22] } } },
-            { "stage": "material_growth", "base": "verrucaria", "years": { "age": 4 }, "cover": { "thickness": 0.00003 } },
-            { "stage": "material_stain", "base": "rained" }
-        ]
-    },
+    {"name": "slate", "reference": "Slate Roofing 1_Textures", "width": 1.5, "formed": [{"stage": "material_units", "base": "fish_scale_slates", "angle": 3.14159}, {"stage": "material_rock", "base": "slate"}, {"stage": "material_shade_variation", "base": "slight", "shades": {"pieces": {"spread": [0.22, 0.22, 0.22]}}}, {"stage": "material_growth", "base": "verrucaria", "years": {"age": 4}, "cover": {"thickness": 3e-05}}, {"stage": "material_stain", "base": "rained"}]},
     {
         "name": "thatch-reed",
         "reference": "Norfolk Reed Thatched Roof_10910_Poliigon",
