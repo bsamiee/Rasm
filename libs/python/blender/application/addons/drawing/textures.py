@@ -2,6 +2,7 @@
 
 from enum import auto, Flag
 from functools import partial
+from itertools import accumulate
 from typing import Literal
 
 import bpy
@@ -68,6 +69,31 @@ def uploaded(
     return ensure_gpu().bind(lambda _: bpy_call(gpu.types.GPUTexture, transfer))
 
 
+def repeating_texture(plane: NDArray[numpy.float32], /) -> Outcome[gpu.types.GPUTexture]:
+    """Uploads rows of RGBA, top row first, to repeat to every side.
+
+    Returns:
+        Layers of one size, each averaged over twice the texels of the one before, up to the shorter side, as Blender makes an add-on's texture none of the smaller copies a far surface is read from.
+    """
+
+    def transfer() -> gpu.types.GPUTexture:
+        height, width = plane.shape[:2]
+        steps = (1 << level for level in range(max(1, min(height, width)).bit_length() - 1))
+        layers = numpy.stack(tuple(accumulate(steps, _softened, initial=numpy.asarray(plane[::-1], numpy.float32))))
+        texture = gpu.types.GPUTexture((width, height), layers=len(layers), format="RGBA16F", data=gpu.types.Buffer("FLOAT", layers.shape, memoryview(layers)))
+        texture.extend_mode("REPEAT")
+        texture.mipmap_mode(use_mipmap=False, use_filter=True)
+        return texture
+
+    return ensure_gpu().bind(lambda _: bpy_call(gpu.types.GPUTexture, transfer))
+
+
+def _softened(held: NDArray[numpy.float32], step: int, /) -> NDArray[numpy.float32]:
+    """Averages each texel with those a step below, to the left and both, round the edges."""
+    beside = held + numpy.roll(held, step, axis=1)
+    return (beside + numpy.roll(beside, step, axis=0)) / 4.0
+
+
 def ensure_gpu() -> Outcome[None]:
     """Starts the GPU context a background run lacks. A windowed session has one."""
     return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, BlenderReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
@@ -75,4 +101,4 @@ def ensure_gpu() -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TexelEncoding", "ensure_gpu", "image_texture", "uploaded"]
+__all__ = ["TexelEncoding", "ensure_gpu", "image_texture", "repeating_texture", "uploaded"]

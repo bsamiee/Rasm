@@ -145,6 +145,12 @@ def xyz_to_oklab(tristimulus: NDArray[numpy.float32 | numpy.float64]) -> NDArray
     return numpy.asarray(numpy.cbrt(lms) @ colour.models.oklab.MATRIX_2_LMS_TO_LAB.T, dtype=numpy.float64)
 
 
+def oklab_to_xyz(lab: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float64]:
+    """Converts Björn Ottosson Oklab `(L, a, b)` to CIE D65 XYZ tristimulus."""
+    lms = numpy.asarray(lab, dtype=numpy.float64) @ colour.models.oklab.MATRIX_2_LAB_TO_LMS.T
+    return numpy.asarray(numpy.power(lms, 3) @ colour.models.oklab.MATRIX_1_LMS_TO_XYZ.T, dtype=numpy.float64)
+
+
 # --- [TRANSFER_FUNCTIONS]
 
 
@@ -182,6 +188,7 @@ __all__ = [
     "coordinates",
     "diagram_extent",
     "observer",
+    "oklab_to_xyz",
     "spectral_locus",
     "spectral_samples",
     "srgb_eotf",

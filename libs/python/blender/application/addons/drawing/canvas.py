@@ -15,8 +15,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.drawing.framebuffer import Blend, blended, mapped, matrices, read_pixels
-from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, shaded, Shader
+from rasm.addons.drawing.framebuffer import Blend, blended, depth_tested, mapped, matrices, read_pixels
+from rasm.addons.drawing.shaders import box_program, floats, Geometry, geometry_program, on_gpu, pictured_batch, pictured_program, PicturedFaces, shaded, Shader
 from rasm.addons.drawing.text import line_heights, set_lines, Shadow, TextStyle, typeset, WIDGET_TEXT
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.rectangles import Rect
@@ -240,6 +240,23 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         shaded(_GRADIENT, rect, blend="ALPHA_PREMULT", lowColor=bottom, highColor=top)
 
     # --- [IMAGES]
+
+    def covered(self, faces: PicturedFaces, picture: gpu.types.GPUTexture, /, *, matrix: mathutils.Matrix, span: tuple[float, float]) -> None:
+        """Lays a picture of `repeating_texture` over faces of the 3D View in place of what they show, once more after every `span` lengths to the right and up.
+
+        `matrix` brings the faces into the world. What stands before them hides the picture too. The overlay takes draw type `POST_VIEW`.
+        """
+        match self.region.data:
+            case bpy.types.RegionView3D(is_perspective=perspective) if len(faces.positions):
+                program, batch = pictured_program(), pictured_batch(faces)
+                with matrices(), blended("ALPHA_PREMULT"), depth_tested():
+                    gpu.matrix.multiply_matrix(matrix)
+                    program.uniform_float("span", span)
+                    program.uniform_float("nearer", 2.0**-9 if perspective else 2.0**-19)
+                    program.uniform_sampler("picture", picture)
+                    batch.draw(program)
+            case _:
+                return
 
     @staticmethod
     def shade(shader: Shader, rect: Rect, /, *, blend: Blend = "ALPHA_PREMULT", **values: float | Sequence[float] | gpu.types.GPUTexture) -> None:

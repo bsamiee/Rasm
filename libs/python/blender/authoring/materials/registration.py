@@ -27,6 +27,7 @@ from rasm.materials.interchange.commands import DOCUMENT, export_materialx, impo
 from rasm.materials.texture_maps.imports import import_texture_set, PhotographPanel, Photographs, repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
+from rasm.materials.trials import MaterialTrialRow
 from rasm.records.faults import Outcome
 from rasm.textures.materials.listing import Listing, packaged_listing
 
@@ -78,6 +79,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             self.processes,
             design,
             PhotographPanel(self.photographs),
+            MaterialTrialRow(),
             Append(target=MATERIAL_MT_context_menu, items=menus),
             Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text=f"MaterialX ({DOCUMENT})"),)),
             Append(target=TOPBAR_MT_file_export, items=(Button(export_materialx, text=f"MaterialX ({DOCUMENT})"),)),

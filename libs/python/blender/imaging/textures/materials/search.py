@@ -17,7 +17,7 @@ import PyOpenColorIO
 
 from rasm.bindings.library import Handle
 from rasm.bindings.listing import installed
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB, oklab_to_xyz, xyz_to_oklab
 from rasm.rasters.files.buffers import applied, premultiplied, reduced, rgba, srgb_curve, unassociated
 from rasm.rasters.files.images import opened, read_display
 from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
@@ -30,6 +30,7 @@ from rasm.textures.materials.listing import Plane, Preset, Role, Stage, stated
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 from rasm.textures.materials.programs import Tile
 from rasm.textures.materials.texture_sets import read_plane
+from rasm.textures.photographs import SurfacePart
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -56,13 +57,14 @@ class Appearance(msgspec.Struct, frozen=True):
     width: float = 0.0
 
     @classmethod
-    def of(cls, library: MaterialLibrary, picture: Path | Plane, /, *, width: float | None = None) -> Outcome[Self]:
+    def of(cls, library: MaterialLibrary, picture: Path | Plane, /, *, part: SurfacePart | None = None, width: float | None = None) -> Outcome[Self]:
         """Measures a photograph or any other picture.
 
         Args:
             library: Library whose looks it is compared with, on a machine that can form no material too.
             picture: Image file, read upright in the colors its profile states, or rows of pixels from the top in linear Rec.709. A lane after the color says how far a pixel counts, 0 for one to leave out, as does what is transparent in a file.
-            width: Meters it spans, which lets a search tell a large pattern from a small one.
+            part: What of an image file is the surface, all of it by default.
+            width: Meters it spans, or that part of it, which lets a search tell a large pattern from a small one.
 
         Returns:
             Its appearance, or a fault for a file that cannot be read or a picture without a pixel that counts.
@@ -76,7 +78,7 @@ class Appearance(msgspec.Struct, frozen=True):
             return answer.map(lambda _: cls(_lanes(held.colors, held.color_count), _lanes(held.octaves, held.octave_count), held.finest, held.width))
 
         if isinstance(picture, Path):
-            return _photographed(picture).bind(measured)
+            return _photographed(picture, part).bind(measured)
         if picture.ndim != 3 or not picture.size:
             return Error(Fault.of(Reason.OUTSIDE, "picture", picture.shape, member="rows and columns of colors"))
         return _averaged(premultiplied(rgba(numpy.asarray(picture, numpy.float32), alpha_channel=1 if picture.shape[-1] == 2 else None))).bind(measured)
@@ -93,6 +95,13 @@ class Appearance(msgspec.Struct, frozen=True):
     def palette(self) -> tuple[tuple[float, ...], ...]:
         """Its colors one by one, each with its lightness, green to red, blue to yellow and share."""
         return tuple(batched(self.colors, 4, strict=True))
+
+    @property
+    def shares(self) -> Mapping[tuple[float, float, float], float]:
+        """Its colors in linear Rec.709, each with how much of the picture it covers, as `of_colors` takes them."""
+        held = numpy.array(self.palette, numpy.float64).reshape(-1, 4)
+        light = numpy.maximum(oklab_to_xyz(held[:, :3]) @ BT709_XYZ_TO_RGB.T, 0.0)
+        return {(red, green, blue): share for (red, green, blue), share in zip(light.tolist(), held[:, 3].tolist(), strict=True)}
 
 
 # --- [DIFFERENCES]
@@ -454,8 +463,8 @@ class _Looks(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _photographed(path: Path, /) -> Outcome[Plane]:
-    """Averages the light of an upright picture down, a file with transparency read over black and over white, as what the two differ by is what a pixel lets through."""
+def _photographed(path: Path, part: SurfacePart | None, /) -> Outcome[Plane]:
+    """Averages the light of an upright picture down, or of a part of it, a file with transparency read over black and over white, as what the two differ by is what a pixel lets through."""
 
     def lit(ground: float, /) -> Outcome[Plane]:
         def averaged(codes: NDArray[numpy.uint8], /) -> Outcome[Plane]:
@@ -463,6 +472,12 @@ def _photographed(path: Path, /) -> Outcome[Plane]:
 
         return read_display(path, background=ground).bind(averaged)
 
+    def weighed(codes: NDArray[numpy.uint8], /) -> Outcome[Plane]:
+        lanes = numpy.divide(codes, 255, dtype=numpy.float32)
+        return _averaged(premultiplied(numpy.dstack((applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), lanes[..., :3]), lanes[..., 3:]))))
+
+    if part is not None and not part.is_whole:
+        return part.read(path, shorter=2 * _SHORTER).bind(weighed)
     whole = opened(path, lambda image: Ok(image.spec().alpha_channel < 0))
     return whole.bind(lambda opaque: lit(0.0) if opaque else combined(lit(0.0), lit(1.0)).map(lambda black, white: numpy.dstack((black, 1.0 - (white - black)[..., :1]))))
 

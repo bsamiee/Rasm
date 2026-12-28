@@ -56,6 +56,13 @@ _PLACEMENTS: Final[Mapping[str, str]] = MappingProxyType({
 """,
 })
 
+_TO_FRAMEBUFFER: Final = """
+vec3 to_framebuffer(vec3 displayColor) {
+    vec3 c = max(displayColor, vec3(0.0));
+    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : displayColor;
+}
+"""
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Primitive = Literal["POINTS", "LINES", "LINE_STRIP", "TRIS"]
@@ -105,6 +112,19 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True
         return numpy.arange(len(self.positions), dtype=numpy.uint32) if self.indices is None else self.indices.ravel()
 
 
+class PicturedFaces(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
+    """Triangles in space for a picture to repeat over. The GPU copy is made at the first draw and released with the faces or with the drawings that use it.
+
+    - `positions`: `(corners, 3)`, three corners one after another for each triangle
+    - `places`: `(corners, 2)` lengths to the right and up on the picture
+    - `light`: `(corners,)` share of the picture's light each corner shows
+    """
+
+    positions: NDArray[numpy.float32]
+    places: NDArray[numpy.float32]
+    light: NDArray[numpy.float32]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [SHADING]
@@ -150,11 +170,8 @@ def _quad_program(info: gpu.types.GPUShaderCreateInfo, stage: gpu.types.GPUStage
     info.push_constant("BOOL", "srgbTarget")
     info.vertex_source(vertex)
     info.fragment_source(
-        """
-vec3 to_framebuffer(vec3 displayColor) {
-    vec3 c = max(displayColor, vec3(0.0));
-    return srgbTarget ? mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)) : displayColor;
-}
+        _TO_FRAMEBUFFER
+        + """
 vec2 pixel_units(vec2 interpolated) {
     vec2 dx = dFdx(interpolated);
     vec2 dy = dFdy(interpolated);
@@ -240,12 +257,52 @@ void main() {{
     return _quad_program(info, stage, vertex, f"void main() {{ {cut} fragColor = vec4(to_framebuffer(shade.rgb), shade.a * {coverage}); }}")
 
 
+@cache
+def pictured_program() -> gpu.types.GPUShader:
+    """Builds the program that repeats a picture over faces, between the two of its softened copies nearest to how small it shows. The faces come closer by a share of the depth, so they hide those they lie on and nothing before them."""
+    stage = gpu.types.GPUStageInterfaceInfo("pictured_faces")
+    stage.smooth("VEC2", "place")
+    stage.smooth("FLOAT", "lit")
+    info = gpu.types.GPUShaderCreateInfo()
+    for slot, (kind, name) in enumerate((("VEC3", "position"), ("VEC2", "spot"), ("FLOAT", "light"))):
+        info.vertex_in(slot, kind, name)
+    info.vertex_out(stage)
+    info.fragment_out(0, "VEC4", "fragColor")
+    for kind, name in (("MAT4", "ModelViewProjectionMatrix"), ("VEC2", "span"), ("FLOAT", "nearer"), ("BOOL", "srgbTarget")):
+        info.push_constant(kind, name)
+    info.sampler(0, "FLOAT_2D_ARRAY", "picture")
+    info.vertex_source("""
+void main() {
+    place = spot / span;
+    lit = light;
+    gl_Position = ModelViewProjectionMatrix * vec4(position, 1.0);
+    gl_Position.z -= (gl_Position.w - gl_Position.z) * nearer;
+}
+""")
+    info.fragment_source(
+        _TO_FRAMEBUFFER
+        + """
+void main() {
+    vec3 extent = vec3(textureSize(picture, 0));
+    vec2 across = dFdx(place) * extent.xy;
+    vec2 up = dFdy(place) * extent.xy;
+    float level = clamp(0.5 * log2(max(max(dot(across, across), dot(up, up)), 1.0)), 0.0, extent.z - 1.0);
+    vec4 texel = mix(texture(picture, vec3(place, floor(level))), texture(picture, vec3(place, ceil(level))), fract(level));
+    vec3 seen = max(texel.rgb / max(texel.a, 1e-4) * lit, vec3(0.0));
+    vec3 color = mix(seen * 12.92, 1.055 * pow(seen, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), seen));
+    fragColor = vec4(to_framebuffer(color) * texel.a, texel.a);
+}
+"""
+    )
+    return gpu.shader.create_from_info(info)
+
+
 # --- [LIFETIMES]
 
 
 def release_shaders() -> None:
     """Forgets the programs and uploads, while the GPU context they were made in still stands."""
-    held = (_compiled, box_program, geometry_program, uploads)
+    held = (_compiled, box_program, geometry_program, pictured_program, uploads, pictured_uploads)
     if any(made.cache_info().currsize for made in held):
         gpu.shader.unbind()
     for made in held:
@@ -256,6 +313,20 @@ def release_shaders() -> None:
 def uploads() -> WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]]:
     """Returns the GPU copies of the geometry still in use, each with its number of points, lines or triangles."""
     return WeakKeyDictionary()
+
+
+@cache
+def pictured_uploads() -> WeakKeyDictionary[PicturedFaces, gpu.types.GPUBatch]:
+    """Returns the GPU copies of the faces still in use."""
+    return WeakKeyDictionary()
+
+
+def pictured_batch(faces: PicturedFaces, /) -> gpu.types.GPUBatch:
+    """Returns the GPU copy of some faces, making it once."""
+    copies = pictured_uploads()
+    if (held := copies.get(faces)) is not None:
+        return held
+    return copies.setdefault(faces, batch_for_shader(pictured_program(), "TRIS", {"position": faces.positions, "spot": faces.places, "light": faces.light}))
 
 
 def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
@@ -285,4 +356,4 @@ def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Geometry", "Shader"]
+__all__ = ["Geometry", "PicturedFaces", "Shader"]

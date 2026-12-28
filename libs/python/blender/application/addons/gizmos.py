@@ -24,6 +24,7 @@ from rasm.addons.operators.modal import Press, Travel
 from rasm.addons.operators.operator import Flags
 from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by, Keyed
+from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.addons.theme import display_color, Metrics, Shade, Theme
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
@@ -264,7 +265,10 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
 
 
 class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
-    """Gizmos of one editor region over a state read each redraw."""
+    """Gizmos of one editor region over a state read each redraw.
+
+    `highlighted` hears from the main loop which of the gizmos the pointer came to in a region, by its place, and none once it left them.
+    """
 
     space: "rna_enums.SpaceTypeItems"
     gizmos: tuple[Gizmo[S], ...]
@@ -272,6 +276,7 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
     region: "rna_enums.RegionTypeItems" = "WINDOW"
     condition: Condition | None = None
     keymap: str | None = None
+    highlighted: Callable[[Addon, AreaRef, int | None], Outcome[None]] | None = None
     options: frozenset[Literal["3D", "SCALE", "DEPTH_3D", "SELECT", "PERSISTENT", "SHOW_MODAL_ALL", "EXCLUDE_MODAL", "TOOL_INIT", "TOOL_FALLBACK_KEYMAP", "VR_REDRAWS"]] = frozenset({"PERSISTENT"})
 
     @property
@@ -301,10 +306,14 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
 
         class Drawn(bpy.types.GizmoGroup):
             _live: dict[int, _LiveGizmo[S]]
+            _places: dict[int, int]
+            _lit: int | None
 
             @override
             def setup(self, context: bpy.types.Context) -> None:
-                self._live = {held.gizmo.as_pointer(): held for build in builders for held in build(self).to_list()}
+                built = tuple((place, held) for place, build in enumerate(builders) for held in build(self).to_list())
+                self._live, self._lit = {held.gizmo.as_pointer(): held for _, held in built}, None
+                self._places = {held.gizmo.as_pointer(): place for place, held in built}
 
             @override
             def refresh(self, context: bpy.types.Context) -> None:
@@ -317,6 +326,21 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
                 theme = Theme(space=group.space, region=group.region, preferences=metrics.preferences)
                 for held in self._live.values():
                     held.draw(addon, theme, metrics.theme.user_interface, state)
+                if group.highlighted is not None:
+                    self._told(context, group.highlighted)
+
+            def _told(self, context: bpy.types.Context, hears: Callable[[Addon, AreaRef, int | None], Outcome[None]]) -> None:
+                """Passes a change of the highlight on once the drawing is over, as nothing drawn now can redraw a region."""
+                lit = next((self._places[address] for address, held in self._live.items() if held.gizmo.is_highlight and not held.gizmo.hide), None)
+                if lit == self._lit:
+                    return
+                self._lit = lit
+
+                def told(at: AreaRef) -> Outcome[float | None]:
+                    return hears(addon, at, lit).map(lambda _: None)
+
+                for ref in EditorArea.current(context).to_option().bind(lambda at: at.region_ref).to_list():
+                    addon.scheduler.repeat(partial(told, ref), persistent=False)
 
             @override
             def invoke_prepare(self, context: bpy.types.Context, gizmo: bpy.types.Gizmo) -> None:
