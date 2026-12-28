@@ -24,9 +24,9 @@ foreach(language IN ITEMS C CXX OBJC OBJCXX)
     set(CMAKE_${language}_VISIBILITY_PRESET hidden)
 endforeach()
 
-# --- [COMPILER_FLAGS]
+# --- [TARGET_OPTIONS]
 
-add_compile_options(
+set(native_compile_options
     -Weverything
     -Wno-align-mismatch
     -Wno-c++98-compat-pedantic
@@ -49,9 +49,9 @@ add_compile_options(
     "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
 )
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$" OR x86_64 IN_LIST CMAKE_OSX_ARCHITECTURES)
-    add_compile_options(-fmax-type-align=8)
+    list(APPEND native_compile_options -fmax-type-align=8)
 endif()
-add_link_options("$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>")
+set(native_link_options "$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fobjc-link-runtime>")
 
 # --- [THIN_LTO]
 
@@ -76,8 +76,8 @@ if(TOOLCHAIN_LTO)
         list(APPEND lto_link "LINKER:--thinlto-cache-dir=${TOOLCHAIN_LTO_CACHE_DIR}" "LINKER:--thinlto-cache-policy=${lto_policy}")
     endif()
     list(TRANSFORM lto_link REPLACE "^(.+)$" "$<$<CONFIG:Release>:\\1>")
-    add_compile_options("$<$<AND:$<CONFIG:Release>,$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,STATIC_LIBRARY>>>:-flto=thin>")
-    add_link_options(${lto_link})
+    list(APPEND native_compile_options "$<$<AND:$<CONFIG:Release>,$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,STATIC_LIBRARY>>>:-flto=thin>")
+    list(APPEND native_link_options ${lto_link})
 endif()
 
 # --- [SEARCH_PATHS]
