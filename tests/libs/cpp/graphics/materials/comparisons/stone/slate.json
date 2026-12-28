@@ -13,12 +13,7 @@
                 "veins": { "healed": { "spacing": 0.61, "width": 0.0028, "fractures": { "filling": { "body": { "base": "clouded_calcite", "color": [0.158, 0.102, 0.055] } } } } },
                 "veils": { "size": 0.016, "stretch": 2, "contrast": 0.87, "hurst": 0.52 }
             },
-            {
-                "stage": "material_fractures",
-                "base": "weathering",
-                "network": { "spacing": 0.34, "length": 0.56, "depth": 0.038, "aperture": 0.0054, "segment": 0.13, "share": 0.77, "bend": 0.18, "branches": 2, "turn": 0.53, "attitude": { "strike": 1.51 } },
-                "filling": { "opacity": 0.2 }
-            },
+            { "stage": "material_fractures", "base": "weathering", "network": { "spacing": 0.34, "length": 0.56, "depth": 0.038, "aperture": 0.0054, "segment": 0.13, "share": 0.77, "bend": 0.18, "branches": 2, "turn": 0.53, "attitude": { "strike": 1.51 } }, "filling": { "opacity": 0.2 } },
             { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.34, 0.35, 0.37] }, "aged": { "color": [0.115, 0.119, 0.135] } }, "fronts": { "sites": { "spacing": 0.168 } }, "thickness": 0.00037 } },
             { "stage": "material_growth", "base": "map_lichen", "cover": { "matter": { "fresh": { "color": [0.197, 0.097, 0.043] }, "aged": { "color": [0.072, 0.045, 0.02] } }, "fronts": { "sites": { "spacing": 0.176 }, "seed": 31 }, "thickness": 0.00043 } }
         ]

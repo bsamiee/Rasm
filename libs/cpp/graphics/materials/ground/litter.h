@@ -248,8 +248,9 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
         const float tone = fallen.spread > 0.0F ? metal::exp(variety * stray.value) : lognormal(variety, normal_quantile(own.drawn(2U).y));
         const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
         const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
-        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(
-            shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? saturate(0.5F + stray * metal::rsqrt(12.0F)) * (own.size * piece.thickness) + at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
+        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(shape,
+            shape.edge + piece.broken(own, figured),
+            fallen.spread > 0.0F ? saturate(0.5F + stray * metal::rsqrt(12.0F)) * (own.size * piece.thickness) + at.unresolved_slopes(metal::length_squared(slopes) / 3.0F) : shape.rise);
         return fallen.laid(beneath, matrix.colored(tinted(face, float3(tone)))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
     });
 }

@@ -36,16 +36,7 @@
         "reference": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "random_rubble",
-                "size": [0.196, 0.102],
-                "joint": [0.016, 0.015],
-                "tolerance": "rubble",
-                "crown": { "base": "split_courses", "rise": [0.008, 0.007] },
-                "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.012, "corner": 0.012 },
-                "depth": 0.047
-            },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.196, 0.102], "joint": [0.016, 0.015], "tolerance": "rubble", "crown": { "base": "split_courses", "rise": [0.008, 0.007] }, "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.012, "corner": 0.012 }, "depth": 0.047 },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
@@ -63,11 +54,7 @@
             {
                 "stage": "material_growth",
                 "base": "lichen",
-                "cover": {
-                    "thickness": 0.00046,
-                    "fronts": { "preference": { "least": 0.97, "clustering": 1.84, "cluster": 0.161, "seam": 1.4, "moisture": 0.67 }, "sites": { "spacing": 0.059 } },
-                    "matter": { "fresh": { "color": [0.096, 0.094, 0.062] }, "aged": { "color": [0.047, 0.045, 0.031] } }
-                }
+                "cover": { "thickness": 0.00046, "fronts": { "preference": { "least": 0.97, "clustering": 1.84, "cluster": 0.161, "seam": 1.4, "moisture": 0.67 }, "sites": { "spacing": 0.059 } }, "matter": { "fresh": { "color": [0.096, 0.094, 0.062] }, "aged": { "color": [0.047, 0.045, 0.031] } } }
             }
         ]
     },
@@ -195,16 +182,7 @@
         "reference": "Weathered Rubble Stone Wall_12156_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_units",
-                "base": "random_rubble",
-                "size": [0.269, 0.188],
-                "joint": [0.039, 0.035],
-                "tolerance": "rubble",
-                "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.012, "corner": 0.032 },
-                "crown": { "base": "split_sandstone", "rise": [0.004, 0.003] },
-                "depth": 0.047
-            },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.269, 0.188], "joint": [0.039, 0.035], "tolerance": "rubble", "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.012, "corner": 0.032 }, "crown": { "base": "split_sandstone", "rise": [0.004, 0.003] }, "depth": 0.047 },
             {
                 "stage": "material_rock",
                 "base": "sandstone",

@@ -55,7 +55,22 @@
         },
         "alligator_cracks": {
             "base": "block_cracks",
-            "network": { "walls": { "amplitude": 0.004, "wavelength": 0.105 }, "spacing": 0.096, "length": 0.125, "turn": 0.9, "spread": 0.87, "aperture": 0.004, "aperture_spread": 0.5, "scaling": 0.5, "finest": 0.087, "division": 0.0, "maturity": 0.92, "share": 1.0, "bands": { "share": 0.56, "size": 0.48, "stretch": 12.0, "finest": 0.12, "hurst": 0.75, "border": 0.08 }, "seed": 96 },
+            "network": {
+                "walls": { "amplitude": 0.004, "wavelength": 0.105 },
+                "spacing": 0.096,
+                "length": 0.125,
+                "turn": 0.9,
+                "spread": 0.87,
+                "aperture": 0.004,
+                "aperture_spread": 0.5,
+                "scaling": 0.5,
+                "finest": 0.087,
+                "division": 0.0,
+                "maturity": 0.92,
+                "share": 1.0,
+                "bands": { "share": 0.56, "size": 0.48, "stretch": 12.0, "finest": 0.12, "hurst": 0.75, "border": 0.08 },
+                "seed": 96
+            },
             "motion": { "rise": 0.0015, "tilt": 0.02 },
             "chips": { "size": 0.006 },
             "source": "studies/evidence/masonry/ground.md [04]: many-sided pieces with a longest side under 300 mm"

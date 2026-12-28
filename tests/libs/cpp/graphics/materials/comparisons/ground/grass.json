@@ -28,13 +28,7 @@
                 "stage": "material_litter",
                 "base": "straw",
                 "debris": {
-                    "straw": {
-                        "heap": { "share": 0.107, "depth": 0.0007, "clustering": { "contrast": 0.72 }, "draping": 0.86 },
-                        "piece": { "length": 0.029, "width": 0.057, "thickness": 0.00045, "tilt": 0.017 },
-                        "matrix": { "body": { "roughness": 0.38 } },
-                        "color": [[0, [0.228, 0.134, 0.026]]],
-                        "variety": 0.48
-                    }
+                    "straw": { "heap": { "share": 0.107, "depth": 0.0007, "clustering": { "contrast": 0.72 }, "draping": 0.86 }, "piece": { "length": 0.029, "width": 0.057, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.38 } }, "color": [[0, [0.228, 0.134, 0.026]]], "variety": 0.48 }
                 }
             }
         ]
@@ -209,13 +203,7 @@
                 "stage": "material_litter",
                 "base": "straw",
                 "debris": {
-                    "straw": {
-                        "heap": { "share": 0.028, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 },
-                        "piece": { "length": 0.074, "width": 0.021, "thickness": 0.00045, "tilt": 0.017 },
-                        "matrix": { "body": { "roughness": 0.83 } },
-                        "color": [[0, [0.217, 0.134, 0.073]]],
-                        "variety": 0.53
-                    }
+                    "straw": { "heap": { "share": 0.028, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.074, "width": 0.021, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.217, 0.134, 0.073]]], "variety": 0.53 }
                 }
             }
         ]
@@ -249,13 +237,7 @@
                 "stage": "material_litter",
                 "base": "straw",
                 "debris": {
-                    "straw": {
-                        "heap": { "share": 0.147, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 },
-                        "piece": { "length": 0.059, "width": 0.027, "thickness": 0.00045, "tilt": 0.017 },
-                        "matrix": { "body": { "roughness": 0.83 } },
-                        "color": [[0, [0.184, 0.117, 0.069]]],
-                        "variety": 0.53
-                    }
+                    "straw": { "heap": { "share": 0.147, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.059, "width": 0.027, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.184, 0.117, 0.069]]], "variety": 0.53 }
                 }
             }
         ]
@@ -289,13 +271,7 @@
                 "stage": "material_litter",
                 "base": "straw",
                 "debris": {
-                    "straw": {
-                        "heap": { "share": 0.046, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 },
-                        "piece": { "length": 0.038, "width": 0.033, "thickness": 0.00045, "tilt": 0.017 },
-                        "matrix": { "body": { "roughness": 0.83 } },
-                        "color": [[0, [0.129, 0.085, 0.041]]],
-                        "variety": 0.53
-                    }
+                    "straw": { "heap": { "share": 0.046, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.038, "width": 0.033, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.129, 0.085, 0.041]]], "variety": 0.53 }
                 }
             }
         ]
@@ -329,9 +305,7 @@
             {
                 "stage": "material_litter",
                 "base": "straw",
-                "debris": {
-                    "straw": { "heap": { "share": 0.117, "depth": 0.00024, "clustering": { "contrast": 1.4 }, "draping": 0.72 }, "piece": { "length": 0.041, "width": 0.048, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.238, 0.187, 0.094]]] }
-                }
+                "debris": { "straw": { "heap": { "share": 0.117, "depth": 0.00024, "clustering": { "contrast": 1.4 }, "draping": 0.72 }, "piece": { "length": 0.041, "width": 0.048, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.238, 0.187, 0.094]]] } }
             }
         ]
     }

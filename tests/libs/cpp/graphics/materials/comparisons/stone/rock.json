@@ -143,11 +143,7 @@
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0023, "wavelength": 0.64, "hurst": 0.72 }, "splitting": 0.031 },
             { "stage": "material_rind", "base": "spalled", "thickness": 0.0034 },
             { "stage": "material_fractures", "base": "joints", "network": { "depth": 0.015, "aperture": 0.005 }, "motion": { "rise": 0.0012, "tilt": 0.012 } },
-            {
-                "stage": "material_growth",
-                "base": "lichen",
-                "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.025 }, "preference": { "cluster": 0.37, "clustering": 0.6, "least": 0.72 } }, "thickness": 0.0037 }
-            }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.025 }, "preference": { "cluster": 0.37, "clustering": 0.6, "least": 0.72 } }, "thickness": 0.0037 } }
         ]
     },
     {

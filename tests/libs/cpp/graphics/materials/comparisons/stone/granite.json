@@ -76,18 +76,9 @@
                         "mineral": { "body": { "color": [0.022, 0.021, 0.021], "roughness": 0.142 }, "core": [0.022, 0.021, 0.021], "spread": 0.31, "glance": 0.025, "grain": { "mottle": 0.48, "pitch": 0.00068, "hurst": 0.56 } },
                         "growth": { "habit": { "size": 0.0016, "alignment": 0.81 }, "population": { "share": 0.49 } }
                     },
-                    "orthoclase": {
-                        "mineral": { "body": { "color": [0.187, 0.173, 0.16], "roughness": 0.142 }, "core": [0.187, 0.173, 0.16], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0008, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0023, "alignment": 0.81 }, "population": { "share": 0.119 } }
-                    },
-                    "plagioclase": {
-                        "mineral": { "body": { "color": [0.126, 0.124, 0.12], "roughness": 0.142 }, "core": [0.126, 0.124, 0.12], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00094, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0026, "alignment": 0.81 }, "population": { "share": 0.24 } }
-                    },
-                    "quartz": {
-                        "mineral": { "body": { "color": [0.062, 0.066, 0.07], "roughness": 0.142 }, "core": [0.062, 0.066, 0.07], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00086, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0017, "alignment": 0.81 }, "population": { "share": 0.121 } }
-                    },
+                    "orthoclase": { "mineral": { "body": { "color": [0.187, 0.173, 0.16], "roughness": 0.142 }, "core": [0.187, 0.173, 0.16], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0008, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0023, "alignment": 0.81 }, "population": { "share": 0.119 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.126, 0.124, 0.12], "roughness": 0.142 }, "core": [0.126, 0.124, 0.12], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00094, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0026, "alignment": 0.81 }, "population": { "share": 0.24 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.062, 0.066, 0.07], "roughness": 0.142 }, "core": [0.062, 0.066, 0.07], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00086, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0017, "alignment": 0.81 }, "population": { "share": 0.121 } } },
                     "garnet": { "mineral": { "body": { "color": [0.096, 0.023, 0.018] }, "core": [0.096, 0.023, 0.018], "grain": { "mottle": 0.53, "pitch": 0.0008, "hurst": 0.56 }, "spread": 0.31 }, "growth": { "habit": { "size": 0.0033 }, "population": { "share": 0.02 } } }
                 },
                 "growth": { "domain": 0.014, "clustering": 1.1, "merging": 0.00033 }
@@ -155,22 +146,10 @@
                         "mineral": { "body": { "color": [0.047, 0.045, 0.049], "roughness": 0.142 }, "core": [0.047, 0.045, 0.049], "spread": 0.31, "glance": 0.025, "grain": { "mottle": 0.48, "pitch": 0.001, "hurst": 0.56 } },
                         "growth": { "habit": { "size": 0.0021, "alignment": 0.81 }, "population": { "share": 0.146 } }
                     },
-                    "orthoclase": {
-                        "mineral": { "body": { "color": [0.493, 0.369, 0.305], "roughness": 0.142 }, "core": [0.493, 0.369, 0.305], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0036, "alignment": 0.81 }, "population": { "share": 0.32 } }
-                    },
-                    "plagioclase": {
-                        "mineral": { "body": { "color": [0.612, 0.548, 0.49], "roughness": 0.142 }, "core": [0.612, 0.548, 0.49], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0033, "alignment": 0.81 }, "population": { "share": 0.28 } }
-                    },
-                    "quartz": {
-                        "mineral": { "body": { "color": [0.247, 0.239, 0.233], "roughness": 0.142 }, "core": [0.247, 0.239, 0.233], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0015, "hurst": 0.56 } },
-                        "growth": { "habit": { "size": 0.0029, "alignment": 0.81 }, "population": { "share": 0.224 } }
-                    },
-                    "garnet": {
-                        "growth": { "habit": { "size": 0.0032, "spread": 0.48 }, "population": { "share": 0.018, "affinity": 0.7 } },
-                        "mineral": { "body": { "color": [0.075, 0.033, 0.031] }, "core": [0.075, 0.033, 0.031], "grain": { "mottle": 0.45, "pitch": 0.0013, "hurst": 0.56 }, "spread": 0.31 }
-                    }
+                    "orthoclase": { "mineral": { "body": { "color": [0.493, 0.369, 0.305], "roughness": 0.142 }, "core": [0.493, 0.369, 0.305], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0036, "alignment": 0.81 }, "population": { "share": 0.32 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.612, 0.548, 0.49], "roughness": 0.142 }, "core": [0.612, 0.548, 0.49], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0033, "alignment": 0.81 }, "population": { "share": 0.28 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.247, 0.239, 0.233], "roughness": 0.142 }, "core": [0.247, 0.239, 0.233], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0015, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0029, "alignment": 0.81 }, "population": { "share": 0.224 } } },
+                    "garnet": { "growth": { "habit": { "size": 0.0032, "spread": 0.48 }, "population": { "share": 0.018, "affinity": 0.7 } }, "mineral": { "body": { "color": [0.075, 0.033, 0.031] }, "core": [0.075, 0.033, 0.031], "grain": { "mottle": 0.45, "pitch": 0.0013, "hurst": 0.56 }, "spread": 0.31 } }
                 },
                 "layering": {
                     "base": "gneiss",

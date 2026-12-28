@@ -60,12 +60,7 @@
                 "moisture": 0.24,
                 "debris": {
                     "bark": { "heap": { "share": 0.34, "depth": 0.0014, "draping": 0.78 }, "piece": { "length": 0.028, "width": 0.43, "tilt": 0.037, "thickness": 0.0012 }, "matrix": { "body": { "roughness": 0.88 } }, "color": [[0, [0.335, 0.156, 0.066]]] },
-                    "chip": {
-                        "heap": { "share": 0.26, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } },
-                        "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 },
-                        "matrix": { "body": { "roughness": 0.94 } },
-                        "color": [[0, [0.34, 0.216, 0.126]]]
-                    }
+                    "chip": { "heap": { "share": 0.26, "depth": 0.0011, "draping": 0.72, "clustering": { "reach": [0.43, 0.43, 0], "contrast": 1.4 } }, "piece": { "length": 0.065, "width": 0.289, "tilt": 0.058, "thickness": 0.0014 }, "matrix": { "body": { "roughness": 0.94 } }, "color": [[0, [0.34, 0.216, 0.126]]] }
                 }
             },
             {
@@ -225,13 +220,7 @@
                 "leaves": {
                     "blade": {
                         "heap": { "share": 0.55, "depth": 0.00093, "clustering": { "contrast": 0.83, "reach": [0.18, 0.18, 0] }, "blades": 4 },
-                        "leaf": {
-                            "form": { "length": 0.029, "width": 0.0032, "bow": 0.0036 },
-                            "living": { "air": 0.389, "chlorophyll": 0.000324, "carotenoid": 0.000054 },
-                            "upper": { "roughness": 0.95 },
-                            "lower": { "roughness": 0.76 },
-                            "young": { "air": 0.614, "chlorophyll": 0.00014, "carotenoid": 0.000026 }
-                        },
+                        "leaf": { "form": { "length": 0.029, "width": 0.0032, "bow": 0.0036 }, "living": { "air": 0.389, "chlorophyll": 0.000324, "carotenoid": 0.000054 }, "upper": { "roughness": 0.95 }, "lower": { "roughness": 0.76 }, "young": { "air": 0.614, "chlorophyll": 0.00014, "carotenoid": 0.000026 } },
                         "lift": 0.046
                     }
                 }
@@ -309,11 +298,7 @@
                     "chip": { "heap": { "share": 0.033, "depth": 0.0011, "draping": 0.72 }, "piece": { "length": 0.039, "width": 0.176, "tilt": 0.058, "thickness": 0.0014, "raggedness": 0.26 }, "matrix": { "body": { "roughness": 0.94 } }, "color": [[0, [0.101, 0.046, 0.022]]] }
                 }
             },
-            {
-                "stage": "material_litter",
-                "base": "twigs",
-                "debris": { "twig": { "heap": { "share": 0.053, "depth": 0.00174, "draping": 0.74 }, "piece": { "length": 0.085, "width": 0.025, "thickness": 0.0021, "tilt": 0.032 }, "matrix": { "body": { "color": [0.075, 0.046, 0.023] } }, "variety": 0.35 } }
-            }
+            { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.053, "depth": 0.00174, "draping": 0.74 }, "piece": { "length": 0.085, "width": 0.025, "thickness": 0.0021, "tilt": 0.032 }, "matrix": { "body": { "color": [0.075, 0.046, 0.023] } }, "variety": 0.35 } } }
         ]
     },
     {

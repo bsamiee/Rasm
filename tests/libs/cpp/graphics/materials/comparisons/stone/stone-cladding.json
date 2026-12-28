@@ -63,13 +63,7 @@
                 "tolerance": { "base": "rubble", "lippage": [0.003, 0.002], "bow": 0.0038, "thickness": 0.004 },
                 "crown": { "base": "split_sandstone", "rise": [0.009, 0.008] }
             },
-            {
-                "stage": "material_rock",
-                "base": "sandstone",
-                "minerals": { "quartz": { "body": { "color": [0.351, 0.207, 0.091] } } },
-                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
-                "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 }
-            },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.351, 0.207, 0.091] } } }, "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } }, "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 } },
             { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0032, "wavelength": 0.19, "hurst": 0.73 }, "splitting": 0.16, "bruising": 0.186, "depth": 0 },
             { "stage": "material_rind", "base": "patina", "tint": [0.84, 0.8, 0.76], "loss": { "torn": { "share": 0.82, "border": 0.032 } } },
             { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.243, 0.147, 0.074] } } }, "joint": { "recess": 0.019 } }

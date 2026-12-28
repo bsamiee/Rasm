@@ -10,7 +10,20 @@
                 "base": "travertine_classico",
                 "slabs": { "turn": 0 },
                 "minerals": { "calcite": { "body": { "color": [0.52, 0.405, 0.29] } }, "ochre": { "body": { "color": [0.28, 0.195, 0.125] } }, "clay": { "body": { "color": [0.32, 0.265, 0.2] } }, "spar": { "body": { "color": [0.63, 0.53, 0.41] } } },
-                "inclusions": { "fenestrae": { "bodies": { "grading": { "sieves": [{ "opening": 0.012, "passing": 1 }, { "opening": 0.000748, "passing": 0 }] }, "clustering": { "reach": [0.14, 0.14, 0.14] }, "volume": 0.039 } } },
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.012, "passing": 1 },
+                                    { "opening": 0.000748, "passing": 0 }
+                                ]
+                            },
+                            "clustering": { "reach": [0.14, 0.14, 0.14] },
+                            "volume": 0.039
+                        }
+                    }
+                },
                 "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
                 "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 }, "attitude": { "strike": 1.56 } }
@@ -198,7 +211,16 @@
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
                 "inclusions": {
                     "fenestrae": {
-                        "bodies": { "grading": { "sieves": [{ "opening": 0.0252, "passing": 1 }, { "opening": 0.00158, "passing": 0 }] }, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.64 }, "volume": 0.039 },
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.0252, "passing": 1 },
+                                    { "opening": 0.00158, "passing": 0 }
+                                ]
+                            },
+                            "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.64 },
+                            "volume": 0.039
+                        },
                         "mineral": "clay",
                         "lining": 0.00065,
                         "concentration": 0.84,

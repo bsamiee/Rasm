@@ -4,12 +4,7 @@
         "reference": "Sand 01_Poly Haven",
         "width": 1.5,
         "formed": [
-            {
-                "stage": "material_bed",
-                "base": "sand",
-                "fines": { "body": { "color": [0.408, 0.345, 0.232] }, "pitch": 0.009, "relief": 0.00054, "mottle": 0.22, "patch": 0.19, "speckle": 0.25 },
-                "swell": { "amplitude": 0.0069, "wavelength": 0.21, "skew": 1.21, "hurst": 0.66, "ductility": 0.57, "finest": 0.009 }
-            }
+            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.408, 0.345, 0.232] }, "pitch": 0.009, "relief": 0.00054, "mottle": 0.22, "patch": 0.19, "speckle": 0.25 }, "swell": { "amplitude": 0.0069, "wavelength": 0.21, "skew": 1.21, "hurst": 0.66, "ductility": 0.57, "finest": 0.009 } }
         ]
     },
     {
@@ -24,10 +19,7 @@
                 "swell": { "amplitude": 0.0032, "wavelength": 0.116, "stretch": 1.83, "direction": 0.43, "hurst": 0.52 },
                 "stones": {
                     "exposure": { "recess": 0.0017 },
-                    "aggregate": {
-                        "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1 }, { "opening": 0.003, "passing": 0.78 }, { "opening": 0.001, "passing": 0.56 }, { "opening": 0.00023 }] }, "volume": 0.26 },
-                        "parts": { "basalt": { "share": 0.29 }, "quartz": { "share": 0.35 } }
-                    }
+                    "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1 }, { "opening": 0.003, "passing": 0.78 }, { "opening": 0.001, "passing": 0.56 }, { "opening": 0.00023 }] }, "volume": 0.26 }, "parts": { "basalt": { "share": 0.29 }, "quartz": { "share": 0.35 } } }
                 }
             },
             { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.045, "direction": 1.19, "run": 3.6, "spread": 0.18, "sorting": 0.23, "steepness": 0.051, "sharpness": 0.23, "repose": 0.16 }

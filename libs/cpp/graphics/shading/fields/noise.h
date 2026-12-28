@@ -446,8 +446,8 @@ template <int N>
 
 MEANING("Zero-mean fluctuation of the pixel average, in units of the point standard deviation. Grain is the square root of projected area in meters. Resolved is the amplitude already drawn, 0 to 1. "
         "Packing is the occupied fraction, 0 for independent scatter and 1 for fixed cover. Campbell shot variance falls as inverse area, reduced by the vacant fraction for excluded volume. "
-        "Use one draw for cover, tone and height. Its derivatives are per pixel, with no hidden variance added") static inline auto grain_deviation(
-    const Surface_location& at, const float grain, const float resolved, const float packing, const uint seed) -> Dual<2> {
+        "Use one draw for cover, tone and height. Its derivatives are per pixel, with no hidden variance added") static inline auto
+grain_deviation(const Surface_location& at, const float grain, const float resolved, const float packing, const uint seed) -> Dual<2> {
     const auto averaged = [&] {
         const float ratio = metal::max(at.footprint() / grain, 1.0F);
         const float octave = metal::log2(ratio);

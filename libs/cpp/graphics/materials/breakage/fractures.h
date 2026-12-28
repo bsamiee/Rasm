@@ -320,8 +320,8 @@ struct Fractured {
 
     auto lift(const material_fracture_motion motion, const Dual<2> share) const -> Dual<2> { return curled(motion, influence(motion.curl_reach)) * presence * share; }
 
-    MEANING("The variance of a covered fraction, including the linear change across a pixel, cannot exceed that of open and shut areas at that fraction")
-    static auto contact_share(const Dual<2>& part) -> Dual<2> {
+    MEANING("The variance of a covered fraction, including the linear change across a pixel, cannot exceed that of open and shut areas at that fraction") static auto contact_share(const Dual<2>& part)
+        -> Dual<2> {
         const float spread = metal::fdim(part.value, part.value * part.value);
         const float power = part.variance + metal::length_squared(part.slope) / 12.0F;
         return power > spread ? part.mapped(part.value, metal::sqrt(spread / power)) : part;
