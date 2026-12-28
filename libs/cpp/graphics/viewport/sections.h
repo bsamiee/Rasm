@@ -77,7 +77,7 @@ struct Opening {
 
 static inline auto beyond(const viewport_plane plane, const float3 point) -> float { return metal::dot(plane.normal(), point - float3(plane.origin)); }
 
-static inline auto opening(constant viewport_section& section, const shading::Ray_segment ray, const bool notched) -> Opening {
+static inline auto opening(constant viewport_section& section, const Ray ray, const bool notched) -> Opening {
     struct Kept {
         float opened;
         float closed;

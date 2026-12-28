@@ -123,15 +123,6 @@ typedef struct shader_contact_shadow {
     uint32_t seed;
 } shader_contact_shadow;
 
-typedef struct shader_occluded_ghost {
-    metal_depth_view camera;
-    simd_float4 tint;
-    float bias PARAMETER("1", 0.0F, INFINITY, "Share of its distance a part may lie behind the scene and still count as visible");
-    float spacing PARAMETER("px", 1.0F, INFINITY, "Distance between dots");
-    float dot_radius PARAMETER("1", 0.0F, 0.70710678F, "Radius of a dot, as a share of the spacing");
-    uint32_t outline PARAMETER("px", 1U, 64U, "Width of the outline");
-} shader_occluded_ghost;
-
 typedef struct shader_ground_reflection {
     metal_depth_view camera;
     viewport_plane plane;
@@ -147,20 +138,6 @@ typedef struct shader_ground_reflection {
     float normal_alignment PARAMETER("1", 0.0F, 1.0F, "Cosine of the angle to the plane up to which a surface belongs to the ground");
     float distance_fade_start PARAMETER("1", 0.0F, 1.0F, "Share of the reach from which reflections fade, 1 for never");
 } shader_ground_reflection;
-
-typedef struct shader_reference_grid {
-    metal_depth_view camera;
-    viewport_plane plane;
-    simd_float4 minor;
-    simd_float4 major;
-    simd_float4 horizontal;
-    simd_float4 vertical;
-    float spacing PARAMETER("m", 0.000001F, INFINITY, "Distance between the finest lines");
-    float subdivisions PARAMETER("1", 2.0F, INFINITY, "Lines from one heavy line to the next, and the ratio of the levels a distant grid thins by");
-    float minor_width PARAMETER("px", 0.0F, INFINITY, "Width of a line");
-    float major_width PARAMETER("px", 0.0F, INFINITY, "Width of a heavy line and of the axes");
-    float reach PARAMETER("m", 0.0001F, INFINITY, "Distance at which the grid has faded");
-} shader_reference_grid;
 
 typedef struct shader_isoline_band {
     metal_isolines lines;
@@ -232,9 +209,7 @@ static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
 static_assert(sizeof(shader_occlusion) == 204U && alignof(shader_occlusion) == 4U);
 static_assert(sizeof(shader_contact_shadow) == 240U && alignof(shader_contact_shadow) == 16U);
-static_assert(sizeof(shader_occluded_ghost) == 208U && alignof(shader_occluded_ghost) == 16U);
 static_assert(sizeof(shader_ground_reflection) == 288U && alignof(shader_ground_reflection) == 16U);
-static_assert(sizeof(shader_reference_grid) == 320U && alignof(shader_reference_grid) == 16U);
 static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
 static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
 static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);

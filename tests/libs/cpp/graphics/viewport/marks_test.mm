@@ -1,0 +1,195 @@
+#import <Metal/MTLTexture.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <numbers>
+#include <numeric>
+#include <ranges>
+#include <span>
+#include <vector>
+
+#include "graphics/imaging/depth/surface.hpp"
+#include "metal/image.hpp"
+#include "testing/tolerance.hpp"
+
+extern "C" {
+#include "graphics/viewport/marks.h"
+}
+
+namespace imaging {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+constexpr NSUInteger side = 32U;
+
+auto laid(const Image& image, float unit) -> viewport_marks {
+    return {
+        .camera = {.camera = Surface{.image = image}.camera(), .depth = {.scale = 1}, .jitter = {}},
+        .frame = {.origin = {}, .across = {.x = 1, .y = 0, .z = 0}, .up = {.x = 0, .y = 1, .z = 0}},
+        .paper = viewport_paper_plane,
+        .unit = unit,
+        .least = 0,
+        .growth = 2,
+        .aspect = 0.2F,
+        .sharpness = 0,
+        .softness = 0,
+        .weights = {.x = 1, .y = 0, .z = 0},
+        .tone = {1, 0},
+        .gamma = 1,
+        .ground = {},
+        .outline = {},
+        .outline_width = 0,
+        .reach = std::numeric_limits<float>::infinity(),
+        .count = 1,
+        .seed = 3
+    };
+}
+
+auto lines(hatch_family family) -> viewport_mark { return {.family = family, .ink = {1, 1, 1, 1}, .material = viewport_every_surface, .cut = viewport_every_surface}; }
+
+auto mean(const std::vector<std::array<float, 4>>& pixels) -> double {
+    return std::transform_reduce(pixels.begin(), pixels.end(), 0.0, std::plus{}, [](const auto& texel) static { return static_cast<double>(texel[3]); }) / static_cast<double>(pixels.size());
+}
+
+auto flat(const Image& image) -> id<MTLTexture> {
+    return Surface{.image = image}.positions([](float, float) static { return -10.0F; });
+}
+
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A pattern leaves the ink its lines, dashes and dots state, seen close or from afar", "[gpu]") {
+    constexpr auto quarter = std::numbers::pi / 4;
+    const auto [family, share] = GENERATE(table<hatch_family, double>(
+        {{{.spacing = 1, .marks = {.width = 0.25F}}, 0.25},
+            {{.angle = 0.4F, .spacing = 1, .shift = 0.5F, .marks = {.width = 0.4F}, .dashes = 2, .lengths = {3, -1}}, 0.4 * 0.75},
+            {{.spacing = 1, .marks = {.width = 0.5F}, .dashes = 2, .lengths = {0, -1}}, quarter * 0.25},
+            {{.angle = 0.3F, .spacing = 1, .marks = {.width = 0.4F}, .dashes = 4, .lengths = {2, -0.5F, 0, -0.5F}}, (0.4 * 2 / 3) + (quarter * 0.16 / 3)}}));
+    const auto unit = GENERATE(0.2F, 0.05F, 0.01F);
+    CAPTURE(share, unit);
+    with_image(side, side, [family, share, unit](const Image& image) {
+        const auto actual = image.pass("viewport_marked", {flat(image)}, {image.uniform(laid(image, unit)), image.uniform(lines(family))});
+        CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(share, unit > 0.1F ? 0.04 : 0.015));
+        CHECK(std::ranges::all_of(actual, [](const auto& texel) static { return texel[3] >= 0 && texel[3] <= 1; }));
+    });
+}
+
+TEST_CASE("Each next row of dashes begins its shift later", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const hatch_family family{.spacing = 1, .shift = 1, .marks = {.width = 1}, .dashes = 2, .lengths = {1, -3}};
+        const auto actual = image.pass("viewport_marked", {flat(image)}, {image.uniform(laid(image, 0.4F)), image.uniform(lines(family))});
+        const Surface surface{.image = image};
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            const float along = surface.x(x) / 0.4F;
+            const float row = std::round(-surface.x(y) / 0.4F);
+            const float place = along - row - (4 * std::floor((along - row) / 4));
+            const float edge = std::min(std::abs(place - 1), std::min(place, 4 - place));
+            const float border = std::abs(std::abs((-surface.x(y) / 0.4F) - row) - 0.5F);
+            CAPTURE(x, y, place);
+            CHECK((edge < 0.26F || border < 0.26F || std::abs(texel[3] - (place < 1 ? 1.0F : 0.0F)) < 1e-3F));
+        });
+    });
+}
+
+TEST_CASE("A family marks its own material and cut alone, over the ones before it", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const hatch_family solid{.spacing = 1, .marks = {.width = 1}};
+        const std::array rows{
+            viewport_mark{.family = solid, .ink = {1, 0, 0, 1}, .material = 7, .cut = viewport_every_surface},
+            viewport_mark{.family = solid, .ink = {0, 1, 0, 1}, .material = viewport_every_surface, .cut = 2}
+        };
+        auto marks = laid(image, 1);
+        marks.count = 2;
+        const auto packed = [](std::uint32_t material, std::uint32_t cut) static {
+            const simd_uint2 held = viewport_identity_packed({.object = 1, .material = material, .cut = cut});
+            return std::array{held.x, held.y};
+        };
+        const auto identities = std::views::indices(side * side)
+                                | std::views::transform([&](NSUInteger at) { return packed(at % side < side / 2 ? 7U : 8U, at / side < side / 2 ? 2U : 0U); })
+                                | std::ranges::to<std::vector>();
+        const auto drawn = checked(image.gpu.texture(MTLSizeMake(side, side, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{identities})));
+        const auto actual = image.pass("viewport_marked", {flat(image), nil, nil, drawn}, {image.uniform(marks), checked(image.gpu.upload(rows))});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            const bool cut = y < side / 2;
+            const bool chosen = x < side / 2;
+            CAPTURE(x, y);
+            const auto expected = cut ? std::array{0.0F, 1.0F, 0.0F, 1.0F} : chosen ? std::array{1.0F, 0.0F, 0.0F, 1.0F} : std::array{0.0F, 0.0F, 0.0F, 0.0F};
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-4}));
+        });
+    });
+}
+
+TEST_CASE("Ink follows the tone between its two ends, and a missing tone leaves the surface bare", "[gpu]") {
+    const auto [tone, ink] = GENERATE(table<float, float>({{0.8F, 0}, {0.2F, 1}, {0.5F, 0.5F}, {std::numeric_limits<float>::quiet_NaN(), 0}}));
+    CAPTURE(tone);
+    with_image(side, side, [tone, ink](const Image& image) {
+        auto marks = laid(image, 0.001F);
+        marks.tone = {0.8F, 0.2F};
+        const auto actual =
+            image.pass("viewport_marked", {flat(image), image.solid({tone, 0, 0, 1})}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 0.6F, .full = 1}}))});
+        CHECK_THAT(mean(actual), Catch::Matchers::WithinAbs(0.6 * ink, 1e-3));
+    });
+}
+
+TEST_CASE("Units double to hold their least size, and lines stay where they were", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const auto row = lines({.spacing = 1, .marks = {.width = 0.5F}});
+        const auto drawn = [&](float unit, float least) {
+            auto marks = laid(image, unit);
+            marks.least = least;
+            return image.pass("viewport_marked", {flat(image)}, {image.uniform(marks), image.uniform(row)});
+        };
+        const auto grown = drawn(0.1F, 8);
+        const auto stated = drawn(0.8F, 0);
+        image.each_pixel(grown, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(stated[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
+        });
+    });
+}
+
+TEST_CASE("A slope prints the same marks from its derived normal as from its stored normal, borders included", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        constexpr float across = 0.3F;
+        constexpr float down = 0.6F;
+        const auto positions = Surface{.image = image}.positions([](float x, float y) static { return (across * x) + (down * y) - 10; });
+        auto marks = laid(image, 0.5F);
+        marks.paper = viewport_paper_model;
+        marks.sharpness = 4;
+        const auto row = image.uniform(lines({.angle = 0.3F, .spacing = 1, .marks = {.width = 0.9F}, .dashes = 2, .lengths = {0, -1}}));
+        const float length = std::hypot(across, down, 1.0F);
+        const auto derived = image.pass("viewport_marked", {positions}, {image.uniform(marks), row});
+        const auto stored = image.pass("viewport_marked", {positions, nil, image.solid({-across / length, -down / length, 1 / length, 0}, side, side)}, {image.uniform(marks), row});
+        image.each_pixel(derived, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(stored[(y * side) + x], test::Tolerance{.absolute = 1e-3}));
+        });
+    });
+}
+
+TEST_CASE("Marks on a plane end where a surface stands in front of it", "[gpu]") {
+    with_image(side, side, [](const Image& image) static {
+        const Surface surface{.image = image};
+        const auto scene = surface.positions([](float x, float) static { return x < 0 ? -5.0F : -15.0F; });
+        auto marks = laid(image, 1);
+        marks.frame.origin = {.x = 0, .y = 0, .z = -10};
+        const auto actual = image.pass("viewport_plane_marked", {scene}, {image.uniform(marks), image.uniform(lines({.spacing = 1, .marks = {.width = 1}}))});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& texel) {
+            CAPTURE(x, y);
+            CHECK_THAT(texel[3], Catch::Matchers::WithinAbs(surface.x(x) < 0 ? 0 : 1, 1e-4));
+        });
+    });
+}
+
+}

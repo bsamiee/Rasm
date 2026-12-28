@@ -25,7 +25,7 @@ struct Mip_grid {
 
 static inline auto reflection_distance(const metal::texture2d<float, metal::access::read> pyramid,
     const viewport::View view,
-    const shading::Ray_segment ray,
+    const Ray ray,
     const uint2 source,
     const float farthest,
     const float thickness,
@@ -121,27 +121,6 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     output.write(float4(center.w > 0.0F && metal::dot(normal, light) > 0.0F ? shadow() : 0.0F), p);
 }
 
-[[kernel]] void viewport_occluded_ghost(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> selected [[texture(2)]],
-    const constant shader_occluded_ghost& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const float4 part = selected.read(p);
-    const float depth = view.distance(scene.read(p));
-    const float part_depth = view.distance(part);
-    const float relative = (part_depth - depth) / metal::max(depth, 1e-5F);
-    const float spacing = metal::max(settings.spacing, 1.0F);
-    const auto marked = [&]() {
-        const float2 point = shading::sample_position(p) / spacing;
-        const float dotted = metal::saturate(0.5F + (settings.dot_radius - metal::fast::length(point - metal::round(point))) * spacing);
-        const auto edge = [&](const int2 axis) { return clamped(selected, int2(p) + axis * int(settings.outline)).w; };
-        return part.w * metal::max(dotted, 1.0F - metal::min(metal::min(edge(int2(1, 0)), edge(int2(-1, 0))), metal::min(edge(int2(0, 1)), edge(int2(0, -1)))));
-    };
-    const float coverage = metal::isfinite(depth) && metal::isfinite(part_depth) && relative > settings.bias ? marked() : 0.0F;
-    output.write(shading::with_coverage(settings.tint, coverage), p);
-}
-
 [[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void viewport_depth_pyramid(
     const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(pyramid_level_slots)]],
@@ -174,7 +153,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const float4 environment = premultiply(settings.environment);
     const auto reflected = [&]() {
         const float3 incident = view.ray(shading::sample_position(p)).direction;
-        const shading::Ray_segment ray = {shading::lifted(surface.xyz, normal, settings.normal_bias), metal::reflect(incident, normal)};
+        const Ray ray = {shading::lifted(surface.xyz, normal, settings.normal_bias), metal::reflect(incident, normal)};
         const float distance = reflection_distance(depth_pyramid, view, ray, p, settings.reach, settings.thickness, settings.steps);
         const auto shade = [&]() {
             const float3 met = ray.origin + distance * ray.direction;
