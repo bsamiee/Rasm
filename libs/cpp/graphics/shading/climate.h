@@ -159,6 +159,14 @@ shading_climate_drying_on(const shading_climate_year year, const packed_float3 n
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
 
+static inline float shading_climate_arc(const float cosine) {
+#ifdef __METAL_VERSION__
+    return metal::acos(cosine);
+#else
+    return __builtin_acosf(cosine);
+#endif
+}
+
 MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine, but for a share that "
         "blows straight from it, the square of how far they keep to it") MEMBER(shading_climate, driven(self:toward:at:)) static inline shading_climate_rain
 shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
@@ -170,7 +178,7 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float east = level > 0.0F ? normal.z / level : 0.0F;
     const float reach = slant * level;
     const float inside = reach > 0.0F ? normal.y / reach : normal.y > 0.0F ? 1.0F : -1.0F;
-    const float turned = inside < 1.0F ? __builtin_acosf(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
+    const float turned = inside < 1.0F ? shading_climate_arc(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
     const float sine = inside < 1.0F ? __builtin_sinf(turned) : 0.0F;
     const float sine_cosine = sine * __builtin_cosf(turned);
     const float cube = 0.6666667F * sine * sine * sine;
