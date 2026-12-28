@@ -223,23 +223,25 @@ static inline auto diffusion_of(const Medium<N> medium, const Asymmetry asymmetr
 
 template <int N>
 [[gnu::always_inline]] static inline auto slab_of(const Diffusion<N> diffusion, const Optical_depths<N> depths) -> Slab<N> {
-    constexpr float extrapolation = Slab<N>::extrapolation;
-    constexpr float deepest = 1.0F / FLT_EPSILON;
-    const float cosine = metal::max(depths.inclination, FLT_EPSILON);
-    const metal::vec<float, N> front = metal::min(diffusion.transport * depths.toward * cosine, deepest);
-    const metal::vec<float, N> back = metal::min(diffusion.transport * depths.beyond * cosine, deepest);
-    const metal::vec<float, N> thickness = front + back;
-    const metal::vec<float, N> k = diffusion.decay;
-    const metal::vec<float, N> front_decay = metal::exp(-k * front);
-    const metal::vec<float, N> back_decay = metal::exp(-k * back);
-    const auto escaped = [&](const metal::vec<float, N> depth, const metal::vec<float, N> decay) {
-        const metal::vec<float, N> squared = decay * decay;
-        return depth * exprel(-2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
-    };
-    const metal::vec<float, N> round_trip = front_decay * front_decay * back_decay * back_decay;
-    const metal::vec<float, N> norm =
-        metal::fma(k * k, metal::vec<float, N>(extrapolation * extrapolation), 1.0F) * thickness * exprel(-2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
-    return {diffusion, front, back, front_decay * escaped(back, back_decay) / norm, back_decay * escaped(front, front_decay) / norm, cosine};
+    return by_reference([&]() __attribute__((always_inline)) -> Slab<N> {
+        constexpr float extrapolation = Slab<N>::extrapolation;
+        constexpr float deepest = 1.0F / FLT_EPSILON;
+        const float cosine = metal::max(depths.inclination, FLT_EPSILON);
+        const metal::vec<float, N> front = metal::min(diffusion.transport * depths.toward * cosine, deepest);
+        const metal::vec<float, N> back = metal::min(diffusion.transport * depths.beyond * cosine, deepest);
+        const metal::vec<float, N> thickness = front + back;
+        const metal::vec<float, N> k = diffusion.decay;
+        const metal::vec<float, N> front_decay = metal::exp(-k * front);
+        const metal::vec<float, N> back_decay = metal::exp(-k * back);
+        const auto escaped = [&](const metal::vec<float, N> depth, const metal::vec<float, N> decay) {
+            const metal::vec<float, N> squared = decay * decay;
+            return depth * exprel(-2.0F * k * depth, squared) + 0.5F * extrapolation * (1.0F + squared);
+        };
+        const metal::vec<float, N> round_trip = front_decay * front_decay * back_decay * back_decay;
+        const metal::vec<float, N> norm =
+            metal::fma(k * k, metal::vec<float, N>(extrapolation * extrapolation), 1.0F) * thickness * exprel(-2.0F * k * thickness, round_trip) + extrapolation * (1.0F + round_trip);
+        return {diffusion, front, back, front_decay * escaped(back, back_decay) / norm, back_decay * escaped(front, front_decay) / norm, cosine};
+    });
 }
 
 template <int N>
@@ -255,7 +257,7 @@ static inline auto point_glow(const Diffusion<N> diffusion, const Optical_depths
 
 template <typename Phase, int N, typename Glow>
 static inline auto scattered_toward(
-    const Phase phase, const Diffusion<N>& diffusion, const Optical_depths<N> depths, const float cosine, const uint octaves, const Glow glow, const Segment<N> segment = Segment<N>{})
+    const Phase& phase, const Diffusion<N>& diffusion, const Optical_depths<N> depths, const float cosine, const uint octaves, const Glow& glow, const Segment<N> segment = Segment<N>{})
     -> metal::vec<float, N> {
     const auto carried = [&](const metal::vec<float, N> rate) { return segment.attenuated(rate, depths.toward); };
     const metal::vec<float, N> direct = carried(metal::vec<float, N>(1.0F));
@@ -342,15 +344,15 @@ template <typename Phase, typename Shadow>
 // --- [RAY_MARCHING]
 
 template <uint Most, typename State, typename Step, typename Path = Ray_path, typename... Continue>
-[[gnu::always_inline]] static inline auto marched(const Path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing)
-    -> State {
+[[gnu::always_inline]] static inline auto marched(
+    const Path path, const Steps<Most> steps, const float growth, const float offset, const State& initial, const Step& step, const Continue&... continuing) -> State {
     struct Reached {
         State held;
         float edge;
     };
 
     const float length = path.length();
-    const auto taken = [&](const uint index, const Reached at) __attribute__((always_inline)) {
+    const auto taken = [&](const uint index, const Reached& at) __attribute__((always_inline)) {
         const float next = length * step_edge(float(index + 1U) / float(steps.count), growth, path.focus);
         const float width = next - at.edge;
         return Reached{step(index, at.held, path.at(at.edge), path.at(metal::fma(width, offset, at.edge)), width), next};
