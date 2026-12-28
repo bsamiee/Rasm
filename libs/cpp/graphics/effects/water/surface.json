@@ -1,4 +1,14 @@
 {
+    "effect_water_gathering": {
+        "net": {
+            "title": "Net of light",
+            "synonyms": ["caustics", "dancing light", "swimming pool"],
+            "source": "Water bends light of 486 nm 0.9 % farther than yellow light and that of 656 nm 0.4 % less, by its index of 1.3371, 1.333 and 1.3311 at 20 °C (IAPWS 1997). Cells and depths are a choice",
+            "cells": 512,
+            "depths": 4,
+            "dispersion": 0.007
+        }
+    },
     "effect_water_look": {
         "sea": {
             "synonyms": ["ocean", "clear water"],

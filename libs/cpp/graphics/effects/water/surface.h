@@ -17,7 +17,16 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { effect_water_most_bands = 6, effect_water_band_planes = 2, effect_water_most_rings = 8, effect_water_most_lamps = 16, effect_water_foam_half_life = 8192, effect_water_foam_gone = 65535 };
+enum {
+    effect_water_most_bands = 6,
+    effect_water_band_planes = 2,
+    effect_water_most_rings = 8,
+    effect_water_most_lamps = 16,
+    effect_water_most_depths = 8,
+    effect_water_gathered_points = 2,
+    effect_water_foam_half_life = 8192,
+    effect_water_foam_gone = 65535
+};
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -47,6 +56,25 @@ typedef struct SUBJECT(form) effect_water_ripples {
     float highest PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Greatest height given, up or down. A crest above it is cut from a low view") USUAL(0.0F, 0.1F);
 } effect_water_ripples;
 
+// --- [GATHERED_LIGHT]
+
+typedef struct SUBJECT(light) effect_water_gathering {
+    packed_float2 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the square across x and z, where the water does not repeat");
+    float size PARAMETER(parameter_unit_meter,
+        0.0F,
+        __FLT_MAX__,
+        "Side of the square of water whose light is followed down. 0 for the one the waves repeat over, which leaves out the ripples given, as they lie in one place") USUAL(0.0F, 200.0F);
+    float deepest PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Depth of the last plane its light is kept at, 0 for that of the bed. Below it the light stays as it is there") USUAL(0.0F, 20.0F);
+    uint32_t cells PARAMETER(parameter_unit_one, 0, 2048, "Cells of light along a side of that square. 0 for light as even as under still water") USUAL(256, 1024) SUBJECT(quality);
+    uint32_t depths PARAMETER(parameter_unit_one, 0, effect_water_most_depths, "Planes between the surface and the deepest, closer to each other near the surface") USUAL(2, 6) SUBJECT(quality);
+    float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which blue is bent farther than green, and red less") USUAL(0.0F, 0.05F);
+} effect_water_gathering;
+
+typedef struct effect_water_beam {
+    uint32_t lamp MEANING("Lamp whose light is followed down, counted from 1. 0 for none");
+    uint32_t axis MEANING("Axis a pass softens along");
+} effect_water_beam;
+
 // --- [PICTURE]
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uint32_t {
@@ -60,7 +88,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_water_role : uin
     effect_water_role_whole MEANING("Light of the whole picture at any size, which the water in a tile of it mirrors. Smaller levels make it finer and cheaper"),
     effect_water_role_whole_depth MEANING("Depth of the whole picture, for the same. Where the scene has a depth, the water mirrors the tile alone until this is given as well"),
     effect_water_role_ripples
-    MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them")
+    MEANING("Volume one cell deep with heights in meters in its first value, which ride on the waves. Rings from a finger, an oar or a hull, as simulation_waves_field_read gives them"),
+    effect_water_role_gathered
+    MEANING("Light of the first distant lamp under the water over that under still water, a plane for each depth. A place in a plane is where its ray enters still water. Given, it is not made anew")
 } effect_water_role;
 
 typedef struct SUBJECT(light) effect_water_look {
@@ -84,6 +114,7 @@ typedef struct SUBJECT(light) effect_water_scene {
     effect_water_bands bands MEANING("The bands of the waves given. A count of 0 lays the water level");
     effect_water_window window MEANING("Region the foam given covers, as simulation_foam_window answers it");
     effect_water_ripples ripples MEANING("Region the ripples given cover");
+    effect_water_gathering gathering MEANING("How the waves gather the light of the first distant lamp into nets on the bed and shafts above it");
     shading_camera_view view MEANING("Camera with y up, in meters. An eye under the level looks from under water");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A width of 0 where it is whole");
     shading_light_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
@@ -100,6 +131,7 @@ typedef struct SUBJECT(light) effect_water_scene {
 } effect_water_scene;
 
 static_assert(sizeof(effect_water_bands) == 140U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
+static_assert(sizeof(effect_water_gathering) == 28U && alignof(effect_water_gathering) == 4U && sizeof(effect_water_beam) == 8U);
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);
 
@@ -117,8 +149,9 @@ MEANING("Age of foam that covers a share of the water") static inline uint32_t e
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("One pass that draws water into a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for water it cannot draw") size_t effect_water_plan(
-    const effect_water_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that follow light down through the waves and draw the water into a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for water it cannot draw")
+size_t effect_water_plan(const effect_water_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 
@@ -133,10 +166,12 @@ struct Water_relief {
 
     auto displacement() const -> float3 { return planes[0].xyz; }
 
-    auto normal() const -> float3 {
+    MEANING("Upward area a square meter of still water has as it moves, along each axis") auto facing() const -> float3 {
         const float4 rates = planes[1];
-        return safe_normalize(metal::cross(float3(planes[0].w, rates.y, 1.0F + rates.w), float3(1.0F + rates.z, rates.x, planes[0].w)));
+        return metal::cross(float3(planes[0].w, rates.y, 1.0F + rates.w), float3(1.0F + rates.z, rates.x, planes[0].w));
     }
+
+    auto normal() const -> float3 { return safe_normalize(facing()); }
 
     auto squeeze() const -> float {
         const float2 stretch = planes[1].zw;
@@ -196,6 +231,61 @@ struct Water_surface {
 
     auto origin(const float2 place, const float footprint) const -> float2 {
         return fold(Steps<3U>(), place, [&](const uint, const float2 held) { return place - raised(held, footprint).xz; });
+    }
+};
+
+struct Water_net {
+    constant effect_water_scene* water;
+    float2 corner;
+    float side;
+    bool repeats;
+
+    static auto of(constant effect_water_scene& water) -> Water_net {
+        const effect_water_gathering held = water.gathering;
+        const bool repeats = held.size <= 0.0F;
+        const float side = repeats ? water.bands.tile : held.size;
+        return {&water, repeats ? float2(0.0F) : float2(held.center) - 0.5F * side, side, repeats};
+    }
+
+    // --- [PLANES]
+
+    auto texel() const -> float { return side / float(water->gathering.cells); }
+
+    auto deepest() const -> float { return water->gathering.deepest > 0.0F ? water->gathering.deepest : water->look.depth; }
+
+    auto depth(const uint plane) const -> float {
+        const float share = float(plane + 1U) / float(water->gathering.depths);
+        return deepest() * share * share;
+    }
+
+    // --- [CELLS]
+
+    auto cell(const int2 at) const -> int2 {
+        const int cells = int(water->gathering.cells);
+        return repeats ? (at % cells + cells) % cells : at;
+    }
+
+    auto holds(const int2 at) const -> bool { return metal::all(at >= 0 && at < int(water->gathering.cells)); }
+
+    // --- [LIGHT]
+
+    MEANING("Light at a point over that under still water, where its lamp stands this way as seen under water. Where a pixel is wider than a cell its nets even out") auto light(
+        const metal::texture2d_array<float> planes, const float3 point, const float3 toward, const float width) const -> float3 {
+        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+        constexpr float grazing = 0.1F;
+        constexpr float rim = 0.125F;
+        const float under = metal::max(water->level - point.y, 0.0F);
+        const float2 share = (point.xz + toward.xz * (under / metal::max(toward.y, grazing)) - corner) / side;
+        const float2 inward = metal::min(share, 1.0F - share);
+        const float held = (repeats ? 1.0F : metal::smoothstep(0.0F, rim, metal::min(inward.x, inward.y))) * Water_surface::resolved(width, 2.0F * texel());
+        const auto thrown = [&] {
+            const float count = float(water->gathering.depths);
+            const float place = count * metal::min(metal::sqrt(under / deepest()), 1.0F) - 1.0F;
+            const float low = metal::floor(place);
+            const auto plane = [&](const float index) { return index >= 0.0F ? planes.sample(tiled, share, uint(metal::min(index, count - 1.0F)), metal::level(0.0F)).rgb : float3(1.0F); };
+            return metal::mix(float3(1.0F), metal::mix(plane(low), plane(low + 1.0F), place - low), held);
+        };
+        return held > 0.0F && metal::all(metal::isfinite(share)) ? thrown() : float3(1.0F);
     }
 };
 

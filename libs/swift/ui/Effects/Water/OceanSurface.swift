@@ -22,6 +22,7 @@ public import SimulationLayout
     public var look: effect_water_look = .sea
     public var foam: simulation_foam? = .whitecaps
     public var ripples: Ripples? = nil
+    public var gathering: effect_water_gathering = .net
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var lamps: [shading_light] = []
     public var sunlight: FieldPicture? = nil
@@ -47,10 +48,10 @@ public import SimulationLayout
             effect_water_ripples(corner: .init(x: ripples.corner.x, y: ripples.corner.y), size: .init(x: ripples.size.x, y: ripples.size.y), highest: ripples.highest)
         }
         let (bands, surroundings) = (bands, scene.environment)
-        return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [look, lamps, level, steps, samples] request, storage, bytes, refusal in
+        return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [look, gathering, lamps, level, steps, samples] request, storage, bytes, refusal in
             lamps.withUnsafeBufferPointer { lamps in
                 let scene = unsafe effect_water_scene(
-                    look: look, bands: bands, window: window, ripples: region ?? effect_water_ripples(), view: views.seen, whole: views.whole, surroundings: surroundings, lamps: lamps.baseAddress,
+                    look: look, bands: bands, window: window, ripples: region ?? effect_water_ripples(), gathering: gathering, view: views.seen, whole: views.whole, surroundings: surroundings, lamps: lamps.baseAddress,
                     lamp_count: UInt32(clamping: lamps.count), level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples), encoding: shading_color_encoding())
                 return withUnsafePointer(to: scene) { scene in unsafe effect_water_plan(scene, request, storage, bytes, refusal) }
             }
