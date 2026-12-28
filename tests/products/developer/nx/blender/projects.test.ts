@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Struct } from 'effect';
-import { describe, expect } from 'vitest';
+import { Formatter, Struct } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -54,7 +54,8 @@ describe('extension projects', () => {
 });
 
 describe('suite projects', () => {
-    it('pack the extension a suite mirrors or names before it runs, and open windows for suites marked ui alone', async ({ workspace }) => {
+    it('pack the extension a suite mirrors or names before it runs, and reserve two threads for each Blender its test files keep busy', async ({ workspace }) => {
+        vi.stubEnv('NX_PARALLEL', '5');
         workspace.write({
             'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../suites/*", "../support/session", "../tests/apps/*"]\n',
             'apps/marker/blender_manifest.toml': manifest(),
@@ -65,25 +66,22 @@ describe('suite projects', () => {
             'support/session/pyproject.toml': pyproject('blender-session'),
             'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
             'tests/apps/marker/panels/test_panel.py': PANEL_TEST,
+            'tests/apps/marker/test_menu.py': PANEL_TEST,
+            'tests/apps/marker/test_tool.py': PANEL_TEST,
             'tests/apps/marker/bench_render.py': RENDER_BENCHMARK,
         });
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));
 
-        const graph = await workspace.graph(blender, { testSupport: 'support/session', suites: { './suites/overlay/': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
+        const graph = await workspace.graph(blender, { testSupport: 'support/session', suites: { './suites/overlay/': 'apps/marker/blender_manifest.toml' } });
         const scheduled = (project: string, target: string) => workspace.context({ graph, project, target }).taskGraph?.dependencies[`${project}:${target}`]?.map(Struct.get('id'));
-        const configured = (project: string, target: string) => Record.keys(graph.nodes[project]?.data.targets?.[target]?.configurations ?? {});
 
-        expect(
-            ['marker-suite', 'overlay-suite'].map((project) => ({
-                project,
-                edges: graph.dependencies[project]?.map(({ target }) => target),
-                tests: scheduled(project, 'test-host'),
-                benchmarks: scheduled(project, 'bench'),
-                windowed: [configured(project, 'test-host').includes('ui'), configured(project, 'bench').includes('viewport')],
-            })),
-        ).toStrictEqual([
-            { project: 'marker-suite', edges: ['marker-tools'], tests: ['marker-tools:pack'], benchmarks: ['marker-tools:pack'], windowed: [false, false] },
-            { project: 'overlay-suite', edges: ['marker-tools'], tests: ['marker-tools:pack'], benchmarks: ['marker-tools:pack'], windowed: [true, true] },
+        expect(['marker-suite', 'overlay-suite'].map((project) => ({ project, edges: graph.dependencies[project]?.map(({ target }) => target), tests: scheduled(project, 'test-host'), benchmarks: scheduled(project, 'bench') }))).toStrictEqual([
+            { project: 'marker-suite', edges: ['marker-tools'], tests: ['marker-tools:pack'], benchmarks: ['marker-tools:pack'] },
+            { project: 'overlay-suite', edges: ['marker-tools'], tests: ['marker-tools:pack'], benchmarks: ['marker-tools:pack'] },
+        ]);
+        expect(['marker-suite', 'overlay-suite'].map((project) => graph.nodes[project]?.data.targets?.['test-host'])).toMatchObject([
+            { options: { sessions: 2 }, weight: 4 },
+            { options: { sessions: 1 }, weight: 2 },
         ]);
     });
 });

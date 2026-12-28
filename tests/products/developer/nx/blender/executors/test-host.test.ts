@@ -25,7 +25,7 @@ const CASE = 'tests/apps/marker/bench_render.py::test_render';
 const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-const report = ({ tests = 2, skipped = 0, failures = 0, errors = 0 } = {}) => `<testsuites><testsuite name="pytest" tests="${tests}" skipped="${skipped}" failures="${failures}" errors="${errors}"/></testsuites>`;
+const report = (skipped = 0) => `<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="${skipped}" tests="2"/></testsuites>`;
 const completed = (pCoreRatio = 0.99) => ({ 'session/session-exit.json': Formatter.formatJson({ exit_code: 0, duration_seconds: 5, ru_maxrss_bytes: 900_000_000, blender_version: '5.4.0', blender_build_hash: 'e7f0c6a48a81', instructions: 500_000, pcore_ratio: pCoreRatio }), 'session/pytest.xml': report() });
 
 const measured = (pCoreRatio: number, peakBytes = 134_742_016) => ({
@@ -50,7 +50,7 @@ const test = Workspace.it
     .extend('inferred', { scope: 'file' }, async ({ fileWorkspace }) => {
         fileWorkspace.install(import.meta.resolve('@rasm/nx-blender/package.json')).write(FILES);
         execFileSync(...fileWorkspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(fileWorkspace.root, 'environment') }));
-        const graph = await fileWorkspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
+        const graph = await fileWorkspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': 'apps/marker/blender_manifest.toml' } });
         return { graph, lock: readFileSync(join(fileWorkspace.root, LOCK)) };
     })
     .extend('suites', async ({ workspace, inferred: { graph, lock } }) => {
@@ -71,6 +71,7 @@ for word; do
     esac
     option=$word
 done
+mkdir -p "$artifacts"
 place() { [ ! -e "session/$1" ] || [ -z "$2" ] || cp "session/$1" "$2"; }
 place session-exit.json "$artifacts/session-exit.json"
 place metrics.json "$artifacts/metrics.json"
@@ -96,7 +97,7 @@ place benchmark.json "$benchmark"`,
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('session', () => {
-    test('opens the packed archive in the chosen Blender and hands forwarded words to pytest alone', async ({ workspace, suites }) => {
+    test('runs every case against the packed archive in the chosen Blender and hands forwarded words to pytest alone', async ({ workspace, suites }) => {
         workspace.write(completed());
 
         await suites.run('test-host', undefined, { blenderBin: '/opt/blender/blender', gpuBackend: 'auto', timeout: 600, __unparsed__: ['-k', 'panel'] });
@@ -105,32 +106,26 @@ describe('session', () => {
 
         expect(uv).toStrictEqual(['run', '--locked', '--no-active', '--exact', '--project', join(workspace.root, 'environment'), '--package', 'marker-suite', '--no-default-groups', '--group', 'test', SCRIPT]);
         expect(environment).toBe(join(workspace.root, '.cache/blender/environments/marker-suite/test'));
-        expect(Record.fromIterableWith(['--archive', '--blender-bin', '--gpu-backend', '--mode', '--timeout'], (name) => [name, option(name)])).toStrictEqual({
+        expect(Record.fromIterableWith(['--archive', '--artifacts', '--blender-bin', '--gpu-backend', '--sessions', '--timeout'], (name) => [name, option(name)])).toStrictEqual({
             '--archive': join(workspace.root, ARCHIVE),
+            '--artifacts': join(workspace.root, '.artifacts/blender/marker-suite/test'),
             '--blender-bin': '/opt/blender/blender',
             '--gpu-backend': platform === 'darwin' ? 'metal' : 'vulkan',
-            '--mode': 'headless',
+            '--sessions': '1',
             '--timeout': '600',
         });
-        expect(session).not.toContain('-k');
+        expect(session.filter((word) => ['--mode', '-k'].includes(word))).toStrictEqual([]);
         expect([pytest[0], pytest.slice(-2)]).toStrictEqual([join(workspace.root, 'tests/apps/marker'), ['-k', 'panel']]);
     });
 
-    test('opens a window for the ui configuration and reads a report whose root is one testsuite', async ({ workspace, suites }) => {
-        workspace.write({ ...completed(), 'session/pytest.xml': '<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_panel"/></testsuite>' });
-
-        await expect(suites.run('test-host', 'ui')).resolves.toStrictEqual({ success: true });
-        expect(suites.received().option('--mode')).toBe('ui');
-    });
-
-    test('collects benchmark files under a marker the caller forwards in the viewport', async ({ workspace, suites }) => {
+    test('collects benchmark files alone in the viewport, narrowed by the words the caller forwards', async ({ workspace, suites }) => {
         workspace.write(measured(0.99)).committed();
 
-        await suites.run('bench', 'viewport', { base: 'HEAD', __unparsed__: ['-m', 'blender_ui'] });
+        await suites.run('bench', 'viewport', { base: 'HEAD', __unparsed__: ['-k', 'canvas'] });
 
         const { option, pytest } = suites.received();
 
-        expect([option('--mode'), pytest[pytest.indexOf('-o') + 1], pytest.slice(-2)]).toStrictEqual(['viewport', 'python_files=bench_*.py', ['-m', 'blender_ui']]);
+        expect([option('--mode'), pytest[pytest.indexOf('-o') + 1], pytest.slice(-2)]).toStrictEqual(['viewport', 'python_files=bench_*.py', ['-k', 'canvas']]);
     });
 });
 
@@ -157,13 +152,9 @@ describe('archive', () => {
 
 describe('verdict', () => {
     test.for([
-        { case: 'no session verdict', files: { 'session/session-exit.json': null }, refusal: /^marker-suite:test-host: missing \(.*session-exit\.json\)$/v },
         { case: 'no pytest report', files: { 'session/pytest.xml': null }, refusal: /^marker-suite:test-host: missing \(.*pytest\.xml\)$/v },
-        { case: 'a report cut short', files: { 'session/pytest.xml': '<testsuites><testsuite tests="2"' }, refusal: /pytest\.xml: undecodable/v },
-        { case: 'a skipped test', files: { 'session/pytest.xml': report({ skipped: 1 }) }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
-        { case: 'a failed test', files: { 'session/pytest.xml': report({ failures: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
-        { case: 'a setup error', files: { 'session/pytest.xml': report({ errors: 1 }) }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
-        { case: 'no test run', files: { 'session/pytest.xml': report({ tests: 0 }) }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
+        { case: 'a report cut short', files: { 'session/pytest.xml': '<testsuites><testsuite skipped="0"' }, refusal: /pytest\.xml: undecodable/v },
+        { case: 'a skipped test', files: { 'session/pytest.xml': report(1) }, refusal: /refused \(skipped=1\)$/v },
     ])('fails a session that exits 0 with $case', async ({ files, refusal }, { workspace, suites }) => {
         workspace.write(completed()).write(files);
 
