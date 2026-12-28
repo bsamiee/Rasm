@@ -82,7 +82,7 @@ public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : Vi
             (Key key, Item<Key> face) = destination;
             bool selected = active == Some(key);
             return new(PhysicalAxis.Horizontal, face.Lined(TypeRole.Label, compact, sectioned: true).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
-                .Map(order => Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
+                .Map<View>(order => Buttons.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
                     order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
                 Style = StyleRole.Tab,
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Some(face.Name).Filter(_ => compact && face.Icon.IsSome)) },

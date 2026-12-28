@@ -228,11 +228,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Seq<Column<T>> Fields
         => Columns.IfNone(static () => {
-            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static field => new Column<T>(field)).Strict();
+            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static leaf => new Column<T>(leaf)).Strict();
 
             static Seq<Field<T>> Leaves(Row<T> row)
                 => row switch {
-                    Field<T> field => [field],
+                    Field<T> leaf => [leaf],
                     Group<T> group => group.Rows.Bind(Leaves),
                     Command<T> or Display<T> => [],
                 };

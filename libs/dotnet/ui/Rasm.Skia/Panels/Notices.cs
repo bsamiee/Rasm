@@ -68,7 +68,7 @@ internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Life
             + toast.Action.Map<View>(action => Row.Run<Unit>(action.Name, _ => action.Run).Button() with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),
             }).ToSeq()
-            + Seq(Buttons.Dismiss(new Key.Named(nameof(Buttons.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {
+            + Seq<View>(Buttons.Dismiss(new Key.Named(nameof(Buttons.Dismiss)).Under(key), Readout.Words.Write(culture, "Dismiss"), dismiss))) {
             Key = key,
             Align = UnitPoint.Center,
             Style = new(StyleRole.Popover) {

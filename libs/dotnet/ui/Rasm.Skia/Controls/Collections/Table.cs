@@ -295,10 +295,10 @@ internal sealed record Table<T>(CollectionView<T> Collection, CollectionRows<T> 
         };
 
     private static Seq<(Key Column, ListSortDirection Direction)> Cycled(Seq<(Key Column, ListSortDirection Direction)> sorts, Key key)
-        => sorts.Map(static (entry, index) => (entry.Column, entry.Direction, Index: index)).Find(held => held.Column == key).Match(
+        => sorts.Find(held => held.Column == key).Match(
             Some: held => held.Direction switch {
                 ListSortDirection.Descending => sorts.Filter(entry => entry.Column != key),
-                ListSortDirection.Ascending => toSeq(sorts.Replace(held.Index, (key, ListSortDirection.Descending))),
+                ListSortDirection.Ascending => sorts.Map(entry => entry.Column == key ? entry with { Direction = ListSortDirection.Descending } : entry),
             },
             None: () => sorts.Add((key, ListSortDirection.Ascending)));
 

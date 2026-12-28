@@ -121,7 +121,7 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
     private static Option<View> Spark(Seq<double> values, Option<ColorValue> tint)
         => from across in values.Count >= 2 ? AxisRange.Validated(0f, values.Count - 1).ToOption() : None
            let samples = new Samples(values.Map(static held => (float)held).ToArray())
-           from extent in samples.Extent
+           from extent in samples.Extent.Range
            let plane = new PlotPlane.Cartesian(across, extent)
            select (View)new Plotted(plane, new Mark(new Figure.Curve(across, samples) { Fill = Some<Floor>(extent.Low) }) {
                Style = new(StyleRole.Series) { Series = new DataSeries(0) { Color = tint } },

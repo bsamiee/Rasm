@@ -94,6 +94,9 @@ internal sealed class CollectionRows<T>(Seq<CollectionSection<T>> sections) wher
     internal HashMap<Key, (OutlineRow<CollectionItem<T>> Row, int Index)> ByKey
         => field = field.IsEmpty ? Keyed.Index(Rows.Map(static (row, index) => (row.Key, (row, index)))) : field;
 
+    [Description("Every item that answers, in folded sections too")]
+    internal Seq<T> Found => Sections.Bind(static section => section.Found);
+
     internal Option<T> Find(Key key) => ByKey.Find(key).Map(static entry => entry.Row.Item.Item);
 
     internal CollectionRows<T> Only(Func<T, bool> kept)

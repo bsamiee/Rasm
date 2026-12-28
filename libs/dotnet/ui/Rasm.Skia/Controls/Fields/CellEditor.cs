@@ -114,7 +114,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     private Item<T> Pictured(T kind)
         => Color.Bind(color => color(kind)).Match(
-            Some: color => Face(kind).Styled(picture: new ItemPicture.Drawn(ColorPicker.Patched(new Paint.Solid(color)))),
+            Some: color => Face(kind).Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(color))),
             None: () => Face(kind));
 
     private static Icon Lucide(string outline) => new Icon.Outlined(IconGlyph.Of(outline).ShapeFor(IconGrid.Lucide));
