@@ -1067,9 +1067,9 @@ template <typename Distort>
         const Dual<2> outside = facing == 0U && edges.count > 0U ? outlined() : Dual<2>(-INFINITY);
         const Dual<2> trim = max(max(arches.trim, outside), coursed() && angle == 0.0F ? Dual<2>(-INFINITY) : fenced());
         const auto searched = [&] { return coursed() ? layout.courses(set_out(bounded, grid.bond), trim) : layout.tiled(trim); };
-        const auto found = trim.value < margin ? searched() : typename Unit_layout<Distort>::Laid_units{};
+        const auto found = trim.value < reach ? searched() : typename Unit_layout<Distort>::Laid_units{};
         const auto pair = found.pair.met(arches.pair.first).met(arches.pair.second);
-        const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = margin, .stock = at * wall_axes, .open = 1.0F};
+        const Unit unit = pair.first.distance < FLT_MAX ? layout.finished(pair.first) : Unit{.laid = {.within = at}, .edge = reach, .stock = at * wall_axes, .open = 1.0F};
         const bool joined = pair.second.distance < FLT_MAX;
         const Unit neighbor = joined ? layout.finished(pair.second) : unit;
         const float3 footprints = unit.laid.within.span() * 0.5F / float3(unit.laid.half_extent);
