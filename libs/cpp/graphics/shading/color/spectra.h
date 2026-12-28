@@ -353,6 +353,46 @@ static_assert(sizeof(shading_thin_film) == 16U && sizeof(shading_optical_grating
 static_assert(sizeof(shading_fluorescence) == 24U && sizeof(shading_lamp) == 80U && alignof(shading_lamp) == 4U);
 static_assert(sizeof(shading_lamp_colors) == 84U && sizeof(shading_lamp_source) == 164U && sizeof(shading_viewing_lamp) == 84U && alignof(shading_lamp_source) == 4U);
 
+// --- [PAPER_SPECTRA]
+
+PRESET(shading_spectrum_table, coated_paper) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 1: premium coated paper, 115 g/m2") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.276F, 0.541F, 1.026F, 0.97F, 0.932F, 0.9098F, 0.8805F, 0.8628F, 0.8565F, 0.8645F, 0.887F, 0.9118F, 0.919F, 0.9258F, 0.936F, 0.936F}
+};
+PRESET(shading_spectrum_table, gray_board) SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz cardboardsce.asc line 120: unnamed board, nearest in color to the newsprint of IFRA26S") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.6179F, 0.6162F, 0.5989F, 0.5915F, 0.604F, 0.6429F, 0.6735F, 0.6839F, 0.7011F, 0.6896F, 0.6751F, 0.6834F, 0.6912F, 0.7162F, 0.7162F, 0.7162F}
+};
+PRESET(shading_spectrum_table, office_paper) SOURCE("exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: bare sheet") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.347F, 0.6256F, 1.0281F, 0.9862F, 0.9299F, 0.8939F, 0.8671F, 0.8505F, 0.841F, 0.8448F, 0.8595F, 0.8798F, 0.8861F, 0.8879F, 0.8946F, 0.8946F}
+};
+PRESET(shading_spectrum_table, natural_paper) SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz papersce.asc line 140: unnamed white paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.5842F, 0.6444F, 0.8304F, 0.835F, 0.8334F, 0.8387F, 0.8456F, 0.856F, 0.8641F, 0.872F, 0.8786F, 0.8837F, 0.8877F, 0.8906F, 0.8906F, 0.8906F}
+};
+PRESET(shading_spectrum_table, cream_paper) SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz papersce.asc line 130: unnamed cream paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.6799F, 0.6806F, 0.6736F, 0.673F, 0.6961F, 0.7677F, 0.8445F, 0.8728F, 0.8831F, 0.889F, 0.8922F, 0.8938F, 0.8947F, 0.8971F, 0.8971F, 0.8971F}
+};
+PRESET(shading_spectrum_table, white_board) SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz cardboardsce.asc line 112: unnamed white board") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.6712F, 0.7114F, 0.8409F, 0.8628F, 0.8729F, 0.8826F, 0.8888F, 0.8968F, 0.9033F, 0.911F, 0.917F, 0.9225F, 0.9255F, 0.9286F, 0.9286F, 0.9286F}
+};
+PRESET(shading_spectrum_table, rag_paper) SOURCE(
+    "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: bare sheet of cotton rag") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.415F, 0.7048F, 0.8682F, 0.8869F, 0.9044F, 0.9096F, 0.9122F, 0.9127F, 0.9257F, 0.9322F, 0.9342F, 0.9374F, 0.938F, 0.9398F, 0.9381F, 0.9381F}
+};
+
+// --- [INK_SPECTRA]
+
+PRESET(shading_spectrum_table, offset_black) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 1260: solid on premium coated paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.0185F, 0.0206F, 0.0214F, 0.0213F, 0.0215F, 0.0214F, 0.0212F, 0.0208F, 0.0205F, 0.0207F, 0.0213F, 0.0226F, 0.0236F, 0.0237F, 0.0257F, 0.0257F}
+};
+PRESET(shading_spectrum_table, offset_cyan) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 73: solid on premium coated paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.0597F, 0.2822F, 0.5856F, 0.7478F, 0.744F, 0.6333F, 0.414F, 0.1818F, 0.0626F, 0.0389F, 0.0371F, 0.052F, 0.0609F, 0.0438F, 0.057F, 0.057F}
+};
+PRESET(shading_spectrum_table, offset_magenta) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 9: solid on premium coated paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.1052F, 0.1452F, 0.2431F, 0.2196F, 0.1289F, 0.0607F, 0.03F, 0.0247F, 0.0467F, 0.4955F, 0.7783F, 0.836F, 0.8519F, 0.8602F, 0.8803F, 0.8803F}
+};
+PRESET(shading_spectrum_table, offset_yellow) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 649: solid on premium coated paper") = {
+    .shortest = 0.38F, .interval = 0.025F, .values = {0.0715F, 0.0566F, 0.0526F, 0.0506F, 0.0693F, 0.4312F, 0.7662F, 0.7997F, 0.8048F, 0.8344F, 0.8596F, 0.8864F, 0.8947F, 0.9011F, 0.9141F, 0.9141F}
+};
+
 // --- [STANDARDS]
 
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
