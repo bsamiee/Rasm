@@ -30,7 +30,7 @@
 #include <variant>
 #include <vector>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "compute.hpp"
 #include "pipeline_metrics.hpp"
@@ -129,7 +129,7 @@ auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<B
     const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
         return build(held->harness).transform_error(described).and_then([&](const Gpu_workload& workload) { return measure_frames(state, *held, workload); });
     });
-    verify_oracle(state, measured.has_value(), measured.error_or(""));
+    verify(state, measured.has_value(), measured.error_or(""));
 }
 
 }

@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/render/windows.h"
 #include "rhino/values/boundary.hpp"
@@ -49,7 +49,7 @@ template <auto Transfer>
         };
         auto* const opened = dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get());
         const auto channel = opened && opened->PixelSize() == sizeof(float) ? std::optional<IRhRdkRenderWindow::IChannelEx&>{*opened} : std::nullopt;
-        verify_oracle(state, channel.has_value(), refusal.empty() ? "RDK did not open an extended float channel" : refusal);
+        verify(state, channel.has_value(), refusal.empty() ? "RDK did not open an extended float channel" : refusal);
         std::ranges::for_each(channel, [&](IRhRdkRenderWindow::IChannelEx& sdk) {
             const rhino_channel_source source{.source = held.get(), .session = {}, .channel = {}, .kind = rhino_channel_source_kind_channel, .reserved = 0U};
             const auto read_buffer = [&] {
@@ -72,7 +72,7 @@ template <auto Transfer>
                 .reserved = {}
             };
             auto status = rhino_status_done;
-            verify_oracle(state, rhino_status_done, measure(state, [&] {
+            verify(state, rhino_status_done, measure(state, [&] {
                 const auto result = Transfer(&source, &block);
                 return status = status == rhino_status_done ? result : status;
             }));
@@ -86,7 +86,8 @@ template <auto Transfer>
                 const auto point = at(*wrong);
                 return std::format("the transferred frame differs from the SDK at ({}, {}), expected {}", point.x, point.y, sample(*wrong));
             };
-            verify_oracle(state, wrong == indices.end(), digest(data), wrong == indices.end() ? "" : message());
+            record_digest(state, digest(data));
+            verify(state, wrong == indices.end(), wrong == indices.end() ? "" : message());
             processed(state, static_cast<std::int64_t>(indices.size()), block.length);
         });
     });

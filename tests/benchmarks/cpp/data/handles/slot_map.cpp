@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -20,8 +21,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 
 namespace bench {
@@ -67,8 +67,7 @@ constexpr auto expected_sum(std::span<const std::size_t> indices) noexcept -> st
 auto sequential(std::size_t count) -> std::vector<std::size_t> { return std::views::indices(count) | std::ranges::to<std::vector>(); }
 
 constexpr auto shuffled = [](auto values) static {
-    Deterministic_lcg lcg{handles_seed ^ static_cast<std::uint32_t>(values.size())};
-    shuffle(values, lcg);
+    std::ranges::shuffle(values, std::mt19937{handles_seed ^ static_cast<std::uint32_t>(values.size())});
     return values;
 };
 
@@ -101,8 +100,6 @@ auto measure_hot_find(benchmark::State& state, std::size_t count) -> std::uint64
 auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t batch) -> std::uint64_t {
     const auto fixtures = std::views::indices(batch) | std::views::transform([count](std::size_t) { return pool_of(count, shuffled); }) | std::ranges::to<std::vector>();
     auto view = std::span{fixtures};
-    Cache_evictor evictor{};
-    evictor.evict();
     return measure_batch(
         state,
         static_cast<benchmark::IterationCount>(batch),
@@ -110,21 +107,20 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
             benchmark::DoNotOptimize(view);
             return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_payloads(*cold.pool, cold.handles); });
         },
-        [&evictor] noexcept { evictor.evict(); });
+        Cache_eviction{});
 }
 
 [[gnu::aligned(128)]] auto find_case(benchmark::State& state, Locality locality) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     const auto batch = locality == Locality::hot ? 1UZ : std::ranges::max(1UZ, cold_batch_handles / count);
     const auto actual = locality == Locality::hot ? measure_hot_find(state, count) : measure_cold_find(state, count, batch);
-    verify_oracle(state, batch * expected_total(count), actual);
+    verify(state, batch * expected_total(count), actual);
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 
 [[gnu::aligned(128)]] auto add_case(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     std::optional<data::handles::Slot_map<std::uint64_t>> pool{};
-    pool.emplace(pool_serial);
     const std::uint64_t actual = measure(
         state,
         [&pool, count] {
@@ -135,8 +131,8 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
             return ordinals;
         },
         [&pool] { pool.emplace(pool_serial); });
-    verify_oracle(state, (std::uint64_t{count} * (count + 1U)) / 2U, actual);
-    verify_oracle(state, pool->size() == count, "the final insertion batch did not leave a populated pool");
+    verify(state, (std::uint64_t{count} * (count + 1U)) / 2U, actual);
+    verify(state, pool->size() == count, "the final insertion batch did not leave a populated pool");
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 
@@ -154,7 +150,7 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         return taken;
     });
     const std::uint64_t intact = sum_payloads(*fixture.pool, fixture.handles);
-    verify_oracle(state, digest(std::array{expected_sum(churned), expected_total(count)}), digest(std::array{actual, intact}));
+    verify(state, digest(std::array{expected_sum(churned), expected_total(count)}), digest(std::array{actual, intact}));
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 
@@ -164,12 +160,12 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
     const auto order = shuffled(sequential(fixed_count));
     const auto vacated = std::span{order}.first((fixed_count * (100U - occupancy)) / 100U);
     const auto removed = std::ranges::count_if(vacated, [&pool, &issued](std::size_t index) { return pool->remove(issued[index]).has_value(); });
-    verify_oracle(state, std::cmp_equal(removed, vacated.size()), "pool refused to vacate the fixture's slots");
+    verify(state, std::cmp_equal(removed, vacated.size()), "pool refused to vacate the fixture's slots");
     const std::uint64_t actual = measure(state, [&pool] {
         benchmark::DoNotOptimize(*pool);
         return std::ranges::fold_left(pool->entries() | std::views::values, std::uint64_t{0U}, std::plus{});
     });
-    verify_oracle(state, expected_sum(std::span{order}.subspan(vacated.size())), actual);
+    verify(state, expected_sum(std::span{order}.subspan(vacated.size())), actual);
     const auto live = static_cast<std::int64_t>(fixed_count - vacated.size());
     processed(state, live, live * static_cast<std::int64_t>(sizeof(std::uint64_t)));
 }

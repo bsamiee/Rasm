@@ -89,9 +89,9 @@ describe('Google Benchmark report', () => {
 
     it.effect('refuses to attach counts from a different workload', () =>
         Effect.gen(function* () {
-            const classes = { 'metrics/measurement': '{"oracle":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
-            const timed = yield* read([{ name: 'Alternating', real_time: 100, oracle: 14 }], classes);
-            const counted = yield* read([{ name: 'Alternating', alloc_count: 0, oracle: 15 }], classes);
+            const classes = { 'metrics/measurement': '{"digest":{"sampling":"context"},"alloc_count":{"budget":"zero-tolerance"}}' };
+            const timed = yield* read([{ name: 'Alternating', real_time: 100, digest: 14 }], classes);
+            const counted = yield* read([{ name: 'Alternating', alloc_count: 0, digest: 15 }], classes);
 
             expect(errors(timed.withCounts(counted))).toStrictEqual([['Alternating', 'workload digest differs between timing and counting processes']]);
         }),

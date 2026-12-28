@@ -10,13 +10,13 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <random>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
@@ -117,13 +117,15 @@ auto value_changes(Display_list fixture, std::invocable<std::span<const double>>
     return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = updated, .expected_restored = restored};
 }
 
-auto shared_case_of(std::uint32_t count, Deterministic_lcg& lcg) -> Values_case {
+auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     const auto slots = generate_rows(shared_program_count, [&](std::uint32_t index) {
         return Shared_program{
-            .current = static_cast<std::uint32_t>(lcg.next_index(list_components)), .initial = static_cast<std::uint32_t>(lcg.next_index(list_components)), .scale = 0.45 + 0.02 * index
+            .current = std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine),
+            .initial = std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine),
+            .scale = 0.45 + 0.02 * index
         };
     });
-    auto fixture = display_list_of(count, list_components, lcg, [](std::uint32_t) static { return marker_of(); });
+    auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
     const auto programs = generate_rows(slots.size(), [&](std::size_t slot) { return fixture.append_program(slots[slot].instructions()); });
     std::ranges::for_each(std::views::enumerate(fixture.parts), [&](auto row) {
         auto [index, part] = row;
@@ -135,23 +137,23 @@ auto shared_case_of(std::uint32_t count, Deterministic_lcg& lcg) -> Values_case 
     });
 }
 
-auto placement_tree(std::uint32_t count, Deterministic_lcg& lcg, bool reversed, std::optional<double> factor = {}) -> Placement_tree {
-    return {.components = generate_rows(count, [&](std::uint32_t) { return static_cast<std::uint32_t>(lcg.next_index(list_components)); }), .reversed = reversed, .factor = factor};
+auto placement_tree(std::uint32_t count, std::mt19937& engine, bool reversed, std::optional<double> factor = {}) -> Placement_tree {
+    return {.components = generate_rows(count, [&](std::uint32_t) { return std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine); }), .reversed = reversed, .factor = factor};
 }
 
-auto chained_case_of(std::uint32_t count, Deterministic_lcg& lcg) -> Values_case {
-    const auto tree = placement_tree(count, lcg, false, 0.5);
-    auto fixture = display_list_of(count, list_components, lcg, [](std::uint32_t) static { return marker_of(); });
+auto chained_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
+    const auto tree = placement_tree(count, engine, false, 0.5);
+    auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
     tree.encode(fixture);
     return value_changes(std::move(fixture), [&](std::span<const double> values) { return std::ranges::minmax(tree.coordinates(values)); });
 }
 
-auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& lcg) -> Values_case {
+auto values_case_of(std::uint32_t count, Program_kind kind, std::mt19937& engine) -> Values_case {
     switch (kind) {
     case Program_kind::shared:
-        return shared_case_of(count, lcg);
+        return shared_case_of(count, engine);
     case Program_kind::chained:
-        return chained_case_of(count, lcg);
+        return chained_case_of(count, engine);
     }
     std::unreachable();
 }
@@ -162,12 +164,12 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
 
 [[gnu::aligned(128)]] auto display_list_define(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto tree = placement_tree(count, lcg, true);
-    auto fixture = display_list_of(count, list_components, lcg, [&](std::uint32_t) {
-        const double outer = 2.5 + (lcg.next_unit() * 4.0);
-        const double angle = lcg.next_unit() * ON_2PI;
-        const double sweep = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
+    std::mt19937 engine{interactive_seed ^ count};
+    const auto tree = placement_tree(count, engine, true);
+    auto fixture = display_list_of(count, list_components, engine, [&](std::uint32_t) {
+        const double outer = std::uniform_real_distribution<>{2.5, 6.5}(engine);
+        const double angle = std::uniform_real_distribution<>{0.0, ON_2PI}(engine);
+        const double sweep = std::uniform_real_distribution<>{0.5, ON_2PI - 0.1}(engine);
         return sector_of(0.5 * outer, outer, angle, sweep);
     });
     tree.encode(fixture);
@@ -194,35 +196,35 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
         });
         const auto current = bounds_of(session, list);
         const double tolerance = ON_SQRT_EPSILON * (original.Diagonal().Length() + lift + 1.0);
-        verify_oracle(state,
+        verify(state,
             defined && original.IsValid() && current.IsValid() && current.m_min.DistanceTo(original.m_min + ON_3dVector{0.0, lift, 0.0}) <= tolerance
                 && current.m_max.DistanceTo(original.m_max + ON_3dVector{0.0, lift, 0.0}) <= tolerance,
             "display-list redefinition did not lift the complete bounds");
-        verify_oracle(state, expected_max_x, current.m_max.x, tolerance);
-        verify_oracle(state, expected_max_z, current.m_max.z, tolerance);
+        verify(state, expected_max_x, current.m_max.x, tolerance);
+        verify(state, expected_max_z, current.m_max.z, tolerance);
         processed(state, count, count * (sizeof(rhino_part) + sizeof(rhino_primitive)) + fixture.operations.size() * sizeof(rhino_operation));
     });
 }
 
 [[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state, Program_kind kind) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{interactive_seed ^ count};
-    const Values_case scenario = values_case_of(count, kind, lcg);
+    std::mt19937 engine{interactive_seed ^ count};
+    const Values_case scenario = values_case_of(count, kind, engine);
     with_registered_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list) {
         const auto warmed = bounds_of(session, list);
-        verify_oracle(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
+        verify(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](std::span<const double> values) {
             const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}, nullptr) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });
         const double tolerance = ON_SQRT_EPSILON * (std::fabs(scenario.expected_updated.max) + std::fabs(scenario.expected_restored.min) + 1.0);
-        verify_oracle(state,
+        verify(state,
             last.updated.IsValid() && last.restored.IsValid() && std::fabs(last.updated.m_min.x - scenario.expected_updated.min) <= tolerance
                 && std::fabs(last.updated.m_max.x - scenario.expected_updated.max) <= tolerance && std::fabs(last.restored.m_min.x - scenario.expected_restored.min) <= tolerance
                 && std::fabs(last.restored.m_max.x - scenario.expected_restored.max) <= tolerance && std::fabs(last.updated.m_max.x - last.restored.m_max.x) > ON_ZERO_TOLERANCE,
             "evaluated display-list extents disagree with independent program results");
-        verify_oracle(state, scenario.expected_updated.max, last.updated.m_max.x, tolerance);
+        verify(state, scenario.expected_updated.max, last.updated.m_max.x, tolerance);
         processed(state, count, count * sizeof(rhino_part));
     });
 }

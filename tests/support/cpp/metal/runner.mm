@@ -35,7 +35,7 @@
 #include <vector>
 
 #include "bench/metric.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "buffer.hpp"
 #include "compute.hpp"
@@ -56,16 +56,6 @@ using test::metal::Pipeline_metrics;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double timed_ticks = 1000.0;
-
-constexpr std::array gpu_metrics{
-    Metric{.name = "*_ns", .unit = Unit::nanoseconds},
-    Metric{.name = "gpu_allocated_bytes", .budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "gpu_passes", .budget = Budget::ceiling, .sampling = Sampling::exact},
-    Metric{.name = "pipeline_archive_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "threadgroup_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "render_imageblock_sample_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "threads_per_threadgroup", .budget = Budget::ceiling, .polarity = Polarity::higher, .sampling = Sampling::exact}
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -282,7 +272,14 @@ auto registry_number(std::uint64_t registry_id, CFStringRef key) -> std::optiona
 }
 
 auto record_gpu_context() -> void {
-    describe("gpu", gpu_metrics);
+    describe("gpu",
+        {{"*_ns", {.unit = Unit::nanoseconds}},
+            {"gpu_allocated_bytes", {.budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes}},
+            {"gpu_passes", {.budget = Budget::ceiling, .sampling = Sampling::exact}},
+            {"pipeline_archive_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
+            {"threadgroup_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
+            {"render_imageblock_sample_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
+            {"threads_per_threadgroup", {.budget = Budget::ceiling, .polarity = Polarity::higher, .sampling = Sampling::exact}}});
     const auto described_by = [](id<MTLDevice> _Nonnull gpu) {
         const auto cores = registry_number(gpu.registryID, CFSTR("gpu-core-count"));
         const auto counter = [sets = gpu.counterSets](MTLCommonCounterSet target) {

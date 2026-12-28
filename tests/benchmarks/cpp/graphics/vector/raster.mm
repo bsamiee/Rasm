@@ -13,13 +13,13 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
 #include "bench/runner.hpp"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
@@ -113,8 +113,8 @@ auto diamond_curves() -> std::vector<vector_curve> { return diamond | std::views
 auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) -> Drawing {
     const auto width = static_cast<float>(view.width);
     const auto height = static_cast<float>(view.height);
-    Deterministic_lcg lcg{vector_seed ^ (frame * 0x9E37'79B9U) ^ count ^ view.width};
-    const auto unit = [&lcg](double low, double span) { return static_cast<float>(low + (span * lcg.next_unit())); };
+    std::mt19937 engine{vector_seed ^ (frame * 0x9E37'79B9U) ^ count ^ view.width};
+    const auto unit = [&engine](double low, double span) { return static_cast<float>(std::uniform_real_distribution<>{low, low + span}(engine)); };
     Drawing drawing;
     const auto shape = [](simd_float4 box, std::uint32_t paint) static {
         return vector_shape{

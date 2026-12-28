@@ -9,7 +9,7 @@
 #include <ranges>
 #include <vector>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
@@ -56,7 +56,7 @@ struct Selection_tally {
     const auto subscribers = static_cast<std::size_t>(state.range(0));
     with_document(state, [&](CRhinoDoc& document, std::uint32_t serial) {
         const auto added = rhino::values::borrowed(document.AddCurveObject(ON_Line{ON_3dPoint::Origin, ON_3dPoint{1.0, 2.0, 0.75}}));
-        verify_oracle(state, added.has_value(), "Rhino refused the curve for the selection changes");
+        verify(state, added.has_value(), "Rhino refused the curve for the selection changes");
         std::ranges::for_each(added, [&](const CRhinoCurveObject& curve) {
             std::vector<Selection_tally> received;
             with_session(state, [&](const auto& session) {
@@ -91,10 +91,10 @@ struct Selection_tally {
                     const Selection_tally whole{.object = empty.object, .document = empty.document, .selected = batches * selection_changes / 2U, .deselected = batches * selection_changes / 2U};
                     return std::ranges::all_of(received, [&whole](const Selection_tally& total) { return total == whole; });
                 };
-                verify_oracle(state, std::ranges::all_of(received, subscribe) && drain() && complete(1U), "a document selection watcher missed the first batch of selection changes");
+                verify(state, std::ranges::all_of(received, subscribe) && drain() && complete(1U), "a document selection watcher missed the first batch of selection changes");
                 bool settled = true;
                 const auto all_drained = measure_batch(state, static_cast<benchmark::IterationCount>(selection_changes), [&] { return settled = drain() && settled; });
-                verify_oracle(state,
+                verify(state,
                     all_drained && complete((static_cast<std::uint64_t>(state.iterations()) / selection_changes) + 1U),
                     "a subscriber missed, repeated, or misfiled a selection or deselection of the curve");
                 processed(state, state.range(0), subscribers * (sizeof(rhino_event) + sizeof(std::uint32_t)));
