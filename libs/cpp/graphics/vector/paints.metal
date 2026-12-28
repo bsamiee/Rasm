@@ -22,7 +22,10 @@
     metal::all(at < uint2(films.get_width(), films.get_height())) ? films.write(result, at) : void();
 }
 
-[[kernel]] void vector_ramps(const device uchar* const drawing [[buffer(0)]], device vector_ramp_stop* const mixed_stops [[buffer(1)]], device vector_mesh_point* const mixed_points [[buffer(2)]]) {
+[[kernel]] void vector_ramps(const device uchar* const drawing [[buffer(0)]],
+    device vector_ramp_stop* const mixed_stops [[buffer(1)]],
+    device vector_mesh_point* const mixed_points [[buffer(2)]],
+    device vector_color_site* const mixed_sites [[buffer(3)]]) {
     const uint2 at = grid_position();
     const Drawing_block block{drawing};
     const device vector_block& held = block.header();
@@ -32,7 +35,13 @@
     const Paint_blend blend{held.encoding, paint.mixing};
     const auto entered = [&](const packed_float4 color) { return packed_float4(blend.entered(float4(color))); };
     const uint first = at.y * uint(vector_ramp_window);
-    const uint count = vector_paint_has_ramp(paint.kind) ? metal::min(metal::subsat(paint.count, first), uint(vector_ramp_window)) : 0U;
+    const uint batch = metal::min(metal::subsat(paint.count, first), uint(vector_ramp_window));
+    const uint count = vector_paint_has_ramp(paint.kind) ? batch : 0U;
+    each(Steps<vector_ramp_window>(paint.kind == vector_paint_kind_freeform ? batch : 0U), [&](const uint index) {
+        const uint step = first + index;
+        const vector_color_site site = block.rows<vector_color_site>(held.sites)[paint.source + step];
+        mixed_sites[paint.first + step] = {site.start, site.end, entered(site.color), entered(site.end_color), site.spread};
+    });
     const vector_ramp_stop previous = first > 0U && count > 0U ? mixed_stops[paint.first + first - 1U] : vector_ramp_stop{};
     const auto entered_at = [&](const uint step) { return float4(entered(stops[paint.source + step].color)); };
     fold(Steps<vector_ramp_window>(count), previous, [&](const uint index, const vector_ramp_stop prior) {

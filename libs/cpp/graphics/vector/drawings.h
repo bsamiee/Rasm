@@ -159,6 +159,8 @@ typedef struct vector_drawing {
     size_t stop_count;
     const vector_mesh_point* _Nullable mesh_points;
     size_t mesh_point_count;
+    const vector_color_site* _Nullable sites;
+    size_t site_count;
     const float* _Nullable levels MEANING("Curves of masks");
     size_t level_count;
     METAL_OBJECT(MTLTexture) const _Nonnull* _Nullable images MEANING("Every texture a paint names, in any order");

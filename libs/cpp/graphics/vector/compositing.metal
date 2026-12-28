@@ -31,8 +31,9 @@ const device vector_reference* constant references [[buffer(8)]];
 const device vector_ramp_stop* constant ramp_stops [[buffer(9)]];
 const device vector_mesh_point* constant mesh_points [[buffer(10)]];
 const device packed_float4* constant mesh_boxes [[buffer(11)]];
-constant vector_window* constant drawn_window [[buffer(12)]];
-constant vector_batch* constant batches [[buffer(13)]];
+const device vector_color_site* constant color_sites [[buffer(12)]];
+constant vector_window* constant drawn_window [[buffer(13)]];
+constant vector_batch* constant batches [[buffer(14)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -315,7 +316,7 @@ template <typename Levels>
     return {
         {levels, placed_shapes, strips, references, {drawing_bytes}, {window, tiles, segments, areas}, lists[tile_index(window, tile)], tile},
         batches,
-        {ramp_stops, mesh_points, mesh_boxes},
+        {ramp_stops, mesh_points, mesh_boxes, color_sites},
         pixel,
         held
     };
@@ -352,10 +353,10 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
 }
 
 [[kernel]] void vector_composite_deep(const Picture_results results,
-    const device uint* const deep [[buffer(14)]],
-    device Pixel_progress* const saved [[buffer(15)]],
-    device Held_level* const held [[buffer(16)]],
-    constant vector_deep_request& request [[buffer(17)]]) {
+    const device uint* const deep [[buffer(15)]],
+    device Pixel_progress* const saved [[buffer(16)]],
+    device Held_level* const held [[buffer(17)]],
+    constant vector_deep_request& request [[buffer(18)]]) {
     constant vector_window& window = *drawn_window;
     const uint2 position = grid_position();
     const uint tile = deep[request.first + position.y];
@@ -373,7 +374,7 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
 // --- [BLENDING]
 
 [[vertex]] auto vector_tile_vertex(
-    const uint corner [[vertex_id]], const uint instance [[instance_id]], const device uint* const deep [[buffer(14)]], constant vector_deep_request& request [[buffer(17)]]) -> Tile_vertex {
+    const uint corner [[vertex_id]], const uint instance [[instance_id]], const device uint* const deep [[buffer(15)]], constant vector_deep_request& request [[buffer(18)]]) -> Tile_vertex {
     constant vector_window& window = *drawn_window;
     const bool listed = request.held != 0U;
     const uint tile = listed ? deep[request.first + instance] : instance;
@@ -389,9 +390,9 @@ auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uin
 
 [[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]],
     const float4 backdrop [[color(0)]],
-    device Pixel_progress* const saved [[buffer(15), raster_order_group(0)]],
-    device Held_level* const held [[buffer(16), raster_order_group(0)]],
-    constant vector_deep_request& request [[buffer(17)]]) -> float4 {
+    device Pixel_progress* const saved [[buffer(16), raster_order_group(0)]],
+    device Held_level* const held [[buffer(17), raster_order_group(0)]],
+    constant vector_deep_request& request [[buffer(18)]]) -> float4 {
     const uint2 pixel = window_pixel(in.position.xy);
     const uint2 within = pixel % vector_tile_side;
     const size_t index = size_t(lists[in.tile].deep - request.first) * vector_tile_pixels + within.y * vector_tile_side + within.x;

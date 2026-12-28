@@ -34,6 +34,7 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_paint_kind : uin
     vector_paint_kind_radial,
     vector_paint_kind_conic,
     vector_paint_kind_mesh,
+    vector_paint_kind_freeform,
     vector_paint_kind_image
 } vector_paint_kind;
 
@@ -46,12 +47,12 @@ typedef struct vector_paint {
     float sweep PARAMETER(parameter_unit_one, 0x1p-20F, 1.0F, "Share of a turn a conic gradient takes from position 0 to 1");
     float smoothness PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Colors run straight from one stop or mesh point to the next at 0, and through them at 1, without a crease but where a midpoint is moved");
-    uint32_t first MEANING("First stop or mesh point");
-    uint32_t count MEANING("Stops or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
+    uint32_t first MEANING("First stop, mesh point or color site");
+    uint32_t count MEANING("Stops, freeform sites or points of at most vector_patch_limit mesh patches. Without any the paint is clear");
     shading_texture_wrap across MEANING("Beyond positions 0 and 1, a mesh, or the sides of an image");
     shading_texture_wrap down MEANING("Beyond the top and bottom of an image");
-    shading_color_mixing mixing MEANING("Space colors mix in, whatever the page stores. Meshes and smooth ramps have no single hue path and mix oklch as oklab");
-    uint32_t source MEANING("First stop or mesh point in the original palette before assigning distinct ranges to mixed colors");
+    shading_color_mixing mixing MEANING("Space colors mix in, whatever the page stores. Meshes, freeform gradients and smooth ramps have no single hue path and mix oklch as oklab");
+    uint32_t source MEANING("First stop, mesh point or color site in the original palette before assigning distinct ranges to mixed colors");
     vector_paint_kind kind;
     uint16_t columns MEANING("Mesh points in each row");
 } vector_paint;
@@ -70,6 +71,14 @@ typedef struct vector_ramp_stop {
     float power MEANING("Power of the share of the way to the next stop, which puts its midpoint in place. 1 for the middle");
 } vector_ramp_stop;
 
+typedef struct vector_color_site {
+    packed_float2 start;
+    packed_float2 end MEANING("Equal to start for a point");
+    packed_float4 color MEANING("Straight color at the start, in the encoding of the drawing");
+    packed_float4 end_color MEANING("Straight color at the end of a line, ignored for a point");
+    float spread MEANING("Relative weight over distance, distributed uniformly along a line. Zero leaves the site out");
+} vector_color_site;
+
 typedef struct vector_mesh_point {
     packed_float2 position
         MEANING("Points follow each other along a row. Where patches overlap, the one nearer the last row shows, then the one nearer the end of its row. So does a patch over itself");
@@ -85,6 +94,7 @@ static_assert(__builtin_offsetof(vector_paint, tint) == 32U && __builtin_offseto
 static_assert(__builtin_offsetof(vector_paint, across) == 76U && __builtin_offsetof(vector_paint, kind) == 92U);
 static_assert(sizeof(vector_stop) == 24U && alignof(vector_stop) == 4U);
 static_assert(sizeof(vector_ramp_stop) == 56U && alignof(vector_ramp_stop) == 4U);
+static_assert(sizeof(vector_color_site) == 52U && alignof(vector_color_site) == 4U);
 static_assert(sizeof(vector_mesh_point) == 56U && alignof(vector_mesh_point) == 4U);
 
 static inline bool vector_mesh_drawable(const uint32_t count, const uint32_t columns) {
@@ -500,6 +510,7 @@ struct Paint_rows {
     const device vector_ramp_stop* stops;
     const device vector_mesh_point* points;
     const device packed_float4* boxes;
+    const device vector_color_site* sites;
 
     MEANING("Premultiplied color of a paint over a pixel, whose place on the page picks its dither") auto color(
         const device vector_paint& description, const shading_color_encoding encoding, const float dither, const float2 pixel, const uint2 page, const metal::float3x3 scene, const bool inks = false)
@@ -526,6 +537,8 @@ struct Paint_rows {
             return tint;
         case vector_paint_kind_image:
             return image(paint, pixel, place) * tint;
+        case vector_paint_kind_freeform:
+            return graded(freeform(paint.first, paint.count, place(pixel)));
         case vector_paint_kind_mesh:
             return graded(meshed());
         case vector_paint_kind_linear:
@@ -536,6 +549,52 @@ struct Paint_rows {
     }
 
 private:
+    [[gnu::noinline]] auto freeform(const uint first, const uint count, const float2 point) const -> float4 {
+#pragma METAL fp math_mode(safe)
+
+        struct Mean {
+            float4 sum;
+            float weight;
+            uint order MEANING("A point dominates a line through it, a line dominates sites away from the pixel");
+        };
+
+        const auto added = [&](const uint index, const Mean held) {
+            const vector_color_site site = sites[first + index];
+            const float2 edge = float2(site.end) - float2(site.start);
+            const float2 from = point - float2(site.start);
+            const float span = metal::length(edge);
+            const float start = metal::length(from);
+            const auto including = [&](const float4 color, const float weight, const uint order) {
+                const Mean prior = order > held.order ? Mean{} : held;
+                return weight > 0.0F && order >= held.order ? Mean{prior.sum + color * weight, prior.weight + weight, order} : held;
+            };
+            const auto single = [&] { return start > 0.0F ? including(float4(site.color), site.spread / start, 0U) : including(float4(site.color), site.spread, 2U); };
+            const auto line = [&] {
+                const float2 unit = edge / span;
+                const float2 to = float2(site.end) - point;
+                const float end = metal::length(to);
+                const float across = metal::abs(wedge(edge, from)) / span;
+                const float left = metal::dot(from, unit);
+                const float right = metal::dot(to, unit);
+                const auto color = [&](const float t) { return metal::mix(float4(site.color), float4(site.end_color), metal::saturate(t)); };
+                const auto on_line = [&] { return including(color(left / span), site.spread * (metal::min(start, end) > 0.0F ? 2.0F : 1.0F) / span, 1U); };
+                const auto integral = [&] {
+                    const float ratio = span / (start + end);
+                    const float area = ratio < 0.5F    ? 2.0F * metal::atanh(ratio)
+                                       : across > 0.0F ? metal::asinh(left / across) + metal::asinh(right / across)
+                                                       : metal::log(metal::max(start, end) / metal::min(start, end));
+                    const float moment = ratio < 0x1p-5F ? ratio * (1.0F / 3.0F + (4.0F / 45.0F) * ratio * ratio) : 1.0F / ratio - 2.0F / area;
+                    const float t = 0.5F + 0.5F * ((left - right) / (start + end)) * moment;
+                    return including(color(t), site.spread * area / span, 0U);
+                };
+                return metal::min(start, end) <= 0.0F || (across <= 0.0F && metal::min(left, right) >= 0.0F) ? on_line() : integral();
+            };
+            return site.spread > 0.0F ? span > 0.0F ? line() : single() : held;
+        };
+        const Mean mean = fold(Steps<0x7FFFFFFFU>(present(point) ? count : 0U), Mean{}, added);
+        return mean.weight > 0.0F ? mean.sum / mean.weight : float4(0.0F);
+    }
+
     static auto radial(const float2 point, const float2 focal_point, const float focal_radius) -> float {
 #pragma METAL fp math_mode(safe)
         constexpr float rounding = 8.0F * FLT_EPSILON;

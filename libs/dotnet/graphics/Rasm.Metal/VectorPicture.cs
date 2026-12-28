@@ -289,6 +289,7 @@ internal sealed class VectorRows {
     private readonly List<vector_paint> _paints = [];
     private readonly List<vector_stop> _stops = [];
     private readonly List<vector_mesh_point> _meshPoints = [];
+    private readonly List<vector_color_site> _sites = [];
     private readonly List<float> _levels = [];
 
     internal VectorView Source { get; }
@@ -347,6 +348,7 @@ internal sealed class VectorRows {
             dashes = Held(_dashes), dash_count = (nuint)_dashes.Count, stations = Held(_stations), station_count = (nuint)_stations.Count,
             paints = Held(_paints.Select((paint, row) => paint with { image = new shading_texture_table { handle = Handle((uint)row) } })), paint_count = (nuint)_paints.Count,
             stops = Held(_stops), stop_count = (nuint)_stops.Count, mesh_points = Held(_meshPoints), mesh_point_count = (nuint)_meshPoints.Count,
+            sites = Held(_sites), site_count = (nuint)_sites.Count,
             levels = Held(_levels), level_count = (nuint)_levels.Count, images = (void**)Held(textures.Map(static row => (nint)row.Texture.Handle)), image_count = (nuint)textures.Count,
             encoding = encoding, inks = (uint)Source.InkCount, process = Source.Process,
         };
@@ -554,6 +556,15 @@ internal sealed class VectorRows {
                 }));
                 return Placed(mesh, Matrix3x2.Identity, new vector_paint {
                     kind = vector_paint_kind.mesh, first = first, count = (uint)mesh.Points.Count, columns = (ushort)mesh.Columns, smoothness = mesh.Smoothness, mixing = space,
+                });
+            }),
+            VectorPaint.Freeform freeform => Mixed(freeform.Space).ToFin(Fault.Of(ImagingReason.Unsupported, freeform.Space)).Map(space => {
+                uint first = (uint)_sites.Count;
+                _sites.AddRange(freeform.Sites.Map(site => new vector_color_site {
+                    start = Point(site.Start), end = Point(site.End.IfNone(site.Start)), color = Straight(site.Color), end_color = Straight(site.EndColor.IfNone(site.Color)), spread = site.Spread,
+                }));
+                return Placed(freeform, Matrix3x2.Identity, new vector_paint {
+                    kind = vector_paint_kind.freeform, first = first, count = (uint)freeform.Sites.Count, mixing = space,
                 });
             }),
             VectorPaint.Image image => Pictured(image),

@@ -23,6 +23,12 @@ public readonly union VectorInk(VectorPaint, VectorStroke) {
     public static implicit operator VectorInk(Unicolour color) => (VectorPaint)color;
 }
 
+[Description("A point or a line of color. Its spread gives its weight over distance, distributed uniformly along a line")]
+public sealed record VectorColorSite(Complex Start, Unicolour Color, float Spread = 1f) {
+    public Option<Complex> End { get; init; }
+    public Option<Unicolour> EndColor { get; init; }
+}
+
 public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
     private readonly Option<Complex> _leading;
     private readonly Option<Complex> _top;
@@ -67,6 +73,10 @@ public closed record VectorPaint {
     public sealed record Mesh(Seq<VectorMeshPoint> Points, int Columns) : VectorPaint {
         [Description("Colors linear between points at 0, with continuous slopes at 1")] public Fraction Smoothness { get; init; }
         [Description("Space colors mix in, as in a ramp. A mesh has no single path of hue, so Oklch mixes as Oklab")] public ColourSpace Space { get; init; } = ColourSpace.Oklab;
+    }
+
+    public sealed record Freeform(Seq<VectorColorSite> Sites) : VectorPaint {
+        [Description("Space colors mix in. As in a mesh, Oklch mixes as Oklab")] public ColourSpace Space { get; init; } = ColourSpace.Oklab;
     }
 
     [Description("Drawing repeated without end over the lattice of two steps")]

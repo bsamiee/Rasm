@@ -21,6 +21,7 @@ public struct VectorPaint: Sendable {
         case radial(Gradient, focalPoint: SIMD2<Float> = .zero, focalRadius: Float = 0)
         case conic(Gradient, sweep: Float = 1)
         case mesh(points: [vector_mesh_point], columns: Int, smoothness: Float = 0, mixing: shading_color_mixing = .oklab)
+        case freeform(sites: [vector_color_site], mixing: shading_color_mixing = .oklab)
         case image(any MTLTexture, across: shading_texture_wrap = .transparent_black, down: shading_texture_wrap = .transparent_black)
     }
 
@@ -32,7 +33,7 @@ public struct VectorPaint: Sendable {
     public var image: (any MTLTexture)? {
         switch style {
         case .image(let texture, _, _): texture
-        case .solid, .linear, .radial, .conic, .mesh: nil
+        case .solid, .linear, .radial, .conic, .mesh, .freeform: nil
         }
     }
 
@@ -86,6 +87,9 @@ public struct VectorPaint: Sendable {
             (record.kind, record.first, record.count, record.columns) = (.mesh, UInt32(tables.meshPoints.count), UInt32(points.count), UInt16(clamping: columns))
             (record.smoothness, record.mixing) = (smoothness, mixing)
             tables.meshPoints += points
+        case .freeform(let sites, let mixing):
+            (record.kind, record.first, record.count, record.mixing) = (.freeform, UInt32(tables.sites.count), UInt32(sites.count), mixing)
+            tables.sites += sites
         case .image(_, let across, let down): (record.kind, record.across, record.down) = (.image, across, down)
         }
         return Pass.attach(record, [(\.image, image)])
@@ -95,8 +99,15 @@ public struct VectorPaint: Sendable {
 struct VectorPaintTables {
     var stops: [vector_stop] = []
     var meshPoints: [vector_mesh_point] = []
+    var sites: [vector_color_site] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension vector_color_site {
+    public init(_ color: SIMD4<Float>, at start: SIMD2<Float>, to end: SIMD2<Float>? = nil, endColor: SIMD4<Float>? = nil, spread: Float = 1) {
+        self.init(start: start, end: end ?? start, color: color, end_color: endColor ?? color, spread: spread)
+    }
+}
 
 extension packed_float3x2 { public static var unplaced: Self { Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) } }

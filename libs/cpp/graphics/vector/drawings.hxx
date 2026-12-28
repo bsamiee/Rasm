@@ -148,6 +148,7 @@ struct vector_block {
     vector_rows paints;
     vector_rows stops;
     vector_rows mesh_points;
+    vector_rows sites;
     vector_rows values;
     vector_rows nodes MEANING("First item of each node and one past the last, so a range of nodes is a range of items");
     vector_rows drawn MEANING("Curves of all items before each one and past the last, in 64 bits");
@@ -157,6 +158,7 @@ struct vector_block {
     vector_rows branches MEANING("The input and output ranges of subtrees at their original positions");
     uint32_t mixed_stops;
     uint32_t mixed_points;
+    uint32_t mixed_sites;
     shading_color_encoding encoding;
     uint16_t depth MEANING("Most held levels inside each other");
     uint16_t inks;
@@ -371,7 +373,7 @@ enum vector_result_constant : uint32_t { vector_result_constant_color, vector_re
 
 static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_arc) == 28U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
-static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 184U);
+static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 136U && sizeof(vector_block) == 196U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 188U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 120U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
@@ -416,7 +418,9 @@ static inline bool vector_stroke_measured(const vector_stroke stroke) { return s
 
 static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
 
-static inline uint32_t vector_ramp_continuations(const vector_paint paint) { return vector_paint_has_ramp(paint.kind) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U; }
+static inline uint32_t vector_ramp_continuations(const vector_paint paint) {
+    return (vector_paint_has_ramp(paint.kind) || paint.kind == vector_paint_kind_freeform) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U;
+}
 
 static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) { return count / step + (count % step != 0U ? 1U : 0U); }
 

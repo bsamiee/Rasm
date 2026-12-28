@@ -254,7 +254,7 @@ struct VectorRows {
             instances: arena.list(instances), instances_count: instances.count, placements: arena.list(placements), placement_count: placements.count, strokes: arena.list(strokes),
             stroke_count: strokes.count, dashes: arena.list(dashes), dash_count: dashes.count, stations: arena.list(stations), station_count: stations.count, paints: arena.list(paints),
             paint_count: paints.count, stops: arena.list(tables.stops), stop_count: tables.stops.count, mesh_points: arena.list(tables.meshPoints), mesh_point_count: tables.meshPoints.count,
-            levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process)
+            sites: arena.list(tables.sites), site_count: tables.sites.count, levels: arena.list(levels), level_count: levels.count, images: nil, image_count: 0, encoding: encoding, inks: inks, process: process)
         var changed = vector_change()
         var refusal = unsafe scheduling_refusal()
         func write(into room: UnsafeMutableRawBufferPointer?) -> Int {

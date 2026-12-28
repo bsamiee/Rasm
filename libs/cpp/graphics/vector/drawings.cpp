@@ -143,6 +143,7 @@ struct Drawing_rows {
     std::span<const vector_paint> paints;
     std::span<const vector_stop> stops;
     std::span<const vector_mesh_point> mesh_points;
+    std::span<const vector_color_site> sites;
     std::span<const float> levels;
     std::span<const float> coordinates;
     std::size_t verb_count;
@@ -166,6 +167,7 @@ struct Drawing_rows {
           paints{borrowed(drawing.paints, drawing.paint_count)},
           stops{borrowed(drawing.stops, drawing.stop_count)},
           mesh_points{borrowed(drawing.mesh_points, drawing.mesh_point_count)},
+          sites{borrowed(drawing.sites, drawing.site_count)},
           levels{borrowed(drawing.levels, drawing.level_count)},
           coordinates{borrowed(static_cast<const float*>(__builtin_assume_aligned(drawing.paths.points, alignof(float))), 2U * drawing.paths.point_count)},
           verb_count{drawing.paths.verb_count},
@@ -223,6 +225,10 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
     case vector_paint_kind_radial:
     case vector_paint_kind_conic:
         return run_within("paints.count", paint.first, paint.count, rows.stops.size()).and_then(sorted).and_then(parted).and_then(smoothed);
+    case vector_paint_kind_freeform:
+        return run_within("paints.count", paint.first, paint.count, rows.sites.size()).and_then([&] {
+            return each(run_of(rows.sites, paint.first, paint.count), [](const vector_color_site& site) static { return within("sites.spread", site.spread, 0.0, greatest_finite); });
+        });
     case vector_paint_kind_mesh:
         return every(run_within("paints.count", paint.first, paint.count, rows.mesh_points.size()),
             within("paints.columns", vector_mesh_drawable(paint.count, paint.columns) ? 1.0 : 0.0, 1.0, 1.0),
@@ -245,9 +251,9 @@ auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected
 
 auto same_plate_geometry(const vector_paint& first, const vector_paint& next, const Drawing_rows& rows) -> bool {
     const auto alike = [](const auto& a, const auto& b) static { return std::ranges::equal(std::as_bytes(std::span{&a, 1UZ}), std::as_bytes(std::span{&b, 1UZ})); };
-    const auto aligned = [&](const auto& points) {
-        const auto shape = [](auto point) static {
-            point.color = packed_float4{0.0F, 0.0F, 0.0F, point.color.w};
+    const auto aligned = [&](const auto& points, const auto... colors) {
+        const auto shape = [=](auto point) {
+            ((point.*colors = packed_float4{0.0F, 0.0F, 0.0F, (point.*colors).w}), ...);
             return point;
         };
         return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, shape, shape);
@@ -263,7 +269,8 @@ auto same_plate_geometry(const vector_paint& first, const vector_paint& next, co
                &vector_paint::sweep,
                &vector_paint::focal_radius,
                &vector_paint::focal_point)
-           && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points));
+           && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops, &vector_stop::color)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points, &vector_mesh_point::color))
+           && (first.kind != vector_paint_kind_freeform || aligned(rows.sites, &vector_color_site::color, &vector_color_site::end_color));
 }
 
 auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
@@ -406,12 +413,15 @@ public:
         std::ranges::for_each(rows_.paints, [&](vector_paint paint) {
             const bool mesh = paint.kind == vector_paint_kind_mesh;
             const bool ramp = vector_paint_has_ramp(paint.kind);
-            const auto mixed = mesh ? content(run_of(rows_.mesh_points, paint.first, paint.count)) : ramp ? content(run_of(rows_.stops, paint.first, paint.count)) : std::uint64_t{};
+            const bool freeform = paint.kind == vector_paint_kind_freeform;
+            const auto colors = [&](const auto& entries) { return content(run_of(entries, paint.first, paint.count)); };
+            const auto mixed = mesh ? colors(rows_.mesh_points) : ramp ? colors(rows_.stops) : freeform ? colors(rows_.sites) : std::uint64_t{};
             paint.mixing = rows_.inks == 0U ? paint.mixing : shading_color_mixing_linear;
             paint.source = std::exchange(paint.first, 0U);
             paints_.push_back(paint);
-            paints_.back().first = mesh ? mixed_points_ : ramp ? mixed_stops_ : 0U;
+            paints_.back().first = mesh ? mixed_points_ : ramp ? mixed_stops_ : freeform ? mixed_sites_ : 0U;
             mixed_points_ += mesh ? paint.count : 0U;
+            mixed_sites_ += freeform ? paint.count : 0U;
             mixed_stops_ += ramp ? paint.count : 0U;
             paint.source = 0U;
             inks_.push_back(look_of(paint, mixed));
@@ -460,6 +470,7 @@ public:
             .paints = stored(paints_),
             .stops = stored(rows_.stops),
             .mesh_points = stored(rows_.mesh_points),
+            .sites = stored(rows_.sites),
             .values = stored(rows_.levels),
             .nodes = stored(first_items_),
             .drawn = stored(drawn_),
@@ -469,6 +480,7 @@ public:
             .branches = stored(branches_),
             .mixed_stops = mixed_stops_,
             .mixed_points = mixed_points_,
+            .mixed_sites = mixed_sites_,
             .encoding = rows_.encoding,
             .depth = static_cast<std::uint16_t>(std::ranges::fold_left(levels_ | std::views::transform(&vector_level::depth), 0U, std::ranges::max)),
             .inks = static_cast<std::uint16_t>(rows_.inks),
@@ -834,6 +846,7 @@ private:
     std::vector<std::uint32_t> mixing_{0U};
     std::uint32_t mixed_stops_{};
     std::uint32_t mixed_points_{};
+    std::uint32_t mixed_sites_{};
     std::vector<vector_item> items_{};
     std::vector<vector_level> levels_{};
     std::vector<vector_batch> batches_{};

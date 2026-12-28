@@ -592,7 +592,7 @@ private:
         return held.empty ? plan_.get().scratch(held.content(true)) : plan_.get().holds(held.role) ? plan_.get().supplied(held.role, held.content()) : plan_.get().result(held.role, held.content());
     }
 
-    auto ramp_rows() -> std::array<Slice, 3> {
+    auto ramp_rows() -> std::array<Slice, 4> {
         const auto& header = block_.header();
         const Shared_buffer ramps{
             vector_picture_role_ramps,
@@ -600,13 +600,15 @@ private:
                 std::uint64_t{header.mixed_stops} * sizeof(vector_ramp_stop),
                 std::uint64_t{header.mixed_points} * sizeof(vector_mesh_point),
                 std::uint64_t{header.mixed_points} * vector_boxes_a_point * sizeof(packed_float4),
+                std::uint64_t{header.mixed_sites} * sizeof(vector_color_site),
             }
         };
         const auto held = made(ramps);
-        const std::array rows{slice(held, ramps, 0U), slice(held, ramps, 1U), slice(held, ramps, 2U)};
+        const std::array rows{slice(held, ramps, 0U), slice(held, ramps, 1U), slice(held, ramps, 2U), slice(held, ramps, 3U)};
         const auto paints = block_.rows<vector_paint>(header.paints);
         const auto mixing = [&](scheduling_pass pass) {
-            pass.origin[1] > 0U ? state(pass, {drawing_, rows[0].updated(), rows[1].updated()}, {}) : state(pass, {drawing_, rows[0].written(), rows[1].written()}, {});
+            pass.origin[1] > 0U ? state(pass, {drawing_, rows[0].updated(), rows[1].updated(), rows[3].updated()}, {})
+                                : state(pass, {drawing_, rows[0].written(), rows[1].written(), rows[3].written()}, {});
         };
         const auto mixed = plan_.get().holds(ramps.role) || ramps.empty ? 0U : static_cast<std::uint32_t>(paints.size());
         mixing(over("vector_ramps", mixed));
@@ -711,11 +713,11 @@ private:
         const vector_totals& totals,
         const std::array<Slice, kept_buffers.size()>& rows,
         const Slice& areas,
-        const std::array<Slice, 3>& ramps,
+        const std::array<Slice, 4>& ramps,
         std::span<const Result> results,
         const scheduling_request& request) -> void {
         const auto& [counted, levels, placed, strips, tiles, arcs, crowded, lists, references, segments, middles, edges] = rows;
-        const std::array read{drawing_, levels, placed, strips, tiles, segments, areas, lists, references, ramps[0], ramps[1], ramps[2]};
+        const std::array read{drawing_, levels, placed, strips, tiles, segments, areas, lists, references, ramps[0], ramps[1], ramps[2], ramps[3]};
         const Record stated{record};
         const Record batches{window.batches};
         const auto constants = std::array{vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity}
@@ -746,7 +748,7 @@ private:
             });
         };
         const std::array continued{deep, progress.updated(), open_levels.updated()};
-        constexpr std::array continued_slots{14U, 15U, 16U};
+        constexpr std::array continued_slots{15U, 16U, 17U};
         const auto written = [&] {
             plan_.get().add(over("vector_composite", window.record.drawn[0], window.record.drawn[1]), textures(bound(read), true), {.records = {stated, batches}, .constants = constants});
             each_round([&](const vector_deep_request& asked, std::uint32_t count) {
@@ -762,7 +764,7 @@ private:
                 const scheduling_draw draw{.vertex = "vector_tile_vertex", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};
                 auto arguments = bound(read);
                 arguments.append_range(bound(continued, continued_slots));
-                auto seen = bound(std::array{lists, deep}, std::array{7U, 14U});
+                auto seen = bound(std::array{lists, deep}, std::array{7U, 15U});
                 std::ranges::for_each(seen, [](scheduling_argument& argument) static { argument.stage = scheduling_stage_vertex; });
                 arguments.append_range(seen);
                 plan_.get().add({.function = fragment, .draw = &draw, .grid = {4U, count, 1U}},
