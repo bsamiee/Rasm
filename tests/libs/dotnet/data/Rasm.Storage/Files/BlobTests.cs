@@ -96,7 +96,7 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         await using LiveView<Seq<Stored<Unit>>> view = await ChangeNotice.Live(store, Document.List("drafts"), "drafts").RunAsync(token);
 
         _ = await Expect.FailReasonAsync(view.Apply(static rows => rows
-            .Traverse(static Fin<Stored<Unit>> (row) => row.Key is "b" ? Fault.Of(StorageReason.Invalid, row.Key) : row with { SchemaVersion = 2 }).As()
+            .Map(static Fin<Stored<Unit>> (row) => row.Key is "b" ? Fault.Of(StorageReason.Invalid, row.Key) : row with { SchemaVersion = 2 }).Traverse(identity).As()
             .Map(static edits => Operation.Traverse(edits, static row =>
                 Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)).Map(static _ => unit))), StorageReason.Invalid);
         Assert.Equal("1", await File.ReadAllTextAsync(first, token));

@@ -73,6 +73,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
     }
 
     [Theory]
+    [InlineData(HybridFusion.MinMax)]
     [InlineData(HybridFusion.MaxScore)]
     [InlineData(HybridFusion.ReciprocalRank)]
     public async Task HybridScoresKeepTheVectorContributionWhenOnlyOnePassageContainsThePhrase(HybridFusion fusion) {
@@ -97,6 +98,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
             Seq<Hit<Passage>> hits = await store.Run(SearchIndex.Query<Passage>(query, 3)).RunAsync(token);
             double[] scores = fusion switch {
                 HybridFusion.ReciprocalRank => [(1 - weight) / 61 + weight / 62, weight / 61, weight / 63],
+                HybridFusion.MinMax => [1 - weight + weight * 4 / 5, weight, 0],
                 HybridFusion.MaxScore => [1 - weight + weight * 3 / 5, weight, -weight],
             };
             Assert.Equal(Enumerable.Range(1, scores.Length).OrderByDescending(id => scores[id - 1]), hits.Select(static hit => hit.Value.Id));
