@@ -33,7 +33,7 @@
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

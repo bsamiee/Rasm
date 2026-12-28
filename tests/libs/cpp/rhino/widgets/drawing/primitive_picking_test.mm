@@ -19,7 +19,7 @@
 #include "rhino_host/top_view.hpp"
 #include "testing/string_makers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

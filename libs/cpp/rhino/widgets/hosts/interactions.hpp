@@ -24,7 +24,7 @@
 @class NSCursor;
 @class NSEvent;
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ struct Part_reference {
 
     friend auto operator==(const Part_reference&, const Part_reference&) -> bool = default;
 
-    auto index_in(const drawing::List& list) const noexcept -> std::optional<std::uint32_t> {
+    auto index_in(const List& list) const noexcept -> std::optional<std::uint32_t> {
         const auto& rows = list.rows;
         return at.list != list.handle || !rows                                                          ? std::nullopt
                : defined < list.defined                                                                 ? rows->part_index(id)
@@ -57,8 +57,8 @@ struct Part_reference {
 };
 
 struct Held_part {
-    std::shared_ptr<drawing::List> list;
-    std::shared_ptr<const drawing::Rows> rows;
+    std::shared_ptr<List> list;
+    std::shared_ptr<const Rows> rows;
     std::uint32_t index;
     std::uint64_t defined;
 
@@ -68,7 +68,7 @@ struct Held_part {
 
     auto reference() const noexcept -> Part_reference { return {.at = part(), .defined = defined, .id = row().id}; }
 
-    static auto at(const std::shared_ptr<drawing::List>& list, std::uint32_t index) noexcept -> std::optional<Held_part> {
+    static auto at(const std::shared_ptr<List>& list, std::uint32_t index) noexcept -> std::optional<Held_part> {
         return list && list->rows && index < list->rows->parts.size() ? std::optional<Held_part>{std::in_place, list, list->rows, index, list->defined} : std::nullopt;
     }
 };
@@ -114,7 +114,7 @@ struct Pointer_hit {
     std::optional<ON_2dPoint> surface{};
     std::optional<ON_2dPoint> source{};
     std::optional<ON_3dPoint> world{};
-    std::optional<drawing::Aperture_map> aperture{};
+    std::optional<Aperture_map> aperture{};
 
     auto part() const noexcept -> Part { return target.at; }
 
@@ -160,14 +160,14 @@ enum class Stage : std::uint8_t { idle, commanded, held };
 struct Waiting {
     Held_part target;
     unsigned int viewport;
-    std::shared_ptr<interaction::Authority> authority{};
+    std::shared_ptr<Authority> authority{};
 };
 
 struct Pressing {
-    std::shared_ptr<drawing::List> list;
-    std::shared_ptr<interaction::Authority> authority{};
+    std::shared_ptr<List> list;
+    std::shared_ptr<Authority> authority{};
     Part_reference target;
-    interaction::Pointer down;
+    Pointer down;
     unsigned int viewport;
     Pointer_position position{};
 
@@ -179,21 +179,21 @@ struct Pressing {
 };
 
 struct Running {
-    std::shared_ptr<interaction::Authority> authority{};
+    std::shared_ptr<Authority> authority{};
 };
 
 struct Accepted_pointer {
-    interaction::Pointer pointer;
+    Pointer pointer;
     ON_Xform transform;
     unsigned int viewport;
 };
 
 struct Pointer_drag {
-    interaction::Hold held;
-    std::unique_ptr<interaction::Resolver> solver;
+    Hold held;
+    std::unique_ptr<Resolver> solver;
     ON_2dVector offset{ON_2dVector::ZeroVector};
     std::optional<ON_3dPoint> grabbed{};
-    std::optional<drawing::Aperture_map> aperture{};
+    std::optional<Aperture_map> aperture{};
     std::optional<Accepted_pointer> accepted{};
     Pointer_position down;
     bool moved{};
@@ -202,12 +202,12 @@ struct Pointer_drag {
     auto moving(const Pointer_position& pointer) const -> bool;
 };
 
-struct Solving {
+struct Dragging {
     std::shared_ptr<Pointer_drag> state;
 };
 
 struct Step_edit {
-    interaction::Hold held;
+    Hold held;
     double steps{};
     unsigned int viewport;
     bool moved{};
@@ -218,7 +218,7 @@ struct Stepping {
     std::shared_ptr<Step_edit> state;
 };
 
-struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solving, Stepping> {
+struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Dragging, Stepping> {
     using variant::variant;
 
     template <typename Case>
@@ -235,7 +235,7 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, Solvin
         });
     }
 
-    auto authority() const -> std::shared_ptr<interaction::Authority>;
+    auto authority() const -> std::shared_ptr<Authority>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -274,11 +274,11 @@ auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optiona
 
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
 
-auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, drawing::Clock::time_point now) -> std::optional<Pointer_hit>;
+auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, Clock::time_point now) -> std::optional<Pointer_hit>;
 
-auto approach(const Overlay& overlay, const Pointer_position& pointer, drawing::Clock::time_point now) -> void;
+auto approach(const Overlay& overlay, const Pointer_position& pointer, Clock::time_point now) -> void;
 
-auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit> hit, drawing::Clock::time_point now) -> std::optional<Hover>;
+auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit> hit, Clock::time_point now) -> std::optional<Hover>;
 
 // --- [GESTURES]
 
@@ -286,35 +286,31 @@ auto stage_of(const Gesture& gesture) -> Stage;
 
 auto held_of(const Gesture& gesture) -> std::optional<Part>;
 
-auto waits(const Overlay& overlay, const drawing::List& list, const CRhinoViewport& viewport) -> bool;
+auto waits(const Overlay& overlay, const List& list, const CRhinoViewport& viewport) -> bool;
 
-auto commit(const Overlay& overlay, interaction::Hold held, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto commit(const Overlay& overlay, Hold held, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto abandon(Overlay& overlay, drawing::Clock::time_point now, bool interrupted = true) -> void;
+auto abandon(Overlay& overlay, Clock::time_point now, bool interrupted = true) -> void;
 
-auto interrupt(const Overlays& overlays, const std::shared_ptr<drawing::List>& list, std::uint64_t hold, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto interrupt(const Overlays& overlays, const std::shared_ptr<List>& list, std::uint64_t hold, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, drawing::Clock::time_point now, unsigned int viewport = 0U) -> void;
+auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, Clock::time_point now, unsigned int viewport = 0U) -> void;
 
-auto handle_mouse_down(Overlay& overlay,
-    const CRhinoDoc& source,
-    const CRhinoViewport& origin,
-    const CRhinoMouseEventArgs& mouse,
-    const Pointer_position& pointer,
-    std::optional<Pointer_hit> hit,
-    drawing::Clock::time_point now) -> void;
+auto handle_mouse_down(
+    Overlay& overlay, const CRhinoDoc& source, const CRhinoViewport& origin, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, Clock::time_point now)
+    -> void;
 
-auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, drawing::Clock::time_point now)
+auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, Clock::time_point now)
     -> std::optional<Hover>;
 
-auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, drawing::Clock::time_point now) -> void;
+auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, Clock::time_point now) -> void;
 
-auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, drawing::Clock::time_point now) -> bool;
+auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, Clock::time_point now) -> bool;
 
-auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, const Scroll& scroll, drawing::Clock::time_point now) -> void;
+auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, const Scroll& scroll, Clock::time_point now) -> void;
 
-auto handle_run_command(Overlay& overlay, drawing::Scene& display, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, drawing::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
+auto handle_run_command(Overlay& overlay, Scene& display, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Clock::time_point now) -> std::optional<CRhinoCommand::result>;
 
-auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, const Key& key, drawing::Clock::time_point now) -> bool;
+auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, const Key& key, Clock::time_point now) -> bool;
 
 }

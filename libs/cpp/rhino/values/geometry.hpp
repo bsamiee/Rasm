@@ -136,6 +136,8 @@ inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
     };
 }
 
+inline auto bounding_box_of(const rhino_bounding_box& box) -> std::expected<ON_BoundingBox, Rhino_error> { return check(std::bit_cast<ON_BoundingBox>(box)); }
+
 inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
 inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<ON_Circle, Rhino_error> {

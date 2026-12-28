@@ -11,7 +11,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/widgets/drawing/model.hpp"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,8 +44,8 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add_object(drawing::Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_object(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, const rhino_object_host& object_host, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto add_phantom(drawing::Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, std::uint32_t document, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_phantom(Scene& display, Widgets& widgets, Grips& grips, rhino_handle list, std::uint32_t document, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

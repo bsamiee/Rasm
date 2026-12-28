@@ -19,7 +19,7 @@
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

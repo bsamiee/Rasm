@@ -7,7 +7,7 @@
 
 #include "rhino/values/errors.hpp"
 
-namespace rhino::input::gumball {
+namespace rhino::input {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

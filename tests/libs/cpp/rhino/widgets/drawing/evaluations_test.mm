@@ -34,7 +34,7 @@
 #include "testing/string_makers.hpp"
 #include "testing/tolerance.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

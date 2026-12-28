@@ -21,7 +21,7 @@
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ struct Idle_work {
     auto operator=(Idle_work&&) -> Idle_work& = delete;
     virtual ~Idle_work();
 
-    virtual auto perform(drawing::Clock::time_point now) -> bool = 0;
+    virtual auto perform(Clock::time_point now) -> bool = 0;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -66,13 +66,13 @@ inline auto object_ids(std::span<const rhino_uuid> ids) -> ON_UuidList {
 auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void;
 
 template <typename Work>
-    requires std::invocable<Work&, drawing::Clock::time_point> && std::same_as<std::invoke_result_t<Work&, drawing::Clock::time_point>, bool>
+    requires std::invocable<Work&, Clock::time_point> && std::same_as<std::invoke_result_t<Work&, Clock::time_point>, bool>
 auto when_idle(const ON_UUID& product, Work work) -> void {
     struct Pending final : Idle_work {
         explicit Pending(Work operation)
             : work{std::move(operation)} {}
 
-        auto perform(drawing::Clock::time_point now) -> bool override { return std::invoke(work, now); }
+        auto perform(Clock::time_point now) -> bool override { return std::invoke(work, now); }
 
         Work work;
     };
@@ -80,26 +80,22 @@ auto when_idle(const ON_UUID& product, Work work) -> void {
     when_idle(product, std::make_unique<Pending>(std::move(work)));
 }
 
-auto add(State& state, rhino_handle list, const rhino_host& host, drawing::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add(State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto add_conduit(drawing::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_conduit(Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto enable_conduit(drawing::Scene& state) -> std::expected<void, values::Rhino_error>;
+auto enable_conduit(Scene& state) -> std::expected<void, values::Rhino_error>;
 
 auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
 
 // --- [INPUT]
 
-auto focus(State& state, std::uint32_t document, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto focus(State& state, std::uint32_t document, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto focused_input(unsigned int document) -> std::optional<Focused_input>;
 
-auto parse_value(const drawing::List& list,
-    const drawing::Rows& rows,
-    std::uint32_t component,
-    std::uint32_t format_index,
-    const ON_wString& text,
-    std::optional<const CRhinoDoc&> document,
-    ON::active_space space = ON::model_space) -> std::expected<double, drawing::Parse_error>;
+auto parse_value(
+    const List& list, const Rows& rows, std::uint32_t component, std::uint32_t format_index, const ON_wString& text, std::optional<const CRhinoDoc&> document, ON::active_space space = ON::model_space)
+    -> std::expected<double, Parse_error>;
 
 }

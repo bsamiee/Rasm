@@ -34,7 +34,7 @@
 #include "rhino/values/threads.hpp"
 #include "rhino/viewport/views.hpp"
 
-namespace rhino::input::gumball {
+namespace rhino::input {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

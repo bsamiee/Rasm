@@ -18,12 +18,12 @@
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Grip_binding {
-    std::weak_ptr<drawing::Scene> display;
+    std::weak_ptr<Scene> display;
     rhino_handle list;
     std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject&)> shell{};
     std::optional<std::uint32_t> inputs{};
@@ -33,9 +33,9 @@ struct Grip_binding {
     rhino_handle host{};
     bool deletable{};
 
-    auto access() const -> std::optional<drawing::List_access>;
+    auto access() const -> std::optional<List_access>;
 
-    auto hosted() const -> std::optional<drawing::List_access>;
+    auto hosted() const -> std::optional<List_access>;
 };
 
 struct Grip_owner {
@@ -93,8 +93,8 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto enable(const CRhinoObject& object, const ON_UUID& id, Grip_binding binding, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto enable(const CRhinoObject& object, const ON_UUID& id, Grip_binding binding, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto attach_grips(drawing::Scene& display, Grips& grips, rhino_handle list, rhino_object object, drawing::Clock::time_point now, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
+auto attach_grips(Scene& display, Grips& grips, rhino_handle list, rhino_object object, Clock::time_point now, bool deletable) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

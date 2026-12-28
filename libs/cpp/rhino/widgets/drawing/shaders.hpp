@@ -17,7 +17,7 @@
 #include "evaluations.hpp"
 #include "rhino/viewport/frames.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

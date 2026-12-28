@@ -18,7 +18,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -169,7 +169,7 @@ struct Candidate {
 
 // --- [TEXT]
 
-constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
+constexpr auto range_key(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
 constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexcept -> std::uint32_t {
     const std::uint32_t font = std::span{style.states}[state].font;

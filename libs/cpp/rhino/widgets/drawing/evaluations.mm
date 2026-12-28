@@ -32,7 +32,7 @@
 #include "rhino/widgets/hosts/overlay.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
         const auto placed = [&] {
             const ON_3dPoint origin = facts.points.size() == 1U ? frame.sized * place_of(reader, *as<rhino_place>(rows.primitives[facts.points.front()])) : frame.origin;
             return screen_point(evaluation.screen, origin).transform([&](const ON_2dPoint& at) {
-                const Look look = look_of(reader, now);
+                const Resolved_style look = resolved_style_of(reader, now);
                 const double radius = 0.5 * (facts.points.empty() ? look.width : look.extent) + (visible(look.halo) ? look.halo_width : 0.0);
                 return Evaluation::Standing{
                     .at = at, .depth = -(view.projection.camera * origin).z, .radius = std::max(look.row.get().pickbox_radius, radius), .part = part, .rank = row.rank, .waits = !engaged(reader)
@@ -131,7 +131,7 @@ auto build_ghost(const List& list, Evaluation& evaluation, const View& view, std
     std::ranges::for_each(indices_of(ghosted) | std::views::filter(drawn), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
 }
 
-auto resolve(const List& list, Evaluation& evaluation, const View& view, const Refresh_rows& due, Clock::time_point now) -> Evaluation& {
+auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, const Refresh_rows& due, Clock::time_point now) -> Evaluation& {
     const Rows& rows = *list.rows;
     const auto reader_at = [&](std::uint32_t part) { return Reader{list, evaluation, part}; };
     evaluation.refreshes += 1U;
@@ -210,7 +210,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         });
         const auto revision = evaluation.revision;
         take(list, evaluation, view);
-        return resolve(list, evaluation, view, !redefined && revision != evaluation.revision ? rows.valued : due, now);
+        return evaluate_parts(list, evaluation, view, !redefined && revision != evaluation.revision ? rows.valued : due, now);
     };
     const auto revalued = [&](const Refresh_rows& due) -> Evaluation& {
         sample_values(list, evaluation, now);
@@ -226,7 +226,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
             Placement& placed = evaluation.placements[part];
             std::ranges::for_each(observed, [&](List& live) {
                 const auto current = interaction.hovered == live.interaction.hovered ? state : state_of(live, part, live.interaction, evaluation.components);
-                record(live, part, prior ? live.changes[part].to : current, current, now);
+                change_state(live, part, prior ? live.changes[part].to : current, current, now);
             });
             placed.state = state;
             const Reader reader{list, evaluation, part};
@@ -399,7 +399,7 @@ auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     };
     const auto changed =
         evaluation.frame.and_then([&](const Frame& frame) { return evaluation.complete || std::exchange(evaluation.sighted, frame.serial) == frame.serial ? std::nullopt : measured(frame); });
-    std::ranges::for_each(changed, [&](const Frame& frame) { resolve(list, evaluation, evaluation.view, rows.sighting, frame.at); });
+    std::ranges::for_each(changed, [&](const Frame& frame) { evaluate_parts(list, evaluation, evaluation.view, rows.sighting, frame.at); });
 }
 
 auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& {
@@ -422,7 +422,7 @@ auto port_origin(const View& view) -> ON_2dVector {
 auto viewport_contains(const CRhinoViewport& viewport, const View& view, ON_2dPoint pointer) -> bool {
     const auto [left, right] = std::minmax(view.port.left, view.port.right);
     const auto [top, bottom] = std::minmax(view.port.top, view.port.bottom);
-    return pointer.IsValid() && pointer.x >= left && pointer.x < right && pointer.y >= top && pointer.y < bottom && hosts::contains(viewport, ON_2fPoint{pointer});
+    return pointer.IsValid() && pointer.x >= left && pointer.x < right && pointer.y >= top && pointer.y < bottom && is_in_viewport(viewport, ON_2fPoint{pointer});
 }
 
 auto usable(const Rows& rows, const rhino_display_aperture& row, std::span<const rhino_display_aperture_vertex> vertices) -> bool {

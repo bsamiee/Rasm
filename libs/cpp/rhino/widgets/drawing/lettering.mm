@@ -29,7 +29,7 @@
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,10 +57,10 @@ auto strings_of(std::span<const std::uint16_t> characters, std::span<const rhino
     strings.reserve(ranges.size());
     const auto hold = [&](rhino_range range) {
         const std::span<const std::uint16_t> units = characters.subspan(range.first, range.count);
-        return values::wide_text({.units = units.data(), .count = units.size()}).transform([&strings, range](ON_wString text) { strings.emplace(key_of(range), std::move(text)); });
+        return values::wide_text({.units = units.data(), .count = units.size()}).transform([&strings, range](ON_wString text) { strings.emplace(range_key(range), std::move(text)); });
     };
     return values::require(std::ranges::all_of(ranges, std::bind_front(holds, characters.size())), values::Rhino_error::out_of_range)
-        .and_then([&] { return values::each(ranges, [&](rhino_range range) { return strings.contains(key_of(range)) ? std::expected<void, values::Rhino_error>{} : hold(range); }); })
+        .and_then([&] { return values::each(ranges, [&](rhino_range range) { return strings.contains(range_key(range)) ? std::expected<void, values::Rhino_error>{} : hold(range); }); })
         .transform([&strings] { return std::move(strings); });
 }
 
@@ -84,7 +84,7 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
 
 }
 
-auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
+auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(range_key(range))->second; }
 
 auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Rows, Refusal> {
     return pool_of<rhino_display_pool_fonts, rhino_font>(list)
@@ -238,7 +238,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
     return std::ranges::fold_left(words, Setting{}, set).run;
 }
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void {
+auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& look) -> void {
     const auto written = [&](const ON_Color& ink, CRhinoDisplayEngine& engine) {
         const ON_Color accent = painted(look.stroke, look.opacity).value_or(ink);
         const auto at = [&](ON_2dPoint point) { return shifted(anchor.at, anchor.angle, ON_2dVector{point}); };

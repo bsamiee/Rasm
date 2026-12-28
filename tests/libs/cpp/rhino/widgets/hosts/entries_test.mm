@@ -21,7 +21,7 @@
 #include "rhino/widgets/lists.h"
 #include "rhino_host/top_view.hpp"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -36,15 +36,15 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
     constexpr test::Top_view projection{.port = {200, 200}, .pixels_per_unit = 10.0, .eye = 20.0, .depth = {1.0, 40.0}};
     REQUIRE(projection.bind(view));
     const auto document = view.DocumentRuntimeSerialNumber();
-    const auto contact = interaction::pointer_contact(view);
-    constexpr drawing::Clock::time_point at{};
+    const auto contact = pointer_contact(view);
+    constexpr Clock::time_point at{};
     constexpr std::uint32_t part = 0U;
     constexpr std::uint32_t column = 0U;
     const double initial = std::lerp(limits.t0, limits.t1, 0.375);
 
-    drawing::Rows rows{};
+    Rows rows{};
     rows.scale = 1.0;
-    rows.strings = {{drawing::key_of({}), ON_wString{}}, {drawing::key_of(unit), ON_wString{L"%"}}};
+    rows.strings = {{range_key({}), ON_wString{}}, {range_key(unit), ON_wString{L"%"}}};
     rows.formats = {{.factor = factor, .items = {}, .pieces = {}, .suffix = suffix, .unset = {}, .digits = 2, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}}};
     rows.values = {initial};
     rows.styles.emplace_back();
@@ -52,7 +52,7 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
     auto& component = rows.components.emplace_back();
     component.range = limits;
     component.whole = whole;
-    auto prepared = drawing::prepare_list_parts(std::move(rows));
+    auto prepared = prepare_list_parts(std::move(rows));
     REQUIRE(prepared.has_value());
 
     unsigned cancellations{};
@@ -67,21 +67,23 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
         .paint = nullptr
     };
     constexpr unsigned list_pool = 1U + viewport::Displays::pool_count;
-    const auto state = std::make_shared<drawing::Scene>(std::make_shared<viewport::Displays>(1U), list_pool, list_pool + 1U);
-    const auto installed = state->lists.add([&](rhino_handle key) { return std::make_shared<drawing::List>(values::Registration{callbacks}, state, key, std::make_shared<const drawing::Rows>()); })
-                               .and_then([&](rhino_handle key) { return state->lists.find(key); });
+    const auto state = std::make_shared<Scene>(std::make_shared<viewport::Displays>(1U), list_pool, list_pool + 1U);
+    const auto installed =
+        state->lists.add([&](rhino_handle key) { return std::make_shared<List>(values::Registration{callbacks}, state, key, std::make_shared<const Rows>()); }).and_then([&](rhino_handle key) {
+            return state->lists.find(key);
+        });
     REQUIRE(installed.has_value());
     const auto& list = installed->get();
-    drawing::define(*list, *std::move(prepared), at);
+    define(*list, *std::move(prepared), at);
     const auto overlay = std::make_shared<Overlay>(state, std::weak_ptr<const Overlays>{}, Binding{.owner = {}, .document = document, .viewport = contact.viewport_serial}, at);
     const auto attachment = state->hosts.add([&](rhino_handle key) { return std::make_unique<Attachment>(list, overlay, key); });
     REQUIRE(attachment.has_value());
     const auto target = overlay->part_of(Part{.list = list->handle, .part = part});
-    const auto authority = interaction::acquire(list, part, document, at, contact);
-    auto held = interaction::press(list, std::array{column}, document, at, part, authority);
+    const auto authority = acquire(list, part, document, at, contact);
+    auto held = press(list, std::array{column}, document, at, part, authority);
     REQUIRE((held && target));
 
-    const auto entry = std::make_shared<Entry>(overlay, *target, *std::move(held), drawing::Field{.component = column, .format = 0U, .box = {}}, contact, std::shared_ptr<Pointer_drag>{});
+    const auto entry = std::make_shared<Entry>(overlay, *target, *std::move(held), Field{.component = column, .format = 0U, .box = {}}, contact, std::shared_ptr<Pointer_drag>{});
     overlay->entry = entry;
     const auto text = std::format(L"{}%", percent);
     entry->SetText(text.c_str());

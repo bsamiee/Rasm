@@ -29,7 +29,7 @@
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -298,7 +298,7 @@ auto fill_of(const ON_Plane& plane, std::span<const Stroke> loops) -> decltype(P
 
 }
 
-auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Look& look) -> std::optional<const Primitive_cache::Gradient&> {
+auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Resolved_style& look) -> std::optional<const Primitive_cache::Gradient&> {
     const auto shown = [&](const Primitive_cache::Gradient& ramp) {
         const bool radial = ramp.type == ON_GradientType::Radial;
         const bool supported = radial || ramp.type == ON_GradientType::Linear;
@@ -310,13 +310,13 @@ auto ramp_of(const Primitive_cache& built [[clang::lifetimebound]], const Look& 
     return built.gradient && shown(*built.gradient) ? std::optional<const Primitive_cache::Gradient&>{*built.gradient} : std::nullopt;
 }
 
-auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Look& look, const ON_Xform& device) -> std::optional<ON_BoundingBox> {
+auto panel_box_of(const rhino_path& path, const Primitive_cache& built, const Resolved_style& look, const ON_Xform& device) -> std::optional<ON_BoundingBox> {
     ON_BoundingBox box = built.bounds;
     const bool screen = magic_enum::enum_flags_test(path.flags, rhino_path_flags_screen_rectangle) && !ramp_of(built, look);
     return screen && box.Transform(device) ? valid(box) : std::nullopt;
 }
 
-auto fills(const Primitive_cache& built, const Look& look) -> bool { return built.fill && (painted(look.fill, look.opacity) || ramp_of(built, look)); }
+auto fills(const Primitive_cache& built, const Resolved_style& look) -> bool { return built.fill && (painted(look.fill, look.opacity) || ramp_of(built, look)); }
 
 // --- [GEOMETRY]
 

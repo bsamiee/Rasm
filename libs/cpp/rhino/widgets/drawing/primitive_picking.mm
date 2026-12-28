@@ -30,13 +30,13 @@
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Pointer {
+struct Pickbox {
     ON_2dPoint at;
     double radius;
     std::uint32_t copy;
@@ -204,7 +204,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
     });
 }
 
-auto pick_form(const CRhinoPickContext& context, const Geometry& geometry, Primitive_cache& built, const Reader& reader, const Look& look, bool faces_only, bool interiors)
+auto pick_form(const CRhinoPickContext& context, const Geometry& geometry, Primitive_cache& built, const Reader& reader, const Resolved_style& look, bool faces_only, bool interiors)
     -> std::optional<Pick_sample> {
     const auto mesh = as<ON_Mesh>(geometry);
     Solid& solid = *built.solid;
@@ -244,7 +244,7 @@ auto Copy_pick::local() -> std::optional<const CRhinoPickContext&> {
 
 namespace {
 
-auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy, const Look& look, std::optional<Pointer> pointer = std::nullopt) -> std::optional<Pick_sample> {
+auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy, const Resolved_style& look, std::optional<Pickbox> pointer = std::nullopt) -> std::optional<Pick_sample> {
     const CRhinoPickContext& world = copy.world;
     const ON_Xform& placed = copy.placed;
     Primitive_cache& built = reader.cache(primitive);
@@ -451,7 +451,7 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
     const bool in_front = pipeline && pipeline->DepthMode() == DM_ALWAYS_IN_FRONT;
     const auto model_hit = [&](const Reader& reader, const CRhinoPickContext& context, double pixels) {
         const Placement& placement = reader.placement();
-        const Look look = look_of(reader, evaluation.at);
+        const Resolved_style look = resolved_style_of(reader, evaluation.at);
         const rhino_part& part = reader.row();
         const auto passes = passes_of(in_front, look.row);
         const bool front = std::ranges::contains(passes, Occlusion::front);
@@ -484,8 +484,8 @@ auto pick_point(const List& list, Evaluation& evaluation, const CRhinoViewport& 
             return nearest_of(reader.rows().facts[reader.part()].primitives_on(copy), [&](std::uint32_t primitive) {
                 const Primitive& shape = reader.rows().primitives[primitive];
                 const bool label = is_shape<rhino_label>(shape);
-                const auto sample = [&](bool interiors, const Look& ink) {
-                    return pick_sample(reader, primitive, label ? foremost : tested, ink, Pointer{.at = pointer, .radius = pixels, .copy = copy, .interiors = interiors})
+                const auto sample = [&](bool interiors, const Resolved_style& ink) {
+                    return pick_sample(reader, primitive, label ? foremost : tested, ink, Pickbox{.at = pointer, .radius = pixels, .copy = copy, .interiors = interiors})
                         .transform([&](const Pick_sample& picked) { return hit_on(copy, placed, picked); });
                 };
                 return sample(true, look).and_then([&](Hit hit) -> std::optional<Hit> {
@@ -583,7 +583,7 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
             const auto part_matches = [&](const Reader& reader) {
                 const Placement& placement = reader.placement();
                 const Part_facts& facts = reader.rows().facts[reader.part()];
-                const Look look = look_of(reader, evaluation.at);
+                const Resolved_style look = resolved_style_of(reader, evaluation.at);
                 const auto copy_picked = [&](std::uint32_t copy) {
                     Copy_pick picking{.world = clipped, .placed = placement.frame.placed(copy)};
                     return matches(facts.primitives_on(copy), window, [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, look).has_value(); });

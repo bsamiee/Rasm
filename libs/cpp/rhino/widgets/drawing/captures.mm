@@ -47,7 +47,7 @@
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -392,20 +392,6 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
 
 // --- [TEXTURES]
 
-auto format_of(rhino_pixel_format layout) -> MTLPixelFormat {
-    switch (layout) {
-    case rhino_pixel_format_rgba32f:
-        return MTLPixelFormatRGBA32Float;
-    case rhino_pixel_format_rgba16f:
-        return MTLPixelFormatRGBA16Float;
-    case rhino_pixel_format_rgba8:
-        return MTLPixelFormatRGBA8Unorm;
-    case rhino_pixel_format_bgra8:
-        return MTLPixelFormatBGRA8Unorm;
-    }
-    __builtin_verbose_trap("drawing", "layout outside rhino_pixel_format");
-}
-
 auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
     const auto columns = static_cast<NSUInteger>(width);
     const auto rows = static_cast<NSUInteger>(height);
@@ -454,27 +440,12 @@ auto Capture::outline(const Reader& reader, const ON_Curve& curve, double diamet
 }
 
 auto Capture::picture(rhino_handle handle, const viewport::Bitmap& source, id<MTLDevice> device) -> id<MTLTexture> {
-    const auto format = [](CRhinoDisplayEngine::PixelFormat native) static {
-        using enum CRhinoDisplayEngine::PixelFormat;
-        switch (native) {
-        case RGBA32F:
-            return MTLPixelFormatRGBA32Float;
-        case RGBA16F:
-            return MTLPixelFormatRGBA16Float;
-        case RGBA8:
-            return MTLPixelFormatRGBA8Unorm;
-        case BGRA8:
-            return MTLPixelFormatBGRA8Unorm;
-        }
-        return MTLPixelFormatInvalid;
-    };
-    const auto layout = format(source.format);
-    const auto load = [&] {
-        bitmap = upload(device, layout, source.width, source.height, static_cast<NSUInteger>(source.row_stride), source.pixels);
+    const auto load = [&](const values::Pixel_layout& layout) {
+        bitmap = upload(device, layout.metal, source.width, source.height, static_cast<NSUInteger>(source.row_stride), source.pixels);
         image = handle;
         return bitmap;
     };
-    return layout == MTLPixelFormatInvalid ? nil : image == handle && bitmap.device == device ? bitmap : load();
+    return image == handle && bitmap.device == device ? bitmap : values::layout_of(source.format).transform(load).value_or(nil);
 }
 
 // --- [SHOTS]
@@ -544,13 +515,18 @@ auto Capture::Renderer::raster(const Exposure& exposure, id<MTLDevice> device, S
     };
     const int side = exposure.camera.ScreenPortWidth();
     const auto store = [&](const rhino_pixels& pixels) {
-        return values::require(pixels.region.width == side && pixels.region.height == side, values::Rhino_error::mismatched).and_then([&] {
-            return values::bytes_of(pixels.data, pixels.length).and_then([&](std::span<const std::byte> bytes) {
-                shot.texture = upload(device, format_of(pixels.format), side, side, pixels.stride, bytes);
+        return values::require(pixels.region.width == side && pixels.region.height == side, values::Rhino_error::mismatched)
+            .and_then([&] {
+                return values::build_from([](const values::Pixel_layout& layout, std::span<const std::byte> bytes) static { return std::pair{layout.metal, bytes}; },
+                    values::layout_of(pixels.format),
+                    values::bytes_of(pixels.data, pixels.length));
+            })
+            .and_then([&](const auto& read) {
+                const auto& [format, bytes] = read;
+                shot.texture = upload(device, format, side, side, pixels.stride, bytes);
                 shot.bottom_up = pixels.bottom_up;
                 return values::require(shot.texture != nil, values::Rhino_error::out_of_memory);
             });
-        });
     };
     return values::require(std::in_range<int>(count) && (count == 0U || shown.Reserve(count) != nullptr), values::Rhino_error::out_of_memory)
         .and_then([&] { return values::each(exposure.objects, show_object); })

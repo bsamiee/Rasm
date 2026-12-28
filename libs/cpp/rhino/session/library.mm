@@ -257,8 +257,8 @@ extern "C" rhino_status rhino_display_list_add(
     return entry<&Session::widgets, &widgets::State::scene>(
         session,
         values::borrowed(handle),
-        [callbacks, detail](widgets::drawing::Scene& held, const rhino_display_list& spec) {
-            return values::require_callbacks(callbacks).and_then([&] { return widgets::drawing::add_list(held, spec, callbacks, widgets::drawing::Clock::now(), detail); });
+        [callbacks, detail](widgets::Scene& held, const rhino_display_list& spec) {
+            return values::require_callbacks(callbacks).and_then([&] { return widgets::add_list(held, spec, callbacks, widgets::Clock::now(), detail); });
         },
         values::borrowed(list));
 }
@@ -267,38 +267,34 @@ extern "C" rhino_status rhino_display_list_define(rhino_session* session, rhino_
     const auto detail = values::borrowed(refused);
     std::ranges::fill(detail, rhino_refused_row{});
     return entry<&Session::widgets, &widgets::State::scene>(
-        session,
-        [handle, detail](widgets::drawing::Scene& held, const rhino_display_list& spec) { return widgets::drawing::define_list(held, handle, spec, widgets::drawing::Clock::now(), detail); },
-        values::borrowed(list));
+        session, [handle, detail](widgets::Scene& held, const rhino_display_list& spec) { return widgets::define_list(held, handle, spec, widgets::Clock::now(), detail); }, values::borrowed(list));
 }
 
 extern "C" rhino_status rhino_display_list_values_set(
     rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition, const rhino_value_samples* _Nullable sampled) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(session, [handle, first, values, count, transition, sampled](widgets::drawing::Scene& held) {
+    return entry<&Session::widgets, &widgets::State::scene>(session, [handle, first, values, count, transition, sampled](widgets::Scene& held) {
         return values::elements_of(values, count).and_then([&](std::span<const double> taken) {
-            return widgets::drawing::set_list_values(held, handle, first, taken, transition, widgets::drawing::Clock::now(), values::borrowed(sampled));
+            return widgets::set_list_values(held, handle, first, taken, transition, widgets::Clock::now(), values::borrowed(sampled));
         });
     });
 }
 
 extern "C" rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(session, values::borrowed(bounds), std::bind_back(widgets::drawing::read_list_bounds, handle, widgets::drawing::Clock::now()));
+    return entry<&Session::widgets, &widgets::State::scene>(session, values::borrowed(bounds), std::bind_back(widgets::read_list_bounds, handle, widgets::Clock::now()));
 }
 
 extern "C" rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(
-        session, values::borrowed(bounds), std::bind_back(widgets::drawing::read_view_bounds, handle, document, viewport, widgets::drawing::Clock::now()));
+    return entry<&Session::widgets, &widgets::State::scene>(session, values::borrowed(bounds), std::bind_back(widgets::read_view_bounds, handle, document, viewport, widgets::Clock::now()));
 }
 
 extern "C" rhino_status rhino_display_list_view_presentation_read(
     rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(session, values::borrowed(presentation), std::bind_back(widgets::drawing::read_view_presentation, handle, document, viewport));
+    return entry<&Session::widgets, &widgets::State::scene>(session, values::borrowed(presentation), std::bind_back(widgets::read_view_presentation, handle, document, viewport));
 }
 
 extern "C" rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold) noexcept {
     return entry<&Session::widgets>(session, [handle, hold](widgets::State& held) {
-        return held.scene->lists.copy(handle).and_then(
-            [&](const std::shared_ptr<widgets::drawing::List>& list) { return widgets::hosts::interrupt(*held.overlays, list, hold, widgets::drawing::Clock::now()); });
+        return held.scene->lists.copy(handle).and_then([&](const std::shared_ptr<widgets::List>& list) { return widgets::interrupt(*held.overlays, list, hold, widgets::Clock::now()); });
     });
 }
 
@@ -313,10 +309,10 @@ extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session,
     size_t vertex_count) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
         session,
-        [handle, stage, definition, rows, row_count, vertices, vertex_count](widgets::drawing::Scene& held, CRhinoDisplayPipeline& target) {
+        [handle, stage, definition, rows, row_count, vertices, vertex_count](widgets::Scene& held, CRhinoDisplayPipeline& target) {
             return values::build_from(
                 [&](std::span<const rhino_display_aperture> posed, std::span<const rhino_display_aperture_vertex> points) {
-                    return widgets::drawing::set_apertures(held, handle, definition, target, stage, posed, points, widgets::drawing::Clock::now());
+                    return widgets::set_apertures(held, handle, definition, target, stage, posed, points, widgets::Clock::now());
                 },
                 values::elements_of(rows, row_count),
                 values::elements_of(vertices, vertex_count));
@@ -327,14 +323,13 @@ extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session,
 extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
         session,
-        [handle](widgets::drawing::Scene& held, CRhinoDisplayPipeline& target) { return widgets::drawing::draw_list(held, handle, target, widgets::drawing::Clock::now()); },
+        [handle](widgets::Scene& held, CRhinoDisplayPipeline& target) { return widgets::draw_list(held, handle, target, widgets::Clock::now()); },
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
 extern "C" rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(session, [handle, document](widgets::drawing::Scene& held) {
-        return values::build_from(
-            [&held](std::shared_ptr<widgets::drawing::List> list, const CRhinoDoc& target) { return widgets::interaction::gizmo(held, std::move(list), target, widgets::drawing::Clock::now()); },
+    return entry<&Session::widgets, &widgets::State::scene>(session, [handle, document](widgets::Scene& held) {
+        return values::build_from([&held](std::shared_ptr<widgets::List> list, const CRhinoDoc& target) { return widgets::gizmo(held, std::move(list), target, widgets::Clock::now()); },
             held.lists.copy(handle),
             values::document_of(document));
     });
@@ -350,26 +345,23 @@ extern "C" rhino_status rhino_pick_filter_register(rhino_session* session, const
 
 extern "C" rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle) noexcept {
     return entry<&Session::widgets>(
-        session,
-        values::borrowed(handle),
-        [list](widgets::State& held, const rhino_host& described) { return widgets::hosts::add(held, list, described, widgets::drawing::Clock::now()); },
-        values::borrowed(host));
+        session, values::borrowed(handle), [list](widgets::State& held, const rhino_host& described) { return widgets::add(held, list, described, widgets::Clock::now()); }, values::borrowed(host));
 }
 
 extern "C" rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
-        session, [=](widgets::drawing::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<widgets::drawing::Host>& held) { return held->rebind(from, to); }); });
+        session, [=](widgets::Scene& scene) { return scene.hosts.copy(host).and_then([&](const std::shared_ptr<widgets::Host>& held) { return held->rebind(from, to); }); });
 }
 
 extern "C" rhino_status rhino_host_focus(rhino_session* session, uint32_t document) noexcept {
-    return entry<&Session::widgets>(session, std::bind_back(widgets::hosts::focus, document, widgets::drawing::Clock::now()));
+    return entry<&Session::widgets>(session, std::bind_back(widgets::focus, document, widgets::Clock::now()));
 }
 
 extern "C" rhino_status rhino_host_widgets_read(rhino_session* session, rhino_object object, rhino_rows handles) noexcept {
     return entry<&Session::widgets>(
         session,
         [object](widgets::State& held, const rhino_rows& receiver) {
-            return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(receiver, widgets::hosts::widgets_of(held, found)); });
+            return values::object_of(object).transform([&](const CRhinoObject& found) { values::deliver(receiver, widgets::widgets_of(held, found)); });
         },
         values::receiver_of(handles));
 }

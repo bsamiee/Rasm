@@ -10,13 +10,13 @@
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.hpp"
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 struct Pane;
 
 }
 
-namespace rhino::input::gumball {
+namespace rhino::input {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -51,6 +51,6 @@ struct Drag_options {
 
 auto encode(const CRhinoGumballFrame& frame) -> rhino_gumball_frame;
 
-auto pane_of(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, const CRhinoGumballPickResult& pick) -> std::optional<widgets::interaction::Pane>;
+auto pane_of(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, const CRhinoGumballPickResult& pick) -> std::optional<widgets::Pane>;
 
 }

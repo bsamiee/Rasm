@@ -35,7 +35,7 @@
 #include "rulers.hpp"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -128,7 +128,7 @@ auto is_active(const Reader& reader) noexcept -> bool {
     return state == rhino_style_state_pressed || state == rhino_style_state_hover || reader.list().interaction.focused == reader.part();
 }
 
-auto shows_panel(const Look& look) -> bool { return painted(look.ink, look.opacity) || painted(look.fill, look.opacity) || (look.width > 0.0 && painted(look.stroke, look.opacity)); }
+auto shows_panel(const Resolved_style& look) -> bool { return painted(look.ink, look.opacity) || painted(look.fill, look.opacity) || (look.width > 0.0 && painted(look.stroke, look.opacity)); }
 
 auto screen_at(const View& view, const ON_3dPoint& point, std::span<const ON_PlaneEquation> sections = {}) -> std::optional<ON_2dPoint> {
     const bool admitted = !view.projection.clip || clip_interval(*view.projection.clip, ON_Line{point, point}, sections).has_value();
@@ -234,7 +234,8 @@ auto options_around(const Reader& reader, const View& view, ON_2dPoint origin, c
     return rings | std::views::transform(around) | std::views::join | std::ranges::to<std::vector>();
 }
 
-auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, const Look& look, rhino_style_state state, const View& view, bool railed = false) -> const std::optional<Run>& {
+auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, const Resolved_style& look, rhino_style_state state, const View& view, bool railed = false)
+    -> const std::optional<Run>& {
     const double dpi = reader.evaluation().dpi;
     const rhino_style& row = look.row;
     const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {look.font_size, dpi}, .font = font_of(row, state)};
@@ -270,7 +271,7 @@ auto flat_rail_of(const Track& rail, const View& placed, const ON_2dPoint& origi
 auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, std::uint32_t copy, const rhino_label& label, Clock::time_point now, const CRhinoDisplayPipeline& pipeline)
     -> std::optional<Candidate> {
     const double dpi = reader.evaluation().dpi;
-    const Look look = look_of(reader, now);
+    const Resolved_style look = resolved_style_of(reader, now);
     const rhino_style& style = look.row;
     const ON_Xform model = reader.placement().frame.placed(copy);
     const View placed = view_in(view, model);
@@ -331,7 +332,7 @@ auto ticks_of(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View&
 
 auto handles_of(const Reader& reader, const View& view, Clock::time_point now) {
     const bool active = is_active(reader);
-    const double radius = active ? 0.5 * look_of(reader, now).extent * reader.evaluation().dpi : 0.0;
+    const double radius = active ? 0.5 * resolved_style_of(reader, now).extent * reader.evaluation().dpi : 0.0;
     const ON_2dVector reach{radius, radius};
     const auto points = active ? std::span{reader.rows().facts[reader.part()].points} : std::span<const std::uint32_t>{};
     return points | std::views::transform([&reader, &view, reach](std::uint32_t primitive) {
@@ -481,7 +482,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
 }
 
 auto readout_of(const Reader& reader, const View& view, Clock::time_point now) -> std::optional<Candidate> {
-    const Look look = readout_look_of(reader, now);
+    const Resolved_style look = readout_look_of(reader, now);
     const rhino_range readout = reader.placement().visible && look.opacity > 0.0 ? reader.row().readout : rhino_range{};
     const std::optional<Run>& written = lettered(reader, reader.evaluation().readouts[reader.part()], readout, look, readout_state_of(reader), view);
     return shows_panel(look) ? written.and_then([&](const Run& run) { return readout_beside(reader, run, view); }) : std::nullopt;
@@ -491,7 +492,7 @@ auto readout_of(const Reader& reader, const View& view, Clock::time_point now) -
 
 auto collect_covers(const Reader& reader, const View& view, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> void {
     const Placement& placement = reader.placement();
-    const Look look = look_of(reader, now);
+    const Resolved_style look = resolved_style_of(reader, now);
     const double weight = look.row.get().cover;
     const bool halo = look.halo_width > 0.0 && painted(look.halo, look.opacity);
     const auto traced = [&](std::uint32_t primitive) {
@@ -516,7 +517,7 @@ auto collect_covers(const Reader& reader, const View& view, const CRhinoDisplayP
 auto collect_panels(const List& list, Evaluation& held, const CRhinoDisplayPipeline& pipeline, Clock::time_point at, std::vector<Panel_footprint>& panels) -> void {
     const auto reader_of = [&](std::uint32_t part) { return Reader{list, held, part}; };
     const auto collect = [&](const Reader& reader) {
-        const Look look = look_of(reader, at);
+        const Resolved_style look = resolved_style_of(reader, at);
         const float halo = painted(look.halo, look.opacity) ? pixel_length(look, look.halo_width) : 0.0F;
         const bool inked = halo > 0.0F || painted(look.fill, look.opacity) || (look.width > 0.0 && painted(look.stroke, look.opacity));
         const auto& placement = reader.placement();
@@ -746,7 +747,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
         const Candidate& first = ticks.front();
         const Reader reader{list, evaluation, first.part};
         const Marks& marks = reader.cache(first.primitive).marks;
-        const Look look = look_with(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
+        const Resolved_style look = look_with(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
             label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(look, mark.fade), false, reader.rows());
@@ -754,7 +755,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     });
     std::ranges::for_each(drawn(Claim::readout) | std::views::join | visible_candidates, [&](const Candidate& candidate) {
         const Reader reader{list, evaluation, candidate.part};
-        const Look look = readout_look_of(reader, now);
+        const Resolved_style look = readout_look_of(reader, now);
         label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, look, reader.list().interaction.focused == candidate.part, reader.rows());
     });
 }
