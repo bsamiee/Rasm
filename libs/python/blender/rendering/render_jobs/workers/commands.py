@@ -10,19 +10,18 @@ from pathlib import Path
 import subprocess
 from typing import Final, Self
 
-from expression import Error, Ok
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 from opentelemetry import trace
-from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
-from opentelemetry.trace import Status, StatusCode
-from rasm.telemetry.entries import relayed
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import make_folder
 from rasm.records.structs import Case
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
 from rasm.render_jobs.workers.processes import attended, reaped, spawned
+from rasm.telemetry.logs import relay_output
+from rasm.telemetry.spans import record_result
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -101,17 +100,11 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
         def logged(log: logging.Handler) -> Outcome[None]:
             with closing(log):
-                return self.launch(argv, owned=owned).bind(lambda child: attended(argv, child, work, lambda output: relayed(lines(output), log, Path(argv[0]).stem), owned=owned))
+                return self.launch(argv, owned=owned).bind(lambda child: attended(argv, child, work, lambda output: relay_output(lines(output), log, Path(argv[0]).stem), owned=owned))
 
         with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
             answer = make_folder(path.parent).bind(lambda _: catch(self.logs, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).bind(logged)
-            match answer:
-                case Error(error=(fault, *_)):
-                    span.set_status(Status(StatusCode.ERROR, fault.message))
-                    span.set_attribute(ERROR_TYPE, fault.reason.name)
-                case _:
-                    pass
-            return answer
+            return record_result(span, answer)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -5,7 +5,6 @@ from typing import Annotated
 
 import bpy
 from expression import NOTHING, Option, Some
-from rasm.telemetry.otlp import Collector
 from structlog.stdlib import LEVEL_TO_NAME
 
 from rasm.datablocks.rna.enums import enum_items
@@ -51,9 +50,9 @@ class LogPreferences(bpy.types.PropertyGroup):
         return LogSettings(level=self.level, size=self.size << 20, age=datetime.timedelta(days=self.age), files=self.files)
 
     @property
-    def collector(self) -> Option[Collector]:
-        """Collector record while export is on, `Nothing` while off."""
-        return Some(Collector(endpoint=self.endpoint or None, timeout=self.timeout)) if self.use_export else NOTHING
+    def collector(self) -> Option[tuple[str | None, float]]:
+        """Address and timeout of the collector while export is on, `Nothing` while off."""
+        return Some((self.endpoint or None, self.timeout)) if self.use_export else NOTHING
 
 
 class RetentionSettings(bpy.types.PropertyGroup):

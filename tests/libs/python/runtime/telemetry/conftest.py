@@ -11,7 +11,7 @@ from opentelemetry.sdk.trace import TracerProvider
 import pytest
 from structlog.stdlib import BoundLogger
 
-from rasm.telemetry.entries import logger
+from rasm.telemetry.logs import logger
 from rasm.telemetry.settings import LogSettings
 
 # --- [FIXTURES] -------------------------------------------------------------------------

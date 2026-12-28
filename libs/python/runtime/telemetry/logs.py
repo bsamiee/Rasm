@@ -1,15 +1,13 @@
-"""Log entries: the structlog chain handing each entry to stdlib handlers, the formatter writing one JSON record per line, child process output relayed as records, and unhandled exceptions as entries."""
+"""Loggers taking structured entries to standard library handlers, the JSON line each entry becomes, and another program's output as entries."""
 
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from copy import copy
 from datetime import datetime, UTC
 from functools import partial
 import logging
 import re
-import sys
-import threading
 import traceback
 from types import MappingProxyType
 from typing import Final, override, Self
@@ -32,7 +30,6 @@ _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
 _CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
-_UNHANDLED: Final = dict[tuple[str, tuple[str, ...]], object]()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +64,7 @@ def formatter(*added: Processor, service: str, version: str, export: Callable[[l
         added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
         service: Service name of every line, the program or plug-in.
         version: Service version of every line.
-        export: Logger receiving the normalized entry when the record is exported.
+        export: OpenTelemetry logger an entry is also exported through, `None` for a record that stays local.
     """
     return ProcessorFormatter(
         foreign_pre_chain=(ExtraAdder(), _CALLSITE),
@@ -159,96 +156,46 @@ PROCESSORS: Final[tuple[Processor, ...]] = (merge_contextvars, filter_by_level, 
 
 
 def logger(name: str, /) -> BoundLogger:
-    """Returns the bound logger over the stdlib logger of a name, outside structlog's process-wide configuration.
+    """Returns a logger taking structured entries, whatever the process configures structlog to do.
 
-    Each entry at or above that logger's level reaches its handlers with context-local fields merged and the code location of its call.
-    With no handler anywhere, stdlib `logging` prints the event of a warning or worse to standard error.
+    Each entry at or above the level of the standard library's logger of that name reaches its handlers with context-local fields merged and the code location of its call.
+    With no handler anywhere, the event of a warning or worse goes to standard error.
     """
     return BoundLogger(logging.getLogger(name), PROCESSORS, {})
 
 
-def relayed(lines: Iterable[bytes], handler: logging.Handler, scope: str, /) -> Generator[str]:
-    """Writes each line of another program's output through a handler as one `INFO` record under a scope.
+def relay_output(lines: Iterable[bytes], handler: logging.Handler, name: str, /) -> Generator[str]:
+    """Writes each line of another program's output through a handler, as one `INFO` entry of the logger named.
 
-    A parent consumes the generator on a thread for the program's whole run, so the handler's rotation bounds the output, and `collections.deque(maxlen=<count>).extend` keeps its last lines.
-    Records hold the trace context current where the generator is consumed.
+    Consume the generator on a thread for the program's whole run. The handler's rotation bounds what is written, and `collections.deque(maxlen=<count>).extend` keeps the last lines.
+    Entries hold the trace context current where the generator is consumed.
 
     Yields:
         Each line written, trailing space removed, a line that is no UTF-8 as the `repr` of its bytes, blank lines left out.
     """
 
-    def relayed_text(line: bytes, /) -> str:
+    def relay(line: bytes, /) -> str:
         try:
             message = line.decode()
         except UnicodeDecodeError:
             message = repr(line)
-        handler.handle(logging.LogRecord(scope, logging.INFO, "", 0, message, None, None))
+        handler.handle(logging.LogRecord(name, logging.INFO, "", 0, message, None, None))
         return message
 
-    yield from map(relayed_text, filter(None, map(bytes.rstrip, lines)))
+    yield from map(relay, filter(None, map(bytes.rstrip, lines)))
 
 
 @contextmanager
-def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
-    """Logs each `Exception` reaching `sys.excepthook`, `threading.excepthook`, or `sys.unraisablehook`, and each one leaving the scope, then passes it on.
-
-    Entries hold the exception's message as body, its type name as `otel.event.name`, and its exception attributes.
-    An exception ending the process (`sys.excepthook`, or leaving the scope) logs at `CRITICAL`, one ending a thread or left unraisable at `ERROR`.
-    With `packages`, an exception logs only where a frame of its traceback runs a module under one of them, so a plug-in records the failures of its own code in a host process.
-    Each hook calls the hook held before it, so the host prints what it printed.
-    Entering again with the same logger name and packages while the scope is open installs nothing, so each exception logs once.
-    Scope exit restores a held hook while this one is still installed, and leaves a hook installed over it in place with this one passing every exception on unlogged.
-    """
-    key = (log.name, packages)
-    if key in _UNHANDLED:
+def leveled(levels: Mapping[str, int], /) -> Generator[None]:
+    """Sets the level of each logger named, and puts the levels found back on leaving."""
+    with ExitStack() as stack:
+        for name, level in levels.items():
+            target = logger(name)
+            stack.callback(target.setLevel, target.level)
+            target.setLevel(level)
         yield
-        return
-    process, thread, unraisable = sys.excepthook, threading.excepthook, sys.unraisablehook
-    owner = object()
-    roots = frozenset(packages)
-    prefixes = tuple(f"{package}." for package in roots)
-
-    def logged(level: int, value: BaseException | None, /) -> None:
-        match value:
-            case Exception() if _UNHANDLED.get(key) is owner and (
-                not packages
-                or any(isinstance(module := frame.f_globals.get("__name__"), str) and (module in roots or module.startswith(prefixes)) for frame, _ in traceback.walk_tb(value.__traceback__))
-            ):
-                log.log(level, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
-            case _:
-                pass
-
-    def chained[**P](hook: Callable[P, object], level: int, failed: Callable[P, BaseException | None], /) -> Callable[P, None]:
-        def raised(*args: P.args, **kwargs: P.kwargs) -> None:
-            try:
-                logged(level, failed(*args, **kwargs))
-            finally:
-                hook(*args, **kwargs)
-
-        return raised
-
-    _UNHANDLED[key] = owner
-    sys.excepthook, threading.excepthook, sys.unraisablehook = installed = (
-        chained(process, logging.CRITICAL, lambda _kind, value, _frames: value),
-        chained(thread, logging.ERROR, lambda arguments: arguments.exc_value),
-        chained(unraisable, logging.ERROR, lambda arguments: arguments.exc_value),
-    )
-
-    try:
-        yield
-    except BaseException as error:
-        logged(logging.CRITICAL, error)
-        raise
-    finally:
-        del _UNHANDLED[key]
-        if sys.excepthook is installed[0]:
-            sys.excepthook = process
-        if threading.excepthook is installed[1]:
-            threading.excepthook = thread
-        if sys.unraisablehook is installed[2]:
-            sys.unraisablehook = unraisable
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PROCESSORS", "formatter", "logger", "relayed", "unhandled"]
+__all__ = ["logger", "relay_output"]

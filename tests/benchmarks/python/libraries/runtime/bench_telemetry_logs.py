@@ -1,4 +1,4 @@
-"""`rasm.telemetry` entries: the level check of a filtered call, one entry formatted into a JSON line with its credentials redacted and its trace context, and child output relayed as records."""
+"""Entries of `rasm.telemetry`: the level check of a filtered call, one entry formatted into a JSON line with its credentials redacted and its trace context, and another program's output as entries."""
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, ExitStack
@@ -14,7 +14,8 @@ import msgspec
 import pytest
 lazy from opentelemetry.sdk.trace import TracerProvider
 
-from rasm.telemetry.entries import formatter, logger, relayed
+from rasm.telemetry.logs import logger, relay_output
+from rasm.telemetry.settings import LogSettings
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -74,8 +75,13 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
 @pytest.fixture
 def log_output() -> Iterator[tuple[logging.StreamHandler[TextIO], io.StringIO]]:
     """Yields a JSON line handler with a discard stream and a stream for reading records."""
-    with pathlib.Path(os.devnull).open("w", encoding="utf-8") as discarded, io.StringIO() as stream, closing(logging.StreamHandler[TextIO](discarded)) as handler:
-        handler.setFormatter(formatter(service="bench", version="0.1.0"))
+    with (
+        pathlib.Path(os.devnull).open("w", encoding="utf-8") as discarded,
+        io.StringIO() as stream,
+        closing(LogSettings().handler(discarded, service="bench", version="0.1.0")) as formatting,
+        closing(logging.StreamHandler[TextIO](discarded)) as handler,
+    ):
+        handler.setFormatter(formatting.formatter)
         yield handler, stream
 
 
@@ -128,14 +134,14 @@ def test_handler_formatted(
 
 
 @pytest.mark.parametrize("pattern", _OUTPUT)
-def test_relayed(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], pattern: tuple[tuple[bytes, str | None], ...]) -> None:
-    """Child output relayed line by line into a handler as `INFO` records: trailing space removed, blank lines left out, and a line that is no UTF-8 written as the `repr` of its bytes."""
+def test_relay_output(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], pattern: tuple[tuple[bytes, str | None], ...]) -> None:
+    """Output of another program written line by line through a handler as `INFO` entries: trailing space removed, blank lines left out, and a line that is no UTF-8 written as the `repr` of its bytes."""
     handler, stream = log_output
     rows = tuple(islice(cycle(pattern), 1024))
     output, expected = tuple(raw for raw, _ in rows), tuple(text for _, text in rows if text is not None)
 
     def relay() -> tuple[str, ...]:
-        return tuple(relayed(output, handler, "bench.child"))
+        return tuple(relay_output(output, handler, "bench.child"))
 
     yielded = benchmark(relay)
     costs = counted(relay, calls=8) | traced(relay)

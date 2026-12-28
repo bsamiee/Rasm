@@ -1,1 +1,1 @@
-"""Log settings, entries as JSON records in rotated files through structlog and stdlib handlers, child process output relayed as records, unhandled exceptions as entries, and trace context on entries."""
+"""Logs, traces, and metrics for a program, or for one package inside a program another owner runs."""

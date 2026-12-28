@@ -1,4 +1,4 @@
-"""Process-local destinations for fatal Python traceback dumps."""
+"""Tracebacks of a process that dies in native code, in a file of its own."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
@@ -17,7 +17,11 @@ import portalocker
 
 @contextmanager
 def captured(sink: Path | TextIO, service: str, retained: int, /) -> Generator[None]:
-    """Send fatal Python tracebacks to a stream or a locked per-process file."""
+    """Sends the traceback of a fatal error to a stream, or to `<service>.<pid>.crash.log` in a folder.
+
+    A process holds a lock on its file while it lives, so entry can tell the files of dead processes. It keeps the newest `retained` that hold a dump and removes the others.
+    A forked child opens a file of its own.
+    """
     restore = faulthandler.enable if faulthandler.is_enabled() else faulthandler.disable
     with ExitStack() as files, ExitStack() as scope:
         match sink:
@@ -78,3 +82,8 @@ def _abandoned(path: Path, /) -> os.stat_result | None:
             return os.fstat(probe.fileno())
     except (portalocker.AlreadyLocked, FileNotFoundError):
         return None
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()
