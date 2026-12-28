@@ -3,26 +3,87 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RaisedEvent(
-    rhino_event_kind Kind, uint DocumentSerial, uint ObjectSerial, Guid Id, Seq<Guid> Ids, Seq<uint> Numbers,
-    int Split, string Text, uint Value, uint Previous, int Index, bool Flag) {
-    public Option<RhinoDoc> Document => Conversions.Present(DocumentSerial).Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)));
+public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
+    public IO<Option<RhinoObject>> Resolve => IO.lift(Find).OnMainThread;
 
-    public Option<RhinoObject> Object => Found(ObjectSerial);
+    public Option<RhinoObject> Find() => Conversions.Present(RuntimeSerialNumber).Bind(static serial => Optional(RhinoObject.FromRuntimeSerialNumber(serial)));
 
-    public (string First, string Second) Texts => (Text[..Split], Text[Split..]);
+    public static ObjectRevision Of(RhinoObject owner) => new(owner.Id, owner.RuntimeSerialNumber);
+}
 
-    public static Option<RhinoObject> Found(uint serial) => Conversions.Present(serial).Bind(static id => Optional(RhinoObject.FromRuntimeSerialNumber(id)));
+public closed record RaisedEvent(uint DocumentSerial) {
+    public sealed record Bare(uint DocumentSerial) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfObject(
+        uint DocumentSerial, ObjectRevision Revision, ObjectRevision Previous, uint MeshType, rhino_render_mesh_change RenderMeshes, uint Decal, uint PreviousDecal)
+        : RaisedEvent(DocumentSerial);
+
+    public sealed record OfSelection(uint DocumentSerial, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, int Cleared) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfAlias(uint DocumentSerial, rhino_alias_change Change, int Index, Option<CommandAlias> Previous) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfDocument(uint DocumentSerial, uint PreviousSerial, rhino_rendering_info Setting, bool Merge) : RaisedEvent(DocumentSerial) {
+        public Option<RhinoDoc> Previous => Opened(PreviousSerial);
+    }
+
+    public sealed record OfContent(
+        uint DocumentSerial, Guid Content, Guid ContentType, Guid Group, Guid PreviousGroup, string Before, string After, rhino_content_text Text, rhino_content_kind Kind, bool Entering)
+        : RaisedEvent(DocumentSerial);
+
+    public sealed record OfContents(uint DocumentSerial, Guid Editor, Seq<Guid> Contents, Seq<Guid> Editable, Seq<Guid> ExcludedEngines, bool NameLoaded) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfRendering(uint DocumentSerial, Guid Session, Guid Clone, bool Succeeded, bool Busy) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfToolbar(uint DocumentSerial, Guid File, Guid Macro) : RaisedEvent(DocumentSerial);
+
+    public sealed record OfId(uint DocumentSerial, Guid Id) : RaisedEvent(DocumentSerial);
+
+    public Option<RhinoDoc> Document => Opened(DocumentSerial);
+
+    private static Option<RhinoDoc> Opened(uint serial) => Conversions.Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)));
+
+    internal static unsafe RaisedEvent Read(rhino_event* raised) {
+        uint document = raised->document;
+        rhino_event_data* data = &raised->data;
+        return raised->data_kind switch {
+            rhino_event_data_kind.none or rhino_event_data_kind.layer_deletion => new Bare(document),
+            rhino_event_data_kind.@object => new OfObject(
+                document, Revision(data->@object.@object), Revision(data->@object.previous),
+                data->@object.mesh_type, data->@object.render_meshes, data->@object.decal, data->@object.previous_decal),
+            rhino_event_data_kind.selection => new OfSelection(
+                document, Rows(data->selection.selected, data->selection.selected_count).Map(Revision).Strict(),
+                Rows(data->selection.deselected, data->selection.deselected_count).Map(Revision).Strict(), data->selection.cleared),
+            rhino_event_data_kind.alias => new OfAlias(
+                document, data->alias.change, data->alias.index, data->alias.previous_alias.count is 0 ? None
+                    : Some(new CommandAlias(Native.Text(data->alias.previous_alias), Native.Text(data->alias.previous_macro), data->alias.previous_instant))),
+            rhino_event_data_kind.document => new OfDocument(document, data->document.previous, data->document.setting, data->document.merge),
+            rhino_event_data_kind.content => new OfContent(
+                document, data->content.content, data->content.content_type, data->content.group, data->content.previous_group,
+                Native.Text(data->content.before), Native.Text(data->content.after), data->content.text, data->content.kind, data->content.entering),
+            rhino_event_data_kind.contents => new OfContents(
+                document, data->contents.editor, Rows(data->contents.contents, data->contents.content_count),
+                Rows(data->contents.editable, data->contents.editable_count),
+                Rows(data->contents.excluded_engines, data->contents.excluded_engine_count), data->contents.name_loaded),
+            rhino_event_data_kind.render => new OfRendering(document, data->render.session, data->render.clone, data->render.succeeded, data->render.busy),
+            rhino_event_data_kind.toolbar => new OfToolbar(document, data->toolbar.file, data->toolbar.macro),
+            rhino_event_data_kind.id => new OfId(document, data->id),
+        };
+
+        static ObjectRevision Revision(rhino_object_revision held) => new(held.id, held.serial);
+
+        static Seq<T> Rows<T>(T* rows, nuint count) where T : unmanaged => [.. new ReadOnlySpan<T>(rows, checked((int)count))];
+    }
 }
 
 public closed record EventRow<TEvent>(Type Case) where TEvent : class {
-    public sealed record Watched(Type Case, rhino_event_kind Kind, Func<RaisedEvent, Option<TEvent>> Read) : EventRow<TEvent>(Case) {
+    public sealed record Watched(Type Case, rhino_event_flags Kind, Func<RaisedEvent, Option<TEvent>> Read) : EventRow<TEvent>(Case) {
         public Option<HostEvent<TEvent>> Fallback { get; init; }
     }
 
@@ -40,8 +101,8 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
         Seq<EventRow<TEvent>.Hosted> hosted = toSeq(selected.OfType<EventRow<TEvent>.Hosted>()).Strict();
         Seq<EventRow<TEvent>.Watched> watched = toSeq(selected.OfType<EventRow<TEvent>.Watched>()).Strict();
         bool covered = watched.ForAll(row => row.Fallback.IsSome || hosted.Exists(source => source.Case == row.Case));
-        ILookup<rhino_event_kind, Func<RaisedEvent, Option<TEvent>>> readers = watched.ToLookup(static row => row.Kind, static row => row.Read);
-        ulong kinds = watched.Fold(0UL, static (mask, row) => mask | (1UL << (int)row.Kind));
+        ILookup<rhino_event_flags, Func<RaisedEvent, Option<TEvent>>> readers = watched.ToLookup(static row => row.Kind, static row => row.Read);
+        rhino_event_flags kinds = watched.Fold(default(rhino_event_flags), static (mask, row) => mask | row.Kind);
         HostEvent<TEvent> independent = Monoid.combine(hosted.Map(static row => row.Source));
         HostEvent<TEvent> managed = independent + Monoid.combine(watched.Choose(static row => row.Fallback));
 
@@ -64,8 +125,8 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
                     delivery = Inline ? rhino_event_delivery.main_thread : rhino_event_delivery.posted,
                 },
                 raised => {
-                    RaisedEvent copy = EventWatches.Read(raised);
-                    return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
+                    RaisedEvent copy = RaisedEvent.Read(raised);
+                    return toSeq(readers[raised->kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
                         .Iter(deliver).Return(rhino_status.done);
                 }) >> Subscribe(independent, headless, document, deliver)),
         }), Document);
@@ -75,8 +136,12 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class EventRow {
-    public static EventRow<TEvent>.Watched Of<TEvent, TCase>(rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
-        => new(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
+    public static EventRow<TEvent>.Watched Of<TEvent, TCase>(rhino_event_flags kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
+        => Of<TEvent, RaisedEvent, TCase>(kind, read);
+
+    public static EventRow<TEvent>.Watched Of<TEvent, TRaised, TCase>(rhino_event_flags kind, Func<TRaised, Option<TCase>> read)
+        where TEvent : class where TRaised : RaisedEvent where TCase : class, TEvent
+        => new(typeof(TCase), kind, raised => Optional(raised as TRaised).Bind(read).Map<TEvent>(static found => found));
 
     public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
         => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
@@ -96,11 +161,4 @@ internal static unsafe class EventWatches {
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<NativeEntry<rhino_event>>(context, receive => receive(raised));
-
-    internal static RaisedEvent Read(rhino_event* raised)
-        => new(
-            raised->kind, raised->document, raised->serial, raised->id,
-            [.. new ReadOnlySpan<Guid>(raised->ids, checked((int)raised->id_count))],
-            [.. new ReadOnlySpan<uint>(raised->numbers, checked((int)raised->number_count))],
-            checked((int)raised->split), Native.Text(raised->text), raised->value, raised->previous, raised->index, raised->flag);
 }

@@ -96,10 +96,8 @@ public static class DocumentEvents {
         Func<RhinoDoc, rhino_rendering_info, TChange> change, params Seq<rhino_rendering_info> settings)
         where TEvent : class where TChange : class, TEvent {
         bool Includes(rhino_rendering_info setting) => settings.IsEmpty || settings.Exists(held => held == setting);
-        return EventRow.Of<TEvent, TChange>(rhino_event_kind.rendering_settings_changed, raised => {
-            rhino_rendering_info setting = (rhino_rendering_info)raised.Value;
-            return Includes(setting) ? raised.Document.Map(doc => change(doc, setting)) : None;
-        }) with {
+        return EventRow.Of<TEvent, RaisedEvent.OfDocument, TChange>(rhino_event_flags.rendering_settings_changed,
+            raised => raised.Document.Filter(_ => Includes(raised.Setting)).Map(doc => change(doc, raised.Setting))) with {
             Fallback = Some(Monoid.combine(s_renderPropertyEvents.Filter(row => Includes(row.Setting))
                 .Map(row => row.Changed.Choose(args => Optional(args.Document).Map<TEvent>(doc => change(doc, row.Setting)))))),
         };

@@ -30,11 +30,11 @@ public sealed partial class WindowLayoutKind {
 }
 
 public enum RuiFileChange {
-    Opened = (int)rhino_event_kind.ui_file_open,
-    Closed = (int)rhino_event_kind.ui_file_closed,
-    MacroAdded = (int)rhino_event_kind.ui_file_macro_new,
-    MacroDeleted = (int)rhino_event_kind.ui_file_macro_delete,
-    MacroModified = (int)rhino_event_kind.ui_file_macro_modified,
+    Opened,
+    Closed,
+    MacroAdded,
+    MacroDeleted,
+    MacroModified,
 }
 
 public sealed record RuiFileEvent(Guid File, RuiFileChange Change, Option<Guid> Macro);
@@ -230,8 +230,14 @@ public static class OpenToolbars {
 
     public static WatchedEvent<RuiFileEvent> Changed { get; } = new EventFamily<RuiFileEvent>(
         nameof(ToolbarFile), static _ => None,
-        toSeq(Enum.GetValues<RuiFileChange>()).Map<EventRow<RuiFileEvent>>(static change => EventRow.Of<RuiFileEvent, RuiFileEvent>(
-            (rhino_event_kind)change, raised => Some(new RuiFileEvent(raised.Id, change, raised.Ids.Head))))).Of<RuiFileEvent>();
+        Seq<(rhino_event_flags Kind, RuiFileChange Change)>(
+            (rhino_event_flags.ui_file_open, RuiFileChange.Opened),
+            (rhino_event_flags.ui_file_closed, RuiFileChange.Closed),
+            (rhino_event_flags.ui_file_macro_new, RuiFileChange.MacroAdded),
+            (rhino_event_flags.ui_file_macro_delete, RuiFileChange.MacroDeleted),
+            (rhino_event_flags.ui_file_macro_modified, RuiFileChange.MacroModified))
+            .Map<EventRow<RuiFileEvent>>(static row => EventRow.Of<RuiFileEvent, RaisedEvent.OfToolbar, RuiFileEvent>(
+                row.Kind, raised => Some(new RuiFileEvent(raised.File, row.Change, Conversions.Present(raised.Macro)))))).Of<RuiFileEvent>();
 
     public static IO<OpenToolbarFile> Find(ToolbarLocator file, bool ignoreCase = true)
         => IO.lift(Fin<ToolbarFile> () => file switch {

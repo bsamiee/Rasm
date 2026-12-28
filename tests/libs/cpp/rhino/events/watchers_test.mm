@@ -31,8 +31,8 @@ constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr auto watch_for(rhino_event_kind kind) -> rhino_watch {
-    return {.kinds = rhino::events::bit_for(kind), .subject = {}, .document = 0U, .headless = headless, .delivery = rhino_event_delivery_main_thread, .reserved = 0U};
+constexpr auto watch_for(rhino_event_flags kind) -> rhino_watch {
+    return {.kinds = kind, .subject = {}, .document = 0U, .headless = headless, .delivery = rhino_event_delivery_main_thread, .reserved = 0U};
 }
 
 template <typename Listener>
@@ -70,7 +70,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
         unsigned releases{};
 
         auto receive(const rhino_event& event) -> rhino_status {
-            replacements.push_back({event.document, event.previous, event.serial});
+            replacements.push_back({event.document, event.data.object.previous.serial, event.data.object.object.serial});
             return rhino_status_done;
         }
     };
@@ -81,7 +81,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     Listener visible;
     Listener named;
     Listener elsewhere;
-    constexpr auto replaced = watch_for(rhino_event_kind_object_replaced);
+    constexpr auto replaced = watch_for(rhino_event_flags_object_replaced);
     const auto within = [replaced](std::uint32_t document) {
         auto watch = replaced;
         watch.document = document;
@@ -157,17 +157,17 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
     Listener opened;
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-    auto closing = watch_for(rhino_event_kind_document_closing);
+    auto closing = watch_for(rhino_event_flags_document_closing);
     closing.delivery = rhino_event_delivery_any_thread;
     CHECK(subscribe(library, gate, closing).generation != 0U);
-    CHECK(subscribe(library, posted, watch_for(rhino_event_kind_object_replaced)).generation != 0U);
+    CHECK(subscribe(library, posted, watch_for(rhino_event_flags_object_replaced)).generation != 0U);
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     {
         const std::jthread worker{[&watcher, &doc = *document()] { watcher->OnCloseDocument(doc); }};
         const auto finish = boost::scope::make_scope_exit([&gate] noexcept { gate.finish.release(); });
         REQUIRE(gate.entered.try_acquire_for(std::chrono::seconds{5}));
-        CHECK(subscribe(library, opened, watch_for(rhino_event_kind_display_mode_written)).generation != 0U);
+        CHECK(subscribe(library, opened, watch_for(rhino_event_flags_display_mode_written)).generation != 0U);
         watcher->OnObjectReplaced(serial(), 1U, 2U);
         REQUIRE(drain_main_queue());
         CHECK(posted.events == 1U);
@@ -196,7 +196,7 @@ TEST_CASE_METHOD(test::Headless_document, "A first watch opened inside an event 
         unsigned releases{};
 
         auto receive(const rhino_event&) -> rhino_status {
-            handle = subscribe(library, opened, watch_for(rhino_event_kind_change_object_select_state));
+            handle = subscribe(library, opened, watch_for(rhino_event_flags_change_object_select_state));
             return rhino_status_done;
         }
     };
@@ -207,7 +207,7 @@ TEST_CASE_METHOD(test::Headless_document, "A first watch opened inside an event 
         test::Library_session library;
         REQUIRE(library.opened == rhino_status_done);
         Opening opening{.library = library, .opened = opened};
-        CHECK(subscribe(library, opening, watch_for(rhino_event_kind_document_closing)).generation != 0U);
+        CHECK(subscribe(library, opening, watch_for(rhino_event_flags_document_closing)).generation != 0U);
         const auto watcher = rhino::events::Watchers::application();
         REQUIRE(watcher != nullptr);
         source = watcher;
@@ -248,7 +248,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
         unsigned during{};
 
         auto receive(const rhino_event& event) -> rhino_status {
-            const auto choices = rhino::values::elements_of(event.layers, event.layer_count);
+            const auto choices = rhino::values::elements_of(event.data.layer_deletion.layers, event.data.layer_deletion.count);
             result = choices
                          .transform([&](std::span<int> ballot) {
                              offered.append_range(ballot);
@@ -266,7 +266,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     REQUIRE(library.opened == rhino_status_done);
     const auto withdrawn = GENERATE(0UZ, 1UZ, 2UZ);
     std::ranges::for_each(votes, [&](Vote& vote) {
-        const auto handle = subscribe(library, vote, watch_for(rhino_event_kind_delete_layer_check));
+        const auto handle = subscribe(library, vote, watch_for(rhino_event_flags_delete_layer_check));
         vote.withdraw = &vote == &votes[withdrawn] ? std::optional{Withdrawal{.session = library.ownership.get(), .handle = handle}} : std::nullopt;
     });
     const auto watcher = rhino::events::Watchers::application();
@@ -289,12 +289,12 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
 
 TEST_CASE("A watch with no, unknown, unanswerable, or misplaced kinds, an unknown audience, or an unknown delivery cannot take the callback context or publish a handle", "[rhino][events]") {
     ON::Begin();
-    constexpr auto replaced = rhino::events::bit_for(rhino_event_kind_object_replaced);
-    const auto [kinds, audience, delivery] = GENERATE_COPY(table<std::uint64_t, rhino_headless_flags, rhino_event_delivery>(
-        {{0U, headless, rhino_event_delivery_posted},
-            {rhino::events::bit_for(rhino_event_kind_delete_layer_check), headless, rhino_event_delivery_posted},
-            {rhino::events::bit_for(rhino_event_kind_render_window_channel), headless, rhino_event_delivery_posted},
-            {replaced | (std::uint64_t{1} << 63U), headless, rhino_event_delivery_posted},
+    constexpr auto replaced = rhino_event_flags_object_replaced;
+    const auto [kinds, audience, delivery] = GENERATE_COPY(table<rhino_event_flags, rhino_headless_flags, rhino_event_delivery>(
+        {{rhino_event_flags{}, headless, rhino_event_delivery_posted},
+            {rhino_event_flags_delete_layer_check, headless, rhino_event_delivery_posted},
+            {rhino_event_flags_render_window_channel, headless, rhino_event_delivery_posted},
+            {static_cast<rhino_event_flags>(replaced | (std::uint64_t{1} << 63U)), headless, rhino_event_delivery_posted},
             {replaced, static_cast<rhino_headless_flags>(std::to_underlying(headless) + 1U), rhino_event_delivery_posted},
             {replaced, headless, static_cast<rhino_event_delivery>(std::to_underlying(rhino_event_delivery_any_thread) + 1U)}}));
     CAPTURE(kinds, audience, delivery);

@@ -74,18 +74,20 @@ public closed record RenderingEvent {
             EngineStateChanged or BakingCompleted or PostEffectParameterChanged or Cloned or ImageFileChanged => Option<uint>.None,
         },
         DocumentEvents.RenderSettingsChanged<RenderingEvent, SettingsChanged>(static (document, setting) => new SettingsChanged(document, (RenderSetting)setting)),
-        EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rhino_event_kind.rhino_settings_changed,
+        EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rhino_event_flags.rhino_settings_changed,
             static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
-        EventRow.Of<RenderingEvent, Finished>(rhino_event_kind.rendering_finished, static raised => Some(new Finished(raised.Id, raised.Document, raised.Flag))),
-        EventRow.Of<RenderingEvent, EngineStateChanged>(rhino_event_kind.render_engine_state_changed, static raised => Some(new EngineStateChanged(raised.Flag))),
-        EventRow.Of<RenderingEvent, BakingCompleted>(rhino_event_kind.asynchronous_baking_completed, static _ => Some(new BakingCompleted())),
-        EventRow.Of<RenderingEvent, PostEffectParameterChanged>(rhino_event_kind.post_effect_param_changed, static _ => Some(new PostEffectParameterChanged())),
-        EventRow.Of<RenderingEvent, PostEffectSettingsChanged>(rhino_event_kind.post_effect_settings_changed,
+        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, Finished>(rhino_event_flags.rendering_finished,
+            static raised => Some(new Finished(raised.Session, raised.Document, raised.Succeeded))),
+        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, EngineStateChanged>(rhino_event_flags.render_engine_state_changed,
+            static raised => Some(new EngineStateChanged(raised.Busy))),
+        EventRow.Of<RenderingEvent, BakingCompleted>(rhino_event_flags.asynchronous_baking_completed, static _ => Some(new BakingCompleted())),
+        EventRow.Of<RenderingEvent, PostEffectParameterChanged>(rhino_event_flags.post_effect_param_changed, static _ => Some(new PostEffectParameterChanged())),
+        EventRow.Of<RenderingEvent, PostEffectSettingsChanged>(rhino_event_flags.post_effect_settings_changed,
             static raised => raised.Document.Map(static document => new PostEffectSettingsChanged(document))),
-        EventRow.Of<RenderingEvent, TextureMappingsChanged>(rhino_event_kind.texture_mapping_table_changed,
+        EventRow.Of<RenderingEvent, RaisedEvent.OfId, TextureMappingsChanged>(rhino_event_flags.texture_mapping_table_changed,
             static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
-        EventRow.Of<RenderingEvent, Cloned>(rhino_event_kind.render_window_cloned,
-            static raised => raised.Ids.Head.Map(clone => new Cloned(raised.Id, clone))) with {
+        EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, Cloned>(rhino_event_flags.render_window_cloned,
+            static raised => Some(new Cloned(raised.Session, raised.Clone))) with {
             Fallback = Some(HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
                 .Choose(static args => Some<RenderingEvent>(new Cloned(args.OldSessionId, args.NewSessionId)))),
         },
@@ -104,11 +106,11 @@ public closed record RenderWindowEvent {
     public sealed record PostEffectToggled : RenderWindowEvent;
 
     private static readonly Seq<EventRow<RenderWindowEvent>> s_events = [
-        EventRow.Of<RenderWindowEvent, ChannelChanged>(rhino_event_kind.render_window_channel, static _ => Some(new ChannelChanged())),
-        EventRow.Of<RenderWindowEvent, SessionStateChanged>(rhino_event_kind.render_window_session_state, static _ => Some(new SessionStateChanged())),
-        EventRow.Of<RenderWindowEvent, PostEffectProgressed>(rhino_event_kind.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
-        EventRow.Of<RenderWindowEvent, HistogramChanged>(rhino_event_kind.render_window_histogram, static _ => Some(new HistogramChanged())),
-        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())),
+        EventRow.Of<RenderWindowEvent, ChannelChanged>(rhino_event_flags.render_window_channel, static _ => Some(new ChannelChanged())),
+        EventRow.Of<RenderWindowEvent, SessionStateChanged>(rhino_event_flags.render_window_session_state, static _ => Some(new SessionStateChanged())),
+        EventRow.Of<RenderWindowEvent, PostEffectProgressed>(rhino_event_flags.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
+        EventRow.Of<RenderWindowEvent, HistogramChanged>(rhino_event_flags.render_window_histogram, static _ => Some(new HistogramChanged())),
+        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rhino_event_flags.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())),
     ];
 
     internal static EventFamily<RenderWindowEvent> Of(Guid session, uint document)
