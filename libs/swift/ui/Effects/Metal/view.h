@@ -20,22 +20,6 @@ struct View_layer {
     auto sample(const float2 at) const -> float4 { return metal::all(at > first && at < last) ? float4(layer.sample(at)) : float4(0.0F); }
 };
 
-struct View_picture {
-    Effect_picture image;
-    shading_color_encoding encoding;
-
-    auto get_width(const uint level = 0U) const -> uint { return image.get_width(level); }
-
-    auto get_height(const uint level = 0U) const -> uint { return image.get_height(level); }
-
-    auto get_num_mip_levels() const -> uint { return image.get_num_mip_levels(); }
-
-    auto read(const uint2 texel, const uint level = 0U) const -> float4 {
-        const float4 stored = image.read(texel, level);
-        return image.numbers() ? stored : display_decoded(stored, encoding);
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto swiftui_pixel_width(const float2 position) -> float {
@@ -83,7 +67,7 @@ template <typename Effect, bool Varied>
     const auto shown = [&](const effect_placement placed) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
         const Placed_rows rows(placement);
-        const auto picture = [&](const uint index) { return View_picture{rows.picture(image, index), encoding}; };
+        const auto picture = [&](const uint index) { return with<&Effect_picture::encoding>(rows.picture(image, index), encoding); };
         const Site site{
             bounds, position, pixel, encoding, placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{}, float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads
         };

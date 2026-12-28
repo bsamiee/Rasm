@@ -84,6 +84,7 @@ struct Effect_picture {
     metal::texture2d<half> packed = {};
     const device effect_picture_part* part = nullptr;
     const device float* texels = nullptr;
+    shading_color_encoding encoding MEANING("Form of the colors of its image, which it hands on as light. Linear Rec.709 for one read as it is stored") = {};
 
     Effect_picture() = default;
 
@@ -116,7 +117,7 @@ struct Effect_picture {
             const float4 shown = area();
             const float2 inset = metal::min(0.5F / metal::max(size(), 1.0F), 0.5F);
             const float2 at = shown.xy + shown.zw * metal::clamp(uv, inset, 1.0F - inset);
-            return metal::is_null_texture(texture) ? float4(packed.sample(filter, at)) : texture.sample(filter, at);
+            return display_decoded(metal::is_null_texture(texture) ? float4(packed.sample(filter, at)) : texture.sample(filter, at), encoding);
         };
         return numbers() ? bilinear(*this, uv * size()) : imaged();
     }
@@ -129,7 +130,7 @@ struct Effect_picture {
     auto read(const uint2 texel, const uint level = 0U) const -> float4 {
         const auto imaged = [&] {
             const uint2 at = uint2(metal::rint(area().xy * whole())) + texel;
-            return metal::is_null_texture(texture) ? float4(packed.read(at)) : texture.read(at, level);
+            return display_decoded(metal::is_null_texture(texture) ? float4(packed.read(at)) : texture.read(at, level), encoding);
         };
         const auto numbered = [&] {
             const device float* const first = texels + part->lanes * (texel.y * part->width + texel.x);
@@ -208,29 +209,43 @@ struct Site {
 struct Texture_layer {
     metal::texture2d<float> texture;
     metal::texture2d<float> levels;
-    float4 canvas;
+    float4 canvas MEANING("Rectangle the picture is laid over, as origin and size in points");
+    float pixel MEANING("Points across a pixel of what it is drawn on");
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
+    float share = 1.0F;
 
-    auto sample(const float2 at) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float2 uv = (at - canvas.xy) / canvas.zw;
-        const float2 shown = metal::saturate(0.5F + metal::min(uv, 1.0F - uv) * float2(texture_extent(texture)));
-        return shown.x * shown.y * texture.sample(linear, uv);
+    [[gnu::noinline]] static auto minified(const metal::texture2d<float> picture, const float2 point, const float2 texels, const metal_wrap_mode_code beside, const metal_wrap_mode_code below)
+        -> float4 {
+        return anisotropic(picture, point, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), beside, below);
     }
+
+    auto read(const metal::texture2d<float> picture, const float2 at, const uint level, const metal_wrap_mode_code beside, const metal_wrap_mode_code below) const -> float4 {
+        constexpr float even = 1.0F + 0x1p-10F;
+        const float2 size = float2(texture_extent(picture));
+        const float2 texels = pixel * size / canvas.zw;
+        const float2 point = (at - canvas.xy) / canvas.zw * size;
+        const float2 edge = level > 0U ? canvas.zw / float2(texture_extent(picture, level)) : float2(pixel);
+        const float2 covered = metal::saturate(0.5F + metal::min(at - canvas.xy, canvas.xy + canvas.zw - at) / edge);
+        const bool2 ends(beside == metal_wrap_mode_code_black, below == metal_wrap_mode_code_black);
+        const float2 shown = metal::select(float2(1.0F), covered, ends);
+        const metal_wrap_mode_code aside = ends.x ? metal_wrap_mode_code_clamp : beside;
+        const metal_wrap_mode_code under = ends.y ? metal_wrap_mode_code_clamp : below;
+        const auto filtered = [&] { return level > 0U || metal::all(texels <= even) ? trilinear(picture, point, float(level), aside, under) : minified(picture, point, texels, aside, under); };
+        return share > 0.0F ? share * shown.x * shown.y * filtered() : float4(0.0F);
+    }
+
+    auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, metal_wrap_mode_code_black, metal_wrap_mode_code_black); }
 
     auto held(const metal::texture2d<float> picture, const Site site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
         const float2 last = metal::min(site.bounds.xy + site.bounds.zw, canvas.xy + canvas.zw);
-        const auto filtered = [&](const float2 place, const metal_wrap_mode_code beside, const metal_wrap_mode_code below) {
-            return trilinear(picture, (place - canvas.xy) / canvas.zw * float2(texture_extent(picture)), float(level), beside, below);
-        };
         const auto within = [&] {
             const Site part = with<&Site::bounds>(site, float4(first, last - first));
             const float3 place = wrapped_point(across, down, (at - first) / site.pixel, (last - first) / site.pixel);
-            return place.z * filtered(part.within(first + site.pixel * place.xy), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+            return place.z * read(picture, part.within(first + site.pixel * place.xy), level, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         };
-        return metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw) ? filtered(at, across, down) : within();
+        return metal::all(first <= canvas.xy) && metal::all(last >= canvas.xy + canvas.zw) ? read(picture, at, level, across, down) : within();
     }
 };
 
@@ -542,7 +557,7 @@ template <typename Effect, bool Varied>
     };
     const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
-    const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.across, placed.down};
+    const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * placed.pixel), placed.pixel, placed.across, placed.down};
     const auto at = effect_site<Effect>(Layer_site<Texture_layer>{site, layer});
     output.write(applied<Effect, Varied>(at, record, int(sizeof(Effect)), placed, rows.chain(placed.chain), Field_textures{images, place.bounds.zw}, picture), pixel);
 }
