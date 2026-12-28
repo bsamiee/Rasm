@@ -215,15 +215,14 @@ def draw_strokes(rows: Sequence[Mapping[str, object]], name: str, unit: float, s
         for first, last in pairwise((*starts, len(held))):
             root = (held[held[first].before],) if held[first].before < len(held) else ()
             path = (*root, *held[first:last])
-            spline = curve.splines.new("BEZIER" if any(place.smoothness > 0.0 for place in path) else "POLY")
-            points = spline.bezier_points if spline.type == "BEZIER" else spline.points
-            points.add(len(path) - 1)
-            for point, place in zip(points, path, strict=True):
-                x, y, z = (lane / unit for lane in place.position)
-                point.co = (x, y, z, 1.0) if spline.type == "POLY" else (x, y, z)
-                point.radius = place.width / unit
-                if spline.type == "BEZIER":
-                    point.handle_left_type = point.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
+            curved = any(place.smoothness > 0.0 for place in path)
+            spline = curve.splines.new("BEZIER" if curved else "POLY")
+            (spline.bezier_points if curved else spline.points).add(len(path) - 1)
+            for bend, place in zip(spline.bezier_points, path):
+                bend.co, bend.radius = tuple(lane / unit for lane in place.position), place.width / unit
+                bend.handle_left_type = bend.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
+            for corner, place in zip(spline.points, path):
+                corner.co, corner.radius = (*(lane / unit for lane in place.position), 1.0), place.width / unit
         return build_id(bpy_call(name, bpy.data.objects.new, label(name), curve), Ok, scope)
 
     return build_id(bpy_call(name, bpy.data.curves.new, label(name), "CURVE"), filled, scope) if held else Error(Fault.of(Reason.ABSENT, name, member="places along a stroke"))
