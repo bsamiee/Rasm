@@ -65,14 +65,14 @@ CompileFlags:
 
 ---
 If:
-    PathMatch: [.*\.metal, .*/Metal/.*\.h, 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/limits/(functions/functions|stages/stages)\.cpp']
+    PathMatch: [.*\.metal, .*/Metal/.*\.h, 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/(functions|stages)\.cpp']
     PathExclude: 'tests/libs/cpp/graphics/shading/(math|noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hpp)' }
 Diagnostics: { Suppress: [pp_macro_not_used] }
 ---
-If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/package/consumer/.*'] }
+If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/client\.(c|mm)'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---

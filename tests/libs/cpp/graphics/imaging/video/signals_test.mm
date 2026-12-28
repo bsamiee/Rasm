@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/relief/passes.hpp"
 #include "metal/image.hpp"
-#include "relief/passes.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {

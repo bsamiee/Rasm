@@ -2,6 +2,4 @@ project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-add_executable(rasm-vector-shaders-bench raster.mm)
-target_link_libraries(rasm-vector-shaders-bench PRIVATE rasm-vector-shaders rasm-shading rasm-bench rasm-bench-metal)
-target_metallib(rasm-vector-shaders-bench INCLUDE_TARGETS rasm-vector-shaders rasm-shading)
+add_metal_benchmark(${PROJECT_NAME} LIBRARIES rasm-vector-shaders)

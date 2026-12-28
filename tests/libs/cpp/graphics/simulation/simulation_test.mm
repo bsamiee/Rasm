@@ -69,7 +69,7 @@ auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> 
 struct Library {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = made<simulation_library, simulation_library_destroy>([this](auto value, auto error) {
-        const simulation_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        const simulation_shaders shaders{.path = LIBRARY_SHADERS, .bytes = nullptr, .size = 0U};
         return simulation_library_open(simulation_library_interface_digest(), (__bridge void*)gpu.device(), &scheduling_pace_shared, &shaders, 1U, value, error);
     });
 

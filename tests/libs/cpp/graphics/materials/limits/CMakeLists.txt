@@ -1,4 +1,4 @@
-project(rasm-stage-limits-tests LANGUAGES C CXX)
+project(rasm-materials-limits-tests LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -27,6 +27,16 @@ target_link_libraries(rasm-stage-limits PUBLIC rasm-shading PRIVATE rasm-test-ca
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [FUNCTIONS]
+
+add_executable(${PROJECT_NAME} functions_test.cpp)
+target_sources(${PROJECT_NAME} PRIVATE FILE_SET HEADERS FILES functions.hpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-shading)
+target_metal_sources(${PROJECT_NAME} SOURCES functions.cpp INCLUDES "${libraries}" "${CMAKE_CURRENT_SOURCE_DIR}")
+discover_cases(${PROJECT_NAME})
+
+# --- [STAGES]
+
 set(controls "${jq}" -nRr -L "${CMAKE_CURRENT_SOURCE_DIR}")
 foreach(folder IN LISTS folders)
     cmake_path(GET folder FILENAME family)
@@ -54,5 +64,5 @@ foreach(folder IN LISTS folders)
             set(header_owner ${tests})
         endif()
     endif()
-    catch2_suite(${tests} TIMEOUT 300)
+    discover_cases(${tests} TIMEOUT 300)
 endforeach()

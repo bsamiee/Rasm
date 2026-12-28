@@ -14,9 +14,9 @@
 #include <span>
 #include <utility>
 
-#include "../geometry.hpp"
 #include "rhino/modeling/deformation/cages.h"
 #include "rhino/modeling/deformation/morphs.h"
+#include "rhino/modeling/geometry.hpp"
 #include "rhino/values/geometry.hpp"
 #include "testing/string_makers.hpp"
 

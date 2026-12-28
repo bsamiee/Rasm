@@ -1,5 +1,3 @@
-#include "graphics/denoising/denoiser.h"
-
 #import <Metal/MTLCommandQueue.h>
 #import <Metal/MTLDevice.h>
 
@@ -10,6 +8,7 @@
 #include <print>
 #include <utility>
 
+#include "graphics/denoising/denoiser.h"
 #include "graphics/denoising/interface_digest.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -65,16 +65,6 @@ add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/reconstruction)
 add_subdirectory(libs/cpp/graphics/viewport)
 
-if(BUILD_TESTING)
-    add_subdirectory(tests/support/cpp/testing)
-    add_subdirectory(tests/support/cpp/bench)
-    add_subdirectory(tests/support/cpp/msl)
-    add_subdirectory(tests/libs/cpp/data/handles)
-    add_subdirectory(tests/libs/cpp/graphics/limits/functions)
-    add_subdirectory(tests/libs/cpp/graphics/materials/documents)
-    add_subdirectory(tests/benchmarks/cpp/data/handles)
-endif()
-
 # --- [APPLE] ----------------------------------------------------------------------------
 
 if(APPLE)
@@ -85,8 +75,6 @@ endif()
 # --- [APPLE_SILICON] --------------------------------------------------------------------
 
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
-    # --- [LIBRARIES]
-
     add_subdirectory(libs/cpp/graphics/denoising)
     add_subdirectory(libs/cpp/graphics/effects/simulation)
     add_subdirectory(libs/cpp/graphics/materials)
@@ -98,54 +86,10 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(libs/cpp/rhino/viewport)
     add_subdirectory(libs/cpp/rhino/interactive)
     add_subdirectory(libs/cpp/rhino/session)
-
-    if(BUILD_TESTING)
-        # --- [SUPPORT]
-
-        add_subdirectory(tests/support/cpp/metal)
-        add_subdirectory(tests/support/cpp/materials)
-        add_subdirectory(tests/support/cpp/background)
-        add_subdirectory(tests/support/cpp/rhino_host)
-
-        # --- [SUITES]
-
-        add_subdirectory(tests/libs/cpp/graphics/effects)
-        add_subdirectory(tests/libs/cpp/graphics/effects/simulation)
-        add_subdirectory(tests/libs/cpp/graphics/imaging)
-        add_subdirectory(tests/libs/cpp/graphics/materials)
-        add_subdirectory(tests/libs/cpp/graphics/reconstruction)
-        add_subdirectory(tests/libs/cpp/graphics/denoising)
-        add_subdirectory(tests/libs/cpp/graphics/denoising/package)
-        add_subdirectory(tests/libs/cpp/graphics/scheduling)
-        add_subdirectory(tests/libs/cpp/graphics/shading)
-        add_subdirectory(tests/libs/cpp/graphics/vector)
-        add_subdirectory(tests/libs/cpp/rhino/document)
-        add_subdirectory(tests/libs/cpp/rhino/events)
-        add_subdirectory(tests/libs/cpp/rhino/interactive)
-        add_subdirectory(tests/libs/cpp/rhino/modeling)
-        add_subdirectory(tests/libs/cpp/rhino/package)
-        add_subdirectory(tests/libs/cpp/rhino/render)
-        add_subdirectory(tests/libs/cpp/rhino/session)
-        add_subdirectory(tests/libs/cpp/rhino/values)
-        add_subdirectory(tests/libs/cpp/rhino/values/status)
-        add_subdirectory(tests/libs/cpp/rhino/viewport)
-
-        # --- [BENCHMARKS]
-
-        add_subdirectory(tests/benchmarks/cpp/graphics/imaging)
-        add_subdirectory(tests/benchmarks/cpp/graphics/materials)
-        add_subdirectory(tests/benchmarks/cpp/graphics/denoising)
-        add_subdirectory(tests/benchmarks/cpp/graphics/vector)
-        add_subdirectory(tests/benchmarks/cpp/rhino/events)
-        add_subdirectory(tests/benchmarks/cpp/rhino/interactive)
-        add_subdirectory(tests/benchmarks/cpp/rhino/modeling)
-        add_subdirectory(tests/benchmarks/cpp/rhino/render)
-        add_subdirectory(tests/benchmarks/cpp/rhino/viewport)
-    endif()
 endif()
 
-# --- [MATERIAL_LIMITS] ------------------------------------------------------------------
+# --- [TESTS] ----------------------------------------------------------------------------
 
 if(BUILD_TESTING)
-    add_subdirectory(tests/libs/cpp/graphics/limits/stages)
+    add_subdirectory(tests)
 endif()

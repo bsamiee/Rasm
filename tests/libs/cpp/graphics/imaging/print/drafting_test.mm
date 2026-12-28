@@ -8,7 +8,7 @@
 #include <optional>
 #include <ranges>
 
-#include "depth/surface.hpp"
+#include "graphics/imaging/depth/surface.hpp"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 

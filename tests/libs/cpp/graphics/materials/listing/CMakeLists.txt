@@ -1,4 +1,4 @@
-project(rasm-preset-documents-tests LANGUAGES C)
+project(rasm-materials-listing-tests LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -8,8 +8,8 @@ include("${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials/listing.cmake")
 
 function(document_test name presets want)
     set(folder "${CMAKE_CURRENT_BINARY_DIR}/${name}")
-    configure_file(../specimen.h "${folder}/specimen.h" COPYONLY)
-    configure_file(../specimen.metal "${folder}/specimen.metal" COPYONLY)
+    configure_file(../baking/specimen.h "${folder}/specimen.h" COPYONLY)
+    configure_file(../baking/specimen.metal "${folder}/specimen.metal" COPYONLY)
     file(CONFIGURE OUTPUT "${folder}/specimen.json" CONTENT "{\"specimen_ground\": ${presets}}\n" @ONLY)
     add_test(NAME "${PROJECT_NAME}::${name}" COMMAND "${listing_script}" /dev/stdout "${CMAKE_SOURCE_DIR}/libs/cpp" "${folder}/specimen.metal")
     set_tests_properties("${PROJECT_NAME}::${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${want}" TIMEOUT 20)

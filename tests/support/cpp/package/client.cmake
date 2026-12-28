@@ -1,13 +1,13 @@
 # --- [TESTS] ----------------------------------------------------------------------------
 
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E env DYLD_PRINT_LIBRARIES=1 "${consumer}"
+    COMMAND "${CMAKE_COMMAND}" -E env DYLD_PRINT_LIBRARIES=1 "${client}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE loaded
 )
 if(NOT result STREQUAL "0")
-    message(FATAL_ERROR "Installed consumer failed (${result}):\n${output}\n${loaded}")
+    message(FATAL_ERROR "Client of the installed package failed (${result}):\n${output}\n${loaded}")
 endif()
 
 foreach(library IN LISTS libraries)

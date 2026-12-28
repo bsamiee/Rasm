@@ -123,3 +123,10 @@ if(counting_available)
 endif()
 
 target_compile_definitions(rasm-bench PRIVATE "BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "BENCH_COUNTING_VALUE=\"${counting_value}\"")
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+function(add_benchmark target)
+    add_folder_executable(${target} SOURCES "*.cpp" "*.mm" ${ARGN})
+    target_link_libraries(${target} PRIVATE rasm-bench)
+endfunction()

@@ -522,7 +522,7 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
     });
 }
 
-TEST_CASE("every material ends its first small squares", "[ends][materials]") { REQUIRE(first_run_failure() == ""); }
+TEST_CASE("every material ends its first small squares", "[native][ends][materials]") { REQUIRE(first_run_failure() == ""); }
 
 TEST_CASE("no command holds the screen, whatever the material, its size or its weather", "[native][materials]") {
     constexpr double longest = 0.02;
@@ -552,7 +552,7 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
 
 // --- [REFUSALS]
 
-TEST_CASE("a listing that differs from its shader library opens none", "[materials]") {
+TEST_CASE("a listing that differs from its shader library opens none", "[refusals][materials]") {
     const auto path = test::metal::companion_library();
     const id<MTLDevice> device = checked(test::metal::default_device());
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
@@ -581,7 +581,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[materia
     });
 }
 
-TEST_CASE("every stage is listed once", "[materials]") {
+TEST_CASE("every stage is listed once", "[refusals][materials]") {
     const auto listed = bakery().stages();
     std::ranges::for_each(listed, [&](const material_stage& stage) {
         CAPTURE(stage.name);
@@ -589,7 +589,7 @@ TEST_CASE("every stage is listed once", "[materials]") {
     });
 }
 
-TEST_CASE("a control outside its limits forms no program", "[materials]") {
+TEST_CASE("a control outside its limits forms no program", "[refusals][materials]") {
     std::size_t octaves = 0U;
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
         const auto controls = viewed(stage.parameters, stage.parameter_count);
@@ -769,7 +769,7 @@ TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
     });
 }
 
-TEST_CASE("every control stays physical to its limits and changes the picture", "[native][gpu][materials]") {
+TEST_CASE("every control stays physical to its limits and changes the picture", "[native][gpu][sweep][materials]") {
     constexpr std::array texels{0x1p-9F, 0x1p-6F, 0x1p-12F, 0x1p-4F};
     const auto worn = checked(bakery().chain("specimen_ground/abraded"));
     std::ranges::for_each(bakery().stages(), [&](const material_stage& stage) {
