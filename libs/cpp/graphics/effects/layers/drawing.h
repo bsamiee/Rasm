@@ -75,6 +75,11 @@ typedef struct effect_layer {
     uint32_t color_count;
 } effect_layer;
 
+typedef struct effect_layer_reach {
+    float read MEANING("Points from its own place at which a pixel still reads the layer");
+    float thrown MEANING("Points past the bounds of the layer its styles draw");
+} effect_layer_reach;
+
 typedef enum __attribute__((enum_extensibility(closed))) effect_layer_role : uint32_t {
     effect_layer_role_layer MEANING("The layer, premultiplied. A body needs none, as a plate on empty ground"),
     effect_layer_role_beside MEANING("Picture beside the layer, in red: the distances of a drawn outline, or the heights a relief follows. Where the outline is the layer's own opacity, the plan "
@@ -129,8 +134,14 @@ static inline float effect_layer_opening(const float corner, const float depth) 
     return depth > curved ? depth : curved;
 }
 
-MEANING("Farthest a body reads its picture from its own place, in points. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] float effect_layer_body_reach(
-    const effect_layer_body* body);
+MEANING("Farthest a body reads its picture from its own place, in points") [[gnu::nothrow]] float effect_layer_body_reach(const effect_layer_body* body);
+
+MEANING("How far a layer this wide and high reads and draws. A rim, a dome and a relief count as bending the view as far as it can bend") [[gnu::nothrow]] effect_layer_reach effect_layer_reach_of(
+    const effect_layer* layer, float width, float height);
+
+MEANING("Rows of a layer in one block, as its shaders read them after the record. The record it fills counts them. Returns their bytes, and writes them where the size holds all")
+[[gnu::nothrow]] size_t
+effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* _Nullable rows, size_t size);
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a layer this wide and high can visit every place its flakes ask for. Past that flakes would go missing. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. effect_layer_plan refuses the same way") bool
