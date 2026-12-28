@@ -80,7 +80,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
     private static Fin<int> Nodes(int size, PixelExtent largest)
         => from valid in Fault.Unless(size >= 2, ImagingReason.Range, size)
            let count = (Int128)size * size * size
-           from held in Fault.Unless(count <= (long)largest.Width * largest.Height, ImagingReason.Oversize, (size, count))
+           from held in Fault.Unless(count <= (Int128)largest.Width * largest.Height, ImagingReason.Oversize, (size, count))
            select (int)count;
 
     private static Fin<PixelExtent> Folded(int count, PixelExtent largest)
