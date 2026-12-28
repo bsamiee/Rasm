@@ -1,7 +1,8 @@
 #include <metal_raytracing>
 
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

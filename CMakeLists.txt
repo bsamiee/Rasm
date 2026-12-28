@@ -63,6 +63,7 @@ add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/graphics/pacing)
 add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/reconstruction)
+add_subdirectory(libs/cpp/graphics/viewport)
 
 if(BUILD_TESTING)
     add_subdirectory(tests/support/cpp/catch2)

@@ -10,11 +10,12 @@
 #endif
 
 #include "coverage.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/fields/lines.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/camera.h"
 #include "graphics/shading/visibility.h"
+#include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -51,12 +52,6 @@ typedef struct shader_splat_projection {
     simd_float4 color;
 } shader_splat_projection;
 
-typedef struct shader_view_plane {
-    simd_float3 origin;
-    simd_float3 across;
-    simd_float3 up;
-} shader_view_plane;
-
 typedef struct shader_draft_stroke {
     simd_float4 color;
     simd_float4 first;
@@ -87,7 +82,7 @@ typedef struct shader_draft_lines {
 
 typedef struct shader_section_cut {
     metal_depth_view camera;
-    shader_view_plane plane;
+    viewport_plane plane;
     simd_float4 color;
     simd_float4 ink;
     float bias MEANING("Distance a surface may lie in front of the cut and still be filled");
@@ -172,7 +167,7 @@ typedef struct shader_occluded_ghost {
 
 typedef struct shader_ground_reflection {
     metal_depth_view camera;
-    shader_view_plane plane;
+    viewport_plane plane;
     simd_float4 environment;
     float reach PARAMETER("m", 0.00001F, INFINITY, "Farthest thing the ground mirrors");
     float thickness PARAMETER("m", 0.000001F, INFINITY, "Depth given to a surface seen from one side");
@@ -188,7 +183,7 @@ typedef struct shader_ground_reflection {
 
 typedef struct shader_reference_grid {
     metal_depth_view camera;
-    shader_view_plane plane;
+    viewport_plane plane;
     simd_float4 minor;
     simd_float4 major;
     simd_float4 horizontal;
@@ -281,7 +276,6 @@ static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment)
 static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
-static_assert(sizeof(shader_view_plane) == 48U && alignof(shader_view_plane) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
 static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);
 static_assert(sizeof(shader_section_cut) == 288U && alignof(shader_section_cut) == 16U);

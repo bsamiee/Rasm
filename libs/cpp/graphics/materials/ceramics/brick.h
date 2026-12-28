@@ -11,6 +11,7 @@
 #include "graphics/materials/texel.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -192,8 +193,7 @@ inline auto material_kiln::distorted(const uint4 elements, const Unit_points cen
         const uint4 draw = draws(0U);
         const auto ranked = [&](const float4 own, const uint stream) {
             const auto grouped = [&] {
-                const float2 repeats = metal::select(float2(0.0F), metal::max(metal::rint(period / population.reach), 1.0F), period > 0.0F);
-                const float2 pitch = metal::select(float2(population.reach), period / metal::max(repeats, 1.0F), period > 0.0F);
+                const auto [repeats, pitch] = Lattice_repeat::fitted(period, float2(population.reach));
                 const float4 x = centers.x / pitch.x;
                 const float4 y = centers.y / pitch.y;
                 const auto index = [](const float4 coordinate, const float repeat, const uint end) {
@@ -274,9 +274,7 @@ inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure k
 
 inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
     const auto cut = [&] {
-        const float2 size = metal::max(float2(blank), finest_relief);
-        const float2 count = metal::select(float2(0.0F), metal::max(metal::rint(held.period / size), 1.0F), held.period > 0.0F);
-        const float2 pitch = metal::select(size, held.period / metal::max(count, 1.0F), held.period > 0.0F);
+        const auto [count, pitch] = Lattice_repeat::fitted(held.period, metal::max(float2(blank), finest_relief));
         const Lattice<2> grid = Lattice<2>::at(held.stock.point.xy / pitch, int2(count));
         const float2 center = (grid.origin + 0.5F) * pitch;
         const Surface_location within{float3((grid.local - 0.5F) * pitch, held.stock.point.z), held.stock.dx, held.stock.dy};

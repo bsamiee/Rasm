@@ -1,6 +1,6 @@
 #include "picture.h"
 
-#import <objc/runtime.h>
+#include <objc/runtime.h>
 #include <simd/simd.h>
 
 #include <atomic>

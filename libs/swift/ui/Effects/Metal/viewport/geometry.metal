@@ -1,10 +1,11 @@
 #include "graphics/effects/marks.h"
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/lines.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -170,9 +171,9 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 
 [[fragment]] float4 viewport_section_winding(const Triangle_varying in [[stage_in]], const bool front [[front_facing]], const constant shader_section_cut& settings [[buffer(0)]]) {
     const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane cut = settings.plane;
+    const viewport_plane cut = settings.plane;
     const shading::Ray_segment ray = view.ray(in.position.xy);
-    const float cap = viewport::plane_hit(cut, ray);
+    const float cap = cut.hit(ray);
     const float depth = metal::dot(in.world - ray.origin, ray.direction);
     const bool filled = metal::isfinite(cap) && cap > 0.0F && depth > cap + settings.bias;
     return float4(float(filled) * metal::select(-1.0F, 1.0F, front), 0.0F, 0.0F, 0.0F);
@@ -196,16 +197,16 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const metal::texture2d<float, metal::access::read> winding [[texture(0)]],
     const metal::texture2d<float, metal::access::read> scene [[texture(1)]]) {
     const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane cut = settings.plane;
+    const viewport_plane cut = settings.plane;
     const uint2 p = uint2(pixel.xy);
     const float4 position = scene.read(p);
     const shading::Ray_segment ray = view.ray(pixel.xy);
-    const float depth = viewport::plane_hit(cut, ray);
+    const float depth = cut.hit(ray);
     const bool intersects = metal::isfinite(depth) && depth > 0.0F;
-    const float3 point = intersects ? ray.origin + ray.direction * depth : cut.origin;
+    const float3 point = intersects ? ray.origin + ray.direction * depth : float3(cut.origin);
     const bool filled = intersects && metal::abs(winding.read(p).r) >= 0.5F && view.distance(point) < view.distance(position) + settings.bias;
     const auto mark = [&]() {
-        const float2 uv = rotation(settings.angle) * viewport::plane_uv(cut, point);
+        const float2 uv = rotation(settings.angle) * cut.place(point);
         const float slope = metal::length(float2(metal::dfdx(uv.y), metal::dfdy(uv.y)));
         const float hatch = settings.spacing > 0.0F ? shading::line_coverage(shading::periodic_distance(uv.y / settings.spacing) * settings.spacing, slope, settings.hatch_width) : 0.0F;
         const auto inside_cut = [&](const int2 offset) { return metal::step(0.5F, metal::abs(clamped(winding, int2(p) + offset * int(settings.border)).r)); };

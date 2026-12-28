@@ -4,9 +4,9 @@
 #error "Reading photographs requires Objective-C ARC"
 #endif
 
-#import <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
-#import <ImageIO/ImageIO.h>
+#include <ImageIO/ImageIO.h>
 
 #include <algorithm>
 #include <array>

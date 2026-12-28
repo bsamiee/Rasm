@@ -347,8 +347,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Effects", "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore",
-                "ConcurrencyExtras", "MemberwiseInit"
+                "Color", "ColorUI", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "ReconstructionLayout", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "CasePaths",
+                "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "Tagged"], metal: ["EffectsLayout", "ImagingLayout", "Rendering", "ShadingLayout"])
     ),
@@ -378,7 +378,8 @@ let layouts: [Target] = [
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "pictures", "tiling.metal"], sources: ["paths.cpp"], publicHeadersPath: ".",
-        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
+    .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
 ]
 
 let plugins: [Target] = [

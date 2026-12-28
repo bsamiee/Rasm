@@ -3,12 +3,13 @@
 #include <stddef.h>
 
 #include "graphics/pacing/pace.h"
-#include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/fiber.h"
 #include "lighting.h"
 #include "materials.h"
+#include "raster.h"
 #include "texel.h"
 
 #ifdef __cplusplus
@@ -82,12 +83,13 @@ typedef struct material_sheet_layer {
 
 typedef struct material_picture {
     void* radiance MEANING("32-bit float texture gathering linear light over passes, coverage in alpha");
-    void* _Nullable normals MEANING("Shading normal, null with the 5 below it when no denoiser reads them");
+    void* _Nullable normals MEANING("Shading normal, null with the 6 below it when no denoiser reads them");
     void* _Nullable diffuse;
     void* _Nullable specular;
     void* _Nullable depths;
     void* _Nullable motions MEANING("Pixels from this frame to the one before");
     void* _Nullable roughness;
+    void* _Nullable reflections MEANING("Meters from the surface to what a mirror there would show, so a denoiser can follow a reflection past it");
 } material_picture;
 
 typedef enum __attribute__((flag_enum)) material_view_flags : uint32_t {
@@ -179,7 +181,8 @@ PRESET material_sheet material_sheet_quick = {
         (material_scene * scene, \
             const material_studio* studio, \
             const material_shot* shot, \
-            void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history. Frame zero restarts it"), \
+            void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history while its frames count up by one, through moves of the camera and the " \
+                                 "lights. Any other frame starts it anew"), \
             float scale MEANING("Side of the traced picture over the side of the output"), \
             scheduling_pace pace, \
             const material_error* _Nullable* _Nullable error)) \
@@ -211,6 +214,7 @@ MATERIAL_PREVIEW_OPERATIONS(MATERIAL_DECLARATION)
 
 #define MATERIAL_OPERATIONS(OPERATION) \
     MATERIAL_CORE_OPERATIONS(OPERATION) \
+    MATERIAL_RASTER_OPERATIONS(OPERATION) \
     MATERIAL_PREVIEW_OPERATIONS(OPERATION)
 
 #define MATERIAL_MEMBER(name, result, parameters, ...) result(*_Nonnull name) parameters;
