@@ -29,6 +29,7 @@ typedef enum scheduling_format : uint32_t {
     scheduling_format_rg11b10_float = 92,
     scheduling_format_rg32_uint = 103,
     scheduling_format_rg32_float = 105,
+    scheduling_format_rgba16_unorm = 110,
     scheduling_format_rgba16_float = 115,
     scheduling_format_rgba32_uint = 123,
     scheduling_format_rgba32_float = 125,
@@ -171,10 +172,20 @@ typedef struct scheduling_draw {
 
 // --- [PLAN]
 
+typedef struct scheduling_chain {
+    const char* name MEANING("Function the kernel calls, made of the steps");
+    const char* _Nonnull const* steps MEANING("Stitchable functions in the order they run, each taking the value of the one before");
+    size_t step_count;
+    const char* _Nullable advance MEANING("Function that moves the last input to the record of the next step, null where all steps read one record");
+    uint32_t inputs MEANING("Inputs of the function: the value, what every step shares, and the record");
+    uint32_t reserved;
+} scheduling_chain;
+
 typedef struct scheduling_pass {
     const char* function MEANING("Kernel, or the fragment function of a draw");
-    const char* _Nonnull const* _Nullable linked MEANING("Functions linked into it, in the order it calls them");
+    const char* _Nonnull const* _Nullable linked MEANING("Functions linked into it, which it calls by their own names");
     size_t linked_count;
+    const scheduling_chain* _Nullable chain MEANING("Function made of steps, linked into it as well");
     const scheduling_constant* _Nullable constants;
     size_t constant_count;
     const scheduling_argument* _Nullable arguments MEANING("What each slot binds. Lifetimes and barriers follow from their accesses");
@@ -216,12 +227,15 @@ typedef struct scheduling_refusal {
     double value;
     double least;
     double most;
+    uint32_t row MEANING("Row of the array the control names, counted from 1. 0 where it names no array");
+    uint32_t reserved;
 } scheduling_refusal;
 
 typedef size_t (*scheduling_planner)(const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 static_assert(sizeof(scheduling_resource) == 64U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
-static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_pass) == 128U && sizeof(scheduling_plan) == 40U && sizeof(scheduling_request) == 32U && sizeof(scheduling_refusal) == 32U);
+static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 40U && sizeof(scheduling_request) == 32U
+              && sizeof(scheduling_refusal) == 40U);
 
 #pragma clang assume_nonnull end
 
