@@ -15,6 +15,6 @@ license             = ["SPDX:GPL-3.0-or-later", "SPDX:MIT"]
 # --- [PERMISSIONS] ----------------------------------------------------------------------
 
 [permissions]
-files     = "Writes renders, solved smoke and presets, runs queued renders, can shut down"
+files     = "Writes renders, smoke and presets, runs queues, can shut down"
 network   = "Sends render notices and traces to servers you set"
 clipboard = "Copies and pastes setting values between scenes and files"
