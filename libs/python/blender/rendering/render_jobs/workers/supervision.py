@@ -1,264 +1,381 @@
-"""Supervision of a render queue: batches in dependency order, one worker process each, and the only writes to its progress."""
+"""One machine's part in a run: it takes tasks from the saved queue, renders them in a worker of its own and records what is finished."""
 
-from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections import Counter, deque
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager, ExitStack
 from datetime import timedelta
-from functools import partial, reduce
-from graphlib import TopologicalSorter
-from heapq import heappop, heappush
-from itertools import groupby, repeat, takewhile
-import os
-from pathlib import Path
+from functools import partial
+import math
+from pathlib import Path, PurePath
+from queue import Queue, SimpleQueue
 import subprocess
 import threading
+import time
 from typing import Annotated
 
-from expression import Error, NOTHING, Ok, Option, Some
-from expression.collections import Seq
-from expression.extra.result import catch
+from expression import Error, Ok, Some
+from expression.collections import seq
 import msgspec
-from tenacity import retry_if_result, Retrying, stop_after_attempt
 
-from rasm.records.faults import completed, Fault, Faults, Outcome, Reason
-from rasm.records.files import RecordFile
+from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.files import make_folder, Update
 from rasm.records.locks import with_lock
 from rasm.records.structs import Case
 from rasm.render_jobs.errors import JobReason
-from rasm.render_jobs.queues.control import listening, QueueControl, Request
-from rasm.render_jobs.queues.files import RunFile
-from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue
-from rasm.render_jobs.queues.progress import Ending, Progress
-from rasm.render_jobs.workers.batches import Batch, Delivery
+from rasm.render_jobs.queues.files import QueueFile, QueueFiles
+from rasm.render_jobs.queues.inventory import RenderQueue, Task
+from rasm.render_jobs.queues.progress import Ending, Heartbeats, Progress, Refusal, Rendered
+from rasm.render_jobs.workers.batches import Batch, FinishedTask
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
-from rasm.render_jobs.workers.processes import shell_line
+from rasm.render_jobs.workers.processes import last_words
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
-    """Action supplied by the caller for a successfully completed run."""
+    """Action supplied by the caller for a run that succeeded, taken after a delay in which anyone can call it off."""
 
     delay: timedelta
     perform: Callable[[], Outcome[None]]
 
 
-class Machine(Case, frozen=True, kw_only=True):
-    """Blender workers on this machine, or on another one that reaches the same files at the same paths."""
+class RunSettings(msgspec.Struct, frozen=True, kw_only=True):
+    """How the machines of a run share its work.
 
-    command: tuple[str, ...] = ()
-    blender: str | None = None
+    Attributes:
+        lead_frames: Frames of each job rendered before the rest of any, so every job shows a result and a measured time early.
+        retries: Restarts of a crashed worker before a machine gives up the task it crashed on, and the job after a second one in a row.
+        task_limit: Longest time a task may take, opening the file included, before its worker counts as crashed.
+        interval: Time between looks at the queue, each of which shows that a machine is alive.
+        silence: Time without a look after which the tasks of a machine go to others.
+    """
+
+    lead_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
     retries: Annotated[int, msgspec.Meta(ge=0)] = 3
-    sampled: bool = True
-    sample_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
-
-    def argv(self, host: HostCommands, file: str, /) -> tuple[str, ...]:
-        """Returns the command line of a worker opening `file`, handed to `command` as one shell line when the worker runs elsewhere."""
-        worker = msgspec.structs.replace(host, binary=self.blender or host.binary).argv(RunCommand.WORK, file=file)
-        return (*self.command, shell_line(worker, host.environment or {})) if self.command else worker
-
-    def schedule(self, queue: RenderQueue) -> Iterable[tuple[int, int]]:
-        """Renders lead frames of ready jobs before their tails, keeping whole outputs together."""
-
-        def ordered() -> Iterator[tuple[int, int]]:
-            graph = TopologicalSorter(queue.dependencies)
-            graph.prepare()
-            ready: list[tuple[bool, int, range]] = []
-            while graph.is_active():
-                for part in graph.get_ready():
-                    heappush(ready, (False, part, queue.jobs[part].frames.numbers))
-                tail, part, frames = heappop(ready)
-                samples = self.sample_frames if self.sampled and not tail and not queue.jobs[part].whole_output else 0
-                if 0 < samples < len(frames):
-                    heappush(ready, (True, part, frames[samples:]))
-                    frames = frames[:samples]
-                else:
-                    graph.done(part)
-                yield from zip(repeat(part), frames, strict=False)
-
-        return Seq.delay(ordered)
-
-    def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
-        """Records the queue, then starts its detached supervisor on this machine, returning the log path."""
-        return Run(queue=str(host.files.inventory(queue.stem).path), target=self).started(queue, host)
+    task_limit: timedelta | None = None
+    interval: timedelta = timedelta(seconds=3)
+    silence: timedelta = timedelta(seconds=30)
 
 
 class Run(Case, frozen=True, kw_only=True):
-    """Queue path and target settings commands decode."""
+    """Path of a saved queue and the settings its machines share, decoded by the `supervise` command."""
 
     queue: str
-    target: Machine
+    settings: RunSettings = RunSettings()
 
     @property
-    def stem(self) -> str:
-        """Name of the supplied inventory file without its extension."""
-        return Path(self.queue).stem
+    def file(self) -> QueueFile:
+        """Queue every machine of the run reads."""
+        return QueueFile(path=Path(self.queue))
+
+
+class _Supervisor:
+    """What this machine knows between two looks at the queue. Its worker's output arrives on a thread of its own, under `signal`."""
+
+    def __init__(self, run: Run, host: HostCommands, changed: Callable[[RenderQueue, Update[Progress]], None]) -> None:
+        self.settings, self.file, self.host, self.changed = run.settings, run.file, host, changed
+        self.signal = threading.Condition()
+        self.finished = deque[FinishedTask]()
+        self.handed = dict[Task, None]()
+        self.started = 0.0
+        self.pace: timedelta | None = None
+        self.crashes = Counter[Task]()
+        self.failing = set[str]()
+        self.refusals: tuple[Refusal, ...] = ()
+        self.heartbeats = Heartbeats()
+        self.joined = self.away = self.interrupted = self.productive = False
+        self.queue: RenderQueue | None = None
+        self.progress = Progress()
 
     @property
-    def inventory(self) -> RecordFile[RenderQueue]:
-        """Reads the supplied queue inventory."""
-        return RecordFile(path=Path(self.queue), decoder=RENDER_QUEUE_DECODER)
+    def tasks(self) -> tuple[Task, ...]:
+        """Tasks the last record gives this machine."""
+        return self.progress.machines.get(self.host.machine, ())
 
-    def started(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
-        """Records the queue under its key and starts its detached supervisor, returning its log path."""
-        host = host.beside(self.queue)
-        stem = queue.stem
-        progress = host.files.progress(stem)
+    @property
+    def present(self) -> bool:
+        """Whether this machine is in the run, as far as it could read."""
+        return self.away or self.host.machine in self.progress.machines
 
-        def reopened(held: Option[Progress]) -> Outcome[object]:
-            """Clears an earlier run's ending, so an observer waits for the supervisor in place of reading the run as over."""
-            return progress.write(Progress.resumed(held, queue.key)) if held.is_some() else Ok(None)
+    # --- [QUEUE]
 
-        def recorded() -> Outcome[Path]:
-            return host.files.recorded(queue).bind(lambda path: progress.found().bind(reopened).map(lambda _: path))
+    def look(self, *, takes: bool) -> Outcome[None]:
+        """Shows that this machine is alive, reads the queue, and records what is finished here with the tasks it takes next.
 
-        return with_lock(host.files.lease(stem), recorded, timeout=timedelta()).bind(
-            lambda path: host.supervised(msgspec.structs.replace(self, queue=str(path)), str(host.files.path(stem, RunFile.LOG)))
-        )
+        While the drive is away the worker goes on with what it has, and everything finished is recorded once the drive is back.
 
-    def progress(self, queue: RenderQueue, host: HostCommands, /) -> RecordFile[Progress]:
-        """Returns the progress file this run's supervisor writes."""
-        return host.beside(self.queue).files.progress(queue.stem)
+        Returns:
+            Ok, also for a drive that is away, or the fault of a record nobody can read, a removed queue, or a run this machine could not join.
+        """
+        now = time.monotonic()
+        with self.signal:
+            finished, running = tuple(self.finished), tuple(self.handed)
+        room = 0 if not takes else 1 if self.pace is None else max(1, math.ceil(self.settings.interval / max(self.pace, timedelta(milliseconds=1))))
+
+        def advanced(queue: RenderQueue, seen: Progress, beats: Mapping[str, bytes]) -> Outcome[None]:
+            self.heartbeats = self.heartbeats.heard(beats, now)
+            silent = self.heartbeats.silent(self.settings.silence, now)
+            rendered = {report.task: self.rendered(queue, report) for report in finished}
+
+            def change(held: Progress) -> Progress:
+                return held.advanced(queue, self.host.machine, rendered=rendered, refusals=self.refusals, running=running, room=room, silent=silent, lead_frames=self.settings.lead_frames)
+
+            def recorded(update: Update[Progress]) -> None:
+                with self.signal:
+                    self.finished = deque(tuple(self.finished)[len(finished) :])
+                self.pace = finished[-1].elapsed if finished else self.pace
+                self.queue, self.progress, self.refusals = queue, update.after, ()
+                if update.after != update.before:
+                    self.changed(queue, update)
+
+            return (Ok(Update(before=seen, after=seen)) if change(seen) == seen else self.file.progress.update(lambda held: Ok(change(held)), timeout=self.settings.interval)).map(recorded)
+
+        def read(state: tuple[RenderQueue, Progress]) -> Outcome[None]:
+            queue, seen = state
+            return self.file.beats(seen.machines.keys() - {self.host.machine}).bind(partial(advanced, queue, seen))
+
+        match self.file.beat(self.host.machine).bind(lambda _: self.file.read()).bind(read):
+            case Error(faults) if all(fault.reason is Reason.LOCKED or (self.joined and fault.reason in {Reason.UNREADABLE, Reason.UNWRITABLE}) for fault in faults):
+                if self.file.cleared:
+                    return Error(Fault.of(JobReason.CANCELLED, self.file.path))
+                self.away = True
+                if any(fault.reason is not Reason.LOCKED for fault in faults):
+                    self.interrupted, self.heartbeats = True, Heartbeats()
+                return Ok(None)
+            case answer:
+                self.away, self.joined = False, True
+                return answer
+
+    def rendered(self, queue: RenderQueue, report: FinishedTask, /) -> Rendered:
+        """States a finished task as the record holds it."""
+        job = queue.keyed.get(report.task.job)
+        files = tuple(str(PurePath(file).relative_to(job.output_root)) if job is not None and PurePath(file).is_relative_to(job.output_root) else file for file in report.files)
+        return Rendered(frame=report.task.frame, tile=report.task.tile, elapsed=report.elapsed, machine=self.host.machine, files=files)
+
+    def wait(self, limit: timedelta, ready: Callable[[], bool] = lambda: False) -> None:
+        """Waits for the next look, or until `ready` holds after a word from the worker."""
+        with self.signal:
+            self.signal.wait_for(ready, limit.total_seconds())
+
+    # --- [WORKER]
+
+    def reports(self, lines: Iterable[bytes], /) -> Iterator[bytes]:
+        """Takes the reports out of what a worker prints."""
+        for line in lines:
+            match FinishedTask.read(line):
+                case Some(report):
+                    with self.signal:
+                        self.handed.pop(report.task, None)
+                        self.finished.append(report)
+                        self.started, self.productive = time.monotonic(), True
+                        self.signal.notify_all()
+                case _:
+                    yield line
+
+    def render(self, queue: RenderQueue, key: str, /) -> Outcome[None]:
+        """Renders tasks of a job in one worker for as long as this machine has some, then looks at the queue and judges how the worker ended."""
+        job = queue.keyed[key]
+        batch = Batch(job=job, producer=None if job.raw_source is None else queue.jobs[job.raw_source])
+        self.handed, self.started = dict.fromkeys(self.tasks), time.monotonic()
+        self.pace, self.interrupted, self.productive = None, False, False
+        answer = self.host.run(self.file.log(self.host.machine), self.host.argv(RunCommand.WORK, file=job.file), partial(self.feed, key, batch), owned=True, lines=self.reports)
+
+        def judged(_: None) -> None:
+            lost = tuple(self.handed)
+            self.handed.clear()
+            if self.productive:
+                self.failing.discard(key)
+            faults = answer.swap().default_with(lambda _: Fault.of(Reason.UNMET, job.title, member="a report of every task its worker was given"))
+            reason, cause = faults[0].reason, faults[0].cause
+            crashed = reason is JobReason.EXPIRED or (isinstance(cause, subprocess.CalledProcessError) and cause.returncode != 1)
+            match lost:
+                case (task, *_) if reason is not JobReason.CANCELLED and not self.interrupted:
+                    self.crashes[task] += crashed
+                    if not crashed or self.crashes[task] > self.settings.retries:
+                        self.give_up(queue, task, faults)
+                case _:
+                    return
+
+        return self.look(takes=False).map(judged)
+
+    def give_up(self, queue: RenderQueue, task: Task, faults: Faults, /) -> None:
+        """Leaves a task to other machines. After a second one in a row, with nothing finished between, the whole job, and where only joining tiles fails, every join of it."""
+        joins, whole = task.tile is None and bool(queue.keyed[task.job].tiles), task.job in self.failing
+        self.failing.add(task.job)
+        self.refusals = (*self.refusals, Refusal(job=task.job, machine=self.host.machine, reason=last_words(faults), task=None if joins or whole else task, tiles=whole or not joins))
+
+    def feed(self, key: str, batch: Batch, child: subprocess.Popen[bytes]) -> Outcome[None]:
+        """Hands a worker its tasks and looks at the queue while it renders them.
+
+        Returns:
+            Ok once the worker has exited, or the fault that ends it early: a task no longer this machine's, a stop, one past its time, or a queue that cannot be read.
+        """
+        lines = SimpleQueue[bytes | None]()
+
+        def written() -> None:
+            """Writes on a thread of its own, as a worker reads nothing while its file opens, until the worker or this call has closed the stream."""
+            try:
+                for line in iter(lines.get, None):
+                    if child.stdin is not None:
+                        child.stdin.write(line)
+            except (OSError, ValueError):
+                return
+
+        def exited() -> None:
+            child.wait()
+            with self.signal:
+                self.signal.notify_all()
+
+        def send(record: Batch | Task | None) -> None:
+            lines.put(msgspec.json.encode(record) + b"\n")
+
+        def awaited() -> bool:
+            return child.returncode is not None or (not self.away and bool(self.finished) and len(self.finished) >= len(self.handed))
+
+        def ended() -> Outcome[None]:
+            """Reads from the last look whether the worker may go on."""
+            with self.signal:
+                running, overdue = tuple(self.handed), time.monotonic() - self.started
+            progress, limit = self.progress, self.settings.task_limit
+            if progress.ending is not None or progress.stopping or self.host.machine in progress.leaving or not frozenset(running) <= frozenset(self.tasks):
+                return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
+            return Error(Fault.of(JobReason.EXPIRED, batch.job.title, member=str(limit))) if running and limit is not None and overdue > limit.total_seconds() else Ok(None)
+
+        def given() -> bool:
+            """Sends the tasks taken since, and answers whether more can come."""
+            with self.signal:
+                known = {*self.handed, *(report.task for report in self.finished)}
+                fresh = tuple(task for task in self.tasks if task.job == key and task not in known)
+                self.started = time.monotonic() if fresh and not self.handed else self.started
+                self.handed.update(dict.fromkeys(fresh))
+            seq.iter(send)(fresh)
+            return bool(known or fresh)
+
+        with ExitStack() as scope:
+            scope.callback(lines.put, None)
+            for work in (written, exited):
+                threading.Thread(target=work, daemon=True).start()
+            seq.iter(send)((batch, *self.handed))
+            quitting: float | None = None
+            while child.returncode is None:
+                self.wait(self.settings.interval, awaited)
+                match self.look(takes=quitting is None).map_error(lambda _: Fault.of(JobReason.CANCELLED, batch.job.title)).bind(lambda _: ended()):
+                    case Error() as fault:
+                        return fault
+                    case _ if quitting is None and not self.away and not given():
+                        send(None)
+                        quitting = time.monotonic()
+                    case _ if quitting is not None and time.monotonic() - quitting > self.settings.silence.total_seconds():
+                        return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
+                    case _:
+                        continue
+            return Ok(None)
+
+    # --- [RUN]
+
+    def supervise(self) -> Outcome[Progress]:
+        """Takes part in the run until it has ended or this machine was asked to leave."""
+        machine, records = self.host.machine, self.file.progress
+
+        def started(held: Progress) -> Outcome[Progress]:
+            """Makes the record where there is none, and answers an earlier request to leave, as someone started this machine since."""
+            return Ok(msgspec.structs.replace(held, leaving=held.leaving - {machine}))
+
+        def left() -> None:
+            if machine in self.progress.machines:
+                records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval)
+
+        with ExitStack() as scope:
+            scope.callback(left)
+            outcome = (
+                make_folder(self.file.log(machine).parent)
+                .bind(lambda _: records.found())
+                .bind(lambda held: records.update(started, initial=Progress()) if held.filter(lambda progress: machine not in progress.leaving).is_none() else Ok(None))
+                .bind(lambda _: self.look(takes=True))
+            )
+            while outcome.is_ok() and self.present:
+                if self.away or not self.tasks or self.queue is None:
+                    self.wait(self.settings.interval)
+                else:
+                    outcome = self.render(self.queue, self.tasks[0].job)
+                outcome = outcome.bind(lambda _: self.look(takes=True) if self.present else Ok(None))
+        return outcome.map(lambda _: self.progress)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def supervise(
-    run: Run,
-    queue: RenderQueue,
-    host: HostCommands,
-    interval: timedelta,
-    /,
-    *,
-    changed: Callable[[Option[Progress], Progress], None] = lambda _prior, _progress: None,
-    power_off: PowerOff | None = None,
-) -> Outcome[Progress]:
-    """Renders a queue to its end while holding its lease.
+def supervise(run: Run, host: HostCommands, /, *, changed: Callable[[RenderQueue, Update[Progress]], None] = lambda _queue, _update: None, power_off: PowerOff | None = None) -> Outcome[Progress]:
+    """Renders a saved queue on this machine beside any other that does, until the run has ended.
+
+    Machines share nothing but the folder of the queue, and none is in charge. Each takes a task at a time, so one that sleeps, crashes or loses power costs what it was rendering.
+    Another machine takes that over after `RunSettings.silence`. While the drive is away each goes on with what it holds.
 
     Args:
-        run: Inventory path and the machine workers run on.
-        queue: Jobs of that inventory.
-        host: Worker command line, run files and log.
-        interval: Time between touches of the progress file, which show an observer without the lease that this supervisor lives.
-        changed: Called with the progress before and after each change, the prior one `NOTHING` as the run starts.
-        power_off: Action taken once every output is delivered, unless its delay is cancelled.
+        run: Saved queue and the settings its machines share.
+        host: How this machine starts a worker, and the name it takes part under.
+        changed: Called with the queue and the record before and after each change this machine wrote, so one machine of the run tells of each. It runs on a thread of its own, in order, and delays no rendering. What it raises is raised here once the run has ended.
+        power_off: Action taken once every task of the run is finished, unless someone calls it off.
 
     Returns:
-        The progress of a run that succeeded or was cancelled, or the faults that ended it.
+        The state of the run once it has ended, one that failed with the reasons in its refusals, or once this machine has left it.
+        `UNREADABLE` where this machine does not see the queue, `LOCKED` while it already takes part, and any other fault for a run it could not go on with.
     """
-    host = host.beside(run.queue)
-    stem = queue.stem
-    records = host.files.progress(stem)
-    control = QueueControl()
-    arrived = deque[Delivery]()
+    with _in_order(changed) as (tell, told):
+        supervisor = _Supervisor(run, host, tell)
 
-    def crashed(answer: Outcome[None]) -> bool:
-        return not control.stopped and any(isinstance(fault.cause, subprocess.CalledProcessError) and fault.cause.returncode != 1 for fault in answer.swap().default_value(()))
+        def ended(progress: Progress) -> Outcome[Progress]:
+            if progress.ending is not Ending.SUCCEEDED or supervisor.queue is None:
+                return Ok(progress)
+            return QueueFiles(folder=run.file.path.parent).release(run.file.key, supervisor.queue.raw_paths).bind(lambda _: shut_down(progress))
 
-    restarted = Retrying(stop=stop_after_attempt(run.target.retries + 1), retry=retry_if_result(crashed), retry_error_callback=lambda state: state.outcome and state.outcome.result())
+        def shut_down(progress: Progress) -> Outcome[Progress]:
+            if power_off is None:
+                return Ok(progress)
+            deadline = time.monotonic() + power_off.delay.total_seconds()
+            while (left := deadline - time.monotonic()) > 0:
+                supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
+                progress = run.file.progress.read().default_value(progress)
+                if progress.stays_on or progress.ending is not Ending.SUCCEEDED:
+                    return Ok(progress)
+            told()
+            return power_off.perform().map(lambda _: progress)
 
-    def revised(change: Callable[[Progress], Progress]) -> Outcome[Progress]:
-        def written(prior: Progress) -> Outcome[Progress]:
-            progress = change(prior)
+        return run.file.inventory.read().bind(lambda _: with_lock(run.file.lease(host.machine), lambda: supervisor.supervise().bind(ended), timeout=timedelta()))
 
-            def told(_: Path) -> Progress:
-                changed(Some(prior), progress)
-                return progress
 
-            return records.write(progress).map(told)
+@contextmanager
+def _in_order[*Ts](operation: Callable[[*Ts], None], /) -> Generator[tuple[Callable[[*Ts], None], Callable[[], None]]]:
+    """Runs calls on a thread of their own. Yields what takes a call and what waits for those taken so far, and raises the first error of a call on the way out."""
+    calls = Queue[tuple[*Ts] | None]()
+    raised = list[BaseException]()
 
-        return records.read().bind(written)
+    def called() -> None:
+        for call in iter(calls.get, None):
+            try:
+                operation(*call)
+            except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception]
+                raised.append(error)
+            finally:
+                calls.task_done()
 
-    def batch(part: int, frames: tuple[int, ...]) -> Outcome[None]:
-        job = queue.jobs[part]
-        producer = None if job.raw_source is None else queue.jobs[job.raw_source]
+    def taken(*call: *Ts) -> None:
+        calls.put(call)
 
-        def undelivered(lines: Iterable[bytes]) -> Iterator[bytes]:
-            for line in lines:
-                match Delivery.read(line):
-                    case Some(delivery):
-                        arrived.append(delivery)
-                        control.wake()
-                    case _:
-                        yield line
+    def waited() -> None:
+        calls.join()
 
-        def recorded() -> Outcome[object]:
-            deliveries = tuple(arrived.popleft() for _ in range(len(arrived)))
-            return revised(lambda held: reduce(lambda progress, delivery: progress.delivered(part, delivery.frames, delivery.elapsed), deliveries, held)) if deliveries else Ok(None)
-
-        def attending(line: bytes, child: subprocess.Popen[bytes]) -> Outcome[None]:
-            def exited() -> None:
-                if child.stdin is not None:
-                    catch(child.stdin.write, exception=OSError)(line)
-                child.wait()
-                control.wake()
-
-            def beats() -> Iterator[Outcome[object]]:
-                while child.returncode is None and not control.stopped:
-                    control.wait(interval, lambda: child.returncode is not None or bool(arrived))
-                    yield recorded() if arrived else catch(partial(os.utime, records.path), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, records.path))
-
-            threading.Thread(target=exited, daemon=True).start()
-            return completed(beats()).bind(lambda _: Error(Fault.of(JobReason.CANCELLED, job.title)) if control.stopped else Ok(None))
-
-        def attempt() -> Outcome[None]:
-            def rendered(pending: tuple[int, ...]) -> Outcome[None]:
-                line = Batch(job=job, frames=pending, producer=producer).line
-                answer = host.run(stem, run.target.argv(host, job.file), partial(attending, line), owned=True, lines=undelivered)
-                return recorded().bind(lambda _: answer)
-
-            return unmarked().bind(lambda pending: rendered(pending) if pending else Ok(None))
-
-        def unmarked() -> Outcome[tuple[int, ...]]:
-            return records.read().map(lambda progress: tuple(frame for marked in (progress.marked,) for frame in frames if (part, frame) not in marked))
-
-        return (
-            restarted(attempt)
-            .bind(lambda _: unmarked())
-            .filter_with(lambda missing: not missing, partial(Fault.of, Reason.UNMET, records.path, member="deliveries of a finished worker"))
-            .map(lambda _: None)
-        )
-
-    def rendered(progress: Progress) -> Outcome[object]:
-        marked = progress.marked
-        batches = groupby((step for step in run.target.schedule(queue) if step not in marked), lambda step: step[0])
-        return completed(batch(part, tuple(frame for _, frame in steps)) for part, steps in takewhile(lambda _: not control.stopped, batches))
-
-    def ended(ending: Ending) -> Outcome[Progress]:
-        return revised(lambda held: msgspec.structs.replace(held, ending=ending))
-
-    def failed(faults: Faults) -> Outcome[Progress]:
-        return Error((*faults, *ended(Ending.FAILED).swap().default_value(())))
-
-    def shut_down(progress: Progress) -> Outcome[Progress]:
-        return power_off.perform().map(lambda _: progress) if power_off is not None and control.power(power_off.delay) else Ok(progress)
-
-    def settled(progress: Progress) -> Outcome[Progress]:
-        try:
-            changed(NOTHING, progress)
-            answer = rendered(progress)
-        except BaseException as error:
-            ending = Ending.FAILED if control.finish(None) else Ending.CANCELLED
-            if isinstance(saved := records.update(lambda held: Ok(msgspec.structs.replace(held, ending=ending))), Error):
-                error.add_note("\n".join(fault.message for fault in saved.error))
-            raise
-        if not control.finish(Request.CANCEL_SHUTDOWN if power_off is not None and answer.is_ok() else None):
-            return ended(Ending.CANCELLED)
-        return answer.bind(lambda _: host.files.completed(queue)).bind(lambda _: ended(Ending.SUCCEEDED)).or_else_with(failed).bind(shut_down)
-
-    def supervised() -> Outcome[Progress]:
-        with listening(control) as address:
-            return (
-                host.files
-                .recorded(queue)
-                .bind(lambda _: records.found())
-                .map(lambda held: Progress.resumed(held, queue.key, address))
-                .bind(lambda progress: records.write(progress).bind(lambda _: settled(progress)))
-            )
-
-    return with_lock(host.files.lease(stem), supervised, timeout=timedelta())
+    worker = threading.Thread(target=called)
+    worker.start()
+    try:
+        yield taken, waited
+    finally:
+        calls.put(None)
+        worker.join()
+    if raised:
+        raise raised[0]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Machine", "PowerOff", "Run", "supervise"]
+__all__ = ["PowerOff", "Run", "RunSettings", "supervise"]

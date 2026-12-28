@@ -15,38 +15,33 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.render.queues.records import PrepareArguments, Refused, REFUSED_DECODER, Sent, SENT_DECODER
-from rasm.render_jobs.queues.files import QueueFiles, RunFile
-from rasm.render_jobs.queues.progress import Progress
+from rasm.render.queues.records import PrepareArguments, Refused, REFUSED_DECODER
+from rasm.render_jobs.queues.files import QueueFiles, RunFile, Watched
+from rasm.render_jobs.queues.progress import Liveness
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.targets import JobFile, Renderon
+from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, SUBMISSION_DECODER
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Observed(msgspec.Struct, frozen=True, kw_only=True):
-    """Plan key, sent record, refusals, and local progress the timer last read."""
+    """Plan key, where its queue went, the run and refusals the timer last read."""
 
     plan: str
-    sent: Option[Sent]
-    progress: Option[tuple[Progress, datetime.datetime]]
-    active: bool = False
+    sent: Option[Submission]
+    run: Option[Watched]
     refused: tuple[str, ...] = ()
 
-    def alive(self, stale: datetime.timedelta, now: datetime.datetime, /) -> bool:
-        """Whether a supervisor runs the queue, known by its lease on this machine and by its last heartbeat while it starts or runs elsewhere."""
-        return self.active or self.progress.filter(lambda held: now - held[1] < stale).is_some()
-
-    def next(self, stale: datetime.timedelta, now: datetime.datetime, /) -> bool:
+    def next(self, stale: datetime.timedelta, /) -> bool:
         """Whether another observation can discover work or a final receipt."""
-        match self.sent, self.progress:
+        match self.sent, self.run:
             case _, _ if self.refused:
                 return False
-            case Some(Sent(target=Renderon())), _:
+            case Some(Submission(target=Renderon())), _:
                 return False
-            case Some(Sent(target=target)), Some((progress, _)):
-                return progress.ending is None and (isinstance(target, JobFile) or self.alive(stale, now))
+            case Some(Submission(target=target)), Some(run):
+                return run.progress.ending is None and (isinstance(target, JobFile) or run.phase(stale) is not Liveness.STOPPED)
             case _:
                 return True
 
@@ -62,7 +57,7 @@ class QueueState:
             arguments=(access,) if bpy.app.online_access_override else (),
             binary=bpy.app.binary_path,
             files=QueueFiles(folder=addon.folder / "runs"),
-            commands={command: addon.identifier(command) for command in RunCommand},
+            commands={command: ("--command", addon.identifier(command)) for command in RunCommand},
             logs=addon.log.handler,
         )
         self.observed: Option[Observed] = NOTHING
@@ -87,7 +82,7 @@ class QueueState:
                     return Error(Fault.of(Reason.FAILED, RunCommand.PREPARE, process.pid, member="process still running"))
                 self.released(arguments)
 
-                def recorded(sent: Option[Sent]) -> Outcome[Option[Refused]]:
+                def recorded(sent: Option[Submission]) -> Outcome[Option[Refused]]:
                     if sent.is_some():
                         return Ok(NOTHING)
                     return (
@@ -96,7 +91,7 @@ class QueueState:
                         .bind(lambda refused: Ok(refused) if refused.is_some() else self.refused(arguments.plan, Refused.preparation(code)).map(Some))
                     )
 
-                return RecordFile(path=self.host.files.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER).found().bind(recorded)
+                return RecordFile(path=self.host.files.path(arguments.plan, RunFile.SENT), decoder=SUBMISSION_DECODER).found().bind(recorded)
             case None:
                 return Ok(NOTHING)
 

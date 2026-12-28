@@ -116,37 +116,17 @@ def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tm
     assert path.read_bytes() == payload
 
 
-def test_record_file_found_propagates_non_missing_unreadable_errors(tmp_path: Path) -> None:
-    """`found` turns only `FileNotFoundError` into `Ok(NOTHING)` and propagates `IsADirectoryError` as `Reason.UNREADABLE`."""
-    missing = RecordFile(path=tmp_path / "missing.json", decoder=_DECODER)
-    refused(missing.read(), Reason.UNREADABLE, subject=str(missing.path), cause=FileNotFoundError)
-    assert settled(missing.found()) == NOTHING
-
-    folder = tmp_path / "as_dir.json"
-    folder.mkdir()
-    store = RecordFile(path=folder, decoder=_DECODER)
-    refused(store.found(), Reason.UNREADABLE, subject=str(folder), cause=IsADirectoryError)
-
-
-def test_record_file_takes_an_empty_file_as_no_record(tmp_path: Path) -> None:
-    """A path claimed by a write a crash cut short holds an empty file, which the next update fills from `initial`."""
+def test_record_file_found_answers_nothing_for_a_missing_or_empty_file_alone(tmp_path: Path) -> None:
+    """A path claimed by a write a crash cut short holds an empty file, which the next update fills from `initial`, while a folder at the path is a fault."""
     store = RecordFile(path=tmp_path / "claimed.json", decoder=_NUMBERS)
+    refused(store.read(), Reason.UNREADABLE, subject=str(store.path), cause=FileNotFoundError)
+    assert settled(store.found()) == NOTHING
     store.path.touch()
     assert settled(store.found()) == NOTHING
     refused(store.update(Ok), Reason.INVALID, subject=str(store.path))
     assert settled(store.update(lambda held: Ok((*held, 1)), initial=())) == Update(before=(), after=(1,))
     assert settled(store.read()) == (1,)
-
-
-def test_record_file_write_without_overwrite_refuses_existing_file(tmp_path: Path) -> None:
-    """`RecordFile.write` without `overwrite` writes once and refuses overwriting an existing file with `UNWRITABLE` holding `FileExistsError`."""
-    store = RecordFile(path=tmp_path / "once.json", decoder=_DECODER)
-    first = _Entry(zeta="first", alpha=1)
-    second = _Entry(zeta="second", alpha=2)
-
-    assert settled(store.write(first, overwrite=False)) == store.path
-    refused(store.write(second, overwrite=False), Reason.UNWRITABLE, subject=str(store.path), cause=FileExistsError)
-    assert settled(store.read()) == first
+    refused(RecordFile(path=tmp_path, decoder=_NUMBERS).found(), Reason.UNREADABLE, subject=str(tmp_path), cause=IsADirectoryError)
 
 
 def test_record_file_update_keeps_every_change_of_writers_working_at_once(tmp_path: Path) -> None:
@@ -276,34 +256,26 @@ def test_remove_folder_takes_a_tree_and_refuses_a_file(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == [file]
 
 
-def test_move_takes_a_free_path_or_a_case_rename_and_refuses_a_held_one(tmp_path: Path) -> None:
-    """`move` leaves both files alone where the target is held, and renames in place when only the case differs."""
-    source, target, other = (tmp_path / name for name in ("source.bin", "target.bin", "other.bin"))
-    source.write_bytes(b"payload")
-    assert settled(move(source, target)) == target
-    assert (source.exists(), target.read_bytes()) == (False, b"payload")
-
-    other.write_bytes(b"new")
-    refused(move(other, target), Reason.UNWRITABLE, subject=str(target), cause=FileExistsError)
-    assert (other.read_bytes(), target.read_bytes()) == (b"new", b"payload")
-
+def test_move_renames_in_place_when_only_the_case_differs(tmp_path: Path) -> None:
+    """A drive that ignores case finds the file itself at the target."""
     lower = tmp_path / "case_name.txt"
     upper = lower.with_name(lower.name.upper())
     lower.write_bytes(b"renamed")
     assert settled(move(lower, upper)).read_bytes() == b"renamed"
-    assert upper.name in {entry.name for entry in tmp_path.iterdir()}
+    assert [entry.name for entry in tmp_path.iterdir()] == [upper.name]
 
 
-def test_move_and_exclusive_write_take_a_free_path_on_a_drive_without_hard_links(tmp_path: Path, answers: Callable[..., list[int | None]]) -> None:
-    """SMB drives of macOS and exFAT refuse a hard link, and a held path still keeps its file there."""
-    answers("hardlink_to", *(4 * (errno.ENOTSUP,)))
-    source, target = tmp_path / "source.json", tmp_path / "target.json"
-    source.write_bytes(b"moved")
-    assert settled(move(source, target)).read_bytes() == b"moved"
-    refused(atomic_write(target, b"second", overwrite=False), Reason.UNWRITABLE, subject=str(target), cause=FileExistsError)
-    assert settled(atomic_write(source, b"first", overwrite=False)).read_bytes() == b"first"
-    refused(move(source, target), Reason.UNWRITABLE, subject=str(target), cause=FileExistsError)
-    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {"source.json": b"first", "target.json": b"moved"}
+@pytest.mark.parametrize("links", [True, False], ids=["links", "no-links"])
+def test_move_and_exclusive_write_take_a_free_path_alone(tmp_path: Path, answers: Callable[..., list[int | None]], *, links: bool) -> None:
+    """A held path keeps its file, also on SMB drives of macOS and on exFAT, which refuse a hard link."""
+    answers("hardlink_to", *(() if links else 4 * (errno.ENOTSUP,)))
+    source, target = (RecordFile(path=tmp_path / name, decoder=_NUMBERS) for name in ("source.json", "target.json"))
+    settled(source.write((1,)))
+    assert settled(move(source.path, target.path)) == target.path
+    refused(target.write((2,), overwrite=False), Reason.UNWRITABLE, subject=str(target.path), cause=FileExistsError)
+    assert settled(source.write((3,), overwrite=False)) == source.path
+    refused(move(source.path, target.path), Reason.UNWRITABLE, subject=str(target.path), cause=FileExistsError)
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == {"source.json": b"[3]", "target.json": b"[1]"}
 
 
 def test_move_without_hard_links_leaves_the_file_another_machine_put_at_the_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: Callable[..., list[int | None]]) -> None:

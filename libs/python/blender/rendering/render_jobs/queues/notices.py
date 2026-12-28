@@ -5,7 +5,7 @@ import datetime
 from email.utils import parsedate_to_datetime
 from typing import ClassVar, override
 
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import httpx2
 import msgspec
@@ -84,7 +84,7 @@ class Completed(_Posted, frozen=True, kw_only=True):
     """Run finished."""
 
     tags = ("white_check_mark",)
-    template = "{frames} frames in {elapsed}"
+    template = "{frames} frames, {elapsed} of rendering"
     frames: int
     elapsed: datetime.timedelta
 
@@ -119,27 +119,29 @@ type Notice = Started | Estimated | Completed | Cancelled | Failed | Test
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def notice_of(queue: RenderQueue, prior: Option[Progress], progress: Progress, now: datetime.datetime, /) -> Option[Notice]:
-    """Returns the notice a change of progress calls for: a fresh start, the first forecast over every job, or the end of the run."""
-    frames = queue.frame_count - len(progress.remaining(queue))
+def due_notice(queue: RenderQueue, before: Progress, after: Progress, now: datetime.datetime, /) -> Option[Notice]:
+    """Returns the notice a change of a run calls for: its first machine, the first forecast over every job, or its end."""
 
-    def measured(held: Progress) -> bool:
-        return len({mark.job for mark in held.marks}) >= len(queue.jobs)
+    def measured(progress: Progress) -> bool:
+        return progress.finished.keys() >= queue.keyed.keys()
 
-    match prior, progress.ending:
-        case Nothing(), _:
-            return NOTHING if progress.marks else Some(Started(jobs=len(queue.jobs), frames=queue.frame_count))
-        case Some(held), None if measured(progress) and not measured(held):
-            return progress.forecast(queue, now).map(lambda forecast: Estimated(forecast=forecast))
-        case _, Ending.SUCCEEDED:
-            return Some(Completed(frames=frames, elapsed=progress.elapsed))
-        case _, Ending.CANCELLED:
-            return Some(Cancelled(frames=frames))
+    match after.ending:
+        case None if after.machines and not before.machines and not after.finished:
+            return Some(Started(jobs=len(queue.jobs), frames=sum(map(queue.frames, queue.tasks()))))
+        case None if measured(after) and not measured(before):
+            return after.forecast(queue, now).map(lambda forecast: Estimated(forecast=forecast))
+        case Ending.SUCCEEDED if before.ending is None:
+            return Some(Completed(frames=after.frames(queue), elapsed=after.elapsed))
+        case Ending.CANCELLED if before.ending is None:
+            return Some(Cancelled(frames=after.frames(queue)))
+        case Ending.FAILED if before.ending is None:
+            jobs = dict.fromkeys(queue.keyed[task.job].title for task in after.remaining(queue))
+            return Some(Failed(job=", ".join(jobs), reason="; ".join(dict.fromkeys(f"{refusal.machine}: {refusal.reason}" for refusal in after.refusals))))
         case _:
             return NOTHING
 
 
-def published(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None, transport: httpx2.BaseTransport | None = None) -> Outcome[None]:
+def publish(listener: Listener, notice: Notice, *, client: httpx2.Client | None = None, transport: httpx2.BaseTransport | None = None) -> Outcome[None]:
     """Posts to a configured topic, retrying rate limits and temporary outages until the deadline."""
     match listener.topic:
         case None:
@@ -184,4 +186,4 @@ def _whole(span: datetime.timedelta) -> datetime.timedelta:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "notice_of", "published"]
+__all__ = ["Cancelled", "Completed", "Endpoint", "Estimated", "Failed", "Listener", "Notice", "Started", "Test", "due_notice", "publish"]

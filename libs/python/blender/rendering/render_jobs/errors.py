@@ -9,7 +9,7 @@ class JobReason(StrEnum):
     """Worker failures."""
 
     CANCELLED = "{subject} was cancelled"
-    UNREACHABLE = "{subject} cannot reach {member}"
+    EXPIRED = "{subject} took longer than {member}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -413,10 +413,7 @@ def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...
     def copy(source: Path, target: Path) -> None:
         if target.exists() and target.samefile(source):
             return
-        if source.is_dir():
-            shutil.copytree(source, target, dirs_exist_ok=True, copy_function=file)
-        else:
-            file(source, target)
+        (partial(shutil.copytree, dirs_exist_ok=True, copy_function=file) if source.is_dir() else file)(source, target)
 
     return accumulated(starmap(lambda source, target: _changed(partial(copy, source), target), sorted(frozenset(pairs))))
 

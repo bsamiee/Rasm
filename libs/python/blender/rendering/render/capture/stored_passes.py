@@ -25,7 +25,7 @@ from rasm.records.hashes import content_hash
 from rasm.render.cameras.views import render_views
 from rasm.render.capture.passes import capture_passes
 from rasm.render.execution.engines import Engine, Tile
-from rasm.render.queues.temporal import neighbors, Temporal
+from rasm.render.queues.temporal import Temporal
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.queues.inventory import Job
@@ -109,7 +109,6 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     def following(self, blend: Temporal) -> Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]]:
         """Replays reconstructed Combined, retaining the center and its immediate neighbors for consecutive deliveries."""
         receipts = lru_cache(maxsize=3)(self.available)
-        nearby = neighbors(self.job.frames, self.job.camera)
 
         def reconstructed(
             scene: bpy.types.Scene, current: Mapping[str, tuple[Tile, ...]], previous: Mapping[str, tuple[Tile, ...]] | None, following: Mapping[str, tuple[Tile, ...]] | None
@@ -131,7 +130,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         def read(scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
             if scene.name != self.job.scene:
                 return self.available(scene, frame)
-            previous, following = nearby(frame)
+            previous, following = self.job.frames.neighbors(frame, self.job.camera)
 
             def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
                 return receipts(scene, number) if number is not None else Ok(None)

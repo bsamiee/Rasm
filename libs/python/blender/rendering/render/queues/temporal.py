@@ -25,10 +25,10 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.views import view_cameras
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.queues.plans import cameras_of, JobScope, Plan, ranged, scene_of
+from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.view_layers.selection import layer_of, used
 from rasm.render_jobs.outputs import NumberKey
-from rasm.render_jobs.queues.inventory import Frames, JobCamera, MarkedCamera
+from rasm.render_jobs.queues.inventory import Frames
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,10 +71,9 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
                 if not settings.enabled:
                     return Ok((scope,))
                 frames = ranged(scene)
-                nearby = neighbors(frames, scope.camera)
 
                 def split(_: OutputPath) -> tuple[JobScope, ...]:
-                    sources = {held for frame in frames.numbers for held in (frame, *nearby(frame)) if held is not None}
+                    sources = {held for frame in frames.numbers for held in (frame, *frames.neighbors(frame, scope.camera)) if held is not None}
                     return copy.replace(scope, raw_frames=tuple(sorted(sources))), copy.replace(scope, raw_source=index, prerequisites=(index,))
 
                 return (
@@ -102,7 +101,7 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 
 def temporal_layers(scene: bpy.types.Scene, scope: JobScope, frames: Frames, /) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
     """Resolves the layers that can provide temporal vector passes for the requested cameras."""
-    names = cameras_of(scope.camera)
+    names = scope.camera.names
     cameras = tuple(camera for name in names if (camera := scene.objects.get(name)) is not None)
     render = scene.render
     spherical = render.use_multiview and render.views_format == "STEREO_3D" and render.use_spherical_stereo
@@ -161,17 +160,6 @@ def simulation_caches(scene: bpy.types.Scene, layers: Iterable[bpy.types.ViewLay
             (outcome for obj in objects for modifier in obj.modifiers if modifier.show_render for outcome in simulated(obj, modifier)),
         )
     )
-
-
-def neighbors(frames: Frames, camera: JobCamera) -> Callable[[int], tuple[int | None, int | None]]:
-    """Binds a job's range and camera cuts to a lookup of its immediate temporal neighbors."""
-    starts = frozenset(marker.frame for marker in camera.markers) if isinstance(camera, MarkedCamera) else frozenset()
-    cuts = starts - {min(starts, default=frames.start)}
-
-    def nearby(frame: int) -> tuple[int | None, int | None]:
-        return frame - 1 if frame > frames.start and frame not in cuts else None, frame + 1 if frame < frames.end and frame + 1 not in cuts else None
-
-    return nearby
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

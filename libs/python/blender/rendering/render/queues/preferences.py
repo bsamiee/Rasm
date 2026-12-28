@@ -14,8 +14,8 @@ import numpy
 from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.notices import Endpoint, Listener
-from rasm.render_jobs.workers.supervision import Machine
-from rasm.render_jobs.workers.targets import JobFile, Renderon, Target
+from rasm.render_jobs.workers.supervision import RunSettings
+from rasm.render_jobs.workers.targets import JobFile, Machine, Machines, Renderon, Target
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -50,12 +50,16 @@ class QueuePreferences(bpy.types.PropertyGroup):
             get_transform=lambda _owner, value, _is_set: next((number for _, _, _, _, number in TARGET_CHOICES if number == value), DEFAULT_TARGET),
         ),
     ]
-    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of crashed render from remaining frames", min=0, default=Machine().retries)]
-    sampled: Annotated[bool, bpy.props.BoolProperty(name="Sampled", description="Render first two frames of each ready job before others", default=Machine().sampled)]
-    machine: Annotated[
-        str, bpy.props.StringProperty(name="Machine Command", description="Program that runs a shell line on another machine with the same file paths, as in ssh render-01, this machine when empty")
+    here: Annotated[bool, bpy.props.BoolProperty(name="This Machine", description="Render on this machine", default=True)]
+    machines: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Other Machines", description="Programs that each run a shell line on another machine with the same file paths, separated by semicolons, as in ssh render-01; ssh render-02"
+        ),
     ]
-    machine_blender: Annotated[str, bpy.props.StringProperty(name="Machine Blender", description="Blender program on that machine, the path of this one when empty")]
+    machine_blender: Annotated[str, bpy.props.StringProperty(name="Their Blender", description="Blender program on the other machines, the path of this one when empty")]
+    lead_frames: Annotated[int, bpy.props.IntProperty(name="Lead Frames", description="Frames of each job rendered before the rest of any", min=0, default=RunSettings().lead_frames)]
+    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of a crashed render before a machine gives up its frame", min=0, default=RunSettings().retries)]
     executable: Annotated[str, bpy.props.StringProperty(name="B-Renderon", description="B-Renderon program, queue file alone when empty", subtype="FILE_PATH")]
     blender: Annotated[str, bpy.props.StringProperty(name="B-Renderon Blender", description="B-Renderon name of rendering Blender", default=Renderon().blender)]
     folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, extension folder when empty", subtype="DIR_PATH")]
@@ -67,10 +71,15 @@ class QueuePreferences(bpy.types.PropertyGroup):
     interval: Annotated[
         float,
         bpy.props.FloatProperty(
-            name="Heartbeat", description="Seconds between progress record touches", subtype="TIME_ABSOLUTE", min=float(numpy.finfo(numpy.float32).tiny), max=threading.TIMEOUT_MAX, default=3.0
+            name="Heartbeat",
+            description="Seconds between looks of a machine at the queue",
+            subtype="TIME_ABSOLUTE",
+            min=float(numpy.finfo(numpy.float32).tiny),
+            max=threading.TIMEOUT_MAX,
+            default=RunSettings().interval.total_seconds(),
         ),
     ]
-    misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before run reads as stopped", min=2, default=10)]
+    misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before the frames of a machine go to others", min=2, default=10)]
     kept: Annotated[int, bpy.props.IntProperty(name="Runs Kept", description="Newest plans and queues whose run files and logs stay in extension folder", min=1, max=1000, default=16)]
 
     @property
@@ -82,7 +91,14 @@ class QueuePreferences(bpy.types.PropertyGroup):
             case JobFile.__name__:
                 return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
-                return Machine(command=tuple(shlex.split(self.machine)), blender=self.machine_blender or None, retries=self.retries, sampled=self.sampled)
+                others = tuple(Machine(command=words, blender=self.machine_blender or None) for command in self.machines.split(";") if (words := tuple(shlex.split(command))))
+                return Machines(machines=(*((Machine(),) if self.here or not others else ()), *others), settings=self.settings)
+
+    @property
+    def settings(self) -> RunSettings:
+        """How the machines of a run share its work, one that misses its heartbeats losing its frames to others."""
+        interval = datetime.timedelta(seconds=self.interval)
+        return RunSettings(lead_frames=self.lead_frames, retries=self.retries, interval=interval, silence=interval * self.misses)
 
     @property
     def listener(self) -> Outcome[Listener]:
@@ -92,11 +108,6 @@ class QueuePreferences(bpy.types.PropertyGroup):
             .map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
             .map(lambda server: Listener(server=server, topic=self.topic or None))
         )
-
-    @property
-    def stale(self) -> datetime.timedelta:
-        """Heartbeat age past which a run reads as stopped."""
-        return datetime.timedelta(seconds=self.interval * self.misses)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
