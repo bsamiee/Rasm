@@ -1,0 +1,21 @@
+{
+    "material_shrinkage": {
+        "mud": {
+            "depth": 0.02,
+            "spacing": 0.135,
+            "loss": 0.08,
+            "curl": 0.35,
+            "cycles": 3.0,
+            "irregularity": 0.7,
+            "raggedness": 0.06,
+            "settling": 0.003,
+            "silting": 0.1,
+            "filling": "settled_silt",
+            "seed": 2,
+            "source": "studies/evidence/masonry/ground.md [02]: spacing 2.9 h^(2/3) gives 135 mm at 10 mm and 215 mm at 20 mm, never closer than 3 h"
+        },
+        "lake_bed": { "base": "mud", "depth": 0.05, "loss": 0.045, "curl": 0.05, "cycles": 30.0, "irregularity": 0.45, "raggedness": 0.04, "settling": 0.0015, "silting": 0.6, "seed": 7 },
+        "skin": { "depth": 0.003, "spacing": 0.135, "loss": 0.02, "curl": 0.3, "irregularity": 0.8, "raggedness": 0.07, "settling": 0.0002, "filling": "dry_check", "seed": 3 },
+        "curled_silt": { "base": "skin", "depth": 0.004, "loss": 0.1, "curl": 0.9, "settling": 0.002, "seed": 11 }
+    }
+}
