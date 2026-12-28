@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -6,9 +7,10 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
+using Rhino.Runtime.RhinoAccounts;
 using Rhino.UI;
 
-namespace Rasm.RhinoCommon.PlugIns.Licenses;
+namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,6 +18,22 @@ public readonly union LicenseRequest(LicenseBuildType, LicenseCapabilities);
 
 public sealed record LicenseDefinition(LicenseRequest Request, Func<string, IO<LicenseData>> Validate, Func<Option<LicenseLease>, IO<Unit>> LeaseChanged) {
     public Option<string> TextMask { get; init; }
+}
+
+public enum EntitlementState {
+    Entitled,
+    Denied,
+    TransientFailure,
+    NotApplicable,
+}
+
+public sealed record Authorization(Seq<string> Scope) {
+    public Option<string> Prompt { get; init; }
+    public Option<NodaTime.Duration> MaxAge { get; init; }
+    public bool ShowUI { get; init; }
+    public Option<IProgress<RhinoAccoountsProgressInfo>> Progress { get; init; }
+
+    internal Fin<Option<int>> Seconds => MaxAge.Traverse(static age => Conversions.Whole(age, NodaTime.Duration.FromSeconds(1))).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -117,4 +135,52 @@ public static class Licensing {
                _ = owner.Run(IO.lift(() => license.LeaseChanged(args.Lease is { LeaseId.Length: > 0 } lease ? Some(lease) : None)).Flatten(),
                    nameof(LicenseDefinition.LeaseChanged));
            }));
+}
+
+public static class Accounts {
+
+    // --- [USER]
+
+    public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
+        => IO.lift(static () => RhinoApp.UserIsLoggedIn ? Conversions.Present(RhinoApp.LoggedInUserName) : Option<string>.None)
+            .Bind(name => name.Traverse(present => use(Calls.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As())
+            .OnMainThread;
+
+    // --- [TOKENS]
+
+    public static IO<Option<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default)
+        => Calls.Captured<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
+            key => IO.lift(() => Optional(scope.Match(
+                Some: requested => RhinoAccountsManager.TryGetAuthTokens(clientId, requested, key),
+                None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
+
+    public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(string clientId, string clientSecret, Option<Authorization> request = default)
+        => when(request.Exists(static options => options.ShowUI), RhinoProcess.Interactive).As()
+            >> IO.lift(request.Match(Some: static options => options.Seconds, None: static () => Option<int>.None))
+                .Bind(seconds => Protected((key, token) => request.Match(
+                    Some: options => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, options.Scope, options.Prompt.ValueUnsafe(),
+                        seconds.ToNullable(), options.ShowUI, options.Progress.ValueUnsafe(), key, token),
+                    None: () => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token))))
+                .Map(static pair => pair.ToValueTuple());
+
+    public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> UpdateOpenIDConnectToken((IOpenIDConnectToken OpenId, IOAuth2Token OAuth) held)
+        => Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => (updated, held.OAuth));
+
+    public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
+
+    private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
+        => Calls.Captured<T>(answer => IO.liftAsync(environment =>
+            RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, environment.Token).ConfigureAwait(false)))
+                .ToUnit()));
+
+    // --- [ENTITLEMENT]
+
+    public static IO<(EntitlementState State, Option<string> Detail)> CheckEntitlement
+        => IO.lift(CloudHostUtils.CheckEntitlement)
+            >> IO.lift(static (EntitlementState State, Option<string> Detail) () => CloudHostUtils.AppliesToThisInstance switch {
+                false => (EntitlementState.NotApplicable, None),
+                true when CloudHostUtils.IsStartupDenied(out string reason) => (EntitlementState.Denied, Conversions.Present(reason)),
+                true when CloudHostUtils.IsEntitled => (EntitlementState.Entitled, Conversions.Present(CloudHostUtils.Signature)),
+                true => (EntitlementState.TransientFailure, Conversions.Present(CloudHostUtils.DenyReason)),
+            });
 }

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.UI.Views;
 using Rhino;
 using Rhino.FileIO;
