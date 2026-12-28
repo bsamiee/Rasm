@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -43,13 +44,28 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                 .size = {side * 1.0e-3F, side * 1.0e-3F},
                 .separation = {.ink_limit = 4.0F, .absolute = 1.0F, .economy = 1.0e-5F},
                 .stock =
-                    {.reflectance = reflectance_coated_paper, .scattering = 4.0e-5F, .tooth_size = 6.0e-5F, .fiber_aspect = 3.0F, .formation_size = 3.0e-3F, .roughness = 0.35F, .relaxation = 0.02F}},
+                    {.reflectance = reflectance_coated_paper,
+                        .weight = 0.115F,
+                        .density = 1250.0F,
+                        .scattering = 70.0F,
+                        .spread = 4.0e-5F,
+                        .tooth_size = 6.0e-5F,
+                        .fiber_aspect = 3.0F,
+                        .formation_size = 3.0e-3F,
+                        .roughness = 0.35F,
+                        .relaxation = 0.02F,
+                        .crossing = 4.0e-3F}},
         .plates = plates.data(),
         .plate_count = plates.size(),
         .columns = side,
         .rows = side,
         .rounds = 1U,
-        .sheet = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
+        .sheet = {
+            .size = {side * 1.0e-3F, side * 1.0e-3F},
+            .contact = 1.0F,
+            .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F},
+            .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}
+        }
     };
 }
 
@@ -65,8 +81,51 @@ TEST_CASE("A faultless press prints the color it is given", "[gpu][print]") {
         const auto proof = proof_of(plates);
         const test::metal::Operation_stage stage{side, side};
         const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return color; });
-        const auto printed = stage.picture(imaging_print_plan, proof, print_role_sheet, {{.role = print_role_picture, .texture = picture}});
+        const auto printed = stage.picture(imaging_print_plan, proof, print_role_sheet, {{.role = print_role_picture, .object = picture}});
         CHECK_THAT(printed[(std::size_t{side} * (side / 2U)) + (side / 2U)], Catch::Matchers::RangeEquals(color, test::Tolerance{0.02}));
+    }
+}
+
+TEST_CASE("A flat sheet keeps its color under every lamp", "[gpu][print]") {
+    @autoreleasepool {
+        const auto toward = GENERATE(packed_float3{-1.0F, -0.4F, 0.1F}, packed_float3{0.3F, 0.8F, 0.6F}, packed_float3{0.0F, 0.0F, 1.0F});
+        const auto spread = GENERATE(0.02F, 0.8F);
+        CAPTURE(toward.z, spread);
+        const auto plates = faultless(print_plates_offset);
+        auto proof = proof_of(plates);
+        proof.sheet.light = {.toward = toward, .ambient = 0.2F, .spread = spread, .polarized = 1.0F};
+        const test::metal::Operation_stage stage{side, side};
+        const auto picture = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.6F, 0.3F, 0.2F, 1.0F}; });
+        const auto shown = [&](print_role role) {
+            return stage.picture(imaging_print_plan, proof, role, {{.role = print_role_picture, .object = picture}})[(std::size_t{side} * (side / 2U)) + (side / 2U)];
+        };
+        CHECK_THAT(shown(print_role_sheet), Catch::Matchers::RangeEquals(shown(print_role_reflectance), test::Tolerance{2.0e-3}));
+    }
+}
+
+TEST_CASE("A sheet without plates shows its back where it turns over and nothing where it left", "[gpu][print]") {
+    @autoreleasepool {
+        constexpr std::uint32_t width = 32U;
+        constexpr float half = 0.5F * static_cast<float>(width) * 1.0e-3F;
+        const Paper_curl curl{.from = {0.0F, -half}, .to = {0.0F, half}, .radius = {1.0e-3F, 1.0e-3F}, .turn = std::numbers::pi_v<float>};
+        auto proof = proof_of({});
+        proof.sheet.size = {2.0F * half, 2.0F * half};
+        proof.curls = &curl;
+        proof.curl_count = 1U;
+        const test::metal::Operation_stage stage{width, width};
+        const auto along = [&](print_role role) {
+            return stage.picture(imaging_print_plan, proof, role) | std::views::drop(std::size_t{width} * (width / 2U)) | std::views::take(width) | std::ranges::to<std::vector>();
+        };
+        const auto form = along(print_role_bare_sheet);
+        const auto place = along(print_role_place);
+        constexpr std::size_t face = 1U;
+        constexpr std::size_t back = 10U;
+        constexpr std::size_t uncovered = 24U;
+        CHECK(form[face][3] == 1.0F);
+        CHECK(place[face][3] > 0.0F);
+        CHECK(form[back][3] == 1.0F);
+        CHECK(place[back][3] < 0.0F);
+        CHECK(form[uncovered][3] == 0.0F);
     }
 }
 

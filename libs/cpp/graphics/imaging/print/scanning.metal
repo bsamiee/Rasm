@@ -1,35 +1,85 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paper.h"
 #include "scanning.h"
+#include "variation.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+namespace {
 
-static inline auto tap_level(const float radius, const uint taps) -> float { return metal::max(0.0F, 0.5F * metal::log2(M_PI_F * radius * radius / float(taps))); }
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+constexpr constant float pixel_deviation = 0.29F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Open_page {
+    float spine;
+    float rise;
+    float reach;
+
+    auto height(const float across) const -> float {
+        const float share = metal::abs(across - spine) / reach;
+        return rise * share * metal::exp(1.0F - share);
+    }
+
+    auto slope(const float across) const -> float {
+        const float share = metal::abs(across - spine) / reach;
+        return metal::copysign(rise / reach * (1.0F - share) * metal::exp(1.0F - share), across - spine);
+    }
+
+    auto flattened(const float across) const -> float {
+        constexpr uint steps = 12U;
+        constexpr float settled = 6.0F;
+        const float away = metal::abs(across - spine);
+        const float curved = metal::min(away, settled * reach);
+        const float longer = fold(Steps<steps>(), 0.0F, [&](const uint step, const float held) {
+            const float rate = slope(spine + (float(step) + 0.5F) / float(steps) * curved);
+            return held + rate * rate / (metal::sqrt(1.0F + rate * rate) + 1.0F);
+        });
+        return spine + metal::copysign(away + longer * curved / float(steps), across - spine);
+    }
+
+    auto open(const float across, const float height_here) const -> float2 {
+        const float share = metal::abs(across - spine) / reach;
+        const float above = metal::max(rise - height_here, 0.0F) / reach;
+        const float far = above / (share + 1.0F);
+        const float near = share < 1.0F ? above / metal::max(1.0F - share, 0x1p-6F) : 0.0F;
+        const float inner = share < 1.0F ? far : metal::max(far, above / metal::max(share - 1.0F, 0x1p-6F));
+        return across < spine ? float2(near, inner) : float2(inner, near);
+    }
+};
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void scanned_sheet(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> sheet [[texture(1)]], constant Scanned_sheet& scan [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
+// --- [SCANNER]
+
+[[kernel]] void imaging_scan(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
+    constant Imaging_scan& scan [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = branch(scan.seed, 0U);
+    const uint field = seeded(scan.seed);
+    const metal::float2x2 straightened = rotation(-scan.skew);
 
     const float from_spine = point.x - scan.spine;
     const float reach = metal::abs(from_spine) / scan.gutter_reach;
-    const float height = scan.gutter * metal::exp(-reach * reach);
-    const float rise = -2.0F * from_spine / (scan.gutter_reach * scan.gutter_reach) * height;
+    const float lifted = scan.gutter * metal::exp(-reach * reach);
+    const float rise = -2.0F * from_spine / (scan.gutter_reach * scan.gutter_reach) * lifted;
     const float hidden = 0.5F * scan.gutter * scan.gutter / scan.gutter_reach * metal::copysign(metal::saturate(reach), from_spine);
 
     const bool slips = scan.drag > 0.0F || scan.sway > 0.0F;
@@ -37,31 +87,29 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
         const auto drift = [&](const uint axis) { return gradient_noise(row / scan.drag_length, branch(field, 11U + axis)) / noise_deviation; };
         return slips ? float2(scan.sway, scan.drag) * float2(drift(0U), drift(1U)) : float2(0.0F);
     };
-    const float2 page = float2(texture_extent(sheet)) * texel;
-    const float blur = scan.focus * height;
-    constexpr uint blur_taps = 24U;
-    const float level = tap_level(blur / texel, blur_taps);
-    const auto seen = [&](const float2 step, const float row) {
-        const float2 at = rotation(-scan.skew) * (point + step + float2(hidden, 0.0F) + slipped(row));
-        return sheet.sample(smooth, at / page + 0.5F, metal::level(level));
+    const auto placed = [&](const float row) { return (straightened * (point + float2(hidden, 0.0F) + slipped(row))) / float2(scan.size) + 0.5F; };
+    const float2 middle = placed(point.y);
+    const float4 form = metal::is_null_texture(relief) ? float4(0.0F) : relief.sample(smooth, middle);
+    const float height = lifted + metal::max(-form.x, 0.0F);
+    const float2 finest = float2(texture_extent(sheet)) / float2(scan.size);
+    const float blur = metal::length(float2(pixel_deviation * texel, scan.focus * height)) * metal::max(finest.x, finest.y);
+    const auto seen = [&](const float2 at) { return page_picture(sheet, at, blur); };
+    const auto parted = [&] {
+        const float4 center = seen(middle);
+        return float4(seen(placed(point.y - scan.split)).r, center.g, seen(placed(point.y + scan.split)).b, center.a);
     };
-    const auto exposed = [&](const float2 step) {
-        const float4 center = seen(step, point.y);
-        const auto parted = [&] { return float4(seen(step, point.y - scan.split).r, center.g, seen(step, point.y + scan.split).b, center.a); };
-        return scan.split > 0.0F && slips ? parted() : center;
-    };
-    const auto defocused = [&] {
-        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + exposed(blur * fibonacci_point(tap, blur_taps).disc()); });
-        return sum / float(blur_taps);
-    };
-    const float4 paper = blur > 0.5F * texel ? defocused() : exposed(float2(0.0F));
+    const float4 paper = scan.split > 0.0F && slips ? parted() : seen(middle);
 
-    const auto falloff = [&](const float above) { return 1.0F / (1.0F + metal::pow(above / scan.lamp, 2.0F)); };
-    const float lit = falloff(height) * metal::rsqrt(1.0F + rise * rise) * (1.0F - 0.5F * metal::saturate(-rise));
-    const float2 past = metal::abs(rotation(-scan.skew) * point) - 0.5F * float2(scan.size);
+    const float2 slope = float2(rise, 0.0F) + metal::transpose(straightened) * form.yz;
+    const float level = metal::rsqrt(1.0F + metal::length_squared(slope));
+    const float leaning = metal::tan(scan.lamp_lean);
+    const float2 sides = metal::max(1.0F + float2(-1.0F, 1.0F) * leaning * slope.y, 0.0F) * level;
+    const float shaded = (sides.x + scan.lamp_return * sides.y) / (1.0F + scan.lamp_return) * (1.0F - 0.5F * metal::saturate(-rise));
+    const float falloff = 1.0F / (1.0F + metal::pow(height / scan.lamp, 2.0F));
+    const float2 past = metal::abs(straightened * point) - 0.5F * float2(scan.size);
     const float beside = metal::max(metal::max(past.x, past.y), 0.0F);
     const float shadow = scan.lift > 0.0F ? 1.0F - scan.shadow * metal::exp(-beside / scan.lift) : 1.0F;
-    const float3 surface = paper.rgb * lit + (1.0F - paper.a) * float3(scan.lid) * shadow;
+    const float3 surface = paper.rgb * (falloff * shaded) + (1.0F - paper.a) * float3(scan.lid) * shadow;
 
     const auto line = [&](const float at, const float width, const uint stream) {
         const auto octave = [&](const uint index) {
@@ -71,53 +119,98 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
-    const float drift = scan.debris.drift > 0.0F ? trapezoid_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
-    const Boolean_model grains{.size = scan.debris.size, .least = 0.25F, .falloff = 2.0F, .levels = 3U, .spacing = scan.debris.spacing};
-    const Boolean_model threads{.size = scan.debris.hair_length, .least = 0.25F, .spacing = scan.debris.hair_spacing};
-    const float dust = scan.debris.spacing > 0.0F ? drift * specks(grains, point, texel, branch(field, 9U)) : 0.0F;
-    const float fiber = scan.debris.hair_spacing > 0.0F ? drift * hairs(threads, point, texel, branch(field, 10U), scan.debris.hair_width) : 0.0F;
+    const float dirt = settled_debris(scan.debris, point, texel, field);
     const auto smeared = [&] {
-        const float2 arc = 0.25F * scan.wipes.length * swell(point, float2(scan.wipes.length), 0.0F, branch(field, 14U)).slope * scan.wipes.length;
-        const float patch = metal::saturate(swell(point, float2(0.5F * scan.wipes.length), 0.0F, branch(field, 16U)).value);
-        return scan.wipes.amount * patch * metal::max(0.0F, varied(scan.wipes, point + arc, texel, branch(field, 15U)));
+        const Film_variation wipes = scan.wipes;
+        const float2 arc = 0.25F * wipes.length * swell(point, float2(wipes.length), 0.0F, branch(field, 14U)).slope * wipes.length;
+        const float patch = metal::saturate(swell(point, float2(0.5F * wipes.length), 0.0F, branch(field, 16U)).value);
+        return wipes.amount * patch * metal::max(0.0F, varied(wipes, point + arc, texel, branch(field, 15U)));
     };
     const float smear = scan.wipes.amount > 0.0F ? smeared() : 0.0F;
-    const float3 light = metal::mix(surface * gain + smear, float3(scan.debris.color), metal::max(dust, fiber));
+    const float3 light = metal::mix(surface * gain + smear, float3(scan.debris.color), dirt);
     output.write(float4(metal::max((light - scan.black) / (scan.white - scan.black), 0.0F), 1.0F), position);
 }
 
-[[kernel]] void photocopied(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> original [[texture(1)]], constant Photocopier& copier [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear, metal::mip_filter::linear);
+// --- [PHOTOGRAPH]
+
+[[kernel]] void imaging_page_photograph(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> sheet [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> relief [[texture(2)]],
+    constant Imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float texel = copier.texel_size;
-    const float2 page = float2(texture_extent(output)) * texel;
-    const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = branch(copier.seed, 0U);
-    const float2 source = rotation(-copier.skew) * (point - float2(copier.shift)) / copier.enlargement;
-    const auto darkness = [&](const float2 step, const float level) {
-        const float4 seen = original.sample(smooth, (source + step) / page + 0.5F, metal::level(level));
-        const float light = metal::sqrt(metal::max(luminance(seen.rgb), 0.0F));
-        return metal::mix(copier.open_lid, 1.0F - metal::saturate(seen.a > 0.0F ? light / metal::sqrt(seen.a) : 1.0F), seen.a);
+    const float2 extent(texture_extent(output));
+    const Open_page page{photograph.spine, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
+    const Sheet_light light = photograph.light;
+    const Page_shadow shade = photograph.shadow;
+
+    const float2 lean = metal::sin(photograph.tilt) * bearing(photograph.turn);
+    const float3 raised(lean, metal::cos(photograph.tilt));
+    const metal::float3x3 frame = shading::basis(raised, float3(bearing(photograph.roll), 0.0F));
+    const float angle = 2.0F * metal::tan(0.5F * photograph.view) / metal::max(extent.x, extent.y);
+    const float2 offset = pixel_offset(position, extent) * angle;
+    const float3 ray = safe_normalize(frame * float3(offset, -1.0F));
+    const float3 lens = float3(float2(photograph.aim), 0.0F) + photograph.distance * raised;
+
+    constexpr uint marches = 14U;
+    constexpr uint halvings = 7U;
+    constexpr float grazing = -0.02F;
+    const bool falls = ray.z < grazing;
+    const float2 span = falls ? (float2(page.rise, 0.0F) - lens.z) / ray.z : float2(0.0F);
+    const auto above = [&](const float along) {
+        const float3 at = lens + along * ray;
+        return at.z - page.height(at.x);
     };
-    const auto spread = [&](const float sigma, const auto taps) {
-        const auto gathered = [&] {
-            return fold(taps, 0.0F, [&](const uint tap, const float held) {
-                return held + darkness(sigma * fibonacci_point(tap, taps.count).gaussian(), tap_level(M_SQRT2_F * sigma / texel, taps.count));
-            }) / float(taps.count);
-        };
-        return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F), 0.0F);
+    const float stride = (span.y - span.x) / float(marches);
+    const float3 crossed = fold(Steps<marches>(page.rise > 0.0F ? marches : 0U), float3(span.x, span.y, 0.0F), [&](const uint step, const float3 held) {
+        const float next = span.x + stride * float(step + 1U);
+        return held.z > 0.0F ? held : above(next) <= 0.0F ? float3(next - stride, next, 1.0F) : float3(next, span.y, 0.0F);
+    });
+    const float2 bracket = fold(Steps<halvings>(page.rise > 0.0F ? halvings : 0U), crossed.xy, [&](const uint, const float2 held) {
+        const float middle = 0.5F * (held.x + held.y);
+        return above(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
+    });
+    const float traveled = page.rise > 0.0F ? 0.5F * (bracket.x + bracket.y) : span.y;
+    const float3 hit = lens + traveled * ray;
+
+    const float bend = page.slope(hit.x);
+    const float2 flat(page.flattened(hit.x), hit.y);
+    const float2 size(photograph.size);
+    const float2 uv = flat / size + 0.5F;
+    const float3 across = float3(1.0F, 0.0F, bend) * metal::rsqrt(1.0F + bend * bend);
+    const float3 normal = float3(-across.z, 0.0F, across.x);
+    const float facing = metal::max(-metal::dot(normal, ray), 0.05F);
+    const float2 swept = safe_normalize(float2(metal::dot(ray, across), ray.y));
+    const float pixel = traveled * angle * metal::length(float3(offset, 1.0F));
+    const float out_of_focus = photograph.focus * metal::abs(traveled * -metal::dot(ray, raised) - photograph.distance);
+    const float width = metal::length(float2(pixel_deviation * pixel, out_of_focus));
+    const float2 finest = float2(texture_extent(sheet)) / size;
+    const float base = metal::max(finest.x, finest.y);
+    constexpr uint taps = 4U;
+    constexpr float box = 3.4641016F;
+    const float stretch = width / facing;
+    const float count = facing < 0.8F ? float(taps) : 1.0F;
+    const float spread = count > 1.0F ? metal::max(width, 0.5F * box * stretch / count) : width;
+    const float4 picture = fold(Steps<taps>(count), float4(0.0F), [&](const uint tap, const float4 held) {
+        const float place = ((float(tap) + 0.5F) / count - 0.5F) * box * stretch;
+        return held + page_picture(sheet, uv + place * swept / size, spread * base) / count;
+    });
+    const float4 form = metal::is_null_texture(relief) ? float4(0.0F) : relief.sample(smooth, uv);
+
+    const float3 lamp = light.direction();
+    const float2 horizon = page.rise > 0.0F ? page.open(hit.x, hit.z) : float2(0.0F);
+    const float sky = 0.5F * (metal::rsqrt(1.0F + horizon.x * horizon.x) + metal::rsqrt(1.0F + horizon.y * horizon.y));
+    const float hidden = metal::atan(lamp.x < 0.0F ? horizon.x : horizon.y) - metal::precise::atan2(lamp.z, metal::abs(lamp.x));
+    const float past_hump = normal_survival(hidden / metal::max(0.5F * light.spread, 0.01F));
+    const auto covered = [&] {
+        const float climb = metal::max(shade.height - hit.z, 0.0F) / lamp.z;
+        const float2 at = rotation(-shade.turn) * (hit.xy + climb * lamp.xy - float2(shade.center));
+        const float distance = rounded_box(0.5F * float2(shade.size), metal::min(shade.corner, 0.5F * metal::min(shade.size[0], shade.size[1])))(at.x, at.y).distance;
+        return shade.darkness * normal_survival(distance / metal::max(0.5F * light.spread * climb, pixel));
     };
-    const float near = spread(copier.blur, Steps<12U>());
-    const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, Steps<48U>()) : 0.0F);
-    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * frequency_clamp(texel / copier.grain_size);
-    const float faded = copier.supply + copier.fading.amount * varied(copier.fading, point, texel, branch(field, 2U));
-    const float toner = metal::saturate(0.5F + copier.contrast * (charge * faded - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
-    const Boolean_model spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};
-    const Boolean_model damage{.size = 2.0F * copier.scar_size, .least = 0.25F, .spacing = copier.scar_spacing};
-    const float stray = copier.stray_spacing > 0.0F ? specks(spilled, point, texel, branch(field, 3U)) : 0.0F;
-    const float2 drum(point.x, point.y - copier.drum_length * metal::floor(point.y / copier.drum_length));
-    const float scars = copier.scar_spacing > 0.0F ? specks(damage, drum, texel, branch(1U, 4U)) : 0.0F;
-    const float light = 1.0F - metal::max(toner, metal::max(stray, scars));
-    output.write(float4(float3(light * light), 1.0F), position);
+    const float lit = past_hump * (1.0F - (shade.size[0] > 0.0F ? covered() : 0.0F));
+    const float2 slope = float2(bend, 0.0F) + form.yz;
+    const float3 body = picture.rgb + (1.0F - picture.a) * float3(photograph.ground);
+    const float open = metal::mix(1.0F, sky, picture.a);
+    const auto surround = [&] { return body * light.shade(slope * picture.a, lit, open); };
+    output.write(float4(falls ? surround() : float3(photograph.ground) * light.ambient, 1.0F), position);
 }

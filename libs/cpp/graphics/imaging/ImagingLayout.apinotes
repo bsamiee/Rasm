@@ -11,6 +11,10 @@ Tags:
     - { Name: Plate_limit, EnumKind: CFClosedEnum }
     - { Name: Plate_source, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
+    - { Name: Rip_action, EnumKind: CFClosedEnum }
+    - { Name: Rip_table, EnumKind: CFClosedEnum }
+    - { Name: Tearing_limit, EnumKind: CFClosedEnum }
+    - { Name: Fastener_kind, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
@@ -254,9 +258,22 @@ Globals:
     - { Name: paper_sheet_aged, SwiftName: Paper_sheet.aged }
     - { Name: paper_sheet_pasted, SwiftName: Paper_sheet.pasted }
     - { Name: paper_sheet_corrugated, SwiftName: Paper_sheet.corrugated }
-    - { Name: scanned_sheet_flatbed, SwiftName: Scanned_sheet.flatbed }
-    - { Name: scanned_sheet_book, SwiftName: Scanned_sheet.book }
-    - { Name: scanned_sheet_dragged, SwiftName: Scanned_sheet.dragged }
+    - { Name: paper_sheet_rained_on, SwiftName: Paper_sheet.rainedOn }
+    - { Name: paper_sheet_intaglio, SwiftName: Paper_sheet.intaglio }
+    - { Name: paper_folds_quarter, SwiftName: Sheet_crease.quarter }
+    - { Name: paper_folds_half, SwiftName: Sheet_crease.half }
+    - { Name: paper_curls_dog_ear, SwiftName: Paper_curl.dogEar }
+    - { Name: paper_rips_corner, SwiftName: Paper_rip.corner }
+    - { Name: paper_fastener_clear_tape, SwiftName: Paper_fastener.clearTape }
+    - { Name: paper_fastener_masking_tape, SwiftName: Paper_fastener.maskingTape }
+    - { Name: paper_fastener_staple, SwiftName: Paper_fastener.staple }
+    - { Name: paper_fastener_pin, SwiftName: Paper_fastener.pin }
+    - { Name: paper_fastener_paste, SwiftName: Paper_fastener.paste }
+    - { Name: scan_flatbed, SwiftName: Imaging_scan.flatbed }
+    - { Name: scan_book, SwiftName: Imaging_scan.book }
+    - { Name: scan_dragged, SwiftName: Imaging_scan.dragged }
+    - { Name: page_photograph_book, SwiftName: Imaging_page_photograph.book }
+    - { Name: page_photograph_sheet, SwiftName: Imaging_page_photograph.sheet }
     - { Name: photocopier_office, SwiftName: Photocopier.office }
     - { Name: photocopier_worn, SwiftName: Photocopier.worn }
     - { Name: display_view_front, SwiftName: Display_view.front }

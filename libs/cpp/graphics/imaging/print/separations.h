@@ -70,11 +70,11 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
-        const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.scattering));
+        const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.spread));
         const float laid = tone_film(tone, plate.press.depth);
         const float film = laid * held.wet.taken(plate);
         const auto over = [&] {
-            return ink_over(held.light, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.scattering, texel));
+            return ink_over(held.light, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.spread, texel));
         };
         return Laid_inks{share > 0.0F || around > 0.0F ? over() : held.light, held.wet.under(plate, share * laid)};
     };
