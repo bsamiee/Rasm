@@ -46,6 +46,8 @@ internal sealed partial class ArchSpan {
 
     public Point3d At(double share) => new Line(Start, End).PointAt(share);
 
+    public double DistanceTo(Point3d at) => new Line(Start, End).DistanceTo(at, limitToFiniteSegment: true);
+
     public Plane Plan(double still) => new(At(still), Level(Frame.XAxis).IsTiny() ? Normal : Vector3d.ZAxis);
 
     internal double HeadingIn(Plane plane) => double.Atan2(Frame.XAxis * plane.YAxis, Frame.XAxis * plane.XAxis);

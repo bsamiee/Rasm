@@ -49,8 +49,8 @@ internal static class ArchPreview {
     internal static Widget XRay(Arch arch) {
         WidgetStyle ink = s_beds.Stroked(GuideDrawing.Ink, 1.15d).Faded(0.62d) with { HaloWidth = 0d, Depth = WidgetDepth.XRay, OccludedOpacity = 0.3d };
         return Shaded(arch, s_section, settled: true) + Contour(arch, ink)
-            + new Widget(arch.Stood.Choose(bay => bay.Ring.Map(ring => Linework(ink.Faded(0.22d) with { Width = Some<Scalar>(0.85d) },
-                Joints(bay).Add(GuideDrawing.Path(bay.Contour.Map(bay.AtDepth(ring.Depth)), closed: true))))));
+            + new Widget(arch.Stood.Choose(bay => bay.Ring.Map(_ => Linework(ink.Faded(0.22d) with { Width = Some<Scalar>(0.85d) },
+                Joints(bay).Add(GuideDrawing.Path(bay.Contour.Map(bay.Back), closed: true))))));
     }
 
     internal static Widget Contour(Arch arch, WidgetStyle style)

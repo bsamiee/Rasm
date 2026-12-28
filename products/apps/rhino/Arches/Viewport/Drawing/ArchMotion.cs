@@ -75,7 +75,7 @@ internal static class ArchMotion {
         static Point3d Top(ArchState state) => state.Arch.Top;
         static Point3d Edge(ArchState state) => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
         Point3d End(ArchState state) => ReferenceEquals(state, before) ? beforeEnd : afterEnd;
-        static Point3d Back(ArchState state) => state.Arch.AtDepth(state.Depth)(state.Arch.Span.End);
+        static Point3d Back(ArchState state) => state.Arch.Back(state.Arch.Span.End);
         static Point3d Arm(ArchState state) => state.Arch.Span.At(0.95d);
         static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
         Point3d origin = before.Arch.Span.Frame.Origin;
@@ -96,7 +96,7 @@ internal static class ArchMotion {
             || Count("Bays", static state => state.Bays, End)
             || Length("Pier", static state => state.Pier, End)
             || Changed("Depth", static state => (state.Depth, state.Arch.OutwardDepth), static state => Readout.Length(state.Depth), Back)
-            || Angle("Splay", static state => state.Stone.LeftJamb, static state => state.Arch.AtDepth(state.Depth)(state.Arch.Span.Start))
+            || Angle("Splay", static state => state.Stone.LeftJamb, static state => state.Arch.Back(state.Arch.Span.Start))
             || Angle("Splay", static state => state.Stone.RightJamb, Back)
             || Angle("Abutment", static state => state.Stone.Slope, Arm)
             || Changed("Keystone", static state => (state.Stone.Keystone, state.Stone.KeyProjection),

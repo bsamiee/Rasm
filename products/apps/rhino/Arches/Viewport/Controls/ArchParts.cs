@@ -308,7 +308,7 @@ internal static class ArchParts {
         return RingPart(jamb, (value, arch, _, state) => {
             Point3d front = arch.Span.At((side + 1d) / 2d);
             Plane plane = new(front, arch.Inward, side * arch.Span.Frame.XAxis);
-            Point3d back = arch.AtDepth(state.Value.Depth)(front);
+            Point3d back = arch.Back(front);
             Handle Grip(Bound<double> target) => Cornered(new PartMotion.Rotate(target, plane), back, 4, 11d, 100d);
             return Handles.Paired(KeyModifiers.Primary, [Grip(value)], [Grip(state.Of(paired))]);
         }) with {
@@ -509,8 +509,7 @@ internal static class ArchParts {
                 });
             }));
         }) with {
-            Matched = Matches(static (_, other) => Caught(other.Span.Start,
-                other.AtDepth(other.Ring.Map(static ring => ring.Depth).IfNone(0d))(other.Span.Start), 3d)),
+            Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Back(other.Span.Start), 3d)),
             Follows = static state => state.Arch.OutwardDepth != state.Placed.OutwardDepth ? "on the other side" : new Readout(),
         },
         Typed(ArchParameters.KeyProjection) with { Offered = static state => state.Arch.Ring.Exists(static ring => int.IsOddInteger(ring.Count)) },
