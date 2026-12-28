@@ -11,10 +11,9 @@ from rasm.records.progress import run_steps
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Listing, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
-from rasm.textures.synthesis.cuts import cut
 from rasm.textures.synthesis.exemplars import Exemplar, Placement
 from rasm.textures.synthesis.plans import PatchPlan
-from rasm.textures.synthesis.solver import Guide, Synthesis
+from rasm.textures.synthesis.solver import cut, Guide, Synthesis
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
