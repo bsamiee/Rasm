@@ -250,9 +250,9 @@ extension Workload {
         Self.passes("ImageWarp", "4-planes") { stage in
             let contents: [warp_content] = [.color, .depth, .normal, .averaged]
             let mirrored = metal_packed_float4x4(rows: (SIMD4(-1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(Float(stage.size.x), 0, 0, 1)))
-            let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [try .init(Warp_homography(map: .init(), matrix: mirrored))] }
+            let warp = try ImageWarp(.init(.linear)) { _ throws(RenderingError) in [.init(Warp_homography(map: .init(), matrix: mirrored))] }
             let beside = try await [stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }, stage.picture(.rgba16) { _ in .zero }]
-            return { step throws(RenderingError) in try warp.passes(of: contents.map { content in .init(stage.photographs[step % 2], holding: content) }, into: [stage.output] + beside) }
+            return { step throws(RenderingError) in [.plan(try warp.plan(of: contents.map { content in .init(stage.photographs[step % 2], holding: content) }, into: [stage.output] + beside))] }
         }.shows(light: 0.99...1.01, detail: 0.9...1.1)
         Self(PixelSort(low: 0, high: .greatestFiniteMagnitude, length: 1_024), "1024-points").shows(light: 0.999...1.001, detail: 0.3...1, changed: 0.9...1)
         Self(Ripple(waves: [Ripple.Wave(style: .init(speed: 1_600, trail: 900), origin: CGPoint(x: 300, y: 300), startTime: -0.5)]), "1-wave").shows(light: 0.9...1.4, changed: 0.05...1)

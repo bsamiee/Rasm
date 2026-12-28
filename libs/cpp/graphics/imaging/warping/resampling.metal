@@ -248,7 +248,7 @@ auto holds(const warp_content content) -> bool {
     const uint cuts = metal::clamp(regions.cuts, 1U, uint(warp_most_cuts));
     const Chains whole = Chains::over(buffer, uint2(0U));
     const float2 extent = whole.extent;
-    const float2 first = metal::min(float2(tile * regions.tile) * whole.pixel, extent);
+    const float2 first = metal::min(float2(tile * regions.tile + uint2(whole.stated.origin.x, whole.stated.origin.y)) * whole.pixel, extent);
     const float2 cell = (metal::min(first + float(regions.tile) * whole.pixel, extent) - first) / float(cuts);
     const Chains chains = with<&Chains::pixel>(whole, cell);
     const uint moments = metal::clamp(chains.stated.moments, 1U, uint(warp_most_moments));

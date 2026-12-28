@@ -325,7 +325,8 @@ extension TransientPool {
         let outputs = try unsafe arguments(of: step, at: .main, in: places, reaching: plan.reaching)
         let (size, origin, threads, counted) = unsafe (MTLSize(step.grid), step.origin, groupSize(of: step), counts(of: step, in: places))
         func shader(_ stages: RenderRequest.Stages) -> Pass.RenderShader {
-            unsafe .request(RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: plan.library)
+            unsafe .request(
+                RenderRequest(stages, fragment: String(cString: step.function), attachments: targets, constants: constants(of: step), linkage: FunctionLinkage(step)), library: plan.library)
         }
         switch unsafe draw.primitive.type {
         case let primitive?:

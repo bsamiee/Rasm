@@ -14,6 +14,8 @@
 #include "graphics/shading/random/sequences.h"
 #else
 #include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -85,7 +87,8 @@ typedef struct Warp_sampling {
     metal_grid_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it. Fields, fringes and the rows of the shutter lie over the whole");
     metal_grid_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
     Sample_region region SUPPLIED(
-        "Texels of the whole source, all 0 for every one. Where the pictures hold a part of it, as imaging_warp_reach names it, the region is the whole and reaches past the texels at hand");
+        "Texels of the whole source, all 0 for every one. Where the pictures hold a part of it, as imaging_warp_reach names it, the region is the whole and reaches past the texels at hand. Places and "
+        "regions need it stated");
 #ifdef __METAL_VERSION__
     auto filter(bool colored = true) const -> Texture_filter;
     auto period(float2 extent) const -> float2;
@@ -105,7 +108,7 @@ typedef struct Warp_placement {
 } Warp_placement;
 
 typedef struct Warp_regions {
-    uint32_t tile PARAMETER(parameter_unit_pixel, 1, 16384, "Side of the tiles of the result");
+    uint32_t tile PARAMETER(parameter_unit_pixel, 1, 16384, "Side of the tiles of the result, the first at its first pixel");
     uint32_t cuts PARAMETER(parameter_unit_one, 1, warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
 } Warp_regions;
 
@@ -123,6 +126,32 @@ typedef struct Warp_reach {
 static_assert(sizeof(Warp_frame) == 56U && alignof(Warp_frame) == 8U && __builtin_offsetof(Warp_frame, field) == 16U);
 static_assert(sizeof(Warp_sampling) == 144U && alignof(Warp_sampling) == 8U && __builtin_offsetof(Warp_sampling, shutter) == 72U && __builtin_offsetof(Warp_sampling, origin) == 112U);
 static_assert(sizeof(Warp_placement) == 12U && sizeof(Warp_regions) == 8U && sizeof(Warp_reach) == 32U);
+
+// --- [PLAN]
+
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(open))) imaging_warp_role : uint32_t {
+    imaging_warp_role_plane MEANING("The first plane, moved. Those of the others take the roles after it, in their order") = 0U,
+    imaging_warp_role_places MEANING("Where in the source each pixel comes from, right and down as shares of it, then frames back and coverage") = warp_most_planes,
+    imaging_warp_role_regions MEANING("What each tile of the result reads, as the least and greatest pixels of the source right and down. Least above greatest where it reads nothing") = warp_most_planes + 1,
+    imaging_warp_role_delays MEANING("Least and greatest frames back each tile reads") = warp_most_planes + 2
+} imaging_warp_role;
+
+typedef struct imaging_warp {
+    Warp_sampling sampling;
+    const void* _Nonnull moments MEANING("Chain of each moment, then that of the fields the sampling follows. A metal_step_header opens a chain and each of its maps, the latest effect first");
+    size_t bytes MEANING("Length of the moments");
+    const Warp_frame* _Nullable frames
+        MEANING("Pictures of the first plane, the newest first, then those of the next plane. They and the pictures of the maps stand as IDs, so the caller lists them in graphics_operation.reached");
+    size_t frame_count;
+    const warp_content* _Nullable contents MEANING("What each plane holds");
+    size_t plane_count;
+    Warp_placement placement MEANING("For the role of the places");
+    Warp_regions regions MEANING("For the roles of the regions and their delays");
+} imaging_warp;
+
+#endif
 
 // --- [PRESETS]
 
@@ -150,6 +179,9 @@ MEANING("Pixels around a place that its filter reads") static inline float warp_
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+[[gnu::nothrow]] MEANING("Passes that move every plane of a picture through a chain in one reading, and write its places and the regions it reads. The reach of the plan is what imaging_warp_reach answers")
+size_t imaging_warp_plan(const imaging_warp* _Nonnull warp, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto "
                          "which the result is "
