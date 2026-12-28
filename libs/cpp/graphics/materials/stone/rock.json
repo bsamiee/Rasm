@@ -265,7 +265,7 @@
         "calacatta_viola": {
             "base": "white_marble",
             "source": "A marble breccia whose matrix is stained by hematite, which pressure left along the pieces as they dissolved. Mineral colors, sizes, shares and directions are designed.",
-            "motions": [{ "attitude": { "strike": -1.04 }, "folds": [{ "name": "drag", "amplitude": 0.13, "wavelength": 0.78, "hinge": 2.1, "persistence": 1.5, "roughness": 0.44, "octaves": 4 }], "seed": 9 }],
+            "motions": [{ "attitude": { "strike": -1.04 }, "folds": [{ "name": "drag", "amplitude": 0.085, "wavelength": 0.78, "hinge": 2.1, "persistence": 1.5, "roughness": 0.32, "octaves": 4 }], "seed": 9 }],
             "veins": [
                 {
                     "name": "matrix",
@@ -281,7 +281,7 @@
                             "finest": 0.18,
                             "seed": 41,
                             "aperture_spread": 0.85,
-                            "maturity": 0.88,
+                            "maturity": 0.48,
                             "rounding": 0.017,
                             "bend": 0.13,
                             "division": 0.55,
@@ -301,7 +301,8 @@
                             "beading": 0.78,
                             "asymmetry": 0.84,
                             "fade": 0.012
-                        }
+                        },
+                        "motion": { "rotation": 0.1 }
                     }
                 },
                 {
@@ -317,8 +318,8 @@
                 },
                 { "name": "cross_ties", "base": "hairlines", "length": 0.28, "fractures": { "network": { "attitude": { "strike": 2.4 }, "arrest": 1, "seed": 42 }, "filling": { "body": { "color": [0.15, 0.12, 0.14] }, "opacity": 0.65 } }, "spacing": 0.16, "width": 0.002 }
             ],
-            "minerals": { "impurity": { "body": { "base": "dense", "color": [0.16, 0.125, 0.145] } }, "calcite": { "body": { "color": [0.83, 0.81, 0.82] } } },
-            "strata": { "marble": { "content": [0.06, 0, 0] } },
+            "minerals": { "impurity": { "body": { "base": "clouded_calcite", "color": [0.56, 0.54, 0.55], "free_path": [0.0004, 0.00035, 0.00032] } }, "calcite": { "body": { "color": [0.91, 0.891, 0.898] } } },
+            "strata": { "marble": { "content": [0.024, 0, 0] } },
             "synonyms": ["violet marble"],
             "straining": 0,
             "veils": { "size": 0.03, "stretch": 1.8, "contrast": 0.55, "hurst": 0.53 }
