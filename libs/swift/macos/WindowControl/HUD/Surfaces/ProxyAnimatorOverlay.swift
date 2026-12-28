@@ -307,8 +307,8 @@ extension WindowTravel {
         let leaves: Bool = share < 0.5
         switch (moves, look.transition, look.way, first, second) {
         case (false, _, _, _, _):
-            let seen: Double = leaves ? 1 - 2 * share : vanishes ? 0 : 2 * share - 1
-            return [leaves ? window(from, first, opacity * seen) : window(to, second, opacity * seen)]
+            let seen: Double = leaves ? 1 - 2 * share : 2 * share - 1
+            return vanishes && !leaves ? [] : [leaves ? window(from, first, opacity * seen) : window(to, second, opacity * seen)]
         case (true, let transition?, .handedOver, let first?, let second?):
             let (gone, come) = (changing(from, transition, dressed(from, first), nil), changing(to, transition, .sheet([]), dressed(to, second)))
             return vanishes ? [gone] : [gone, come]
@@ -320,7 +320,7 @@ extension WindowTravel {
             } ?? []
         case (true, let transition?, .moving, let first?, _) where vanishes: return [changing(frame(at: share), transition, dressed(frame(at: share), first), nil)]
         case (true, let transition?, _, let first?, let second?): return [window(frame(at: share), .change(transition, from: first, to: second, progress: share), opacity)]
-        case (true, _, _, _, _): 
+        case (true, _, _, _, _):
             let (shown, seen): (RegionPicture?, Double) = (arriving == nil || leaves ? first : second, vanishes ? 1 - share : 1)
             return [window(frame(at: share), shown, opacity * seen)]
         }
