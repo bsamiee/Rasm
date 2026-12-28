@@ -99,8 +99,7 @@ internal static class Atmospheres {
 
     [Description("Camera of the larger picture this one is a part of, in a world with y up. One without a size where it is whole")]
     internal static shading_camera_view Whole(Camera camera, Option<(PixelExtent Extent, System.Drawing.Point Origin)> window)
-        => window.Map(held => ShadingTypes.shading_camera_part(
-            Upright(camera), new Vector4(-held.Origin.X, -held.Origin.Y, held.Extent.Width, held.Extent.Height), (uint)held.Extent.Width, (uint)held.Extent.Height)).IfNone(default(shading_camera_view));
+        => window.Whole(Upright(camera));
 
     [Description("The light around a scene for a plan with y up, which takes its map apart from it")]
     internal static metal_environment Around(Option<metal_environment> given)

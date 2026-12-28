@@ -37,7 +37,8 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Smoothing { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
     [Range(0f, 64f)] public float NormalPower { get; init; } = 8f;
-    [Range(1, 8)] public int FilterStride { get; init; } = 2;
+    [Description("Way between the samples the filter mixes, so a larger picture is smoothed alike")]
+    public ShortSideLength FilterStride { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
 
     bool IEffect<AmbientOcclusion>.Idle => Strength is 0f;
 
