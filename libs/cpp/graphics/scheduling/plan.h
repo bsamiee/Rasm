@@ -260,8 +260,8 @@ typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and
                                             "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(
     const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept, and writes its carried where it has any. While a pair is "
-                                                   "carried it is asked back to the first frame, so a caller keeps the answers of settings that stand still"))(
+typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept, and writes its carried where it has any. A jump asks back to the first "
+                                                   "frame while a pair is carried, so a caller keeps the answers of settings that stand still"))(
     void* _Nullable context, uint64_t frame, uint64_t* carried);
 
 static_assert(sizeof(scheduling_resource) == 72U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);

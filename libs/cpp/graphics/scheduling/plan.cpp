@@ -36,9 +36,10 @@ extern "C" auto scheduling_first_frame(std::uint64_t frame, std::uint64_t held, 
     };
     const auto walked = data::outcomes::iterate(asked({.left = frame + 1U, .first = frame, .longest = 0U, .carried = ~std::uint64_t{}}), [&](const Walk& walk) {
         const bool open = walk.carried != 0U && walk.left > 0U;
-        return open || walk.left > std::max(walk.first, held) + 1U ? std::optional{asked(walk)} : std::nullopt;
+        const bool asks = walk.left > held + 1U ? open || walk.left > walk.first + 1U : open && walk.first > held + 1U;
+        return asks ? std::optional{asked(walk)} : std::nullopt;
     });
-    return std::max(walked.first, held);
+    return walked.carried != 0U && walked.left > 0U ? held : std::max(walked.first, held);
 }
 
 }
