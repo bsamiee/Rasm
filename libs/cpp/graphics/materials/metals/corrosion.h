@@ -140,7 +140,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_protective_paint {
 } material_protective_paint;
 
 static_assert(sizeof(material_corrodibility) == 96U && sizeof(material_corrosion_product) == 148U && sizeof(material_pitting) == 68U);
-static_assert(sizeof(material_streaking) == 384U && sizeof(material_corrosion_system) == 2168U && __builtin_offsetof(material_corrosion_system, streaking) == 1784U);
+static_assert(sizeof(material_streaking) == 384U && sizeof(material_corrosion_system) == 2176U && __builtin_offsetof(material_corrosion_system, streaking) == 1792U);
 static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + sizeof(shading_climate) + 4U);
 
 #ifdef __METAL_VERSION__
