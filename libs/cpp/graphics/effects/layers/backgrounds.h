@@ -49,7 +49,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_background_mixin
 } effect_background_mixing;
 
 typedef struct SUBJECT(variation) effect_background_grain {
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.06 shows as paper does") USUAL(0.0F, 0.1F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the grain in stored values. 0.002 hides banding, 0.05 shows as a rough sheet does") USUAL(0.0F, 0.1F);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across a grain, a pixel at least") USUAL(0.0F, 4.0F);
     float color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which red, green and blue vary apart");
     float scatter PARAMETER(
