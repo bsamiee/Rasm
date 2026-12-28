@@ -38,7 +38,7 @@ from rasm.fonts.faces import Face, OrnamentFace
 from rasm.fonts.sources.glyphs import Glyph, Role, Source
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 lazy from rasm.fonts.opentype import INFO_NAMES, OpenTypeFont, VerticalMetrics
-lazy from rasm.fonts.sources.features import FeatureWriter
+lazy from rasm.fonts.sources.features import FeatureWriter, LayoutCompiler
 lazy from rasm.fonts.sources.importing import imported
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -204,7 +204,16 @@ def _compiled(source: Source, /) -> Build:
         **({OPENTYPE_META_KEY: languages} if source.scripts else {}),
     })
     ufo.glyphOrder = list(ufo.keys())
-    tables = compileTTF(ufo, featureWriters=[writer], removeOverlaps=True, overlapsBackend="pathops", reverseDirection=True, useProductionNames=False, ftConfig={COMPRESSION_LEVEL: 9})
+    tables = compileTTF(
+        ufo,
+        featureWriters=[writer],
+        featureCompilerClass=LayoutCompiler,
+        removeOverlaps=True,
+        overlapsBackend="pathops",
+        reverseDirection=True,
+        useProductionNames=False,
+        ftConfig={COMPRESSION_LEVEL: 9},
+    )
     _metered(measured(source, face, OpenTypeFont.of_tables(tables)), tables, ufo.info)
     buildStatTable(
         tables,

@@ -1,16 +1,20 @@
 """Feature code of a source's lookups, written through ufo2ft's feature writer protocol beside the attachments it compiles from anchors."""
 
-from functools import reduce
+from functools import partial, reduce
 from itertools import accumulate, islice, starmap
-from typing import ClassVar
+from typing import ClassVar, override
 lazy from collections import Counter
-lazy from collections.abc import Collection, Iterable, Iterator, Mapping
+lazy from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 lazy import copy
+lazy from io import StringIO
 
+from fontTools.feaLib.builder import Builder
 import msgspec
+from ufo2ft.featureCompiler import FeatureCompiler
 lazy from fontTools.feaLib import ast
+lazy from fontTools.otlLib.builder import ChainContextPosBuilder, ChainContextSubstBuilder
+lazy from fontTools.ttLib.tables.otBase import BaseTable
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
-lazy from ufo2ft.featureCompiler import FeatureCompiler
 lazy from ufo2ft.featureWriters import CursFeatureWriter, GdefFeatureWriter, MarkFeatureWriter
 lazy from ufoLib2 import Font
 
@@ -69,7 +73,34 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         return classified or len(feaFile.statements) > len(before)
 
 
+class LayoutCompiler(FeatureCompiler):
+    """ufo2ft's feature compiler over a builder that keeps every contextual rule of a crowded table in reach."""
+
+    @override
+    def buildTables(self) -> None:
+        _LayoutBuilder(self.ttFont, StringIO(self.features)).build()
+
+
+class _LayoutBuilder(Builder):
+    """fontTools' feature builder, whose contextual rules share subtables where one for each would lie past the 16 bits a layout table reaches."""
+
+    @override
+    def buildLookups_(self, tag: str) -> list[BaseTable]:
+        """Counts ten bytes for the head of each lookup and ten for each rule in an extension of its own. Past the reach, rules that name equal or disjoint classes take one subtable by class."""
+        lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
+        contextual = [lookup for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)]
+        if 10 * (len(lookups) + sum(not rule.is_subtable_break for lookup in contextual for rule in lookup.rules)) > 0xFFFF:
+            for lookup in contextual:
+                vars(lookup)["getCompiledSize_"] = partial(_fewest, lookup.getCompiledSize_)
+        return list(super().buildLookups_(tag))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _fewest(size: Callable[[list[BaseTable]], int], held: list[BaseTable], /) -> tuple[int, int]:
+    """Measure fontTools picks the least form of a contextual lookup by: its subtables, then its bytes."""
+    return len(held), size(held)
 
 
 def _blocks(name: str, lookup: Lookup, /) -> tuple[ast.LookupBlock, ...]:
