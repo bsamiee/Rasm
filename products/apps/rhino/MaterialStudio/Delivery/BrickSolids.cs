@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
@@ -21,6 +22,7 @@ using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
@@ -36,6 +38,8 @@ internal static class BrickSolids {
 
     private static readonly WallGeometry s_bricks = new("Bricks", "brick-of");
 
+    private sealed record Brick(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid, Rhino.Geometry.Plane Frame, UInt128 Body);
+
     internal static Group<StudioState> Rows { get; } = new(
         Row.Of(static (StudioState state) => state.Bench.CutsAlone) with {
             Name = "Cut bricks alone",
@@ -43,7 +47,7 @@ internal static class BrickSolids {
         },
         Row.Run<StudioState>("Model the Bricks", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(finish => Model(state, finish))) with {
             Shown = static state => !state.Laid.IsEmpty,
-            Help = "Closed solids on the layer Bricks, as deep as each brick reaches in, with a joint left open around them and around the ring of an arch. Modeling again replaces them. A solid wall takes as many leaves as its thickness holds. Pick a face to start the bond there.",
+            Help = "Repeated bricks share a block on the Bricks layer. Explode an instance for a separate solid. Cut bricks stay separate. Modeling again replaces the selected walls’ bricks. Pick a face to start the bond there.",
         }) {
         Name = "Bricks as solids",
         Shown = static state => state.Finish.Exists(static finish => !UnitLayout.Of(finish.Design).IsEmpty),
@@ -52,8 +56,11 @@ internal static class BrickSolids {
     private static IO<Unit> Model(StudioState state, MaterialFinish finish)
         => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
             let colors = Blend.Colors(state, finish.Design)
-            from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid(state.Units.Tolerances)).Strict()).OffMainThread)
-                .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(brick.Piece, colors)))).Strict())))
+            let parts = walls.Bind(wall => wall.Bricks.Map(brick => (wall.Wall, Brick: brick)))
+            let groups = toSeq(parts.Map(static (part, index) => (Part: part, Cut: part.Brick.Piece.IsCut ? index : -1))
+                .GroupBy(static row => (row.Part.Brick.Body, row.Cut), static row => row.Part)).Map(static group => toSeq(group).Strict()).Strict()
+            from solids in Scopes.Acquired(Scopes.Transfer(groups.Map(group => Made(group[0].Brick, group.Count > 1, state.Units.Tolerances)).Strict()).OffMainThread)
+            let made = groups.Zip(solids, (group, solid) => Placed(group, solid, colors)).Flatten().Strict()
             from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
             from told in Notice.Tell(LocalText.Write(
                 "{count, plural, =0 {There is no brick to model on these walls.} one {{count, number} brick is on the layer Bricks. Hide the wall to see it alone.} other {{count, number} bricks are on the layer Bricks. Hide the walls to see them alone.}}", ("count", written))
@@ -62,7 +69,7 @@ internal static class BrickSolids {
 
     // --- [READING]
 
-    private static IO<(string Wall, Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
+    private static IO<(string Wall, Seq<Brick> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
         => from openings in IO.lift(() => WallArches.Openings(placed.Object)).OnMainThread
            let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
            from surface in Placement.Surface(state, finish, [new ReachedSurface(placed, chosen)])
@@ -89,7 +96,7 @@ internal static class BrickSolids {
             && back.Frame.RemapToPlaneSpace(center, out Point3d at) && back.Across.IncludesParameter(at.X) && back.Up.IncludesParameter(at.Y);
     }
 
-    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings, MaterialUnitState units, double thickness) {
+    private static IO<Seq<Brick>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings, MaterialUnitState units, double thickness) {
         UnitLayout layout = UnitLayout.Of(finish.Design)[^1];
         (double length, double height, double joint, _) = layout.Numbers;
         double breadth = layout.Units.Read(finish.Design).Map(static row => (double)row.breadth).Filter(static side => side > 0d).IfNone((length - joint) / 2d);
@@ -103,8 +110,17 @@ internal static class BrickSolids {
         FrozenDictionary<uint, Seq<ArcVertex>> sections = layout.Sections;
         return regions.MapM(Leaves).Map(read => read.Bind(parts => parts
             .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
-            .Map(piece => (piece, piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).Filter(static section => !section.IsEmpty)
-                .Match(Some: section => Molded(piece, section, Upward(piece, parts)), None: () => Plain(piece, piece.Projection))))).Strict());
+            .Map(piece => Shaped(piece, parts))).Strict());
+
+        Brick Shaped(MaterialPiece piece, Seq<MaterialPiece> parts) {
+            Seq<ArcVertex> section = piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).IfNone([]);
+            (Complex Middle, Complex Way, double Tall) up = section.IsEmpty ? default : Upward(piece, parts);
+            Func<Conditions, IO<Brep>> solid = section.IsEmpty ? Plain(piece, piece.Projection) : Molded(piece, section, up);
+            Complex along = Complex.FromPolarCoordinates(1d, piece.Along.Phase);
+            Point3d center = frame.PointAt(piece.Middle.Real * laid.PerMeter, piece.Middle.Imaginary * laid.PerMeter, outward * (piece.Projection - piece.Inset));
+            Rhino.Geometry.Plane face = new(center, along.Real * frame.XAxis + along.Imaginary * frame.YAxis, along.Real * frame.YAxis - along.Imaginary * frame.XAxis);
+            return new Brick(piece, solid, face, piece.IsCut ? UInt128.Zero : Body(piece, along, outward, laid.Slack, section, up));
+        }
 
         IO<Seq<MaterialPiece>> Leaves(ArcPolygon region) {
             LayoutWall wall = new() { Outlines = [region], High = divided ? new Vector3(0f, 0f, (float)thickness) : Vector3.Zero };
@@ -186,12 +202,41 @@ internal static class BrickSolids {
             .IfNone(() => header.IsSome && piece.Kind.Map(static kind => kind.Number) == header ? length : breadth);
     }
 
-    private static Action<ObjectAttributes> Drawn(MaterialPiece piece, Func<string, Option<Unicolour>> colors) {
-        Option<string> lot = piece.Lot.Bind(static held => held.Name);
+    // --- [BLOCKS]
+
+    private static UInt128 Body(MaterialPiece piece, Complex along, double outward, double tolerance, Seq<ArcVertex> section, (Complex Middle, Complex Way, double Tall) up) {
+        Complex middle = section.IsEmpty ? default : (up.Middle - piece.Middle) / along;
+        Complex way = up.Way / along;
+        return ContentKeys.Of(nameof(Brick), hash => hash.Number(outward).Number(piece.Depth)
+            .Number(piece.Size.Length).Number(piece.Size.Height).Number(piece.Splay is (0d, 0d, 0d, 0d) ? 0d : piece.Size.Depth)
+            .Number(piece.Splay.Left).Number(piece.Splay.Right).Number(piece.Splay.Foot).Number(piece.Splay.Head)
+            .Rows(piece.Outline.Shell.Cons(piece.Outline.Holes), (held, ring) => held.Rows(ring, (row, vertex) => {
+                Complex at = (vertex.Position - piece.Middle) / along;
+                return row.Number(Corner(at.Real, piece.Size.Length)).Number(Corner(at.Imaginary, piece.Size.Height)).Number(vertex.Bulge);
+            })).Number(middle.Real).Number(middle.Imaginary).Number(way.Real).Number(way.Imaginary).Number(up.Tall)
+            .Rows(section, static (held, vertex) => held.Number(vertex.Position.Real).Number(vertex.Position.Imaginary).Number(vertex.Bulge)));
+
+        double Corner(double value, double length) => double.Abs(double.Abs(value) - length / 2d) <= tolerance / 2d ? double.CopySign(length / 2d, value) : value;
+    }
+
+    private static IO<Brep> Made(Brick brick, bool shared, Conditions conditions)
+        => shared ? Scopes.Transfer(brick.Solid(conditions), body =>
+            Calls.Accepted(() => body.Transform(Transform.PlaneToPlane(brick.Frame, Rhino.Geometry.Plane.WorldXY))).Map(_ => body)) : brick.Solid(conditions);
+
+    private static Seq<WallPart> Placed(Seq<(string Wall, Brick Brick)> group, Brep body, Func<string, Option<Unicolour>> colors)
+        => toSeq(group.GroupBy(static row => (row.Wall, row.Brick.Piece.Kind, row.Brick.Piece.Lot))).Map(batch => new WallPart(batch.Key.Wall, body) {
+            Drawn = Some(Drawn(batch.First().Brick.Piece, colors)),
+            Block = group.Count is 1 ? None : Some((string.Create(CultureInfo.InvariantCulture, $"Brick {group[0].Brick.Body:x32}"),
+                toSeq(batch).Map(static row => Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, row.Brick.Frame)).Strict())),
+        }).Strict();
+
+    private static Func<ObjectAttributes, bool> Drawn(MaterialPiece piece, Func<string, Option<Unicolour>> colors) {
+        Option<string> lot = piece.Lot.Map(static held => held.Name.IfNone(() => held.Number.ToString(CultureInfo.InvariantCulture)));
         Option<System.Drawing.Color> color = lot.Bind(colors).Map(RhinoTheme.ToColor);
         return attributes => {
             attributes.Name = Conversions.Unset(piece.Kind.Bind(static kind => kind.Name) || lot);
             _ = color.Iter(held => (attributes.ColorSource, attributes.ObjectColor) = (ObjectColorSource.ColorFromObject, held));
+            return lot.ForAll(name => attributes.SetUserString(nameof(MaterialPiece.Lot), name));
         };
     }
 }

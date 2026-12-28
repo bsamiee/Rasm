@@ -13,6 +13,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -58,7 +59,7 @@ internal static class ArchPanel {
 internal static class ArchEditing {
     internal enum ThrustVisibility { Toggle, On, Off }
 
-    internal sealed record StoneOutput(bool DeleteInput = true);
+    internal sealed record StoneOutput(bool DeleteInput = true, bool Blocks = true);
 
     internal const string AlongCurve = "Along";
     internal const string Straight = nameof(Straight);
@@ -200,15 +201,15 @@ internal static class ArchEditing {
          from tolerances in Tolerances.Read(run.Document, Space.Model)
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
-         from prepared in ids.MapM(id => Cut(run.Document, tolerances, id, !chosen.DeleteInput, value => format.Write(volume, value)))
-         let count = prepared.Sum(static held => held.Members.Count)
+         from prepared in ids.MapM(id => Cut(run.Document, tolerances, id, chosen, value => format.Write(volume, value)))
+         let count = prepared.Sum(static held => held.Units.Count)
          let said = LocalText.Of(count is 1 ? "1 stone, grouped and numbered" : "{0} stones, grouped and numbered", LocalText.Culture.Figure(count)).Local
-         from placed in run.Commit(said, prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
+         from placed in run.Commit(said, prepared.MapM(held => Loosened(run.Document, held))
              .Bind(pieces => Selected(run.Document, pieces.Flatten().Strict())))
          from told in said.Cons(MasonryUnit.Schedule(prepared.Bind(static held => held.Units).Filter(static unit => !unit.Kind.Is(UnitKind.Mortar)).Strict(), tolerances.Absolute)
              .Map(row => Scheduled(row.Unit, row.Count, value => format.Write(Scale.Length.Notation, value)))).IterM(Notice.Tell)
          select unit).Bracket()) with {
-        Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot, and say how many of each to cut", Icon = ArchesPlugIn.Icon("Stones") },
+        Presentation = new("ArchStones") { Caption = "Stones", Help = "Number the stones from the left foot and list how many of each to cut. Equal stones share a block. Turn Blocks off for individual solids.", Icon = ArchesPlugIn.Icon("Stones") },
     };
 
     private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) {
@@ -223,27 +224,38 @@ internal static class ArchEditing {
                 .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, id)
             select member).As();
 
-    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members, Seq<MasonryUnit> Units)> Cut(
-        RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
+    private sealed record CutStones(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Loose, Seq<InstanceSeries> Blocks, Seq<MasonryUnit> Units);
+
+    private static IO<CutStones> Cut(RhinoDoc doc, Tolerances tolerances, Guid id, StoneOutput output, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
-               Fault.Unless(keep || WallOpening.Cuts.CutBy(doc, id, held).IsEmpty, ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
-           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Members(doc, owner, writable: true)).OnMainThread
+               Fault.Unless(!output.DeleteInput || WallOpening.Cuts.CutBy(doc, id, held).IsEmpty, ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
+           from members in IO.lift(() => output.DeleteInput ? Members(doc, owner, writable: true) : Seq<RhinoObject>()).OnMainThread
            from rows in IO.lift(() => ArchGeometry.Laid(tolerances, arch))
-           from solids in Scopes.Acquired(Scopes.Transfer(rows.Map(row => ArchGeometry.Solid(tolerances, row.Stone))))
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
            let profile = source.Name is { Length: > 0 } name ? name : LocalText.Of(arch.Shape.Type.Title).Local
-           from attributes in Scopes.Acquired(Scopes.Transfer(rows.Zip(solids).Map((pair, ordinal) =>
-               IO.lift(() => pair.Second.GetVolume() is > 0d and < double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, ordinal))
-                   .Bind(volume => Numbered(source, ordinal + 1, measured(volume), next => pair.First.Stone.Describe(next, pair.First.Row, volume))))))
-           select (members, LocalText.Of("Stones of {0}", profile).Local, solids.Zip(attributes, static (solid, data) => new GeometryPair(solid, data)).Strict(),
+           let parts = rows.Map((row, index) => (row.Row, row.Stone, Number: index + 1, Form: row.Stone.Form(source.LayerIndex, tolerances.Absolute)))
+           let groups = output.Blocks ? toSeq(parts.GroupBy(static part => part.Form.Definition)).Map(static group => toSeq(group).Strict()) : parts.Map(static part => Seq(part))
+           from pieces in groups.MapM(group => (
+               from body in Scopes.Acquired(ArchGeometry.Solid(tolerances, group[0].Stone))
+               from volume in IO.lift(() => body.GetVolume() is > 0d and<double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, group[0].Number))
+               from attributes in Scopes.Acquired(Scopes.Transfer(group.Map(part =>
+                   Numbered(source, part.Number, measured(volume), next => part.Stone.Describe(next, part.Row, volume)))))
+               from moved in when(group.Count > 1, Calls.Accepted(() => body.Transform(Transform.PlaneToPlane(group[0].Form.Frame, Plane.WorldXY)))).As()
+               select(Loose: group.Count is 1 ? Some(new GeometryPair(body, attributes[0])) : None,
+                   Block: group.Count is 1 ? None : Some(new InstanceSeries(group[0].Form.Definition, body, source.LayerIndex,
+                       group.Zip(attributes, static (part, data) => (Seq(Transform.PlaneToPlane(Plane.WorldXY, part.Form.Frame)), data)).Strict())))))
+           select new CutStones(members, LocalText.Of("Stones of {0}", profile).Local,
+               pieces.Choose(static piece => piece.Loose).Strict(), pieces.Choose(static piece => piece.Block).Strict(),
                rows.Map(static row => row.Stone.Unit.Placed(0d, row.Stone.Bay.Length) with { Depth = row.Stone.Through.Length }).Strict());
 
-    private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
-        => from placed in ObjectEdits.Add(doc, pieces)
-           from unique in IO.lift(() => name.Unused(taken => doc.Groups.FindName(taken) is not null))
+    private static IO<Seq<Guid>> Loosened(RhinoDoc doc, CutStones stones)
+        => from loose in ObjectEdits.Add(doc, stones.Loose)
+           from blocks in Instances.Place(doc, stones.Blocks)
+           let placed = (loose + blocks).Strict()
+           from unique in IO.lift(() => stones.Name.Unused(taken => doc.Groups.FindName(taken) is not null))
            from grouped in Groups.Add(doc, new GroupSpec(unique, new ObjectTarget.Ids(placed)))
-           from removed in source.IterM(original => Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)))
+           from removed in stones.Source.IterM(original => Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)))
            select placed;
 
     private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume, Func<ObjectAttributes, Fin<Unit>> described)

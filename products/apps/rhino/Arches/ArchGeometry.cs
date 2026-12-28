@@ -7,6 +7,7 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -37,6 +38,23 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
             Point3d at = Bay.At(corner.Position) + depth * Bay.Inward;
             return Seq(at.X, at.Y, at.Z, corner.Bulge);
         })).Strict();
+
+    internal (DefinitionMetadata Definition, Rhino.Geometry.Plane Frame) Form(int layer, double tolerance) {
+        Complex along = Complex.FromPolarCoordinates(1d, Unit.Along.Phase);
+        Rhino.Geometry.Plane face = Bay.Facing;
+        Rhino.Geometry.Plane frame = new(Bay.At(Unit.Middle) + Through.T0 * Bay.Inward, along.Real * face.XAxis + along.Imaginary * face.YAxis,
+            along.Real * face.YAxis - along.Imaginary * face.XAxis);
+        Seq<double> ends = Seq(Through.T0, Through.T1).Bind(depth => {
+            ArcPolygon profile = Bay.Ring.ForAll(static ring => ring.Square) ? Unit.Face : Bay.Splayed(Unit.Face, depth);
+            return profile.Shell.Cons(profile.Holes).Bind(ring => ((double)ring.Count).Cons(ring.Bind(corner => {
+                Complex at = Bay.Length * (corner.Position - Unit.Middle) / along;
+                return Seq(Snapped(at.Real), Snapped(at.Imaginary), corner.Bulge);
+            })));
+        });
+        return (InstanceSeries.Measured("Stone", Seq((double)layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
+
+        double Snapped(double value) => double.Round(2d * value / tolerance) * tolerance / 2d;
+    }
 
     public Key Identity(int row)
         => new Key.Path([new Key.Ordinal((uint)row), new Key.Ordinal(unchecked((uint)Unit.Address.Course)), new Key.Ordinal(unchecked((uint)Unit.Address.Place)),

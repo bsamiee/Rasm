@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
@@ -9,27 +10,39 @@ namespace MaterialStudio.Delivery;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+internal sealed record WallPart(string Wall, GeometryBase Shape) {
+    public Option<Func<ObjectAttributes, bool>> Drawn { get; init; }
+    public Option<(string Name, Seq<Transform> Places)> Block { get; init; }
+}
+
 internal sealed record WallGeometry(string LayerName, string Mark) {
     public Seq<Step<Layer>> Style { get; init; }
 
-    internal IO<int> Replace(RhinoDoc doc, Seq<string> walls, Seq<(string Wall, Seq<(GeometryBase Shape, Option<Action<ObjectAttributes>> Drawn)> Parts)> made)
+    internal IO<int> Replace(RhinoDoc doc, Seq<string> walls, Seq<WallPart> made)
         => from layer in Layers.Table.Put(doc, LayerName, Style)
            let targets = walls.ToFrozenSet(StringComparer.Ordinal)
            from earlier in ObjectTarget.UserString(Mark).In(doc)
-           let stale = earlier.Filter(part => Conversions.Present(part.Attributes.GetUserString(Mark)).Exists(targets.Contains)).Map(static part => part.Id).Strict()
-           from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           from added in made.Filter(static wall => !wall.Parts.IsEmpty).Strict().MapM(wall => (
-               from pairs in wall.Parts.MapM(part => Tagged(doc, layer.Index, wall.Wall, part))
+           let stale = earlier.Filter(part => Conversions.Present(part.Attributes.GetUserString(Mark)).Exists(targets.Contains)).Strict()
+           let prior = toHashSet(stale.OfType<InstanceObject>().Select(static part => part.InstanceDefinition)
+               .Where(definition => definition.Description == Mark).Select(static definition => definition.Id))
+           from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static part => part.Id).Strict()), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
+           let groups = toSeq(made.Choose(part => part.Block.Map(block => (block.Name, block.Places, Part: part))).GroupBy(static row => row.Name, StringComparer.Ordinal)).Strict()
+           from series in groups.MapM(group => toSeq(group).MapM(row => Tagged(doc, layer.Index, row.Part).Map(attributes => (row.Places, Attributes: attributes)))
+               .Map(sets => new InstanceSeries(new DefinitionMetadata(group.Key) { Description = Mark }, group.First().Part.Shape, layer.Index, sets)))
+           from placed in Instances.Place(doc, series)
+           from added in toSeq(made.Filter(static part => part.Block.IsNone).GroupBy(static part => part.Wall)).MapM(group => (
+               from pairs in toSeq(group).MapM(part => Tagged(doc, layer.Index, part).Map(attributes => new GeometryPair(part.Shape, Some(attributes))))
                from added in ObjectEdits.Add(doc, pairs)
                select added.Count).Bracket())
-           select added.Sum(identity);
+           from removed in unless(prior.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>
+               graph.Removable(prior, []).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
+           select added.Sum(identity) + placed.Count;
 
-    private IO<GeometryPair> Tagged(RhinoDoc doc, int layer, string wall, (GeometryBase Shape, Option<Action<ObjectAttributes>> Drawn) part)
+    private IO<ObjectAttributes> Tagged(RhinoDoc doc, int layer, WallPart part)
         => from attributes in use(doc.CreateDefaultAttributes)
            from tagged in Calls.Accepted(() => {
                attributes.LayerIndex = layer;
-               _ = part.Drawn.Iter(drawn => drawn(attributes));
-               return attributes.SetUserString(Mark, wall);
+               return attributes.SetUserString(Mark, part.Wall) && part.Drawn.ForAll(draw => draw(attributes));
            })
-           select new GeometryPair(part.Shape, Some(attributes));
+           select attributes;
 }

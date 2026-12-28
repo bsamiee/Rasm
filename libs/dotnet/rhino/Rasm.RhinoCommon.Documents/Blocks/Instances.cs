@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -17,6 +18,24 @@ public enum BlockEntry {
     None = 0,
     Keep = 1 << 0,
     Open = 1 << 1,
+}
+
+[Description("One shape in local coordinates. Each set of placements gives the shape its color and material through the instance")]
+public sealed record InstanceSeries(DefinitionMetadata Metadata, GeometryBase Shape, int Layer, Seq<(Seq<Transform> Places, ObjectAttributes Attributes)> Sets) {
+    public static DefinitionMetadata Measured(string kind, Seq<double> measures)
+        => new($"{kind} {ContentKeys.Of(kind, hash => hash.Rows(measures, static (held, number) => held.Number(number))):x32}");
+
+    internal IO<Guid> Definition(RhinoDoc doc)
+        => Definitions.Find(doc, Metadata.Name).Bind(found => found.Match(
+            Some: static held => IO.pure(held.Id),
+            None: () => use(() => new ObjectAttributes {
+                LayerIndex = Layer,
+                ColorSource = ObjectColorSource.ColorFromParent,
+                MaterialSource = ObjectMaterialSource.MaterialFromParent,
+                LinetypeSource = ObjectLinetypeSource.LinetypeFromParent,
+                PlotColorSource = ObjectPlotColorSource.PlotColorFromParent,
+                PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromParent,
+            }).Bind(style => Definitions.Add(doc, Metadata, Point3d.Origin, [new GeometryPair(Shape, style)])))).Bracket();
 }
 
 public sealed record PlacedObject(RhinoObject Object, Transform Placement, Seq<InstanceObject> Within) {
@@ -129,6 +148,12 @@ public static partial class Instances {
 
     // --- [PLACEMENT]
 
+    public static IO<Seq<Guid>> Place(RhinoDoc doc, Seq<InstanceSeries> series)
+        => Commits.Write(doc, series.MapM(row =>
+            from definition in row.Definition(doc)
+            from sets in row.Sets.MapM(set => Place(doc, definition, set.Places, attributes: Some(set.Attributes)))
+            select sets.Flatten().Strict()).Map(static ids => ids.Flatten().Strict()));
+
     public static Fin<Seq<Step<ObjectAttributes>>> Filled(HashMap<string, string> values)
         => Calls.Each(toSeq<(string Key, string Value)>(values), static (entry, index) =>
             Fault.Unless(!string.IsNullOrWhiteSpace(entry.Key), RhinoReason.Unqualified, entry.Key, index)
@@ -174,13 +199,13 @@ public static partial class Instances {
         Editing edit = new(attributes, geometry, AtomHashMap<Variation, Guid>());
         return Commits.Write(doc,
             from shaped in geometry.Traverse(steps => ObjectEdits.Edit(doc, objects, steps)).As()
-             from styled in ObjectEdits.Attributes(doc, objects, attributes)
-             from varied in toSeq(parts.GroupBy(static piece => piece.Owner.Id)
-                     .Select(static owned => (Owner: owned.Key, Variation: Variation.Of(toSeq(owned).Map(static piece => (piece.Within, piece.Object.Id)).Strict())))
-                     .GroupBy(static row => row.Variation, static row => row.Owner))
-                 .IterM(alike => Varied(doc, alike.Key, alike.Count(), edit).Bracket().Bind(definition =>
-                     unless(definition == alike.Key.Definition, ReplaceDefinition(doc, new ObjectTarget.Ids(toSeq(alike).Strict()), definition).Map(unit)).As()))
-             select varied);
+            from styled in ObjectEdits.Attributes(doc, objects, attributes)
+            from varied in toSeq(parts.GroupBy(static piece => piece.Owner.Id)
+                    .Select(static owned => (Owner: owned.Key, Variation: Variation.Of(toSeq(owned).Map(static piece => (piece.Within, piece.Object.Id)).Strict())))
+                    .GroupBy(static row => row.Variation, static row => row.Owner))
+                .IterM(alike => Varied(doc, alike.Key, alike.Count(), edit).Bracket().Bind(definition =>
+                    unless(definition == alike.Key.Definition, ReplaceDefinition(doc, new ObjectTarget.Ids(toSeq(alike).Strict()), definition).Map(unit)).As()))
+            select varied);
     }
 
     private sealed record Editing(
@@ -232,8 +257,8 @@ public static partial class Instances {
             })
             from baked in Commits.Write(doc,
                 from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
-                 from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
-                 select added)
+                from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
+                select added)
             select baked).OnMainThread;
 
     private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>> edits)
