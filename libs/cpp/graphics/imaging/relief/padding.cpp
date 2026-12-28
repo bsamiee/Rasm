@@ -8,6 +8,7 @@
 #include <expected>
 #include <optional>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "domain.h"
@@ -43,15 +44,6 @@ struct Tile_side {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [ARGUMENTS]
-
-auto textures(std::uint32_t first, const std::vector<Resource>& planes, scheduling_access access = scheduling_access_read) {
-    return std::views::enumerate(planes) | std::views::transform([=](const auto& entry) {
-        const auto& [index, resource] = entry;
-        return texture(first + static_cast<std::uint32_t>(index), resource, access);
-    }) | std::ranges::to<std::vector>();
-}
 
 // --- [REFUSALS]
 
@@ -93,32 +85,26 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto here = side(mask, imaging_padding_role_planes);
     const auto outputs = each_plane([&](std::uint32_t index) { return wanted(index) ? plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)) : Resource::none; });
 
-    // --- [NEAREST]
-
-    plan.add({.function = nearest.at(asked.numbers), .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-        std::views::concat(textures(0U, outputs, scheduling_access_written), textures(relief_planes, here.planes), std::views::single(storage(0U, here.sites))) | std::ranges::to<std::vector>(),
-        {.records = {Record{asked}}});
-
-    // --- [CONTINUATIONS]
-
-    const auto continue_charts = [&](std::uint32_t count) {
+    const auto pass = [&](const char* function, std::array<std::uint32_t, 3> grid, scheduling_access access, const Tile_side& there, const imaging_padding& settings, Resource rows) {
+        const auto bound = [](std::uint32_t first, const std::vector<Resource>& planes, scheduling_access use) static {
+            return std::views::zip_transform([=](std::uint32_t slot, Resource held) { return texture(slot, held, use); }, std::views::iota(first), planes);
+        };
+        std::vector arguments{texture(2U * relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)};
+        arguments.append_range(bound(0U, outputs, access));
+        arguments.append_range(bound(relief_planes, here.planes, scheduling_access_read));
+        arguments.append_range(bound(2U * relief_planes + 1U, there.planes, scheduling_access_read));
+        plan.add({.function = function, .grid = {grid[0], grid[1], grid[2]}, .cut = scheduling_axis_flags_all}, std::move(arguments), {.records = {Record{settings}}});
+    };
+    pass(nearest.at(asked.numbers), {request.width, request.height, 1U}, scheduling_access_written, {}, asked, Resource::none);
+    std::ranges::for_each(asked.continuations > 0U ? std::optional{asked.continuations} : std::nullopt, [&](std::uint32_t count) {
         const bool leaves = plan.holds(imaging_padding_role_far_mask);
         const auto there = leaves ? side(plan.required(imaging_padding_role_far_mask, whole), imaging_padding_role_far_planes) : here;
-        const auto rows = plan.required(imaging_padding_role_continuations, buffer(count * sizeof(imaging_continuation)));
         auto carried = asked;
         carried.beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)};
-        plan.add({.function = continued.at(asked.numbers), .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            std::views::concat(textures(0U, outputs, scheduling_access_updated),
-                textures(relief_planes, here.planes),
-                textures(2U * relief_planes + 1U, there.planes),
-                std::array{texture(2U * relief_planes, mask), storage(0U, here.sites), storage(2U, rows), storage(3U, there.sites)})
-                | std::ranges::to<std::vector>(),
-            {.records = {Record{carried}}});
-    };
-    std::ranges::for_each(asked.continuations > 0U ? std::optional{asked.continuations} : std::nullopt, continue_charts);
+        const auto rows = plan.required(imaging_padding_role_continuations, buffer(count * sizeof(imaging_continuation)));
+        pass(continued.at(asked.numbers), {count, 1U, 1U}, scheduling_access_updated, there, carried, rows);
+    });
     return plan;
-}
-
 }
 
 // --- [INTERFACE]
