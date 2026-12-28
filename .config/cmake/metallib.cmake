@@ -31,7 +31,7 @@ function(compile_metal units includes)
         add_custom_command(
             OUTPUT "${air}"
             COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${textures}" "${unit}" "${air}" "${arguments}"
-            DEPENDS "${unit}" "${CMAKE_SOURCE_DIR}/${metal_config}" ${driver_sources} ${texture_sources}
+            DEPENDS "${unit}" "${metal_config}" ${driver_sources} ${texture_sources}
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -71,7 +71,8 @@ function(target_metallib target)
     endif()
 
     set(metal_config .config/metal.cfg)
-    set(metal_options --config ${metal_config} "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(metal_options --config "${metal_config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    cmake_path(ABSOLUTE_PATH metal_config BASE_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     # --- [COMPILATION]
 
@@ -133,7 +134,7 @@ function(target_metallib target)
         BYPRODUCTS "$<${released}:${output}sym>"
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
-        DEPENDS ${air_files} ${linked} "${CMAKE_SOURCE_DIR}/${metal_config}" ${driver_sources} ${codegen}
+        DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )

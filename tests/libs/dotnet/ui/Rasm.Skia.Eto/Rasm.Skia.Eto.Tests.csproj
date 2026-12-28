@@ -35,8 +35,8 @@
 
     <ItemGroup Label="Windows Peer Assemblies" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <_WpfPeerBase Include="PresentationCore.dll;PresentationFramework.dll;System.Xaml.dll;UIAutomationProvider.dll;UIAutomationTypes.dll" />
-        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
-        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity)')" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
+        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RuntimeTargetFramework)/WindowsBase.dll" Private="false" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
+        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RuntimeTargetFramework)/%(Identity)')" Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Sources">

@@ -13,8 +13,8 @@
 
     <PropertyGroup Label="Target Frameworks">
         <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks>
-        <TargetFrameworks Condition="'$(SupportedPlatforms)' == '' or $(SupportedPlatforms.Contains('Windows'))">$(TargetFrameworks);$(RepoTargetFramework)-windows</TargetFrameworks>
+        <TargetFrameworks>$(RuntimeTargetFramework)</TargetFrameworks>
+        <TargetFrameworks Condition="'$(SupportedPlatforms)' == '' or $(SupportedPlatforms.Contains('Windows'))">$(TargetFrameworks);$(RuntimeTargetFramework)-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
         <RuntimeIdentifier Condition="'$(TargetFramework)' == ''" />
         <RuntimeIdentifiers Condition="'$(TargetFramework)' == ''" />

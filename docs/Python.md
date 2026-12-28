@@ -45,7 +45,7 @@ Placement rules:
 - Root `pyproject.toml` holds every checker and formatter table (`mypy`, `refurb`, `ruff`, `ty`, `vulture`, `pytest`, `tombi`)
 - Blender root holds its own `[tool.uv]`, `[tool.ty]`, and `dev`, `test`, `bench` groups, as uv and ty read no table above a root
 - Members hold `[tool.hatch.*]`, and `[tool.uv] cache-keys` beside a build hook
-- Root `[dependency-groups]` field groups (`core`, `arrays`, `typography`) list every third-party package of root members, stubs beside runtimes
+- Root `[dependency-groups]` groups third-party packages by field, with stubs beside runtimes
 - Blender members name third-party packages directly, and Blender `dev` lists their stubs
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
 - `rasm-records` states the bounds of `expression`, `msgspec` and `numpy` for every package depending on it
@@ -133,8 +133,8 @@ Distribution rules:
 - `dev-mode-dirs` names a projection root with a link from the import path to the project. The editable `.pth` lists only that root
 - Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path. Both backends refuse a source folder outside the project
 - Every import package holds `py.typed`, which mypy reads on siblings it reaches through their `.pth`
-- Packaged members state the oldest Python they run on, which becomes wheel metadata and tag. The Blender root alone pins Blender’s minor. A command installed from its lock (`products/cli/mahak`) pins it too, as `uv tool install` picks the interpreter from it, and so does `rasm-blender-host`, whose compiled dependencies load inside Blender
-- Blender root `[tool.uv.sources]` rows `{ workspace = "../../.." }` name the distributions both roots install. uv finds the sources of a member by walking up from its folder. A member outside `libs/python/blender` therefore states the row itself for a distribution no package inside names (`rasm-cli` in Mahak)
+- Packaged members state the oldest Python they run on, which becomes wheel metadata and tag. The Blender root, its host runner, the nodes package and the command installed from that lock pin Blender’s minor
+- Blender root `[tool.uv.sources]` rows `{ workspace = "../../.." }` select members of the outer workspace. uv finds sources by walking up from a member, so `products/cli/mahak` names its outer workspace dependencies in its own manifest
 - `classifiers` holds `Private :: Do Not Upload`, and stub distributions add `Typing :: Stubs Only`, the classifiers `@rasm/nx-python` reads
 - `[build-system]` names `hatchling` under the lower-bound rule of dependencies, and a build hook adds each package it imports and exact pins of its generator inputs
 - Root `LICENSE` covers private members, which hold no `license`, `authors`, `readme`, `[project.urls]`, `LICENSE`, or `README.md`
@@ -143,21 +143,10 @@ Distribution rules:
 - `[project.scripts]` points to the defining module's callable. Consumers import library operations from their defining modules
 - `[project.entry-points]` declares plugins. Use explicit host loading for plugins that import modules only the host supplies
 - Native stub builds use `hatch_build.py` to read bindings installed for the build interpreter and package their `-stubs` import directories
-- `imaging-stubs` belongs to the root workspace. Blender installs it by path as a wheel tagged with the generating interpreter
-
-Blender workspace members
-
+- `libs/python/graphics/imaging-stubs` belongs to the outer workspace. Blender installs it by path as a wheel tagged with the generating interpreter and owns its suite under `tests/libs/python/graphics/imaging-stubs`
 - `*/*` in `libs/python/blender/pyproject.toml` takes in every package of every [category](architecture/Python.md#01-categories). Its `exclude` names the folders that hold no package
-- `authoring/nodes` builds `rasm-blender-nodes`. Its editable link and wheel both expose `rasm.nodes`
-- `rasm-blender-blend-files[pack]` traces file dependencies, and `[addon]` registers file handlers and an extension’s asset library. Blender supplies its own USD and MaterialX bindings
-- USD import and export take material hooks as arguments, which an extension depending on `rasm-blender-materials` passes (`import_hook`, `export_hook`)
-- `rasm-textures[materialx]` reads standalone MaterialX documents. Its `metal` extra enables macOS rendering
-- `rasm-rasters[denoise]` supplies Open Image Denoise
-- `rasm-render-jobs` alone names outputs and exchanges files with a worker. `[supervision]` runs and watches workers, and `[notices]` sends messages about a queue
-- `rasm-blender-addons[telemetry]` exports traces and logs of an extension
-- `rasm-blender-image-data[addon]` adds registration for installing and restoring color configurations
 
-Blender extension manifests:
+Blender extension manifests
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
 - `blender_manifest.toml` holds `version` and `license`. The extension’s `pyproject.toml` states `version = "0.0.0"`, as uv builds a member to read a `dynamic` version
 - Manifests a uv root owns state no `platforms` and no `[build]` table, as `pack` derives both from its lock
@@ -190,7 +179,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [12]   | `environments`, `required-environments`                    | Both roots             | CPython platforms, and the oldest macOS of a pack |
 |  [13]   | `default-groups = ["dev", "test"]`                         | Both roots             | Checkers and test plugins in every `.venv`       |
 |  [14]   | `constraint-dependencies`                                  | Blender root           | Versions Blender bundles, wherever requested     |
-|  [15]   | `[tool.uv.workspace] exclude = ["**/blender*"]`            | Root                   | Blender folders outside root member globs        |
+|  [15]   | `[tool.uv.workspace] exclude`                              | Root                   | Blender members outside the outer workspace      |
 |  [16]   | `strict`, `disallow_any_*`, `warn_unreachable`             | Root `[tool.mypy]`     | Strict checks ty lacks                           |
 |  [17]   | `disable_error_code`, `enable_error_code`                  | Root `[tool.mypy]`     | Codes ty or Ruff own off                         |
 |  [18]   | `num_workers = "auto"`, `platform = "darwin"`              | Root `[tool.mypy]`     | Parallel mypy, one judged platform on every host |
@@ -200,7 +189,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`           | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
 |  [23]   | `ban-relative-imports = "all"`                             | Root `[tool.ruff]`     | Full import paths outside Blender extensions     |
 |  [24]   | `cache-dir`, `src`                                         | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
-|  [25]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Every rule at error on every platform            |
+|  [25]   | `rules.all = "error"`, one run per `environments` platform | Both roots `[tool.ty]` | Errors by default with inference exceptions      |
 |  [26]   | `project-manager` `uv`                                     | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
 |  [27]   | `respect-type-ignore-comments = false`                     | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
 |  [28]   | `return-type-inference = "always"`                         | Both roots `[tool.ty]` | Inferred returns of unannotated functions        |
@@ -270,7 +259,7 @@ Inference rules:
 - Each tool runs with the dependency group of its member or uv root whose closure holds it, and a tool outside every group gets no target
 - Members holding `blender_manifest.toml` or reaching a local distribution holding one are hosted and get no `test` or `bench`
 - Hosted suites at `tests/<extension path>` join `test-host` without configuration, and others need a `suites` row in `.config/nx.json`
-- `suites` row `ui: true` adds configuration `ui` to `test-host` and `viewport` to `bench`
+- Hosted `bench` offers `gpu` for Cycles measurements and `viewport` for runs with a display
 - Task hashes hold the lock, the interpreter version and projection link targets
 - Locked runs (ty, pytest) add the platform, uv's version, each workspace manifest and `UV_*` variables deciding a resolution
 - Pytest adds compiler variables where its environment compiles a package
@@ -287,7 +276,7 @@ Diagnostic coverage:
 
 Commands:
 - `nx check <member>` / `nx check rasm` / `nx check rasm-blender-workspace` -> runs member checkers, or lock check and ty over one root
-- `nx test <suite>` / `nx test-host <suite> -c ui` -> runs a portable suite, or a hosted suite in a visible Blender window
+- `nx test <suite>` / `nx test-host <suite>` -> runs a portable or hosted suite. The Blender harness selects a window for cases that request the `window` fixture
 - `nx build <member>` / `nx pack <extension>` -> writes a wheel and sdist, or extension archives
 - `nx upgrade rasm` / `nx upgrade rasm-blender-workspace` -> moves every version of the root or Blender lock and the script locks under it forward
 - `uv run --project libs/python/blender --package <name> <command>` -> runs a command in a Blender root member from the repository root
@@ -305,11 +294,10 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `blender-pytest` installs the archive in an isolated offline profile. Blender starts pytest with `-p rasm.blender_host.plugin`
 - `test-host` launches pytest from an environment its suite owns, which later launches reuse. Each launch gets its own profile, `HOME`, and extensions
-- The limit of a test ends it when it hangs without a window. A watch outside the interpreter ends Blender at twice the limit, which is what stops a windowed one. The next Blender runs the remaining cases. Only measured sessions have a deadline
-- `test-host` prints the Blender log and pytest and crash reports, then removes its folder
+- A watchdog ends Blender at twice a case’s timeout, including cases blocked in native code. A fresh Blender runs the remaining cases. Measured sessions also have a default deadline
+- `test-host` requires a pytest XML report with no skipped cases. The runner retains failure logs and crash reports
 - Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep the last run's evidence. `workers/<n>/` in it holds the log and native stack of each Blender, and the folders and scenes of its failed cases
-- `test-host` divides a suite's cases among Blenders running at once, one per 2 threads of its weight, so a case that ends its Blender fails alone
-- Suites get at most one Blender per `test_*.py` below their manifest, and configuration `ui` runs one
+- `test-host` divides cases across sessions according to Nx parallelism, up to one Blender per `test_*.py` file
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 
@@ -349,7 +337,7 @@ Add a library:
 2. For a Blender package, use `libs/python/blender/<category>/<name>/`
 3. Link `.config/python/<distribution>/rasm/<package>` by relative path. For `rasm.nodes`, use `../../../../libs/python/blender/authoring/nodes`
 4. Add `<distribution> = { workspace = true }` to its root's `[tool.uv.sources]`
-5. For a distribution both roots install, declare `requires-python`, its folder in Ruff `per-file-target-version`, and the Blender root `{ workspace = "../../.." }` row
+5. For a distribution both roots install, declare `requires-python`, its folder in Ruff `per-file-target-version`, and a `{ workspace = "../../.." }` source where uv resolves the dependency
 6. Run `uv lock` in each root it joins, then `dev-setup uv` or `dev-setup blender`, and commit manifests, link, and locks
 
 Add a command-line product:
