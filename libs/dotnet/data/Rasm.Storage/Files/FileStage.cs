@@ -57,7 +57,8 @@ internal sealed class FileStage {
            from found in NativeFiles.OffUi(IO.lift(() => shared.Bind(static row => toSeq(Directory.EnumerateFiles(row.Folder, "*", SearchOption.AllDirectories))
                    .Map(file => (Staged: file, Target: Path.Join(row.Target.To(), Path.GetRelativePath(row.Folder, file)))).Strict())
                .Traverse(static file => (FilePath.From(file.Staged), FilePath.From(file.Target)).Apply(static (staged, target) => (Staged: staged, Target: target)).As()).As()))
-           let siblings = found.Filter(file => !written.Exists(path => path == file.Staged)).Strict()
+           let staged = toHashSet(written)
+           let siblings = found.Filter(file => !staged.Contains(file.Staged)).Strict()
            from folders in NativeFiles.OffUi(IO.lift(() => siblings.Map(static file => file.Target.Folder).Distinct().Iter(static folder => ignore(Directory.CreateDirectory(folder)))))
            select siblings;
 
@@ -79,8 +80,7 @@ internal sealed class FileStage {
     private IO<FilePath> Placed(FilePath target, BlobSource.PathWriter native) {
         string name = Path.GetFileName(native.Suffix.Fold(target, static (path, suffix) => path.With(suffix)).To());
         return native.Output switch {
-            PathOutput.File => Folder(target.Folder, shared: false).Bind(folder => IO.lift(FilePath.From(Path.Join(folder.To(), name)))),
-            PathOutput.WithSiblings => Folder(target.Folder, shared: true).Bind(folder => IO.lift(FilePath.From(Path.Join(folder.To(), name)))),
+            PathOutput.File or PathOutput.WithSiblings => Folder(target.Folder, native.Output is PathOutput.WithSiblings).Bind(folder => IO.lift(FilePath.From(Path.Join(folder.To(), name)))),
             PathOutput.RelativeToFolder => Beside(target.Folder, (native.Suffix | target.Extension).IfNone(Temporary)),
         };
     }

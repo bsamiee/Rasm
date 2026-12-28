@@ -47,22 +47,25 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
             from token in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
             let rows = found.Filter(row => partition.ForAll(stated => string.Equals(row.Partition, stated, StringComparison.Ordinal))).Strict()
             let lapsed = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt <= at).Map(row => row.Reopened(at)).Strict()
-            let active = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt > at).Strict()
+            let active = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt > at)
             let picked = Picked(lapsed + rows.Filter(row => row.VisibleAt <= at), active, count, maxActive)
-            from reopened in lapsed.Filter(row => !picked.Exists(taken => taken.Id == row.Id)).IterM(row => Written(folder, row))
+            let claimed = toHashSet(picked.Map(static row => row.Id))
+            from reopened in lapsed.Filter(row => !claimed.Contains(row.Id)).IterM(row => Written(folder, row))
             from leases in picked.Map(row => row.Leased(worker, token, at, lease)).MapM(row => Written(folder, row).Map(_ => row.Held(token)))
             select leases);
 
     private static Seq<WorkRow> Picked(Seq<WorkRow> due, Seq<WorkRow> active, int count, Option<int> maxActive) {
-        HashMap<string, int> held = active.Fold(HashMap<string, int>(), static (counts, row) => counts.AddOrUpdate(row.Partition, counts.Find(row.Partition).IfNone(0) + 1));
-        return toSeq(due.Filter(static row => row.Status is WorkStatus.Ready && !row.CancelRequested && row.Attempts < row.MaxAttempts)
-                .OrderByDescending(static row => row.Priority).ThenBy(static row => row.VisibleAt).ThenBy(static row => row.Id))
-            .Fold((Rows: Seq<WorkRow>(), Held: held), (state, row) => {
-                int taken = state.Held.Find(row.Partition).IfNone(0);
-                return state.Rows.Count < count && maxActive.ForAll(limit => taken < limit)
-                    ? (state.Rows.Add(row), state.Held.AddOrUpdate(row.Partition, taken + 1))
-                    : state;
-            }).Rows;
+        Seq<WorkRow> ordered = toSeq(due.Filter(static row => row.Status is WorkStatus.Ready && !row.CancelRequested && row.Attempts < row.MaxAttempts)
+            .OrderByDescending(static row => row.Priority).ThenBy(static row => row.VisibleAt).ThenBy(static row => row.Id));
+        return maxActive.Match(
+            Some: limit => ordered.FoldWhile(
+                (Rows: Seq<WorkRow>(), Held: LanguageExt.HashMap.createRange(active.CountBy(static row => row.Partition, StringComparer.Ordinal))),
+                (state, row) => state.Held.Find(row.Partition).IfNone(0) switch {
+                    var taken when taken < limit => (state.Rows.Add(row), state.Held.AddOrUpdate(row.Partition, taken + 1)),
+                    _ => state,
+                },
+                step => step.State.Rows.Count < count).Rows,
+            None: () => ordered.Take(count).Strict());
     }
 
     internal Fin<Execution<LeaseTransition>> Apply(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
