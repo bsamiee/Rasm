@@ -1,7 +1,9 @@
 #pragma once
 
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/nucleation.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
@@ -29,6 +31,19 @@ typedef struct material_preference {
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between rich places") USUAL(0.02F, 2.0F);
 } material_preference;
 
+typedef struct material_line_source {
+    material_guide distance PARAMETER(parameter_unit_meter,
+        0.0F,
+        1000.0F,
+        "Distance from a crack, a stroke or the edge of a place that was scraped, from which it spreads at the speed of its sites. No line where it follows nothing");
+    material_guide arrival PARAMETER(parameter_unit_one, 0.0F, 1000000.0F, "Dose at which the line opens, or at which a solver says a place is reached. From the start where it follows nothing");
+#ifdef __METAL_VERSION__
+    auto stated() const -> bool { return distance.stated() || arrival.stated(); }
+
+    auto entry(const Surface_state held, const Dual<2> rate, const float speed) const -> Front_entry;
+#endif
+} material_line_source;
+
 typedef struct material_fronts {
     material_preference preference MEANING("Where growth starts first and runs fastest");
     nucleation_sites sites MEANING("Where it starts and how it spreads from there");
@@ -37,7 +52,11 @@ typedef struct material_fronts {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the ground bends paths and borders aside over one grain") USUAL(0.0F, 0.02F);
     uint32_t seed MEANING("Draw of the sites");
     float scoring PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Longest starting cut over the site spacing along the drift, 0 for point sources");
+    material_guide starts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sites that start, read where each one stands, as under a brush. All of them where it follows nothing");
+    material_line_source line MEANING("A line it also spreads from");
 #ifdef __METAL_VERSION__
+    auto active() const -> bool { return line.stated() || metal::min(sites.spacing, sites.speed) > 0.0F; }
+
     auto operator()(const Surface_state held, const Dual<2> dose, const Front_entry entry) const -> Front;
     auto operator()(const Surface_state held, const Dual<2> dose, const float edge_delay = 0.0F) const -> Front;
     auto within(const nucleation_sites others, const uint index) const -> material_fronts;
@@ -45,7 +64,7 @@ typedef struct material_fronts {
 #endif
 } material_fronts;
 
-static_assert(sizeof(material_preference) == 52U && sizeof(material_fronts) == 104U && alignof(material_fronts) == 8U);
+static_assert(sizeof(material_preference) == 52U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 320U && alignof(material_fronts) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -60,18 +79,48 @@ struct Unit_fields {
     auto operator[](const int lane) const -> Dual<2> { return along(field.relief(lane), at) * scale; }
 };
 
+struct Ground_noise {
+    float2 point;
+    metal::float2x2 pixel;
+    Lattice_repeat grid;
+    metal_octaves_parameters spectrum;
+    float gain;
+    uint seed;
+
+    static auto over(const Surface_location at, const float2 wavelength, const float hurst, const uint seed, const float2 period, const float octaves = 12.0F) -> Ground_noise {
+        const float keep = metal::exp2(-hurst);
+        const float2 longest = metal::max(wavelength, finest_relief);
+        const float detail = metal::min(metal::log2(metal::min(longest.x, longest.y) / finest_relief), octaves - 1.0F);
+        const float gain = summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
+        return {at.point.xy, metal::float2x2(at.dx.xy, at.dy.xy), Lattice_repeat::fitted(period, longest), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}, gain, seed};
+    }
+
+    auto operator[](const int lane) const -> Dual<2> {
+        const auto wave = fbm(branch(seed, uint(lane)), spectrum).tiled(int2(grid.count)).scaled(1.0F / grid.pitch);
+        return with<&Dual<2>::variance>(wave(point, pixel).pulled_back(pixel) * gain, 0.0F);
+    }
+};
+
 struct Front_ground {
     Nucleation field;
     Dual<2> rate;
-    Unit_fields bends;
-    float grain;
+    material_guide starts;
+    Surface_location at;
+    float2 waves;
+    float2 period;
+
+    auto started() const -> float { return starts.stated() ? metal::saturate(starts(at).value) : 1.0F; }
+
+    auto colony(const int3 site) const -> Colony {
+        const Colony drawn = field.colony(site);
+        const auto closed = [&] { return field.rank(site) >= starts.mean(field.standing(drawn), metal::float2x2(0.0F)); };
+        return starts.stated() && closed() ? with<&Colony::wait>(drawn, nucleation_never) : drawn;
+    }
 
     auto strayed(const int size) const -> Dual<2> {
-        const auto& sites = field.sites;
-        const auto smoothed = [&] {
-            return Unit_fields{wander(bends.at.point, grain, growth_hurst, 1.0F, metal::max(bends.at.footprint(), metal::ldexp(grain, -size)), branch(field.seed, 2U)), bends.at, bends.scale}[2];
-        };
-        return sites.raggedness > 0.0F ? (size > 0 ? bends[2] - smoothed() : bends[2]) * (sites.raggedness * sites.spacing * metal::exp2(-growth_hurst * float(size))) : Dual<2>();
+        const float scale = metal::ldexp(1.0F, -size);
+        const auto noise = [&] { return Ground_noise::over(at, waves * scale, growth_hurst, branch(field.seed, 2U), period)[2 + size]; };
+        return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * field.sites.spacing * scale) : Dual<2>();
     }
 };
 
@@ -97,14 +146,17 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     return Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(metric.slope[axis], at.differential(frame * float3(metric.curvature[axis], 0.0F))); });
 }
 
-static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed) -> Dual<2> {
+[[gnu::always_inline]] static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed) -> Dual<2> {
     constexpr float strongest = 0.25F * float(FLT_MAX_EXP) * M_LN2_F;
     const auto around = held.surroundings;
     const float closeness = safe_div(1.0F, preference.reach);
     const Surface_shape shape = held.shape(preference.reach);
     const auto facing = [&] {
+        const float3 up = around.facing * float3(-1.0F, -1.0F, 1.0F);
+        const float3 outward = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
+        const float3 toward = metal::cross(outward, up) * preference.facing.x - up * preference.facing.y + outward * preference.facing.z;
         const auto tilt = around.finest > 0.0F ? Dual_vector<2, 2>{{{shape.slope.x, shape.slope.y}}} : slope_field(held.site, held.height);
-        return (preference.facing.z - dot(tilt, float3(preference.facing).xy)) / sqrt(1.0F + length_squared(tilt));
+        return (toward.z - dot(tilt, toward.xy)) / sqrt(1.0F + length_squared(tilt));
     };
     const float2 bend = metal::saturate(float2(shape.convexity.x, -shape.convexity.y) * preference.reach);
     const float near = preference.seam * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), preference.reach, -INFINITY));
@@ -115,7 +167,8 @@ static inline auto growth_rate(const material_preference preference, const Surfa
     const Dual<2> fed = max(saturated_share(around.loose * closeness), held.deposit);
     const Dual<2> pull = min(held.edge, 0.0F).mapped(near, near * closeness, near * closeness * closeness) + soaked * preference.moisture + fed * preference.soil + exposure
                          + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
-    const Dual<2> placed = preference.clustering * preference.cluster > 0.0F ? pull + unit_fields(held.site, preference.cluster, growth_hurst, seed)[0] * preference.clustering : pull;
+    const auto clustered = [&] { return Ground_noise::over(held.site, preference.cluster, growth_hurst, seed, held.period.length)[0] * preference.clustering; };
+    const Dual<2> placed = preference.clustering * preference.cluster > 0.0F ? pull + clustered() : pull;
     return exp(max(min(placed, strongest), -strongest));
 }
 
@@ -125,32 +178,43 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     return {.sites = others, .grain = grain, .wander = wander, .seed = branch(seed, index)};
 }
 
-inline auto material_fronts::drawn(const Surface_state held) const -> Front_ground {
-    const Nucleation field = Nucleation::laid(sites, seed, drift, scoring, held.period.length);
+[[gnu::always_inline]] inline auto material_line_source::entry(const Surface_state held, const Dual<2> rate, const float speed) const -> Front_entry {
+    const bool traced = distance.stated();
+    const Dual<2> path = traced ? max(distance(held.site).without_unresolved_variance(), 0.0F) : Dual<2>();
+    const Dual<2> opened = arrival.stated() ? max(arrival(held.site).without_unresolved_variance(), 0.0F) * rate : Dual<2>();
+    return {path * safe_div(1.0F, speed) + opened, traced ? path : opened * speed, opened.value, held.element, traced ? speed > 0.0F : arrival.stated()};
+}
+
+[[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held) const -> Front_ground {
+    const float2 period = held.period.length;
+    const Nucleation field = Nucleation::laid(sites, seed, drift, scoring, period);
     const float stretch = metal::sqrt(1.0F + field.carry);
     const float2 axis = field.axis;
     const float2 side(-axis.y, axis.x);
-    const metal::float3x3 turned(float3(axis.x / stretch, side.x * stretch, 0.0F), float3(axis.y / stretch, side.y * stretch, 0.0F), float3(0.0F));
-    const Surface_location at = turned * held.site;
-    const float longest = grain > 0.0F ? grain : sites.spacing;
-    const Unit_fields bends = sites.raggedness + wander > 0.0F ? unit_fields(at, longest, growth_hurst, branch(seed, 2U)) : Unit_fields{};
+    const float2 waves = (grain > 0.0F ? grain : sites.spacing) * metal::sqrt(axis * axis * (stretch * stretch) + side * side / (stretch * stretch));
+    const auto bent = [&](const int lane) { return wander > 0.0F ? Ground_noise::over(held.site, waves, growth_hurst, branch(seed, 2U), period)[lane] * wander : Dual<2>(); };
     return {
-        with<&Nucleation::along, &Nucleation::across>(field, plane_axis(held.site, axis) + bends[0] * wander, plane_axis(held.site, side) + bends[1] * wander),
+        with<&Nucleation::along, &Nucleation::across>(field, plane_axis(held.site, axis) + bent(0), plane_axis(held.site, side) + bent(1)),
         growth_rate(preference, held, branch(seed, 1U)),
-        bends,
-        longest
+        starts,
+        held.site,
+        waves,
+        period
     };
 }
 
-inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const Front_entry entry) const -> Front {
+[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const Front_entry entry) const -> Front {
     const auto spread = [&] {
         const Front_ground ground = drawn(held);
-        return ground.field.front(dose, ground.rate, [&](const int3 site) { return ground.field.colony(site); }, [&](const int size) { return ground.strayed(size); }, 1.0F, entry);
+        const Front_entry drawn_line = line.stated() ? line.entry(held, ground.rate, sites.speed) : Front_entry{};
+        const bool sooner = drawn_line.open && (!entry.open || drawn_line.arrival.value < entry.arrival.value);
+        return ground.field.front(
+            dose, ground.rate, [&](const int3 site) { return ground.colony(site); }, [&](const int size) { return ground.strayed(size); }, ground.started(), sooner ? drawn_line : entry);
     };
-    return entry.open || metal::min(sites.spacing, sites.speed) > 0.0F ? spread() : Front{};
+    return entry.open || active() ? spread() : Front{};
 }
 
-inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay) const -> Front {
+[[gnu::always_inline]] inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose, const float edge_delay) const -> Front {
     const Dual<2> inside = max(-held.edge, 0.0F);
     const bool bordered = edge_delay > 0.0F && sites.speed > 0.0F && held.edge.value > -FLT_MAX;
     return (*this)(held, dose, bordered ? Front_entry{inside * (1.0F / sites.speed) + edge_delay, inside, edge_delay, held.element, true} : Front_entry{});

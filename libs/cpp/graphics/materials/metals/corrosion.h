@@ -97,8 +97,8 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 #endif
 } material_corrosion;
 
-static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 124U && sizeof(material_streaking) == 144U);
-static_assert(sizeof(material_corrosion_system) == 720U && sizeof(material_corrosion) == 744U);
+static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 124U && sizeof(material_streaking) == 360U);
+static_assert(sizeof(material_corrosion_system) == 1152U && sizeof(material_corrosion) == 1176U);
 
 #ifdef __METAL_VERSION__
 

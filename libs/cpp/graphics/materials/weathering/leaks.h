@@ -28,13 +28,16 @@ typedef struct ROLE(wear, 0.3F) material_leaks {
     material_run run MEANING("Shape the water draws below each");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
     float retention PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius a source must reach before water carries its residue away, 0 for immediate drainage");
+    float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of water still running down the middle of a full run, which soaks the wall and feeds what grows there. 0 for a leak that dried")
+        USUAL(0.0F, 0.0005F);
+    uint32_t reserved;
     STAGE
 #ifdef __METAL_VERSION__
     auto over(const struct Surface_state held, const struct Surface_state source, const material_fronts opened, const Dual<2> years) const -> struct Surface_state;
 #endif
 } material_leaks;
 
-static_assert(sizeof(material_leaks) == 240U);
+static_assert(sizeof(material_leaks) == 464U);
 
 #ifdef __METAL_VERSION__
 
@@ -45,7 +48,7 @@ static_assert(sizeof(material_leaks) == 240U);
 
 // --- [RUNOFF]
 
-inline auto material_run::operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_run::operator()(const Front_ground ground, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
     constexpr float faded = 3.0F;
     constexpr int columns = 3;
     const Dual<2> exposure = (years * ground.rate).without_unresolved_variance();
@@ -60,6 +63,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
     const Dual<2> row_pitch = 1.0F / abs(rate[lane]);
     const float2 step = rate.value() * row_pitch.value;
     const float mean_speed = field.sites.speed * field.sites.speed_moment(1.0F);
+    const float started = ground.started();
     const float longest = length * metal::sqrt(safe_div(field.sites.speed * metal::exp2(field.sites.speed_spread), mean_speed, 1.0F));
     const Steps<material_leak_rows> rows(2.0F + metal::ceil(faded * longest / row_pitch.value));
     const Dual<2> pixel = field.footprint();
@@ -71,7 +75,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
         const float interval = field.sites.delay - filling;
         const Dual<2> simultaneous = waiting * elapsed * safe_div(1.0F, field.sites.delay);
         const Dual<2> delayed = metal::abs(interval) > 0.01F * field.sites.delay ? (waiting - empty(filling)) * safe_div(filling, interval) : simultaneous;
-        return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * (metal::sqrt(M_PI_F) * width * length / (field.cell.x * field.cell.y)) : Dual<2>();
+        return elapsed.value > 0.0F ? saturate(1.0F - waiting - delayed) * (started * metal::sqrt(M_PI_F) * width * length / (field.cell.x * field.cell.y)) : Dual<2>();
     };
     const uint generations = retention == 0.0F || field.sites.speed > 0.0F ? metal::max(field.sites.generations, 1U) : 0U;
     return fold(Steps<nucleation_generations>(generations), Dual<2>(), [&](const uint generation, const Dual<2> whole) {
@@ -85,7 +89,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
                 const int2 center = int2(metal::floor(place - (float(row) - 1.0F) * step));
                 const auto beside = [&](const int column) -> Dual<2> {
                     const int across = column - columns / 2;
-                    const Colony spring = field.colony(int3(center + int2(lane == 1 ? across : 0, lane == 1 ? 0 : across), int(generation)));
+                    const Colony spring = ground.colony(int3(center + int2(lane == 1 ? across : 0, lane == 1 ? 0 : across), int(generation)));
                     const float scale = size * metal::sqrt(safe_div(spring.pace, size * mean_speed, 1.0F));
                     const float source = width * scale;
                     const Dual<2> drain = spring.outlet + abs(heading[0]) * (float(heading[0].value > 0.0F) - spring.outlet);
@@ -113,7 +117,7 @@ inline auto material_run::operator()(const Front_ground ground, const Surface_st
 
 // --- [RESIDUE]
 
-inline auto material_leaks::over(const Surface_state held, const Surface_state source, const material_fronts opened, const Dual<2> years) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state source, const material_fronts opened, const Dual<2> years) const -> Surface_state {
     const float exposure = metal::max(years.value, age);
     const auto left = [&] {
         const auto spilt = [&](const material_fronts from, const Dual<2> elapsed) {
@@ -127,11 +131,20 @@ inline auto material_leaks::over(const Surface_state held, const Surface_state s
         const Dual<2> depth = max(load * thickness - held.surroundings.worn, 0.0F);
         const Deposit layer{depth, elapsed, {}, depth.value};
         const Surface_state coated = held.replaced(shade_deposit(held.surface, matter, layer), 1.0F, held.constituent);
-        return layer.laid(coated, matter, 1.0F);
+        const Surface_state dried = layer.laid(coated, matter, 1.0F);
+        const auto wetting = [&] {
+            const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
+            const float2 downward = bearing(run.fall) * film;
+            const auto& runoff = held.surroundings.runoff;
+            const auto around =
+                with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{runoff[0].field() + running * downward.x, runoff[1].field() + running * downward.y}});
+            return dried.with<&Surface_state::surroundings, &Surface_state::moisture>(around, max(held.moisture.field(), running));
+        };
+        return film > 0.0F ? wetting() : dried;
     };
-    return metal::min(exposure, thickness) > 0.0F ? left() : held;
+    return exposure > 0.0F && metal::max(thickness, film) > 0.0F ? left() : held;
 }
 
-inline auto material_leaks::operator()(const Surface_state held) const -> Surface_state { return over(held, held, {}, 0.0F); }
+[[gnu::always_inline]] inline auto material_leaks::operator()(const Surface_state held) const -> Surface_state { return over(held, held, {}, 0.0F); }
 
 #endif

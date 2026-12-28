@@ -116,6 +116,10 @@ struct Nucleation {
 
     auto named(const int3 site) const -> int3 { return int3(lattice.wrapped(site.xy, site.z), site.z); }
 
+    auto rank(const int3 site) const -> float { return unit_draws(int4(named(site), 2), seed).w; }
+
+    auto standing(const Colony colony) const -> float2 { return rotation(axis) * colony.origin; }
+
     auto colony(const int3 site) const -> Colony {
         const int3 name = named(site);
         const float4 draws = unit_draws(int4(name, 0), seed);

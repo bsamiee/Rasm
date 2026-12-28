@@ -77,6 +77,8 @@ typedef struct SLOT(guide) material_guide {
     field_lane lane;
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the area prepared around the origin, for a figure read in the frame of a piece, 0 for the whole domain");
 #ifdef __METAL_VERSION__
+    auto stated() const -> bool { return field != 0U || response.knots.count != 0U; }
+
     auto operator()(Surface_location at) const -> Dual<2>;
     auto mean(float2 middle, metal::float2x2 sides) const -> float;
 #endif

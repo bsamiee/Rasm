@@ -95,7 +95,7 @@ typedef struct material_detachment {
 #endif
 } material_detachment;
 
-static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == 176U && alignof(material_detachment) == 8U);
+static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == 392U && alignof(material_detachment) == 8U);
 
 typedef struct ROLE(wear, 0.5F) material_rind {
     packed_float3 tint TINT("Color of a thin outer skin over that of the body beneath");
@@ -217,7 +217,7 @@ inline auto material_detachment::sheets(const Dual<2> behind) const -> Dual<2> {
 inline auto material_detachment::lost(const Surface_state ground, const thread material_fractures& cracks, const Fractured crack, const Layer_hold hold) const -> Layer_loss {
     const thread material_fracture_network& set = cracks.network;
     const bool divided = set.divides();
-    const bool failing = age > 0.0F && fronts.sites.speed > 0.0F;
+    const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
     const float whole = divided ? breakage * frequency_clamp(ground.site.footprint() / metal::min(set.across, set.along)) : 0.0F;
     const float4 pose = divided ? unit_draws(int4(as_type<int>(crack.piece), 0, 0, 0), branch(seed, 2U)) : float4(0.5F);
     const auto receded = [&] {
@@ -233,7 +233,7 @@ inline auto material_detachment::lost(const Surface_state ground, const thread m
         const Dual<2> rate = hold.rate * exp(thicker * (-refuge * (1.0F - whole)) - key * grip);
         const Dual<2> crumbs = crumbling > 0.0F ? ruggedness(ground.site, 2.0F * crumbling, metal::exp2(-brownian), branch(seed, 3U)) * (0.5F * crumbling * (1.0F - whole)) : Dual<2>();
         const float stays = whole * scatter * normal_quantile(pose.x);
-        const Dual<2> elapsed = age * rate + (crumbs - stays) * (1.0F / fronts.sites.speed);
+        const Dual<2> elapsed = age * rate + (crumbs - stays) * safe_div(1.0F, fronts.sites.speed);
         return elapsed.value > 0.0F ? fronts(whole > 0.0F ? anchored() : ground, elapsed, border_delay) : Front{};
     };
     const Front front = failing ? receded() : Front{};
