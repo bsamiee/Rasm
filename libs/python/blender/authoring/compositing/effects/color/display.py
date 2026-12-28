@@ -1,20 +1,23 @@
 """Display views as an effect, and pictures fitted to the peak of an HDR display."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from functools import partial
+from itertools import starmap
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.color.transforms import convert_to_display, eetf
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
@@ -22,20 +25,28 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.panels.viewers import measuring
+from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.paths import beneath
-from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.structs import BpyStruct, context_member
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, display_view_properties
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.analysis.metering import pq_peak
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
-from rasm.rasters.color.processors import color_space, converted, pq
+from rasm.rasters.color.processors import color_space, converted, hdr, named_space, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import unassociated
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import combined, Fault, Outcome, present, Reason
-from rasm.records.fields import Unit
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
+from rasm.records.fields import Identifier, Unit
+from rasm.render.capture.color_origins import output_origin
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DISPLAY_NODE: Final[Identifier] = "display"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,6 +77,66 @@ class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
         return Ok(eetf(inputs.color, source=self.source_peak, target=self.target_peak, black=self.display_black, knee=self.knee_offset))
 
 
+# --- [DISPLAYS]
+
+
+class DisplayFollowing(msgspec.Struct, frozen=True):
+    """Keeps every View Transform on the display its scene shows, through the view Blender matches to the one before."""
+
+    @staticmethod
+    @contextmanager
+    def declarations(addon: Addon, /) -> Generator[Declarations]:
+        """Has the views follow once a person chose another display."""
+
+        def matched(held: PlacedEffect[ViewTransform], node: bpy.types.CompositorNodeConvertToDisplay) -> Outcome[bool]:
+            device = {"display_settings.display_device": str(held.scene.display_settings.display_device)}
+            view = write(node, device).map(lambda _: display_view(node))
+            return view.bind(lambda found: revise_view(held, lambda prior: msgspec.structs.replace(found, exposure=prior.exposure, gamma=prior.gamma)))
+
+        def followed() -> Outcome[Option[str]]:
+            shown = (row for scene in bpy.data.scenes for row in displays(addon, scene) if row[1].display_settings.display_device != scene.display_settings.display_device)
+            return accumulated(starmap(matched, shown)).map(lambda moved: Some("Follow Display Device") if moved else NOTHING)
+
+        with addon.scheduler.deferred(followed) as defer:
+
+            def notified() -> Outcome[None]:
+                defer()
+                return Ok(None)
+
+            yield (Subscription(bpy.types.ColorManagedDisplaySettings, ("display_device",), notified),)
+
+
+class HdrWindow(Condition, frozen=True, kw_only=True):
+    """Window showing HDR color while the context scene's preview forms an HDR frame, PQ alone under `absolute`."""
+
+    absolute: bool = False
+
+    def formed(self, context: bpy.types.Context) -> bool:
+        """Whether the context scene's preview forms the frame into an HDR display space, absolute PQ under `absolute`, without mutating RNA or sampling curves."""
+
+        def preview(scene: bpy.types.Scene) -> Option[PyOpenColorIO.ColorSpace]:
+            config = PyOpenColorIO.GetCurrentConfig()
+            entries = (entry for entry in scene.compositor_effects if entry.enable_for_preview)
+            match output_origin(config, entries):
+                case Some(DisplayView() as view):
+                    return view.colorspace(config)
+                case Some(str(name)):
+                    return named_space(config, name).filter(lambda space: not space.isData()).bind(lambda _: display_view(scene, adjusted=False).colorspace(config))
+                case _:
+                    return NOTHING
+
+        return option.of_optional(context.scene).bind(preview).filter(pq if self.absolute else hdr).is_some()
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return self.formed(context) and any(window.support_hdr_color for window in option.of_optional(context.window).to_list())
+
+    @property
+    @override
+    def message(self) -> str:
+        return f"frame formed for {'PQ' if self.absolute else 'HDR'} display in window with HDR color"
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [VIEWS]
@@ -81,20 +152,11 @@ def view_snapshot(view: DisplayView) -> Snapshot:
     return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in display_view_properties(view).items() if beneath(path, "view_settings")})
 
 
-def store_followed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
-    """Stores the matched display view on `entry`, preserving its exposure and gamma."""
-    held = next((held for held in placed_effects(scene, view_transform, addon.manifest.id) if held.owner == entry), None)
-    return Ok(False) if held is None else revise_view(held, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
-
-
-def displays(addon: Addon, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
-    """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return display_nodes(addon, scene, entries=formations(addon, scene))
-
-
-def formations(addon: Addon, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-    """Returns the scene effects that form the picture through a view."""
-    return tuple(held.owner for held in placed_effects(scene, view_transform, addon.manifest.id) if isinstance(held.owner, bpy.types.SceneCompositorEffect))
+def displays(addon: Addon, scene: bpy.types.Scene) -> tuple[tuple[PlacedEffect[ViewTransform], bpy.types.CompositorNodeConvertToDisplay], ...]:
+    """Returns the View Transform effects of a scene in stack order, each with the Convert to Display node of its group."""
+    held = placed_effects(scene, view_transform, addon.manifest.id)
+    nodes = ((placed, keys.nodes.get(DISPLAY_NODE)) for placed in held for keys in KeyedTree.used_by(placed.owner, placed.namespace).to_option().to_list())
+    return tuple((placed, node) for placed, node in nodes if isinstance(node, bpy.types.CompositorNodeConvertToDisplay))
 
 
 def formed_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
@@ -169,21 +231,15 @@ def use_display_encoding_only(call: Call[EffectForm]) -> Outcome[OperatorResult]
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
-def followed_view() -> CompositorEffect[ViewTransform]:
-    """Binds display following to the entry selector of the same effect."""
-    effect = CompositorEffect(
-        ViewTransform,
-        mix=Mix.REPLACE,
-        pointwise=True,
-        synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
-        source=lambda scene: ViewTransform(display_view=display_view(scene)),
-        holds=Holds(scene=unformed),
-    )
-    return msgspec.structs.replace(effect, registers=(Operator(form=EffectForm, run=use_display_encoding_only), DisplayFollowing(entries=formations, on_match=store_followed)))
-
-
-view_transform: Final = followed_view()
+view_transform: Final = CompositorEffect(
+    ViewTransform,
+    mix=Mix.REPLACE,
+    pointwise=True,
+    synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
+    source=lambda scene: ViewTransform(display_view=display_view(scene)),
+    holds=Holds(scene=unformed),
+    registers=(Operator(form=EffectForm, run=use_display_encoding_only), DisplayFollowing()),
+)
 peak_mapping: Final = measuring(
     CompositorEffect(HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=("target_peak",)),
     measure_peak,
@@ -192,4 +248,4 @@ peak_mapping: Final = measuring(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HDRPeakMapping", "ViewTransform", "current_view", "displayed_frame", "displays", "encoding", "formed_view", "peak_mapping", "reformed", "view_transform"]
+__all__ = ["HDRPeakMapping", "HdrWindow", "ViewTransform", "current_view", "displayed_frame", "displays", "encoding", "formed_view", "peak_mapping", "reformed", "view_transform"]

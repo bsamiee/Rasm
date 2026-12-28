@@ -5,11 +5,11 @@ name    = "rasm-fonts-tests"
 version = "0.1.0"
 
 dependencies = [
-    "fonttools",           # Tables written and read apart from the library
+    "fonttools",                 # Tables and pens written and read apart from the library
     "hypothesis",
     "msgspec",
     "pytest",
     "rasm-fonts",
     "rasm-records",
-    "rasm-testing[fonts]", # Outcome assertions and shared probe font builder
+    "rasm-testing[bench,fonts]", # Outcome assertions, shared probe font builder, and memray memory budgets
 ]

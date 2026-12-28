@@ -29,7 +29,7 @@ compositing = ["rasm-blender-compositing", "rasm-blender-datablocks", "rasm-blen
 blender-pytest = "rasm.blender_host.runner:main"
 
 [dependency-groups]
-test = ["defusedxml"] # The report its own cases read
+test = ["defusedxml", "openexr"] # The report its own cases read, and the files they write
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

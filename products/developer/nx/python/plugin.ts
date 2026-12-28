@@ -383,8 +383,15 @@ const plugin = Plugin({
                         Option.flatMapNullishOr((rules) => rules[MEMBER_RULE] ?? rules.all),
                         Option.match({ onNone: () => '', onSome: (level) => `,${MEMBER_RULE}=${Formatter.formatJson(level)}` }),
                     );
-                    const includes = Formatter.formatJson(inside.map((path) => posix.join(Glob.escape(path), '**')));
-                    return Record.isEmptyRecord(links) ? { args: paths } : { args: [...paths.filter((path) => inside.includes(path) || !folders.includes(path)), ...Record.keys(links), ...(inside.length > 0 ? ['--config', `overrides=[{include=${includes},rules={all="ignore"${memberLevel}}}]`] : [])], links };
+                    const within = (roots: readonly string[], rules: string) => (roots.length > 0 ? [`{include=${Formatter.formatJson(roots.map((path) => posix.join(Glob.escape(path), '**')))},rules={${rules}}}`] : []);
+                    const overrides = [
+                        ...within(inside, `all="ignore"${memberLevel}`),
+                        ...within(
+                            Record.keys(links).filter((path) => NxWorkspace.isContained(path)),
+                            `${MEMBER_RULE}="ignore"`,
+                        ),
+                    ];
+                    return Record.isEmptyRecord(links) ? { args: paths } : { args: [...paths.filter((path) => inside.includes(path) || !folders.includes(path)), ...Record.keys(links), ...(overrides.length > 0 ? ['--config', `overrides=[${overrides.join(',')}]`] : [])], links };
                 };
                 const startOf = (tool: keyof typeof SETTINGS) => Option.match(settings(tool), { onNone: () => (NxWorkspace.isContained(posix.relative(root, member.root)) ? root : member.root), onSome: Struct.get('directory') });
                 const mypyRoot = startOf('mypy');
@@ -491,9 +498,9 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
-                const buildable = builds.filter(({ platform }) => platform === undefined || platform === `${process.platform}-${process.arch}`);
+                const buildable = builds.filter(({ platforms: named }) => named.length === 0 || named.some((target) => Option.contains(NxWorkspace.platform(target), process.platform) && Option.contains(NxWorkspace.architecture(target), process.arch)));
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
-                const released = Array.dedupe(Array.getSomes(builds.flatMap(({ platform }) => Array.fromNullishOr(platform)).map(NxWorkspace.platform)));
+                const released = Array.dedupe(Array.getSomes(builds.flatMap(Struct.get('platforms')).map(NxWorkspace.platform)));
                 const packed = buildable.map((build) => {
                     const configuration = Predicate.isString(build.configuration) ? build.configuration : build.configuration?.[process.platform];
                     return { ...(configuration !== undefined && { configuration }), projects: [...build.projects], target: context.targetName('build') };
@@ -505,7 +512,7 @@ const plugin = Plugin({
                               release: versioned,
                               ...(released.length > 0 && { configurations: { release: released } }),
                               target: {
-                                  ...(buildable.some(({ platform }) => platform !== undefined)
+                                  ...(buildable.some(({ platforms: named }) => named.length > 0)
                                       ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, { command: [...wheelBuild, '--wheel'], env: { WHEEL_PLATFORM: 'any' } }], cwd: root } }
                                       : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root } }),
                                   cache: true,

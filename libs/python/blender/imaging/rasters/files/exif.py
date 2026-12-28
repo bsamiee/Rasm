@@ -1,12 +1,15 @@
-"""Statements of photographs about themselves: the camera, its lens and exposure, and the scale of the picture."""
+"""Statements of photographs about themselves: the camera, its lens and exposure, where and when it stood, and the scale of the picture."""
 
 from collections.abc import Mapping
+from datetime import datetime
 from functools import partial
 import math
 import pathlib
 from typing import Self
 
 from expression import Ok
+from expression.collections import Block
+from expression.extra.result import catch
 import msgspec
 
 from rasm.rasters.files.images import DisplayPart, LIGHT, opened
@@ -29,13 +32,16 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Photograph(msgspec.Struct, frozen=True, kw_only=True):
-    """Camera, lens, exposure and scale of a still, empty or `None` where its header leaves one out.
+    """Camera, lens, exposure, standpoint and scale of a still, empty or `None` where its header leaves one out.
 
     `size` is upright columns and rows, and `density` counts pixels a meter along the columns. Lengths
     are meters, `equivalent_focal_length` that of a 36 by 24 mm frame with the same view. `focus` is
     `None` also past 1000 m, which cameras write for infinity. `bias` is the exposure in stops the
     photographer asked for beside the metered one, `bracketed` where the camera stepped it by itself.
-    `taken` is the camera's own clock as EXIF writes it. `profile` names the color encoding by its ICC profile, H.273
+    `taken` is the camera's own clock as EXIF writes it and `moment` the same instant wherever the clock stood, for a header
+    that knows its time zone or has a satellite's time. `place` is latitude and longitude in radians, north and east
+    positive, with the meters above the sea, and `heading` the way the camera looked, in radians from true north
+    toward east. `profile` names the color encoding by its ICC profile, H.273
     codes, interop ID or chromaticities, and `linear` tells that the numbers are light, as floating point files hold.
     """
 
@@ -44,6 +50,9 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
     software: str
     lens: str
     taken: str
+    moment: datetime | None
+    place: tuple[float, float, float] | None
+    heading: float | None
     profile: str
     linear: bool
     focal_length: float | None
@@ -78,6 +87,23 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
         def meters(name: str, /) -> float | None:
             return None if (length := amount(name)) is None else length / 1000.0
 
+        def angle(name: str, behind: str, /) -> float:
+            """Radians of a coordinate written in degrees, minutes and seconds, `nan` where the header has none."""
+            match spec.getattribute(f"GPS:{name}"):
+                case (degrees, minutes, seconds):
+                    return math.radians(degrees + minutes / 60.0 + seconds / 3600.0) * (-1.0 if text(f"GPS:{name}Ref") == behind else 1.0)
+                case _:
+                    return math.nan
+
+        def clocks() -> tuple[str, ...]:
+            """Times with their distance from UTC, the camera's own before that of a satellite."""
+            match spec.getattribute("GPS:TimeStamp"):
+                case (hours, minutes, seconds):
+                    satellite = (f"{text('GPS:DateStamp')} {hours // 1:02.0f}:{minutes // 1:02.0f}:{seconds // 1:02.0f}+00:00",)
+                case _:
+                    satellite = ()
+            return (f"{text('Exif:DateTimeOriginal')}{text('Exif:OffsetTimeOriginal')}", *satellite)
+
         focal_length, focus, resolution = meters("Exif:FocalLength"), amount("Exif:SubjectDistance"), amount("YResolution" if part.turned else "XResolution")
         rated = ("PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed")
         units = {**dict.fromkeys(("in", "inch", 2), 1.0 / 0.0254), **dict.fromkeys(("cm", 3), 100.0)}
@@ -90,12 +116,17 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
             f"chromaticities {', '.join(f'{corner:.4g}' for corner in corners)}" if isinstance(corners, tuple) else "",
             "sRGB" if spec.get_int_attribute("Exif:ColorSpace") == 1 else "",
         )
+        latitude, longitude, heading = angle("Latitude", "S"), angle("Longitude", "W"), spec.getattribute("GPS:ImgDirection")
+        height = spec.get_float_attribute("GPS:Altitude") * (-1.0 if spec.get_int_attribute("GPS:AltitudeRef") else 1.0)
         return cls(
             size=part.size,
             camera=Camera(make=text("Make"), model=text("Model")),
             software=text("Software"),
             lens=text("Exif:LensModel"),
             taken=text("Exif:DateTimeOriginal"),
+            moment=Block(clocks()).choose(lambda clock: _instant(clock).to_option()).try_head().to_optional(),
+            place=(latitude, longitude, height) if math.isfinite(latitude + longitude + height) else None,
+            heading=math.remainder(math.radians(heading), math.tau) if isinstance(heading, float) and text("GPS:ImgDirectionRef") == "T" else None,
             profile=next(filter(None, encodings), ""),
             linear=spec.channelformat(0).basetype in LIGHT,
             focal_length=focal_length,
@@ -130,6 +161,14 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
                 return math.hypot(0.036, 0.024) * (focus - focal_length) / equivalent * self.size[0] / math.hypot(*self.size)
             case _:
                 return None
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@catch(exception=ValueError)
+def _instant(clock: str, /) -> datetime:
+    return datetime.strptime(clock, "%Y:%m:%d %H:%M:%S%z")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

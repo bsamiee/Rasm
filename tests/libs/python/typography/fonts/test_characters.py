@@ -1,13 +1,15 @@
-"""Characters composed from a face's own glyphs, the madda seated over an alef stem, and the forms each language reads."""
+"""Characters a face leaves out or composes from its own glyphs, the madda seated over an alef stem, and the forms each language reads."""
 
 from collections.abc import Callable
 import copy
+
+import pytest
 
 from rasm.fonts.builds import Build, Step
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
 from rasm.fonts.scripts.languages import Coverage, Language, PERSIAN
-from rasm.fonts.sources.glyphs import Source
+from rasm.fonts.sources.glyphs import Role, Source
 from rasm.fonts.sources.outlines import Box
 from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import settled
@@ -18,11 +20,37 @@ NASKH = Face(family="Probe", style="Regular", coverage=Coverage(texts=Corpus(pro
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [COVERAGE]
+
+
+@pytest.mark.parametrize(
+    "code, fragment",
+    [
+        pytest.param(0x0679, "South Asian", id="direct-south-asian"),
+        pytest.param(0xFB66, "South Asian", id="presentation-form-of-excluded"),
+        pytest.param(0x0600, "Subtending", id="subtending-sign"),
+        pytest.param(0x00AD, "Soft hyphen", id="soft-hyphen"),
+        pytest.param(0xE123, "Private Use", id="private-use-area"),
+    ],
+)
+def test_coverage_exclusion_detects_direct_and_decomposed_codes(code: int, fragment: str) -> None:
+    """`Coverage.exclusion` matches both directly excluded code points and presentation forms whose decomposition names an excluded code point."""
+    reason = Coverage().exclusion(code)
+    assert reason is not None
+    assert fragment in reason
+
+
+@pytest.mark.parametrize("code", [pytest.param(0x0628, id="required-arabic-beh"), pytest.param(0x0041, id="kept-basic-latin")])
+def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
+    """`Coverage.exclusion` gives no reason against required Arabic and kept basic Latin code points."""
+    assert Coverage().exclusion(code) is None
+
+
 # --- [SIGNS]
 
 
 def test_the_signs_persian_dimensions_need_are_drawn_from_the_faces_own(stepped: Callable[[Face, bytes, Step], Source]) -> None:
-    """Section, plus-minus, prime, double prime, almost-equal and not-equal come from a face that draws none of them, the double prime as two strokes."""
+    """Section, plus-minus, prime, double prime, almost-equal and not-equal come from a face that draws none of them, plus-minus centred on the plus and the double prime as two strokes."""
     glyphs = {
         "plus": (600, ((260, 100, 340, 500), (100, 260, 500, 340))),
         "minus": (600, ((100, 260, 500, 340),)),
@@ -34,16 +62,18 @@ def test_the_signs_persian_dimensions_need_are_drawn_from_the_faces_own(stepped:
     }
     source = stepped(NASKH, draw_ttf(glyphs), Step.CHARACTERS)
     assert source.encoded.keys() >= {0x00A7, 0x00B1, 0x2032, 0x2033, 0x2248, 0x2260}
+    assert [box.middle[1] for code in (0x002B, 0x00B1) if (box := source.bounds(source.encoded[code]))] == pytest.approx([300.0, 300.0], abs=1)
     assert len(source.drawn(source.encoded[0x2033]).outline.pieces) == 2
 
 
 def test_a_strayed_madda_is_centered_on_the_top_of_its_alef(stepped: Callable[[Face, bytes, Step], Source]) -> None:
-    """A madda drawn over the letter after the alef moves over the stem, while a final alef's over its own stem stays, the stem read at its top and not across the joining stroke, as Pahna's `ـآ` keeps its madda apart."""
+    """A madda drawn right of the alef, over the letter after it, is centred on the stem, while a final alef's madda over its stem stays, the stem read at its top, not across the joining stroke, as Pahna's `ـآ` keeps its madda apart."""
     stem, kept = (100, 0, 160, 700), (60, 760, 200, 800)
     glyphs = {"uni0627": (300, (stem,)), "uni0622": (600, (stem, (300, 760, 500, 800))), "uni0622.fina": (600, (stem, (160, 0, 600, 60), kept))}
     source = stepped(NASKH, draw_ttf(glyphs), Step.CHARACTERS)
-    assert [source.bounds(name) for name in ("uni0622", "uni0622.fina")] == [Box(30.0, 0.0, 230.0, 800.0), Box(60.0, 0.0, 600.0, 800.0)]
-    assert len(source.drawn("uni0622.fina").outline.pieces) == 2
+    stray, final = (sorted((box for piece in source.drawn(name).outline.pieces if (box := piece.bounds)), key=lambda box: box.ymin) for name in ("uni0622", "uni0622.fina"))
+    assert stray == [Box(100, 0, 160, 700), Box(30, 760, 230, 800)]
+    assert final == [Box(100, 0, 600, 700), Box(*kept)]
 
 
 def test_a_drawn_seven_stays_unless_a_language_redraws_it(stepped: Callable[[Face, bytes, Step], Source]) -> None:
@@ -56,11 +86,20 @@ def test_a_drawn_seven_stays_unless_a_language_redraws_it(stepped: Callable[[Fac
     assert heights == [400.0, 600.0, 600.0]
 
 
-def test_letters_compose_by_their_decomposition_and_joiners_stay_blank(stepped: Callable[[Face, bytes, Step], Source]) -> None:
-    """An alef with a hamza is its alef and the hamza mark, and the joiners a face lacks draw nothing at no advance."""
-    source = stepped(NASKH, draw_ttf({"uni0627": (300, ((100, 0, 160, 700),)), "uni0654": (0, ((-40, 0, 40, 80),))}), Step.CHARACTERS)
+def test_missing_forms_copy_the_body_of_their_joining_group_letters_compose_nfd_and_controls_stay_blank(stepped: Callable[[Face, bytes, Step], Source]) -> None:
+    """Missing positional forms inherit their joining group's dotless body, canonical decompositions build component glyphs, and format controls sit blank at zero advance."""
+    glyphs = {
+        "uni0627": (300, ((100, 0, 160, 700),)),
+        "uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130))),
+        "uni062A": (600, ((0, 0, 600, 150), (200, 250, 270, 320), (330, 250, 400, 320))),
+        "uni062A.init": (500, ((0, 0, 500, 150), (200, 250, 270, 320), (330, 250, 400, 320))),
+        "uni0654": (0, ((-40, 0, 40, 80),)),
+    }
+    source = stepped(NASKH, draw_ttf(glyphs), Step.CHARACTERS)
+    assert "uni0628.init" in source.named
+    assert len(source.drawn("uni0628.init").outline.pieces) == 1
     assert [part.name for part in source.named["uni0623"].components] == ["uni0627", "uni0654"]
-    assert all(source.named[key].advance == 0.0 and not source.drawn(key).outline for key in ("uni200C", "uni200D"))
+    assert all(source.named[key].role is Role.CONTROL and source.named[key].advance == 0.0 and not source.drawn(key).outline for key in ("uni200C", "uni200D"))
 
 
 # --- [LANGUAGES]
@@ -89,13 +128,13 @@ def test_a_persian_face_sets_the_persian_form_of_an_arabic_letter(stepped: Calla
     })
     font = settled(Build.of(stepped(face, data, Step.CHARACTERS))).font
     assert [font.shaped("\u0643", language=language).names for language in ("fa", "ar", None)] == [("uni06A9",), ("uni0643",), ("uni0643",)]
+    assert [font.shaped("\u0643\u0627", language=language).names for language in ("fa", "ar", None)] == [("uni0627", "uni06A9.init"), *(("uni0627", "uni0643.init"),) * 2]
 
 
 def test_a_language_keeps_its_letters_and_the_forms_the_original_draws_for_it(stepped: Callable[[Face, bytes, Step], Source]) -> None:
-    """An Urdu tteh is left out of a Persian face and kept once a language needs it, its presentation form with it, and the Urdu four an original sets by `locl` still shapes in Urdu alone."""
+    """An Urdu tteh a Persian face leaves out is kept once a language needs it, its presentation form with it, and the Urdu four an original sets by `locl` still shapes in Urdu alone."""
     urdu = Language(system="URD ", required=frozenset({0x0679}), zero=0x06F0)
     face = copy.replace(NASKH, coverage=copy.replace(NASKH.coverage, languages=(PERSIAN, urdu)))
-    assert None not in {NASKH.coverage.exclusion(0x0679), NASKH.coverage.exclusion(0xFB66)}
     rect = ((50, 0, 350, 400),)
     data = draw_ttf(
         {"uni0627": (300, ((100, 0, 200, 700),)), "uni0679": (500, rect), "uni06F4": (400, rect), "uni06F4.urdu": (420, rect)},

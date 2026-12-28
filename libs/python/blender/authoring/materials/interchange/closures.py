@@ -422,6 +422,10 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
     def stated(shader: Expr, /) -> dict[str, Input]:
         return _surface_terms(*_merged(shader, 1.0, ()))[0]
 
+    def shows(terms: Mapping[str, Input], name: str, /) -> bool:
+        """Whether an input shades at all, a whole metal hiding what passes through and below."""
+        return _is_on(terms, name) and not (terms.get("base_metalness") == 1.0 and name.startswith(("transmission_", "subsurface_")))
+
     def carried(shader: Expr | None, name: str, /) -> Expr | None:
         before = {} if shader is None else stated(shader)
         if shader is None or not _is_on(found, name) or _is_alike(_term(before, name), found[name]):
@@ -429,7 +433,7 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
 
         def fits(held: Expr, /) -> bool:
             after = stated(held)
-            others = (other for other in after.keys() | before.keys() if other != name and _is_on(after, other))
+            others = (other for other in after.keys() | before.keys() if other != name and shows(after, other))
             return _is_alike(_term(after, name), found[name]) and all(_is_alike(after.get(other), before.get(other)) for other in others)
 
         return next(filter(fits, _variants(shader, found[name], _term(before, name))), None)
@@ -437,9 +441,10 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
     returned = reduce(carried, sorted(changed & found.keys()), origin)
     if returned is not None or origin.kind is not bpy.types.ShaderNodeBsdfPrincipled:
         return returned
-    whole = replace(bsdf(found), members=origin.members)
-    after = stated(whole)
-    return whole if all(_is_alike(_term(after, name), term) for name, term in found.items() if _is_on(found, name)) else None
+    made = bsdf({name: term for name, term in found.items() if shows(found, name)})
+    whole = replace(origin, inputs=tuple({**dict(origin.inputs), **dict(made.inputs)}.items()))
+    after = stated(whole) if made.kind is origin.kind else {}
+    return whole if all(_is_alike(_term(after, name), term) for name, term in found.items() if shows(found, name)) else None
 
 
 def _variants(shader: Expr, wanted: Input, held: Input, /) -> Iterator[Expr]:

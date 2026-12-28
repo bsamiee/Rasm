@@ -30,7 +30,7 @@ from rasm.compositing.color.luts import reloaded
 from rasm.compositing.effects.color.colorspace import LUT
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file
-from rasm.compositing.previews.tiles import TilePlan
+from rasm.compositing.previews import TilePlan
 from rasm.compositing.registration import EffectChain
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, PictureFile, StackLayer
 from rasm.compositing.stacks.looks import Look, SceneLook

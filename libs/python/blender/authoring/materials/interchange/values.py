@@ -36,6 +36,7 @@ from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
 from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
+from rasm.materials.surfaces.closures import stock_default
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
@@ -532,7 +533,7 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         output: Name of that output.
         inputs: Value of each input.
         kinds: MaterialX type of each input.
-        origin: Shader it was written from, as it was then.
+        origin: Shader it was written from, as it was then, absent where that no longer stands without what is gone.
         changed: Inputs that state something else since, every one where the scene counts in other units.
     """
 
@@ -621,7 +622,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             output=output.getName(),
             inputs={name: read(name) for name in ports},
             kinds={name: port.getType() for name, port in ports.items()},
-            origin=restored(origin, linked) if isinstance(origin, Record) and output.getType() == SURFACE_SHADER_TYPE_STRING else None,
+            origin=returning(origin) if isinstance(origin, Record) and output.getType() == SURFACE_SHADER_TYPE_STRING else None,
             changed=frozenset(ports) if "" in changed else changed,
         )
         if found.kind in CLOSURES:
@@ -647,6 +648,16 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
         if (node := document.getNode(name)) is None:
             raise MaterialXError(name, "missing MaterialX node")
         return whole(node).term
+
+    def returning(record: Record, /) -> Expr | None:
+        """Places the shader a node was written from, with the usual value of its socket where the node that fed it is gone."""
+        kind = getattr(bpy.types, record.node)
+        gone = {name: stock_default(kind, name) for name, term in record.inputs.items() if isinstance(term, Link) and document.getNode(term.name) is None}
+        shaders = {name: returning(term) for name, term in record.inputs.items() if isinstance(term, Record) and term.shape == SURFACE_SHADER_TYPE_STRING}
+        try:
+            return None if None in shaders.values() else restored(record, linked, gone | shaders)
+        except MaterialXError:
+            return None
 
     whole = reader(document)
     return whole

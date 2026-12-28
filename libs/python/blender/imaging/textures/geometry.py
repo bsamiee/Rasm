@@ -342,7 +342,7 @@ class MeshShape(msgspec.Struct, frozen=True, eq=False):
             shapes = made.map(lambda _: tuple(cls(native, native.own("mesh_shape", handle), body.triangles.size // 3) for handle, body in zip(handles, bodies, strict=True)))
             return _refused(shapes, "mesh", refused.value, len(bodies))
 
-        return _library(library or SHIPPED.with_name("meshes")).bind(prepared)
+        return _library(library or SHIPPED.with_name("rasm-meshes")).bind(prepared)
 
     def edges(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Reads the edges between places as `EDGE` rows, and for each triangle the three from each corner to the next.
