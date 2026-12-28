@@ -205,12 +205,12 @@
             "parting": 0.0014,
             "groove": 0.006,
             "standing": 0.0022,
-            "whitening": 0.7,
+            "roughness": 0.35,
             "seed": 14,
             "source": "Melt starts along the crystal boundaries and frees single crystals, Peters Lake, J. Glaciol. S2 crystals average 1 to 25 mm, lakeice.squarespace.com. Width of the openings is chosen"
         },
-        "river": { "growth": "along_face", "breadth": 0.006, "disorder": 1.0, "parting": 0.0003, "groove": 0.0004, "standing": 0.0003, "whitening": 0.35, "seed": 11, "source": "Chosen for the fine crystals of frazil ice" },
-        "sawn_edge": { "breadth": 0.013, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "whitening": 0.5, "seed": 7, "source": "Columns 5 to 20 mm wide read from a photograph of a sawn block" }
+        "river": { "growth": "along_face", "breadth": 0.006, "disorder": 1.0, "parting": 0.0003, "groove": 0.0004, "standing": 0.0003, "roughness": 0.175, "seed": 11, "source": "Chosen for the fine crystals of frazil ice" },
+        "sawn_edge": { "breadth": 0.013, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "roughness": 0.25, "seed": 7, "source": "Columns 5 to 20 mm wide read from a photograph of a sawn block" }
     },
     "material_scratches": {
         "skates": {

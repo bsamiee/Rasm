@@ -49,7 +49,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width thaw opened between crystals, 0 for sound ice") USUAL(0.0001F, 0.003F);
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the groove along that opening") USUAL(0.0001F, 0.01F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the height a loosened crystal stands at") USUAL(0.0F, 0.01F);
-    float whitening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light frost at the mouth of an opening turns back, half of it the roughness of the walls below, clear air at 0");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness thaw left on the walls of an opening, 0 for ones that mirror as clear air does") USUAL(0.0F, 0.4F);
     uint32_t seed SEED("Draw of the crystals");
     STAGE
 } material_ice_candling;
@@ -192,12 +192,8 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const float closing = metal::clamp(-metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
         const Dual<2> wall = crystal.border() * (breadth * metal::rsqrt(1.0F - closing * closing));
         const float seen = frequency_clamp(at.footprint() / breadth);
-        const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * parting / breadth, 1.0F)), shape_coverage(wall - 0.5F * parting), seen);
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
-        const auto frosted = with<&metal_surface_properties::roughness>(beneath(held.surface, float3(1.0F)), 1.0F);
-        return held.replaced(frosted, mouth * whitening, held.constituent)
-            .with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), 0.5F * whitening, held.surface.thickness}))
-            .raised(relief);
+        return held.with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), roughness, held.surface.thickness})).raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;
 }
