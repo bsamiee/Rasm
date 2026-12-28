@@ -1,6 +1,6 @@
 # [AUTOMATION]
 
-Agents use Rasad and Atelier to inspect and drive macOS applications. Use Interface Inspector's Swift source to trace the same Accessibility operations when developing libraries, products and automation tools.
+Agents use Rasad and Atelier to inspect and drive macOS applications. Both expose `inspect` through the same Swift and TypeScript libraries.
 
 ## [01]-[PARTS]
 
@@ -72,7 +72,7 @@ Swift pushes changes to installed applications, running instances, application e
 
 ### [03.1]-[ACCESSIBILITY]
 
-[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. Automation keeps session references, input routing and action evidence. [Interface Inspector](../products/macos/inspector) uses the public Swift API directly. Both servers query applications directly and run independently of Inspector.
+[AccessibilityControl](../libs/swift/macos/AccessibilityControl) owns Accessibility elements, typed reads and writes, actions, notifications and hierarchy capture. [WindowServer](../libs/swift/macos/WindowServer) associates those elements with windows and owns display and Space operations. [Automation](../libs/swift/macos/Automation) keeps session references, routes input and records action outcomes.
 
 Use one client for related reads. `withClient` awaits `finish()` on exit, so return the values you need outside the scope.
 
@@ -310,25 +310,25 @@ For a step that may stall, request `observe: ["diagnostics"]` on `act`. Read `di
 
 ### [08.1]-[SDK_AND_PRODUCT_DEVELOPMENT]
 
-Target the product under development directly. Rasad and Atelier each expose `inspect` without launching Inspector. Use `view` for pixels and `inspect` with `at` for the corresponding element. For keyboard focus, pass `{"in":{"_tag":"focused"},"inspection":{"maxDepth":0}}`. Save the returned reference to reread that same control after the action. Query focus again to detect a different recipient.
+Target the product under development with `applications open`. Use `view` for pixels and `inspect` with `at` for the corresponding element. For keyboard focus, pass `{"in":{"_tag":"focused"},"inspection":{"maxDepth":0}}`. Save the returned reference to reread that same control after the action. Query focus again to detect a different recipient.
 
 Use `wait` on a semantic read for interface changes. Reissue the narrow native request for current attributes or a parameterized result. Compare the affected control or output with the intended effect. A changed text field alone cannot establish that a list filtered or a request used the new input.
 
-Import `AccessibilityControl` for typed element access or `Automation` for session queries, input and captures. Keep the app’s view state out of the SDK. Target Inspector through Rasad only when working on its own UI.
+Import `AccessibilityControl` for typed element access or `Automation` for session queries, input and captures. Trace an `inspect` result from the [tool handler][handler] to the Swift operation that supplied it.
 
-Trace the same operation through Inspector and Automation.
+| [INDEX] | [OPERATION]                        | [ACCESSIBILITY_CONTROL]                   | [AUTOMATION]                        |
+| :-----: | :--------------------------------- | :---------------------------------------- | :---------------------------------- |
+|  [01]   | Attributes, actions and metadata   | [ElementSnapshot.swift][snapshot]         | [InterfaceQuery.swift][query]       |
+|  [02]   | Parameterized reads                | [ParameterizedAttribute.swift][parameter] | [InterfaceQuery.swift][query]       |
+|  [03]   | Paged relationships and XML        | [Hierarchy.swift][hierarchy]              | [Inspection.swift][projection]      |
+|  [04]   | Focus changes and element lifetime | [ElementObservation.swift][observation]   | [SessionLifecycle.swift][lifecycle] |
 
-| [INDEX] | [OPERATION]                              | [INSPECTOR]                        | [AUTOMATION]                        |
-| :-----: | :--------------------------------------- | :--------------------------------- | :---------------------------------- |
-|  [01]   | Attributes, actions and typed parameters | [ElementInspection.swift][element] | [InterfaceQuery.swift][query]       |
-|  [02]   | Paged relationships and XML              | [HierarchyCapture.swift][capture]  | [Inspection.swift][projection]      |
-|  [03]   | Focus changes and element lifetime       | [Inspection.swift][focus]          | [SessionLifecycle.swift][lifecycle] |
-
-[element]: ../products/macos/inspector/Elements/ElementInspection.swift
+[snapshot]: ../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift
+[parameter]: ../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift
 [query]: ../libs/swift/macos/Automation/Interface/InterfaceQuery.swift
-[capture]: ../products/macos/inspector/Hierarchy/HierarchyCapture.swift
+[hierarchy]: ../libs/swift/macos/AccessibilityControl/Hierarchy/Hierarchy.swift
 [projection]: ../libs/swift/macos/Automation/Interface/Inspection.swift
-[focus]: ../products/macos/inspector/Inspection.swift
+[observation]: ../libs/swift/macos/AccessibilityControl/Notifications/ElementObservation.swift
 [lifecycle]: ../libs/swift/macos/Automation/Session/SessionLifecycle.swift
 
 For the checkbox example, `session` is the target's existing `ApplicationSession`. The Swift query returns the same projected fields as the agent request.
@@ -362,11 +362,11 @@ Compare the SDK result with the agent's observation for the same instance, windo
 
 ### [08.2]-[TOOL_EXTENSIONS]
 
-Inspector and Automation request names, actions, descriptions and writability through the same [snapshot reader](../libs/swift/macos/AccessibilityControl/Hierarchy/ElementSnapshot.swift). Add a capability there so a search can collect it on matching elements without a second walk.
+Extend the [snapshot reader][snapshot] for new element metadata. A query can then collect it on matching elements in the same walk.
 
-A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`](../libs/swift/macos/AccessibilityControl/Attributes/ParameterizedAttribute.swift) through the existing `query` RPC.
+A host can advertise private or application-specific attributes. Use the [tool schema][schema] to identify supported argument shapes. To expose another parameterized read through both servers, follow [`styleRangeForIndex`][parameter] through the existing `query` RPC.
 
-1. Reuse the typed attribute from `AccessibilityControl`. Keep Inspector's field parsing and display code in the app
+1. Reuse the typed attribute from `AccessibilityControl`
 2. Add the request to [Swift `InterfaceQuery.Parameterized`][query]. Preserve content protection, range bounds and per-field failures in the read
 3. Extend [TypeScript `InterfaceQuery.Parameterized`][schema]. [`inspect`][tool] uses that schema directly
 4. Change the [handler][handler] only for tool-specific work such as translating image coordinates to screen points

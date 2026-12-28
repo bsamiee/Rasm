@@ -15,14 +15,14 @@ Files of the Swift workspace and the change each owns:
 |  [05]   | `.config/xcode/Rasm.xcworkspace/contents.xcworkspacedata` | Root package and app project references, written by `nx sync`               |
 |  [06]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/xcschemes/`  | Scheme `Rasm-Package`, build entries written by `nx sync`                   |
 |  [07]   | `.config/xcode/Rasm.xcworkspace/xcshareddata/swiftpm/`    | Workspace `Package.resolved`, a symlink to the root lock                    |
-|  [08]   | `.config/xcode/Rasm-Package.xctestplan`                   | Test options in `defaultOptions`, `testTargets` written by `nx sync`        |
+|  [08]   | `.config/xcode/Rasm-Package{,-Metal}.xctestplan`          | Test options and Metal suites. `nx sync` fills the default plan's suites    |
 |  [09]   | `.config/xcode/app.entitlements`                          | Hardened-process entitlements of apps without entitlements of their own     |
 |  [10]   | `.config/xcode/sparkle-info.plist`                        | `Info.plist` of Rasad and Relay                                             |
 |  [11]   | `.config/xcode/sign-server.sh`                            | Embedded server signature and its LaunchAgent plist                         |
 |  [12]   | `.config/metal.cfg`                                       | Metal compiler and analyzer flags of every MSL build                        |
 |  [13]   | `.config/swiftlint.yml`, `.swift-format`                  | SwiftLint lint and analyzer rules, swift-format layout                      |
 |  [14]   | `<App>.xcodeproj/project.xcproj`                          | App target, embedded files, build phases, per-app rows, `MARKETING_VERSION` |
-|  [15]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Launch and archive configurations of one app                                |
+|  [15]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Build target and launch configuration of one app                           |
 |  [16]   | `products/apps/adobe/atelier/Info.plist`                  | Atelier `AutomationServerClaim` and its Sparkle keys                        |
 |  [17]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [18]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
@@ -181,7 +181,7 @@ Package, build, and test settings in force:
 
 | [INDEX] | [SETTING]                                        | [FILE]                    | [ENABLES]                                                |
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
-|  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default for `Inspector` and `Relay`           |
+|  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default for `Relay`                           |
 |  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++    |
 |  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
 |  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled            |
@@ -375,8 +375,12 @@ Add an app:
 4. Link the library product in `package-product-members`, and set `CODE_SIGN_ENTITLEMENTS` and `INFOPLIST_FILE` in target `build-settings`
 5. Set `MARKETING_VERSION` in project `build-settings`
 6. Add the app icon master and its resources row, following `docs/Icons.md`
-7. Add a shared scheme under `<App>.xcodeproj/xcshareddata/xcschemes/` with launch and archive configurations
+7. Add a shared scheme under `<App>.xcodeproj/xcshareddata/xcschemes/` with a Debug launch action. Archives inherit the project's Release configuration
 8. Run `nx sync`, which adds the project to the workspace
+
+Remove an app:
+1. Remove its library target, project and workspace `FileRef` together. Nx reads each referenced project before it can run the sync generator
+2. Run `nx sync` to refresh the package scheme and default test plan
 
 Add an app extension:
 1. Add a library target at `products/<category>/<app>/<Extension>` to `exported` with `packageAccess: false`, excluding it from the app target
