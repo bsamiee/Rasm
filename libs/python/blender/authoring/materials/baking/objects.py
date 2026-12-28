@@ -18,7 +18,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
-from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PlacedDesign, ShownMaps, Surface
+from rasm.materials.baking.surfaces import BakeSettings, form_slots, Formed, install_maps, PlacedDesign, plain, ShownMaps, Surface
 from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
@@ -298,7 +298,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         key = (tile, shape, self.settings.padding)
         if key in self.domains:
             return Ok(self.domains[key])
-        measured = yield from self.unwrapped.measuring(tile, shape, reach=self.settings.padding)
+        measured = yield from self.unwrapped.domain(tile, shape, reach=self.settings.padding)
         if isinstance(measured, Ok) and len(self.tiles) * rows * columns <= _KEPT_TEXELS:
             self.domains[key] = measured.ok
         return measured
@@ -323,7 +323,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def named(slots: frozenset[int], formed: Formed, /) -> Outcome[tuple[tuple[int, ...], object, ContentHash] | None]:
             match formed:
                 case PlacedDesign(design, options):
-                    return design.identity().map(lambda held: (tuple(sorted(slots)), _plain(options), held))
+                    return design.identity().map(lambda held: (tuple(sorted(slots)), plain(options), held))
                 case _:
                     return Ok(None)
 
@@ -380,17 +380,6 @@ def _texture_folder(*, packed: bool) -> Outcome[Path]:
         return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
     folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
     return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
-
-
-def _plain(value: object, /) -> object:
-    """States options by what they hold, a plane by the hash of its content."""
-    match value:
-        case numpy.ndarray():
-            return content_hash(PlacedDesign, arrays=(value.astype(numpy.float64),))
-        case Mapping():
-            return {name: _plain(held) for name, held in value.items()}
-        case _:
-            return value
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

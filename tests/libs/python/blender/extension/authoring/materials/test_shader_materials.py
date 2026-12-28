@@ -83,7 +83,7 @@ def live(scope: ExitStack, receiver: bpy.types.Object, uv_map: str) -> Raster:
     """Read what the first slot of an object wears over eight texels a side of its first UDIM tile."""
     material = receiver.material_slots[0].material
     assert material is not None
-    domain = settled(UnwrappedObject.read(bpy.context, receiver, uv_map=uv_map).bind(lambda held: held.domain(1001, (8, 8))))
+    domain = settled(UnwrappedObject.read(bpy.context, receiver, uv_map=uv_map).bind(lambda held: run_steps(held.domain(1001, (8, 8)))))
     return settled(node_surface(scope, bpy.context, domain, {0: material}))
 
 
@@ -159,13 +159,7 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     roughness, anisotropy, depth = 0.55, 0.6, 0.04
     color, albedo = numpy.array((0.02, 0.3, 0.9)), numpy.array((0.9, 0.5, 0.2))
     narrowing = (1.0 - anisotropy) ** 2
-    values = {
-        "specular_roughness": roughness,
-        "anisotropy": ((1.0 - narrowing) / (1.0 + narrowing), 0.0),
-        "transmission_color": (*color, 1.0),
-        "scattering": albedo,
-        "transmission_depth": depth,
-    }
+    values = {"specular_roughness": roughness, "anisotropy": ((1.0 - narrowing) / (1.0 + narrowing), 0.0), "transmission_color": (*color, 1.0), "scattering": albedo, "transmission_depth": depth}
     halved = numpy.tile(numpy.array((0.5, 1.0, 1.0, 1.0))[:, None, None], (1, 4, 1))
     placed = SurfaceFields.from_maps(stored(**{name: halved * numpy.ravel(value) for name, value in values.items()}), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("specular_roughness", "specular_roughness_anisotropy", "transmission_color", "transmission_scatter", "transmission_depth")

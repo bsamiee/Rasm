@@ -28,12 +28,13 @@ from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.records.progress import portion
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Channel, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
-from rasm.textures.materials.programs import Raster, RasterOptions, Tile
+from rasm.textures.materials.programs import Program, Raster, RasterOptions, Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -109,7 +110,20 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         def placed(design: Design, options: RasterOptions, slots: frozenset[int], /) -> Outcome[Raster]:
             atlas = domain.atlas(groups, self.pitch)
             chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
-            return design.program().bind(lambda program: program.raster(atlas, **chosen))
+            lying = plain(chosen)
+
+            def formed(program: Program, /) -> Outcome[Raster]:
+                match domain.formed.get(slots):
+                    case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
+                        return edited(program)
+                    case _:
+                        return program.raster(atlas, **chosen)
+
+            def kept(raster: Raster, /) -> Raster:
+                domain.formed[slots] = atlas, lying, raster
+                return raster
+
+            return design.program().bind(formed).map(kept)
 
         def laid(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
             match surface:
@@ -316,6 +330,17 @@ def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> froz
 
 
 # --- [TEXELS]
+
+
+def plain(value: object, /) -> object:
+    """States options by what they hold, a plane by the hash of its content."""
+    match value:
+        case numpy.ndarray():
+            return content_hash(PlacedDesign, arrays=(value.astype(numpy.float64),))
+        case Mapping():
+            return {name: plain(held) for name, held in value.items()}
+        case _:
+            return value
 
 
 def form_slots(domain: SurfaceDomain, surfaces: Mapping[int, Surface], /) -> Outcome[FormedSlots]:
