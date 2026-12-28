@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/potential.h"
+#include "potential.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

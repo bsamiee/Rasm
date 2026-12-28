@@ -1,7 +1,7 @@
-#include "graphics/materials/metals/alloys.h"
-#include "graphics/materials/metals/liquid.h"
-#include "graphics/materials/metals/spangle.h"
+#include "alloys.h"
 #include "graphics/materials/program.h"
+#include "liquid.h"
+#include "spangle.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

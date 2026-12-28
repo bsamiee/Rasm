@@ -1,4 +1,4 @@
-#include "graphics/materials/materials.h"
+#include "materials.h"
 
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLTexture.h>
@@ -18,10 +18,10 @@
 #include "graphics/imaging/relief/transport.h"
 #include "graphics/imaging/relief/weathering.h"
 #include "graphics/materials/interface_digest.h"
-#include "graphics/materials/library.hpp"
-#include "graphics/materials/preview.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/transients.hpp"
+#include "library.hpp"
+#include "preview.h"
 
 using graphics::materials::answered;
 using graphics::materials::Baked_maps;

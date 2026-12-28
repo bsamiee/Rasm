@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
+#include "pyramids.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

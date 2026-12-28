@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/primitive_builds.hpp"
+#include "primitive_builds.hpp"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -20,14 +20,14 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/identities.h"
+#include "rulers.hpp"
 
 namespace rhino::interactive::scene {
 

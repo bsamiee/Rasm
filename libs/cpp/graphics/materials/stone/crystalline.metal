@@ -1,6 +1,6 @@
+#include "crystalline.h"
 #include "graphics/materials/program.h"
-#include "graphics/materials/stone/crystalline.h"
-#include "graphics/materials/stone/veined.h"
+#include "veined.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
@@ -8,6 +7,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
+#include "patterns.h"
 
 namespace {
 

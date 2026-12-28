@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/effects/transitions/planes.h"
+#include "planes.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

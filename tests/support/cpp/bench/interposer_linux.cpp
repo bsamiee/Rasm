@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "bench/trace.hpp"
+#include "trace.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

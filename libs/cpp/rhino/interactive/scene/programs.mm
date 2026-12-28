@@ -14,8 +14,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"

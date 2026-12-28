@@ -3,8 +3,8 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "../dual.h"
-#include "../primitives.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

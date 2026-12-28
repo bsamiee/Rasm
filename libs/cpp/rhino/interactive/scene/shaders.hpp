@@ -13,8 +13,8 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/scene/effects.hpp"
-#include "rhino/interactive/scene/evaluations.hpp"
+#include "effects.hpp"
+#include "evaluations.hpp"
 #include "rhino/viewport/frames.h"
 
 namespace rhino::interactive::scene {

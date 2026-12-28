@@ -1,7 +1,7 @@
-#include "graphics/materials/coatings/beads.h"
-#include "graphics/materials/coatings/paint.h"
-#include "graphics/materials/coatings/strokes.h"
+#include "beads.h"
 #include "graphics/materials/program.h"
+#include "paint.h"
+#include "strokes.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

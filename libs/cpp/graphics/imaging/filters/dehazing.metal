@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/dehazing.h"
+#include "dehazing.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/projections.h"

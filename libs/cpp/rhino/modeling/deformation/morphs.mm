@@ -1,4 +1,4 @@
-#include "rhino/modeling/deformation/morphs.h"
+#include "morphs.h"
 
 #include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>

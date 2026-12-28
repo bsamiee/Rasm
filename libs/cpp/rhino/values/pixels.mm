@@ -1,4 +1,4 @@
-#include "rhino/values/pixels.h"
+#include "pixels.h"
 
 #include <Accelerate/Accelerate.h>
 
@@ -16,10 +16,10 @@
 #include <span>
 #include <utility>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "errors.hpp"
+#include "host.hpp"
 
 namespace rhino::values {
 

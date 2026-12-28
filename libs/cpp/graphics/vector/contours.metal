@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "contours.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-#include "graphics/vector/contours.h"
-#include "graphics/vector/paths.h"
+#include "paths.h"
 
 namespace {
 

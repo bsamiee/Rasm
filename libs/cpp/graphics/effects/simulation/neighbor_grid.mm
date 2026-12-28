@@ -1,6 +1,6 @@
 #include <limits>
 
-#include "graphics/effects/simulation/simulation.hpp"
+#include "simulation.hpp"
 
 namespace {
 

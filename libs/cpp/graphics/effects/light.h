@@ -8,8 +8,8 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/imaging/lens/bloom.h"
-#include "graphics/imaging/lens/flares.h"
+#include "graphics/imaging/camera/bloom.h"
+#include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/spectra.h"

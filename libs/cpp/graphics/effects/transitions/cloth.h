@@ -3,9 +3,9 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
-#include "graphics/effects/transitions/planes.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/numerics/bessel.h"
+#include "planes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../structure/relief.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/strewing.h"

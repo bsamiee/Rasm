@@ -21,19 +21,19 @@
 #include <utility>
 #include <vector>
 
+#include "formats.hpp"
+#include "lettering.hpp"
+#include "model.hpp"
+#include "passes.hpp"
+#include "primitive_builds.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/formats.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/passes.hpp"
-#include "rhino/interactive/scene/primitive_builds.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"
+#include "rulers.hpp"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

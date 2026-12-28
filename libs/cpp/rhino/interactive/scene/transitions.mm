@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"

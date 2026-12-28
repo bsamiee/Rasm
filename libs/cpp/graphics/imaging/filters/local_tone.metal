@@ -1,7 +1,7 @@
-#include "graphics/imaging/filters/local_tone.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "local_tone.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

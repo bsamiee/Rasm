@@ -6,7 +6,7 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/interactive/scene/evaluations.hpp"
+#include "evaluations.hpp"
 
 namespace rhino::interactive::scene {
 

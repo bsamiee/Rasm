@@ -20,9 +20,9 @@
 #include <utility>
 #include <vector>
 
+#include "appearance.hpp"
 #include "graphics/materials/materials.h"
 #include "graphics/pacing/pace.h"
-#include "materials/appearance.hpp"
 #include "metal/compute.hpp"
 
 namespace test::material {

@@ -12,11 +12,11 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "callbacks.hpp"
+#include "errors.h"
+#include "errors.hpp"
 
 namespace rhino::values {
 

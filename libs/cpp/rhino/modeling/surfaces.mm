@@ -1,4 +1,4 @@
-#include "rhino/modeling/surfaces.h"
+#include "surfaces.h"
 
 #include <magic_enum/magic_enum.hpp>
 #include <rhinoSdkUnrollSrf.h>
@@ -18,8 +18,8 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/modeling/breps.h"
-#include "rhino/modeling/results.hpp"
+#include "breps.h"
+#include "results.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

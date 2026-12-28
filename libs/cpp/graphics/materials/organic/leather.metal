@@ -1,6 +1,6 @@
-#include "graphics/materials/organic/hide.h"
-#include "graphics/materials/organic/leather.h"
 #include "graphics/materials/program.h"
+#include "hide.h"
+#include "leather.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

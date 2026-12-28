@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/convolution.h"
+#include "convolution.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/fourier.h"

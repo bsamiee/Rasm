@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../stage.h"
 #include "graphics/imaging/relief/exposure.h"
 #include "graphics/imaging/relief/weathering.h"
+#include "graphics/materials/stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

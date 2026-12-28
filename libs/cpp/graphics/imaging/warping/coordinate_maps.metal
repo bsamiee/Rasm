@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/warping/coordinate_maps.h"
+#include "coordinate_maps.h"
 #include "graphics/shading/grid.h"
 
 namespace {

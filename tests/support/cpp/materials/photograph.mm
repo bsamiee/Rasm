@@ -1,4 +1,4 @@
-#include "materials/photograph.hpp"
+#include "photograph.hpp"
 
 #if !__has_feature(objc_arc)
 #error "Reading photographs requires Objective-C ARC"

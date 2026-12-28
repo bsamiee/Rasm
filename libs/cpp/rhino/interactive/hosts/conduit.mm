@@ -17,8 +17,8 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/hosts/attachments.h"
-#include "rhino/interactive/hosts/attachments.hpp"
+#include "attachments.h"
+#include "attachments.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"

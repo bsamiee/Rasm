@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/projections.h"
 #ifdef __METAL_VERSION__
-#include "../simulation/ocean.h"
+#include "graphics/effects/simulation/ocean.h"
 #include "sky.h"
 #endif
 

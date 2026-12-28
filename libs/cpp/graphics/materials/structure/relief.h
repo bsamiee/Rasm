@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/noise.h"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,9 +45,9 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/fractures.h"
-#include "../structure/grain.h"
-#include "../structure/strands.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/grain.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/pigment.h"
 #include "graphics/shading/strewing.h"

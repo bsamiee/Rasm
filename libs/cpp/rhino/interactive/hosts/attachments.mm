@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/attachments.hpp"
+#include "attachments.hpp"
 
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -10,10 +10,9 @@
 #include <memory>
 #include <utility>
 
-#include "rhino/interactive/hosts/attachments.h"
-#include "rhino/interactive/hosts/grips.hpp"
-#include "rhino/interactive/hosts/overlay.hpp"
-#include "rhino/interactive/hosts/widgets.hpp"
+#include "attachments.h"
+#include "grips.hpp"
+#include "overlay.hpp"
 #include "rhino/interactive/picks.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
@@ -25,6 +24,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
+#include "widgets.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

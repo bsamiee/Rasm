@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../layouts/units.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -30,9 +30,9 @@ typedef struct ROLE(substance, 1.0F) material_drywall {
 
 #ifdef __METAL_VERSION__
 
-#include "../aggregates/packing.h"
-#include "../composition.h"
-#include "../structure/relief.h"
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/composition.h"
+#include "graphics/materials/structure/relief.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

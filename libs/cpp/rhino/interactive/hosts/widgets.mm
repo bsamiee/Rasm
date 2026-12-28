@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/widgets.hpp"
+#include "widgets.hpp"
 
 #include <boost/scope/scope_exit.hpp>
 
@@ -22,12 +22,12 @@
 #include <utility>
 #include <vector>
 
+#include "attachments.h"
+#include "attachments.hpp"
+#include "grips.hpp"
+#include "interactions.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/attachments.h"
-#include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/hosts/grips.hpp"
-#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"

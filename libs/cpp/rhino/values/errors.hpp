@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/errors.h"
+#include "errors.h"
 
 namespace rhino::values {
 

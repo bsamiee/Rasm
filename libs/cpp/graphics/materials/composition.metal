@@ -1,5 +1,5 @@
-#include "graphics/materials/composition.h"
-#include "graphics/materials/program.h"
+#include "composition.h"
+#include "program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

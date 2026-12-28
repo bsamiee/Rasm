@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/painting/region_mask.h"
-#include "graphics/imaging/painting/watercolor.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/pigment.h"
 #include "graphics/shading/sampling.h"
+#include "region_mask.h"
+#include "watercolor.h"
 
 namespace {
 

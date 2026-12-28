@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/flames.h"
+#include "flames.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

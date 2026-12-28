@@ -3,7 +3,7 @@
 #include <cmath>
 #include <limits>
 
-#include "graphics/materials/library.hpp"
+#include "library.hpp"
 
 using graphics::materials::Library;
 using graphics::materials::Record_definition;

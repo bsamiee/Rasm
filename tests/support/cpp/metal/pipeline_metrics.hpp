@@ -11,7 +11,7 @@
 #include <memory>
 #include <span>
 
-#include "metal/compute.hpp"
+#include "compute.hpp"
 
 namespace test::metal {
 

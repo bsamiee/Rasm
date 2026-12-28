@@ -1,8 +1,8 @@
+#include "flow.h"
+#include "fractures.h"
 #include "graphics/materials/program.h"
-#include "graphics/materials/structure/flow.h"
-#include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/nap.h"
-#include "graphics/materials/structure/solids.h"
+#include "nap.h"
+#include "solids.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

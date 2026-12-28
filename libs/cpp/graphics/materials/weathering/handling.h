@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/strands.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -90,8 +90,8 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #ifdef __METAL_VERSION__
 
-#include "../composition.h"
-#include "../structure/relief.h"
+#include "graphics/materials/composition.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

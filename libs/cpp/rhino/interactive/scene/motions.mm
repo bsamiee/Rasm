@@ -13,11 +13,11 @@
 #include <span>
 #include <vector>
 
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/geometry.h"
+#include "rulers.hpp"
 
 namespace rhino::interactive::scene {
 

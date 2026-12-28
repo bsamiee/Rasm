@@ -1,4 +1,4 @@
-#include "rhino/viewport/frames.h"
+#include "frames.h"
 
 #import <Metal/Metal.h>
 #include <boost/scope/scope_exit.hpp>
@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "captures.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -29,7 +30,6 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
-#include "rhino/viewport/captures.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

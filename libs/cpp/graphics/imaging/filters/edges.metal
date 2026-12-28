@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/imaging/filters/edges.h"
-#include "graphics/imaging/filters/structure_tensor.h"
+#include "distance_transform.h"
+#include "edges.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"

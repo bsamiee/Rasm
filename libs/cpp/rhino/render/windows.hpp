@@ -13,12 +13,12 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/render/holds.hpp"
-#include "rhino/render/windows.h"
+#include "holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "windows.h"
 
 namespace rhino::render {
 

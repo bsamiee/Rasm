@@ -20,12 +20,11 @@
 #include <utility>
 #include <vector>
 
+#include "evaluations.hpp"
+#include "geometry.hpp"
+#include "lettering.hpp"
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/geometry.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
@@ -33,6 +32,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

@@ -1,0 +1,6 @@
+module ReconstructionLayout {
+    use ShadingLayout
+    header "accumulation.h"
+    header "history.h"
+    export *
+}

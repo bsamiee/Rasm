@@ -1,4 +1,4 @@
-#include "graphics/scheduling/pipelines.hpp"
+#include "pipelines.hpp"
 
 #include <os/log.h>
 #include <uuid/uuid.h>

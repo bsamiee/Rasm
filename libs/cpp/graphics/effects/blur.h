@@ -8,7 +8,7 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/imaging/lens/lens.h"
+#include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/parameter.h"
 
@@ -19,6 +19,7 @@ extern "C" {
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64, shader_kuwahara_pairs = 12 };
+
 PRESET float least_blur = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------

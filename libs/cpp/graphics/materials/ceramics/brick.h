@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../layouts/joints.h"
-#include "../layouts/units.h"
-#include "../stage.h"
-#include "../structure/relief.h"
-#include "../structure/strands.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/layouts/joints.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "../texel.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/filtered_fields.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/hash.h"

@@ -1,4 +1,4 @@
-#include "rhino/viewport/pipelines.h"
+#include "pipelines.h"
 
 #include <boost/scope/scope_success.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 
+#include "displays.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -30,7 +31,6 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/viewport/displays.hpp"
 
 namespace rhino::viewport {
 

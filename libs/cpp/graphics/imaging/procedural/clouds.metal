@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/clouds.h"
+#include "clouds.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
