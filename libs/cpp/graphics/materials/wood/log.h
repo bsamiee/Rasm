@@ -633,7 +633,7 @@ struct Grown_branch {
     const Strata_point swollen = stem.swells.restored({y, level, x, 0.0F, pixel, float3(0.0F, through.value, 0.0F)}, branch(field, 3U));
     const Dual<3> radius = max(length(swollen.along, through), FLT_EPSILON);
     const Dual<3> radial = cut.pith > 0.0F && through.value > 0.0F ? z + swollen.along * (swollen.along / (radius + through)) : radius - cut.pith;
-    const Dual<3> ring = radial + swollen.along * stem.eccentricity + (swollen.depth - level) * min(radius * safe_div(1.0F, stem.swells.wavelength), 1.0F);
+    const Dual<3> ring = radial + swollen.along * stem.eccentricity + (swollen.depth - level) * min(radius * safe_div(patch_distance, stem.swells.wavelength), 1.0F);
     const Stem_point clear{ring, swollen.strike, swollen.along, through};
     const Stem_point dimpled = metal::min(metal::min3(tree.grain.buds.share, tree.grain.buds.spacing, tree.grain.buds.size), tree.grain.buds.stretch) > 0.0F
                                    ? sample_buds(tree.grain.buds, clear, stem.radius, pixel, branch(field, 4U))

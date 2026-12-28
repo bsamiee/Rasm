@@ -19,11 +19,11 @@
     },
     "material_zoning": {
         "streaks": {
-            "source": "Chosen for a melt stirred with a little cobalt glass. Its sheets are 0.3 mm thick on average and stand near square to the face, as their folds run some 4 m along a hinge, so they show as strings",
+            "source": "Chosen for a melt stirred with a little cobalt glass. Its sheets are 0.3 mm thick on average and stand near square to the face, as their folds run some 9 m along a hinge, so they show as strings",
             "layers": {
                 "folds": [
-                    { "name": "major", "amplitude": 0.014, "wavelength": 0.035, "hinge": 0.3, "persistence": 0.04, "roughness": 0.3, "octaves": 3 },
-                    { "name": "minor", "amplitude": 0.15, "wavelength": 0.5, "hinge": 4.0, "persistence": 0.3, "roughness": 0.3, "octaves": 2 }
+                    { "name": "major", "amplitude": 0.014, "wavelength": 0.0805, "hinge": 0.69, "persistence": 0.092, "roughness": 0.3, "octaves": 3 },
+                    { "name": "minor", "amplitude": 0.15, "wavelength": 1.15, "hinge": 9.2, "persistence": 0.69, "roughness": 0.3, "octaves": 2 }
                 ],
                 "beds": { "thickness": 0.0015, "variation": 1.1, "correlation": 0.3, "extent": 20.0, "pinching": 1.2, "gradation": 0.2, "doublings": 4 },
                 "laminae": { "thickness": 0.0003, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.2, "gradation": 0.2, "doublings": 5 },
