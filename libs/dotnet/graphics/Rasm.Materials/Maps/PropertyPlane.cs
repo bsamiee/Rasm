@@ -107,6 +107,12 @@ public sealed class PropertyPlane {
             .Map(_ => Over(property.Channel, extent, window, row => samples().GetRowSpan(row), stride, range));
     }
 
+    public static PropertyPlane Of(material_property property, PixelExtent extent, Rectangle window, Func<int, Vector4> value)
+        => Of(property.Channel, extent, window, (row, line) => {
+            for (int column = 0; column < line.Length; column++)
+                line[column] = value((row * window.Width) + column);
+        });
+
     internal static PropertyPlane Of(MaterialChannel channel, PixelExtent extent, Rectangle window, Action<int, Span<Vector4>> row, Option<LaneRange> range = default) {
         PropertyPlane plane = Of(channel, extent, window, range.IfNone(() => LaneRange.Measured(window.Height, index => {
             using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(window.Width);
