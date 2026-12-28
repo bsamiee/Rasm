@@ -173,15 +173,7 @@ public sealed record Glitch(
            from motion in Clip.Traverse(clip => context.Clip(clip).Map(held => clip.Motion(context, held))).As()
            let transfer = context.Codes
            let codes = transfer is Transfer.Linear ? input : new Picture.Point(context.Decoded(input), transfer.Encode)
-           let signal = new ProceduralField.DamagedSignal(
-               codes, blocks, (float)Aspect, TearPeriod, Strip, Wrap, Matrix.Luminance) {
-               Motion = motion.Flatten().Map(held => (held.Vectors, held.Field, (float)Carried.TotalSeconds * held.Pace)), Speeds = new Vector2(0.1f, 1f) * Waking.Share,
-               Divided = Divided, Shift = new Vector2(BlockShift.Share, BlockLift.Share), Freeze = Freeze,
-               Heading = Vector2.TransformNormal(Vector2.UnitX, Matrix3x2.CreateRotation((float)Heading.Radians)),
-               Split = Vector2.TransformNormal(new Vector2(-(float)Split, 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),
-               Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = Snap.Share, Tear = Tear.Share, Drift = Drift.Share, Torn = Torn, Ragged = (float)Ragged, Evenness = Evenness, Joint = Joint.Share,
-               Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops, Wraps = Wraps, Fall = Fall, Grain = Grain,
-           }
+           let signal = new ProceduralField.DamagedSignal(this, codes, blocks) { Motion = motion.Flatten().Map(static held => (held.Vectors, held.Field, held.Pace)) }
            let damaged = context.Field(signal)
            select Some<EffectResult>(new EffectResult.Replacement(transfer is Transfer.Linear ? damaged : context.Encoded(new Picture.Point(damaged, transfer.Decode))) {
                Moves = Some(new Warp(new WarpMap.Offsets(context.Field(signal with { Moves = true }),
