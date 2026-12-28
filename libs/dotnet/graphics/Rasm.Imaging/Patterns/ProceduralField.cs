@@ -39,7 +39,7 @@ public closed record ProceduralField {
 
     // --- [NOISE]
 
-    public sealed record NoiseMask(int Frames = 1, Noise_mask_domain_code Domain = Noise_mask_domain_code.uniform, uint Seed = 0u) : ProceduralField {
+    public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMaskDomain.Uniform, uint Seed = 0u) : ProceduralField {
         public float Deviation { get; init; } = 1.9f;
         public float Persistence { get; init; } = 1.9f;
     }

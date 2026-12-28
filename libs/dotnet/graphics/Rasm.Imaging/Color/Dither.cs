@@ -32,7 +32,7 @@ public closed record DitherPattern {
 
     [Description("Random thresholds, spread evenly over a tile that repeats, or drawn for each pixel alone without one")]
     public sealed record Noise(Option<(PixelExtent Extent, ProceduralField.NoiseMask Mask)> Tile = default) : DitherPattern {
-        public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = Noise_mask_domain_code.uniform }));
+        public Option<Picture> Values => Tile.Map(static Picture (tile) => new Picture.Generated(tile.Extent, tile.Mask with { Domain = NoiseMaskDomain.Uniform }));
     }
 
     [Description("Passes what each pixel loses on to the pixels still to be written")]
