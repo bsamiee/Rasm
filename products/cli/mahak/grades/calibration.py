@@ -147,7 +147,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         if untested:
             yield f"was never shown a known loss of {worded(untested)}"
         if scores.original is not None and abs(scores.original - self.center) > self.reach:
-            yield f"gives this photograph {scores.original:.1f} and its originals {self.center:.1f} ± {self.reach:.1f}"
+            yield f"gives this photograph {scores.original:.1f} and the originals {self.center:.1f} ± {self.reach:.1f}"
 
     @property
     def reach(self) -> float:

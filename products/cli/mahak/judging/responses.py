@@ -134,8 +134,8 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True):
     folder: str = ""
 
     @property
-    def voices(self) -> frozenset[str]:
-        """The models it can be known by. Two judges who share one are one voice."""
+    def models(self) -> frozenset[str]:
+        """The names its model goes by. Two judges who share one are not independent."""
         return frozenset(name.casefold() for name in (self.asked, self.model))
 
     @property

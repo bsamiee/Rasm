@@ -502,7 +502,7 @@ Models are paid by the picture. A run states the questions and pictures each jud
 [WHO_COUNTS]:
 - Judges are dropped for a spoiled copy they missed or a real picture they called made. If all of them doubt the same real picture, the picture is at fault and they stay
 - Answers about the thing under study drop nobody. A judge who cannot tell two things apart may follow one side, so a pair counts as told or wanted only when the judge says so both ways round
-- Names on one model are one voice, and the first of them counts. Both the model a judge was named with and the one that says it answered are compared
+- Names on one model are one judge, and the first of them counts. Both the model a judge was named with and the one that says it answered are compared
 - Judges with a settled scale for the medium decide alone once there are enough of them. Until then every judge without a mistake counts, and the grade stays provisional
 - Judges who have answered a part of their questions do not count yet
 

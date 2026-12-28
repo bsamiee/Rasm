@@ -62,7 +62,7 @@ def grade(comparison: Comparison, judgments: tuple[Judgment, ...], history: Iter
     within = margin(known[judgment.judge] for judgment in counted) if all(judgment.judge in known for judgment in counted) else None
     provisional = (
         *(line for judgment in judgments for line in unfinished(judgment, aside.get(judgment.judge, ""))),
-        *(f"{judge} moved {scores.repeat:.1f} points on pictures it saw twice" for judge, scores in heard.items() if scores.repeat is not None and scores.repeat > STRAY),
+        *(f"{judge} moved {scores.repeat:.1f} points on pictures seen twice" for judge, scores in heard.items() if scores.repeat is not None and scores.repeat > STRAY),
         *(f"{side} states no {', '.join(origin.lacking)}" for side, origin in comparison.origins.items() if origin.lacking),
         *comparison.omitted,
         *(f"{name} {comparison.motion[name] / limit:.1f} times its limit" for name, limit in MOVING.items() if comparison.motion.get(name, 0.0) > limit),
@@ -133,10 +133,10 @@ def scored(comparison: Comparison, judgment: Judgment, aside: str, /) -> Scores:
 
 
 def _aside(comparison: Comparison, judgments: tuple[Judgment, ...], doubted: frozenset[str], /) -> Iterator[tuple[str, str]]:
-    """Names each judge that does not count with the reason: a second voice of one model, or a mistake where the answer is known."""
+    """Names each judge that does not count with the reason: a second name for one model, or a mistake where the answer is known."""
     for nth, judgment in enumerate(judgments):
-        twin = next((other.judge for other in judgments[:nth] if not judgment.voices.isdisjoint(other.voices)), None)
-        reasons = (*(() if twin is None else (f"is a second voice of the model behind {twin}",)), *mistakes(comparison, judgment.preferences, doubted))
+        twin = next((other.judge for other in judgments[:nth] if not judgment.models.isdisjoint(other.models)), None)
+        reasons = (*(() if twin is None else (f"same model as {twin}",)), *mistakes(comparison, judgment.preferences, doubted))
         if reasons:
             yield judgment.judge, "; ".join(reasons)
 
@@ -146,7 +146,7 @@ def unfinished(judgment: Judgment, aside: str, /) -> Iterator[str]:
     asked, why = judgment.usage.questions + judgment.lacking, f": {'; '.join(judgment.refusals)}" if judgment.refusals else ""
     match judgment:
         case Judgment(lacking=0):
-            yield from (f"{judgment.judge} does not count, as it {aside}" for _ in filter(None, (aside,)))
+            yield from (f"{judgment.judge} does not count: {aside}" for _ in filter(None, (aside,)))
         case Judgment(folder=""):
             yield f"{judgment.judge} gave no answer to {judgment.lacking} of {asked} questions{why}"
         case Judgment(folder=folder):
@@ -156,9 +156,9 @@ def unfinished(judgment: Judgment, aside: str, /) -> Iterator[str]:
 def _addable(judgment: Judgment, scores: Scores, uncovered: tuple[str, ...], /) -> Iterator[str]:
     """Names what a judge could still add to a grade that stands without it, `uncovered` why its scale does not count beside settled ones."""
     if uncovered and scores.candidate:
-        yield f"{judgment.judge} gives {overall(scores.candidate.values()):.1f} and is not counted beside settled judges, as it {'; '.join(uncovered)}"
+        yield f"{judgment.judge} gives {overall(scores.candidate.values()):.1f} and is not counted beside settled judges: {'; '.join(uncovered)}"
     if judgment.diagnosis is None and judgment.marks:
-        yield f"{judgment.judge} can look at its marks beside the reference{f' in {judgment.folder}' if judgment.folder else ''}{f': {"; ".join(judgment.refusals)}' if judgment.refusals else ''}"
+        yield f"{judgment.judge} can look at the marks again beside the reference{f' in {judgment.folder}' if judgment.folder else ''}{f': {"; ".join(judgment.refusals)}' if judgment.refusals else ''}"
 
 
 # --- [EVIDENCE]
@@ -203,7 +203,7 @@ def lacking(comparison: Comparison, judges: tuple[Judgment, ...], given: Mapping
         (Side.REFERENCE not in comparison.origins, "something real or made to stand beside"),
         (len(comparison.sources) > 1 and len(set(comparison.sources.values())) == 1, "two different things, as both sides hold the same pictures"),
         (bool(comparison.missing), comparison.missing),
-        (len(judges) < least, f"{least} judges, each a person or a model of its own, and {len(judges)} count"),
+        (len(judges) < least, f"{least} independent judges, each a person or another model, and {len(judges)} of them so far"),
         (len(judges) >= least and bool(few), f"{least} grades for {worded(few)}, which the pictures show"),
         (len(judges) >= least and bool(unopposed), f"{least} grades of the reference for {worded(unopposed)}"),
         (comparison.real_reference and controls < 2, f"two pairs of real pictures at one scale, and it has {controls}"),
