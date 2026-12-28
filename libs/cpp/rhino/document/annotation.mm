@@ -106,10 +106,13 @@ struct Mesh_totals {
 
 namespace {
 
+auto names_font(const rhino_typeface& stated) -> bool { return stated.font != nullptr || stated.managed_font_serial != 0U || stated.postscript_name.count != 0U || stated.family.count != 0U; }
+
 auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
     return values::build_from(
         [&stated](const ON_wString& family, const ON_wString& postscript) {
             const auto found = borrowed(stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial))
+                                   .or_else([&stated] { return borrowed(static_cast<const ON_Font*>(stated.font)); })
                                    .or_else([&postscript] { return borrowed(postscript.IsEmpty() ? nullptr : ON_Font::GetManagedFontFromPostScriptName(postscript.Array())); })
                                    .or_else([&stated, &family] {
                                        return borrowed(family.IsEmpty() ? nullptr
@@ -122,7 +125,7 @@ auto resolve_font(const rhino_typeface& stated) -> std::expected<std::reference_
                                                                               ON_FontMetrics::DefaultLineFeedRatio,
                                                                               ON_Font::Default.LogfontCharSet()));
                                    });
-            return values::present(found, stated.managed_font_serial == 0U && postscript.IsEmpty() && family.IsEmpty() ? values::Rhino_error::invalid : values::Rhino_error::missing);
+            return values::present(found, names_font(stated) ? values::Rhino_error::missing : values::Rhino_error::invalid);
         },
         values::terminated_text(stated.family),
         values::terminated_text(stated.postscript_name));
@@ -160,14 +163,15 @@ auto font_metrics_of(const ON_Font& face, values::Text_rows& texts) -> std::expe
 
 }
 
-extern "C" rhino_status rhino_font_metrics_read(const void* font, rhino_rows metrics) noexcept {
+extern "C" rhino_status rhino_font_metrics_read(const rhino_typeface* typeface, rhino_rows metrics) noexcept {
     return values::boundary(
-        [font](const rhino_rows& receiver) {
-            return values::present(static_cast<const ON_Font*>(font), values::Rhino_error::invalid).and_then([&receiver](const ON_Font& face) {
-                values::Text_rows texts;
-                return font_metrics_of(face, texts).transform([&receiver](const auto& row) { values::deliver(receiver, std::views::single(row)); });
+        [](const rhino_typeface& stated, const rhino_rows& receiver) static {
+            values::Text_rows texts;
+            return resolve_font(stated).and_then([&texts](const ON_Font& face) { return font_metrics_of(face, texts); }).transform([&receiver](const rhino_font_metrics& row) {
+                values::deliver(receiver, std::views::single(row));
             });
         },
+        borrowed(typeface),
         values::receiver_of(metrics));
 }
 
@@ -529,55 +533,35 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
         core_font(font, 0.0, false));
 }
 
-auto text_mesh(rhino_text text, const rhino_text_mesh_parameters& parameters, ON_Mesh& out, std::invocable auto font_of) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
-    return values::all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale)).and_then(font_of).and_then([&](const ON_Font& font) {
-        const auto& metrics = font.FontMetrics();
-        const double spacing = metrics.LineSpace() * metrics.GlyphScale(parameters.height) * parameters.line_space_scale;
-        return values::valid(spacing).and_then([&](double line_space) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
-            switch (parameters.layout) {
-            case rhino_text_layout_shaped:
-                return text.count == 0U ? write_mesh(out, {}) : shaped_mesh(font, text, parameters, line_space, out);
-            case rhino_text_layout_code_points:
-                return values::terminated_text(text).and_then([&](const ON_wString& source) { return code_point_mesh(font, source, parameters, line_space, out); });
-            }
-            return std::unexpected{values::Rhino_error::invalid};
-        });
+auto text_mesh(const ON_Font& font, rhino_text text, const rhino_text_mesh_parameters& parameters, ON_Mesh& out) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
+    const auto& metrics = font.FontMetrics();
+    const auto spacing = values::all(values::positive(parameters.height), values::positive(parameters.tolerance), values::positive(parameters.line_space_scale)).and_then([&] {
+        return values::valid(metrics.LineSpace() * metrics.GlyphScale(parameters.height) * parameters.line_space_scale);
+    });
+    return spacing.and_then([&](double line_space) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
+        switch (parameters.layout) {
+        case rhino_text_layout_shaped:
+            return text.count == 0U ? write_mesh(out, {}) : shaped_mesh(font, text, parameters, line_space, out);
+        case rhino_text_layout_code_points:
+            return values::terminated_text(text).and_then([&](const ON_wString& source) { return code_point_mesh(font, source, parameters, line_space, out); });
+        }
+        return std::unexpected{values::Rhino_error::invalid};
     });
 }
 
 }
 
-extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
+extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* typeface, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh) noexcept {
     return values::boundary(
-        borrowed(metrics),
-        [=](const rhino_typeface& stated, ON_Mesh& out) {
-            const rhino_text_mesh_parameters parameters{
-                .height = height,
-                .tolerance = tolerance,
-                .line_space_scale = stated.line_space_scale == 0.0 ? 1.0 : stated.line_space_scale,
-                .layout = rhino_text_layout_code_points,
-                .managed_font_serial = stated.managed_font_serial,
-                .kerning = stated.kerning,
-                .reserved = {}
-            };
-            return text_mesh(text, parameters, out, [&stated] { return resolve_font(stated); });
-        },
-        borrowed(font),
-        borrowed(static_cast<ON_Mesh*>(mesh)));
-}
-
-extern "C" rhino_status rhino_font_mesh_create(const void* font, rhino_text text, const rhino_text_mesh_parameters* parameters, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
-    return values::boundary(
-        borrowed(metrics),
-        [text](const ON_Font& face, const rhino_text_mesh_parameters& stated, ON_Mesh& out) {
-            return text_mesh(text, stated, out, [&] {
-                const auto* const selected = stated.managed_font_serial == 0U ? nullptr : ON_Font::GetManagedFontFromSerialNumber(stated.managed_font_serial);
-                return values::present(selected == nullptr ? &face : selected, values::Rhino_error::missing);
+        [text](const rhino_typeface& stated, const rhino_text_mesh_parameters& layout, const rhino_rows& receiver) {
+            std::array made{std::make_unique<ON_Mesh>()};
+            return resolve_font(stated).and_then([&](const ON_Font& font) { return text_mesh(font, text, layout, *made.front()); }).and_then([&](const rhino_glyph_mesh_metrics& metrics) {
+                return values::deliver(receiver, std::views::single(metrics), std::span{made});
             });
         },
-        borrowed(static_cast<const ON_Font*>(font)),
+        borrowed(typeface),
         borrowed(parameters),
-        borrowed(static_cast<ON_Mesh*>(mesh)));
+        values::receiver_of(mesh));
 }
 
 // --- [TEXT_CONTENT]
@@ -604,10 +588,19 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
             return rhino_text_run{
                 .text = text,
                 .display = display,
-                .font_family = family,
-                .postscript_name = postscript,
                 .stacked_top = top,
                 .stacked_bottom = bottom,
+                .typeface =
+                    {.font = face ? &*face : nullptr,
+                        .family = family,
+                        .postscript_name = postscript,
+                        .managed_font_serial = from_face([](const ON_Font& held) static { return held.ManagedFontSerialNumber(); }),
+                        .weight = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontWeight())); }),
+                        .style = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontStyle())); }),
+                        .stretch = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontStretch())); }),
+                        .underlined = face && face->IsUnderlined(),
+                        .strikeout = face && face->IsStrikethrough(),
+                        .reserved = {}},
                 .text_height = run.TextHeight(),
                 .line_space_scale = run.LineSpaceScale(),
                 .height_scale_factor = run.HeightScaleFactor(),
@@ -615,21 +608,15 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
                 .color = has_color ? rhino_color{.argb = values::argb_of(color)} : rhino_color{},
                 .run_type = static_cast<std::uint32_t>(std::to_underlying(run.Type())),
                 .stacked = static_cast<std::uint32_t>(std::to_underlying(run.IsStacked())),
-                .managed_font_serial = from_face([](const ON_Font& held) static { return held.ManagedFontSerialNumber(); }),
-                .font_weight = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontWeight())); }),
-                .font_style = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontStyle())); }),
-                .font_stretch = from_face([](const ON_Font& held) static { return static_cast<std::uint32_t>(std::to_underlying(held.FontStretch())); }),
                 .stacked_separator = stack ? std::bit_cast<std::uint32_t>(stack->m_separator) : 0U,
                 .list_depth = run.ListDepth(),
                 .list_item_number = run.ListItemNumber(),
-                .underlined = face && face->IsUnderlined(),
-                .strikeout = face && face->IsStrikethrough(),
                 .superscript = run.IsSuperscript(),
                 .subscript = run.IsSubscript(),
                 .apply_kerning = run.ApplyKerning(),
                 .list_ordered = run.IsListOrdered(),
                 .has_color = has_color,
-                .has_font = face.has_value()
+                .reserved = {}
             };
         },
         texts.try_view(borrowed(run.TextString())),
@@ -669,7 +656,7 @@ auto append_run(ON_TextRunArray& runs, const rhino_text_run& row, const ON_Font&
         ON_TextRun& run = *managed;
         runs.AppendRun(managed);
         run.SetType(type);
-        run.SetFont(&face);
+        run.SetFont(face.ManagedFont());
         run.SetTextHeight(row.text_height > 0.0 ? row.text_height : run.TextHeight());
         run.SetColor(row.has_color ? values::color_of(row.color) : ON_Color::UnsetColor);
         run.SetApplyKerning(row.apply_kerning);
@@ -696,19 +683,7 @@ auto append_run(ON_TextRunArray& runs, const rhino_text_run& row, const ON_Font&
             return values::build_from(append,
                 role == ON_TextRun::Stacked::kStacked ? stacked_text(row, separator) : values::terminated_text(row.text),
                 values::terminated_text(row.display),
-                row.has_font ? resolve_font(
-                                   {.family = row.font_family,
-                                       .postscript_name = row.postscript_name,
-                                       .line_space_scale = row.line_space_scale,
-                                       .managed_font_serial = row.managed_font_serial,
-                                       .weight = row.font_weight,
-                                       .style = row.font_style,
-                                       .stretch = row.font_stretch,
-                                       .underlined = row.underlined,
-                                       .strikeout = row.strikeout,
-                                       .kerning = row.apply_kerning,
-                                       .reserved = {}})
-                             : std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error>{base});
+                names_font(row.typeface) ? resolve_font(row.typeface) : std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error>{base});
         });
 }
 
@@ -849,7 +824,7 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
 
-auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
+auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
 struct Dimension_drawing {
     std::array<ON_3dPoint, 4> text{};

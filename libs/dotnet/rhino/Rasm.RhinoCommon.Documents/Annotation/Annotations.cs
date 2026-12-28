@@ -200,9 +200,9 @@ public static class Annotations {
                 (RichTextRunKind)row.run_type,
                 Native.Text(row.text),
                 Native.Text(row.display),
-                row.has_font
-                    ? Some(new Font(Native.Text(row.font_family), (Font.FontWeight)row.font_weight, (Font.FontStyle)row.font_style,
-                        (Font.FontStretch)row.font_stretch, row.underlined, row.strikeout))
+                row.typeface.font is not null
+                    ? Some(new Font(Native.Text(row.typeface.family), (Font.FontWeight)row.typeface.weight, (Font.FontStyle)row.typeface.style,
+                        (Font.FontStretch)row.typeface.stretch, row.typeface.underlined, row.typeface.strikeout))
                     : None,
                 row.has_color ? Some(Native.Argb(row.color)) : None,
                 row.text_height,
@@ -239,18 +239,18 @@ public static class Annotations {
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
 
                 rhino_text_run Lowered(RichTextRun run) {
-                    Font? font = run.Font.ValueUnsafe();
                     rhino_text_run row = new() {
                         text = Held(run.Text),
                         display = run.Kind is RichTextRunKind.Field ? Held(run.Display) : default,
-                        has_font = font is not null,
-                        font_family = font is null ? default : Held(font.FamilyName),
-                        postscript_name = font is null ? default : Held(font.PostScriptName),
-                        font_weight = (uint)(font?.Weight ?? default),
-                        font_style = (uint)(font?.Style ?? default),
-                        font_stretch = (uint)(font?.Stretch ?? default),
-                        underlined = font?.Underlined ?? false,
-                        strikeout = font?.Strikeout ?? false,
+                        typeface = run.Font.Map(font => new rhino_typeface {
+                            family = Held(font.FamilyName),
+                            postscript_name = Held(font.PostScriptName),
+                            weight = (uint)font.Weight,
+                            style = (uint)font.Style,
+                            stretch = (uint)font.Stretch,
+                            underlined = font.Underlined,
+                            strikeout = font.Strikeout,
+                        }).IfNone(default(rhino_typeface)),
                         has_color = run.Color.IsSome,
                         color = Native.Argb(Conversions.Unset(run.Color)),
                         text_height = run.TextHeight,
@@ -298,7 +298,10 @@ public static class Annotations {
                 static row => new FontMetrics(
                     row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
-                rows => DocumentNative.rhino_font_metrics_read((void*)ConstPointer(font), *rows),
+                rows => {
+                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font) };
+                    return DocumentNative.rhino_font_metrics_read(&typeface, *rows);
+                },
                 font)
             .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread;
 
@@ -324,17 +327,23 @@ public static class Annotations {
 
     public static unsafe IO<(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)> TextMesh(
         Font font, string text, double height, Tolerances tolerances, bool shaped = true, bool kerning = true, double lineSpaceScale = 1d, Option<uint> managedFontSerial = default)
-        => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(text, sent => {
-            rhino_text_mesh_parameters parameters = new() {
-                height = height,
-                tolerance = tolerances.Absolute,
-                line_space_scale = lineSpaceScale,
-                layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
-                managed_font_serial = Conversions.Unset(managedFontSerial),
-                kerning = kerning,
-            };
-            return DocumentNative.rhino_font_mesh_create((void*)ConstPointer(font), sent, &parameters, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
-        }), mesh, font).Map(found => (Geometry: mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings)))).OnMainThread;
+        => IO.lift(() => Native.Sent(text, sent => Native.GeometryRows<rhino_glyph_mesh_metrics, (Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)>(
+                text,
+                (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
+                    .Map(mesh => (mesh, row.boundary_area, row.triangle_area, row.errors, row.warnings)),
+                rows => {
+                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font), managed_font_serial = Conversions.Unset(managedFontSerial) };
+                    rhino_text_mesh_parameters parameters = new() {
+                        height = height,
+                        tolerance = tolerances.Absolute,
+                        line_space_scale = lineSpaceScale,
+                        layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
+                        kerning = kerning,
+                    };
+                    return DocumentNative.rhino_text_mesh_create(&typeface, sent, &parameters, *rows);
+                },
+                font))
+            .Bind(rows => Conversions.Required(rows.Head, subject: text))).OnMainThread;
 
     // --- [DISPLAY]
 
