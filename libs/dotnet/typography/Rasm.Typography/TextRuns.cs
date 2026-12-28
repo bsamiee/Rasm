@@ -26,7 +26,7 @@ public sealed record TextRun(string Text, [property: Description("Whole style of
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TextRuns {
-    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, GlyphFlags Flags = 0);
+    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, GlyphFlags Flags = default);
 
     private const int TextPresentation = 0xFE0E;
     private const int EmojiPresentation = 0xFE0F;
@@ -188,7 +188,7 @@ internal static class TextRuns {
             int cluster = glyphs[first].Cluster;
             int next = first;
             float advance = 0f;
-            GlyphFlags flags = 0;
+            GlyphFlags flags = default;
             do {
                 Glyph glyph = glyphs[next];
                 (glyphIds[next], clusters[next]) = (glyph.Id, cluster);
