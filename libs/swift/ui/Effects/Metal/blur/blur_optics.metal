@@ -22,25 +22,13 @@ struct Layer_picture {
 
     auto pixel() const -> float { return at.site.pixel; }
 
-    auto step(const float2) const -> float { return at.site.pixel; }
-
-    auto stride() const -> float { return at.site.encoding.transfer != shading_color_transfer_linear ? 1.0F : 2.0F; }
-
-    auto gamut() const -> metal_working_gamut { return rec709_gamut; }
-
     auto original() const -> float4 { return at.site.linear(at.center()); }
 
     auto taps(const shader_blur_edge edge) const { return blur_taps(at.clamped_linear(), Blur_domain{bounds(), float2(pixel()), edge}); }
 
-    auto soft(const float radius, const float sigma, const float taps_most, const shader_blur_edge edge) const -> float4 {
-        return blur_disc(taps(edge), Blur_footprint{position(), radius, taps_most, sigma}, pixel());
-    }
-
     auto measured(const shader_varying radius) const -> float {
         return varied(radius, at, [&] { return at.center(); });
     }
-
-    auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 { return blur_tint(color, record, unpremultiply(display_decoded(float4(at.site.colors[0]), at.site.encoding))); }
 
     template <typename Color>
     auto resolved(const bool active, const Color color) const -> float4 {
@@ -65,18 +53,6 @@ struct Layer_blur {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         return blurred(record, Layer_picture{at});
-    }
-};
-
-struct Backdrop_blur {
-    shader_backdrop_blur record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const float4 color = blurred(record, Layer_picture{at});
-        const bool sdr = at.site.encoding.transfer != shading_color_transfer_linear && metal::all(color.rgb >= 0.0F) && metal::all(color.rgb <= color.a);
-        const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
-        return sdr ? quantized(color, float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); }) : color;
     }
 };
 
@@ -149,10 +125,6 @@ struct Starburst {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("kawase_blur", Layer_blur<shader_kawase_blur>);
-INSTANTIATE_NAMED_VIEW("field_blur", Layer_blur<shader_field_blur>);
-INSTANTIATE_NAMED_VIEW("backdrop_blur", Backdrop_blur);
-INSTANTIATE_NAMED_VIEW("directional_blur", Layer_blur<shader_directional_blur>);
 INSTANTIATE_NAMED_VIEW("bokeh_blur", Layer_blur<shader_bokeh_blur>);
 INSTANTIATE_NAMED_VIEW("kuwahara", Kuwahara);
 INSTANTIATE_NAMED_VIEW("sharpen", Sharpen);
