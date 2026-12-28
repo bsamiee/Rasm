@@ -231,7 +231,7 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     constexpr float heaped = 0.35F;
     const material_pitting pitting = system.pitting;
     const Front pit = system.attack.within(pitting.sites, 5U)(held, age * vigor);
-    const auto [extent, inward] = sample_front_extent(pit, pitting.largest);
+    const auto [extent, inward] = material_crust::mound(pit, pitting.largest);
     const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * pitting.width) * (2.0F / pitting.width)) * pit.covered;
     const Dual<2> deep = extent * pitting.depth;
     const Dual<2> loss = deep * domed(inward);

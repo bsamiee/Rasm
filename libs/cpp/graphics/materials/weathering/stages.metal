@@ -6,7 +6,6 @@
 #include "graphics/materials/forming.h"
 #include "growth.h"
 #include "liquids.h"
-#include "vines.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -2,6 +2,7 @@
     "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008, "clustering": 1.5, "cluster": 0.35 } },
     "material_setting": { "north_wall": { "places": ["north_wall"] }, "churchyard": { "places": ["churchyard"] }, "damp_room": { "places": ["damp_room"] }, "smoky_street": { "places": ["smoky_street"] } },
     "material_growing_years": {
+        "rooted": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } }, "damp": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "air" }, "lane": "z" } },
         "of_its_place": {
             "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } },
             "damp": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "air" }, "lane": "z" },
@@ -239,5 +240,154 @@
             ],
             "years": "of_its_place"
         }
+    },
+    "material_needs": { "ivy": { "wet": 0.4, "upkeep": 0.1 } },
+    "material_vine_paths": {
+        "ivy": {
+            "spacing": 0.25,
+            "forking": 0.6,
+            "forks": 4,
+            "branching": 0.75,
+            "speed": 0.5,
+            "speed_spread": 0.6,
+            "wander": 0.7,
+            "pull": 0.01,
+            "reach": 0.02,
+            "years": { "base": "rooted", "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2014.0, 0.0] } } },
+            "needs": "ivy",
+            "tip": 0.002,
+            "thickening": 0.0015,
+            "seed": 1
+        },
+        "corner_ivy": {
+            "base": "ivy",
+            "plants": 1,
+            "spacing": 2.4,
+            "forking": 0.45,
+            "forks": 6,
+            "branching": 0.85,
+            "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1986.0, 0.0] } } },
+            "cut": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2016.0, 0.0] } },
+            "stump": 0.35,
+            "seed": 3
+        },
+        "old_ivy": { "base": "ivy", "spacing": 1.2, "forking": 0.45, "forks": 5, "branching": 0.9, "years": "rooted", "seed": 4 },
+        "boston_ivy": {
+            "base": "ivy",
+            "spacing": 0.7,
+            "forking": 0.45,
+            "forks": 6,
+            "branching": 0.9,
+            "speed": 1.2,
+            "speed_spread": 0.9,
+            "wander": 0.6,
+            "pull": 0.004,
+            "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2017.0, 0.0] } } },
+            "thickening": 0.0025,
+            "seed": 2
+        }
+    },
+    "material_vine_reading": { "ivy": { "paths": "ivy" }, "corner_ivy": { "paths": "corner_ivy" }, "old_ivy": { "paths": "old_ivy" }, "boston_ivy": { "paths": "boston_ivy" } },
+    "material_vines": {
+        "ivy": { "paths": "ivy", "body": { "stiffness": 1.0 }, "shoot": { "color": [0.13, 0.12, 0.05], "roughness": 0.6 }, "wood": { "color": [0.15, 0.11, 0.075], "roughness": 0.85 }, "ripening": 2.0, "rise": 0.7, "variety": 0.25 },
+        "corner_ivy": { "base": "ivy", "synonyms": ["ivy cut back", "ivy at the corner of a house"], "paths": "corner_ivy" },
+        "old_ivy": { "base": "ivy", "synonyms": ["overgrown ivy", "ivy never cut"], "paths": "old_ivy" },
+        "ivy_scars": {
+            "base": "corner_ivy",
+            "synonyms": ["marks of torn-off ivy", "dead roots of ivy on a wall"],
+            "paths": { "cut": 0.0, "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1966.0, 1996.0] } } }, "tip": 0.004, "thickening": 0.0006 },
+            "shoot": { "color": [0.2, 0.17, 0.13], "roughness": 0.95 },
+            "wood": { "color": [0.13, 0.11, 0.09], "roughness": 0.95 },
+            "rise": 0.12
+        },
+        "boston_ivy": { "base": "ivy", "paths": "boston_ivy", "shoot": { "color": [0.2, 0.075, 0.05], "roughness": 0.55 }, "ripening": 1.0 }
+    },
+    "material_leaf": {
+        "grown_ivy": { "base": "ivy", "form": { "lobes": 0, "width": 0.045, "widest": 0.3, "slimness": 0.9 }, "source": "Metcalfe 2005: flowering shoots of ivy, from about 10 years on and in good light, bear leaves without lobes" },
+        "boston_ivy": {
+            "base": "ivy",
+            "form": { "length": 0.11, "width": 0.072, "widest": 0.42, "slimness": 0.7, "cup": 0.004, "ripple": 0.002, "wavelength": 0.05, "quilting": 0.0008, "stalk": 0.07, "stalk_bend": -0.3, "lobes": 3, "spread": 0.72, "dwindling": 0.78, "webbing": 0.66, "tooth": 0.002, "teeth": 2, "lesser": 0.5, "hook": 0.4 },
+            "veins": { "midrib": 0.0012, "spacing": 0.017, "side": 0.0004, "seed": 47 },
+            "living": "summer_green",
+            "changes": { "autumn": { "tissue": "scarlet" } },
+            "mass": 0.06,
+            "thickness": 0.00022
+        }
+    },
+    "material_fallen_leaf": {
+        "ivy": {
+            "base": "ivy_cover",
+            "heap": {
+                "stature": {
+                    "field": { "stage": "material_vine_reading", "base": "ivy" },
+                    "knots": [
+                        [0.0, 0.0],
+                        [0.02, 0.0],
+                        [0.25, 0.4],
+                        [1.2, 1.0]
+                    ],
+                    "blend": "linear"
+                }
+            }
+        },
+        "corner_ivy": { "base": "ivy", "heap": { "stature": { "field": { "stage": "material_vine_reading", "base": "corner_ivy" } } } },
+        "old_ivy": {
+            "base": "old_ivy_cover",
+            "heap": {
+                "stature": {
+                    "field": { "stage": "material_vine_reading", "base": "old_ivy" },
+                    "knots": [
+                        [0.0, 0.0],
+                        [0.02, 0.0],
+                        [0.25, 0.4],
+                        [1.2, 1.0]
+                    ],
+                    "blend": "linear"
+                },
+                "clearance": {
+                    "field": { "stage": "material_vine_reading", "base": "old_ivy" },
+                    "knots": [
+                        [0.0, 0.1],
+                        [30.0, 1.0]
+                    ],
+                    "blend": "linear"
+                },
+                "seed": 50
+            }
+        },
+        "grown_ivy": {
+            "base": "old_ivy",
+            "leaf": "grown_ivy",
+            "heap": {
+                "share": 1.6,
+                "disorder": 1.4,
+                "stature": {
+                    "field": { "stage": "material_vine_reading", "base": "old_ivy" },
+                    "knots": [
+                        [0.0, 0.0],
+                        [10.0, 0.0],
+                        [16.0, 1.0]
+                    ],
+                    "blend": "linear"
+                },
+                "seed": 51
+            },
+            "lift": 0.6,
+            "source": "Metcalfe 2005: flowering shoots from about 10 years on stand out from the wall. Their share is a choice"
+        },
+        "boston_ivy": { "base": "ivy", "leaf": "boston_ivy", "heap": { "share": 2.4, "standoff": 0.08, "stature": { "field": { "stage": "material_vine_reading", "base": "boston_ivy" } }, "seed": 49 } }
+    },
+    "material_litter": {
+        "ivy": { "synonyms": ["ivy leaves", "leaves of a climber"], "leaves": [{ "name": "ivy", "base": "ivy" }] },
+        "corner_ivy": { "leaves": [{ "name": "ivy", "base": "corner_ivy" }] },
+        "old_ivy": {
+            "synonyms": ["overgrown ivy"],
+            "leaves": [
+                { "name": "ivy", "base": "old_ivy" },
+                { "name": "grown_ivy", "base": "grown_ivy" }
+            ]
+        },
+        "boston_ivy": { "synonyms": ["creeper leaves"], "leaves": [{ "name": "boston_ivy", "base": "boston_ivy" }] },
+        "boston_ivy_in_autumn": { "base": "boston_ivy", "synonyms": ["red creeper"], "leaves": [{ "name": "boston_ivy", "leaf": { "changes": { "autumn": { "share": 0.8, "softness": 0.4, "mottling": 1.0, "mottle": 0.03 } } } }] }
     }
 }

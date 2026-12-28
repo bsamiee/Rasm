@@ -186,7 +186,7 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
     const auto covered = [&] {
         const material_tone tone = matter.tone(layer);
         const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
-        const Band_spectrum straight = (film * 2.0F).direct();
+        const Band_spectrum straight = (film * (host.transmission.a > 0.0F ? 1.0F : 2.0F)).direct();
         const float3 through = metal::max(straight.color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
         const float4 passed(safe_div(through, float3(shown)), 1.0F);
