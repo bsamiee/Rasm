@@ -257,7 +257,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 [[gnu::always_inline]] inline auto material_iron_stain::operator()(const Surface_state held) const -> Surface_state {
     const auto stained = [&]() -> Surface_state {
         const metal::float3x3 into = surface_axes(held.unit.within) * metal::transpose(surface_axes(held.site));
-        const float2 fall = safe_normalize((into * float3(bearing(run.fall), 0.0F)).xy);
+        const float2 fall = safe_normalize((into * run.on(held).down).xy);
         const float carried = washed * metal::saturate(held.surroundings.rain);
         const Dual<2> iron = fixings.uphill(held, fall, carried > 0.0F ? run.farthest() : 0.0F, Dual<2>(), [&](const Dual<2> before, const Fixing nail) -> Dual<2> {
             const float size = metal::exp2(strength_spread * triangular_quantile(unit_draws(nail.key).x));
