@@ -28,26 +28,27 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     [Description("Draw the visible layers in order, with the host's colors, stroke renderer and drawing for components and other figures")]
     public Fin<Picture> Drawn(Chart chart, QuantityFormat format, PixelExtent size, Picture target,
         Func<Series, uint, (Vector4 Color, float Stroke, float Icon)> ink, Func<Picture, Series, Vector4, ReducedLines, Picture> stroke, Func<Picture, Series, PlotFrame, Picture> other)
-        => chart.Plots(format, new SKSize(size.Width, size.Height)).Bind(layers => layers.Fold(Fin.Succ(target), (before, layer) => before.Bind(picture => {
+        => chart.Plots(format, new SKSize(size.Width, size.Height)).Bind(layers => layers.FoldM(target, (picture, layer) => {
             (Series series, PlotFrame frame, uint ordinal, Option<ColorAxis> color) = layer;
             (Vector4 light, float width, float icon) = ink(series, ordinal);
             Vector4 tint = light with { W = light.W * (float)series.Opacity };
-            return Drawing(frame, size).Match<Fin<Picture>>(
-                Some: drawing => series.Plotted.Match<Fin<Picture>>(
-                    Some: figure => figure switch {
-                        Figure.Points { At.IsEmpty: false, Marker.IsNone: true } points => Points(points, color, tint, width, icon)
-                            .Map(rows => drawing.Marked(picture, rows)),
-                        Figure.Bars { Values.Items.IsEmpty: false } bars => Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint)
-                            .Map(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
-                        Figure.Curve { Samples.Items.IsEmpty: false, Step.IsNone: true } line when line.Interpolation == Interpolation.Linear && line.Domain.Span > 0f =>
-                            Lines(line, drawing, series).Map(lines => stroke(line.Fill.Match(
-                                Some: floor => lines.Band(picture, 0, PlotResponse.Color(tint), floor.Items.Length > 1 ? Some(1) : None, floor.Items.FirstOrDefault()),
-                                None: () => picture), series, tint, lines)),
-                        _ => other(picture, series, frame),
-                    },
-                    None: () => other(picture, series, frame)),
-                None: () => Fin.Succ(other(picture, series, frame)));
-        })));
+            return (Drawing(frame, size).ToSeq(), series.Plotted.ToSeq()) switch {
+                ([var drawing], [Figure.Points { At.IsEmpty: false, Marker.IsNone: true } points])
+                    when (points.Values.IsNone || color.Bind(axis => ScaleOf(axis.Axis)).IsSome)
+                        && (points.Sizes.IsNone || icon > 0f) && Seq(points.Values, points.Sizes, points.Opacity).Somes().ForAll(samples => Covers(samples, points.At.Count)) =>
+                    Points(points, color, tint, width, icon).Map(rows => drawing.Marked(picture, rows)),
+                ([var drawing], [Figure.Bars { Values.Items.IsEmpty: false } bars]) when Covers(bars.Floor, bars.Values.Items.Length) =>
+                    Bars(bars, frame.Plane.Ruler(PhysicalAxis.Horizontal).Bandwidth, tint).Map(rows => drawing.Barred(picture, rows, least: new Vector2((float)bars.MinimumPixels, 0f))),
+                ([var drawing], [Figure.Curve { Samples.Items.IsEmpty: false, Step.IsNone: true } line])
+                    when line.Interpolation == Interpolation.Linear && line.Domain.Span > 0f && line.Fill.ForAll(floor => Covers(floor, line.Samples.Items.Length)) =>
+                    Lines(line, drawing, series).Map(lines => stroke(line.Fill.Match(
+                        Some: floor => lines.Band(picture, 0, PlotResponse.Color(tint), floor.Items.Length > 1 ? Some(1) : None, floor.Items[0]),
+                        None: () => picture), series, tint, lines)),
+                _ => Fin.Succ(other(picture, series, frame)),
+            };
+
+            static bool Covers(Samples samples, int count) => samples.Items.Length is 1 || samples.Items.Length >= count;
+        }).As());
 
     [Description("The fitted axes and page an accelerated layer shares with its Skia drawing")]
     public static Option<PlotDrawing> Drawing(PlotFrame frame, PixelExtent size) {
