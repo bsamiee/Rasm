@@ -33,7 +33,7 @@ extension MaterialBake {
         let endless = try await bounds(of: Set(profile.properties.map(read).filter(found.isEndless)))
         let pictures = profile.files.map { file in
             let ranges = file.packing.enumerated().map { place, lane in
-                found.limits(of: lane, isColor: file.isColor && place < 3) ?? endless[read(lane.property)].map { bounds in bounds.least[lane.index]...max(bounds.least[lane.index], bounds.most[lane.index]) }
+                found.limits(of: lane, isColor: file.isColor && place < 3) ?? endless[read(lane.property)]?.range(lane.index)
                     ?? found.range(read(lane.property), lane: lane.index)
             }
             return (file: file.stored(as: "\(stem)_\(file.suffix).png", in: ranges, stating: constants + found.fields(of: file, in: ranges)), lanes: file.packing)
@@ -187,10 +187,12 @@ extension MaterialFindings {
             row.lanes.enumerated().compactMap { lane, value in value.map { value in "\"\(row.channel.exchange).\(lane)\":\(value.json)" } }
         }
         let texel = domain.placement.texel
-        return [("material:texel", "{\(whole.joined(separator: ","))}")] + (parts.isEmpty ? [] : [("material:components", "{\(parts.joined(separator: ","))}")])
-            + (texel > 0 ? [("material:texel-meters", "\(Double(texel))")] : [])
-            + [("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address)] + (domain.positions == nil ? [] : [("material:texcoord", "")])
-            + (white.map { white in [("material:emission_luminance", white.json)] } ?? [])
+        let rows: [(String, String?)] = [
+            ("material:texel", "{\(whole.joined(separator: ","))}"), ("material:components", parts.isEmpty ? nil : "{\(parts.joined(separator: ","))}"),
+            ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address),
+            ("material:texcoord", domain.positions == nil ? nil : ""), ("material:emission_luminance", white.map(\.json))
+        ]
+        return rows.compactMap { name, text in text.map { text in (name, text) } }
     }
 
     fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) -> [(String, String)] {

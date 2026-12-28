@@ -81,10 +81,11 @@ struct TextureSet {
                 "specular_roughness": .number(0.5), "emission_luminance": .number(1), "fuzz_weight": .number(named["fuzz_color"] == nil ? 0 : 1),
                 "transmission_color": named["base_color"] ?? .color(.one)
             ]
-        let known = isDivided ? [:] : constants(in: text)
+        let known = isDivided ? [:] : constants(of: graph)
         let told = isDivided ? OrderedDictionary(uniqueKeysWithValues: named.map { port, value in (Self.previewed[port] ?? port, value) }) : named
         graph.surface = graph.add("surface", (isDivided ? SurfaceModel.preview : .openPbr).rawValue, "surfaceshader", usual.merging(known) { _, own in own }.merging(told) { _, own in own })
-        graph.unread = strange + group.filter { match in !kept.contains { other in other.name == match.name } }.map(\.name) + inputs.filter { row in row.port == nil }.map { row in row.source }
+        let spare = Set(group.map(\.name)).subtracting(kept.map(\.name)).sorted()
+        graph.unread = strange + spare + inputs.filter { row in row.port == nil }.map { row in row.source }
         return graph
     }
 
@@ -97,8 +98,8 @@ struct TextureSet {
 
     // --- [INPUTS]
 
-    private func constants(in text: [String: String]) -> OrderedDictionary<String, SurfaceGraph.Value> {
-        let stated = text["material:texel"].flatMap { text in try? JSONDecoder().decode([String: [Float]].self, from: Data(text.utf8)) } ?? [:]
+    private func constants(of graph: SurfaceGraph) -> OrderedDictionary<String, SurfaceGraph.Value> {
+        let stated = graph.texel
         let ports = library.channels.values.flatMap { channel -> [(String?, SurfaceGraph.Value)] in
             let lanes = stated[channel.exchange] ?? []
             let color: [(String?, SurfaceGraph.Value)] = lanes.count < 3 ? [] : [(port(of: TextureProfile.Lane(channel.property)), .color(SIMD3(lanes[0], lanes[1], lanes[2])))]

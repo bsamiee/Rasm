@@ -133,6 +133,7 @@ private enum Signal {
     var luminance: Self { joined(.product, .even(SIMD4(0.2126, 0.7152, 0.0722, 0))).folded(.sum, over: 3) }
 
     func reaching(_ least: Self) -> Self { least.joined(.above, self).rest }
+    func cut(below least: Float) -> Self { least > 0 ? reaching(Self(least)) : self }
 
     private static func answer(_ operation: field_operation, _ one: SIMD4<Float>, _ two: SIMD4<Float>) -> SIMD4<Float> {
         switch operation {
@@ -195,8 +196,7 @@ struct SurfaceReading: Sendable {
 
     init(_ graph: SurfaceGraph, in pictures: PictureFolder, spanning width: Float) throws(RenderingError) {
         let nodes = try graph.ordered()
-        let files = OrderedSet(nodes.values.compactMap(\.file).map { file in file.name }.filter { name in !name.isEmpty })
-        let opened = files.map { name in (name: name, picture: pictures.picture(name)) }
+        let opened = nodes.files.map { name in (name: name, picture: pictures.picture(name)) }
         let shown = Dictionary(
             uniqueKeysWithValues: opened.compactMap { name, picture -> (String, PictureFolder.Picture)? in
                 switch picture {
@@ -238,16 +238,16 @@ struct SurfaceReading: Sendable {
             (.fibers, \.fuzz_roughness), (.bending, \.film_ior), (.occlusion, \.occlusion)
         ]
         let colors: [MaterialMember<material_texture>] = [
-            member(surface.color, at: \.color) { value in value }, member(surface(.specular).holding(surface(.strength)), at: \.specular) { value in value },
-            member(surface(.light).holding(surface(.luminance)), at: \.emission) { value in value }, member(surface(.fuzz).holding(surface(.nap)), at: \.fuzz) { value in value },
-            member(surface(.clear), at: \.clear) { value in packed_float3(SIMD3(value.x, value.y, value.z)) }, member(surface(.film).joined(.product, surface(.filmed)), at: \.film, \.x)
+            member(surface.color, at: \.color, \.self), member(surface(.specular).holding(surface(.strength)), at: \.specular, \.self),
+            member(surface(.light).holding(surface(.luminance)), at: \.emission, \.self), member(surface(.fuzz).holding(surface(.nap)), at: \.fuzz, \.self),
+            member(surface(.clear), at: \.clear, tint), member(surface(.film).joined(.product, surface(.filmed)), at: \.film, \.x)
         ]
-        let normal = surface.signals[.normal].map { normal in
-            member(normal.joined(.product, .even(SIMD4(1, -1, 1, 1))), at: \.normal) { value in packed_float3(SIMD3(value.x, value.y, value.z)) }
-        }
+        let normal = surface.signals[.normal].map { normal in member(normal.joined(.product, .even(SIMD4(1, -1, 1, 1))), at: \.normal, tint) }
         let height = surface.signals[.height].map { height in member(height, at: \.height, \.x) }
         return colors + numbers.map { input, place in member(surface(input), at: place, \.x) } + [normal, height].compactMap(\.self)
     }
+
+    private static func tint(_ value: SIMD4<Float>) -> packed_float3 { packed_float3(SIMD3(value.x, value.y, value.z)) }
 
     private static func member<Number: FieldNumber & BitwiseCopyable>(
         _ signal: Signal, at place: KeyPath<material_texture, Number>, _ number: (SIMD4<Float>) -> Number
@@ -260,8 +260,6 @@ struct SurfaceReading: Sendable {
 }
 
 extension SurfaceGraph {
-    var files: [String] { Array(OrderedSet(nodes.values.compactMap(\.file).map { file in file.name }.filter { name in !name.isEmpty })) }
-
     package var color: SIMD4<Float>? {
         switch Result(catching: ordered) {
         case .failure: return nil
@@ -271,6 +269,10 @@ extension SurfaceGraph {
             return surface?.link.flatMap { link in evaluation.surfaces[link.node]?.color.constant }
         }
     }
+}
+
+extension OrderedDictionary<String, SurfaceGraph.Node> {
+    var files: OrderedSet<String> { OrderedSet(values.compactMap(\.file).map { file in file.name }.filter { name in !name.isEmpty }) }
 }
 
 extension SurfaceGraph.Node {
@@ -330,16 +332,19 @@ private struct SurfaceEvaluation {
         "acescg": acescg_gamut, "lin_ap1": acescg_gamut, "lin_ap1_scene": acescg_gamut, "lin_displayp3": display_p3_gamut, "lin_p3d65_scene": display_p3_gamut, "lin_rec2020": rec2020_gamut,
         "lin_rec2020_scene": rec2020_gamut
     ]
+    private static let spaces = encoded.union(plain).union(wide.keys)
+    private static let lanes = ["r": 0, "g": 1, "b": 2, "a": 3, "x": 0, "y": 1, "z": 2, "w": 3]
     private static let pictured: Set<String> = ["image", "tiledimage", "gltf_image", "gltf_colorimage", "gltf_normalmap", "UsdUVTexture"]
     private static let charted: Set<String> = ["texcoord", "geompropvalue", "UsdPrimvarReader_float2", "UsdTransform2d", "place2d"]
     private static let turned: Set<String> = ["tangent", "bitangent", "rotate3d"]
-    private static let families = ["subsurface", "transmission", "coat", "fuzz", "sheen", "thin_film"]
+    private static let families = ["subsurface", "transmission", "diffuse_transmission", "coat", "fuzz", "sheen", "thin_film"]
     private static let idle: Set<String> = ["geometry_thin_walled", "geometry_tangent", "geometry_coat_tangent", "tangent", "coat_darkening"]
 
     private let pictures: [String: PictureFolder.Picture]?
     private let whole: SIMD2<Float>
     private var signals: [String: Signal] = [:]
     private var charts: [String: Chart] = [:]
+    private var known: Set<String> = []
     private(set) var surfaces: [String: Surface] = [:]
     private(set) var strange: OrderedSet<String> = []
 
@@ -354,14 +359,17 @@ private struct SurfaceEvaluation {
         let (chart, surface) = (chart(of: node), surface(of: node) ?? layers(of: node))
         let signal = chart == nil && surface == nil ? signal(of: node) : nil
         (charts[name], surfaces[name], signals[name]) = (chart, surface, signal)
-        let isKnown = chart != nil || surface != nil || signal != nil || Self.pictured.contains(node.category) || Self.turned.contains(node.category)
-        strange.formUnion(isKnown || node.inputs.values.contains { value in isLost(value) } ? [] : [node.category])
+        let isRead = chart != nil || surface != nil || signal != nil
+        let isPictured = Self.pictured.contains(node.category)
+        let isNamed = isRead || isPictured || Self.turned.contains(node.category) || node.inputs.values.contains { value in isLost(value) }
+        known.formUnion(isRead ? [name] : [])
+        strange.formUnion(isNamed ? [] : [node.category])
         strange.formUnion(node.isOn("rotation") || node.isOn("rotate") ? ["turned coordinates"] : [])
-        strange.formUnion(Self.pictured.contains(node.category) && laid(node).scale.min() < 0 ? ["mirrored coordinates"] : [])
-        strange.formUnion(node.file?.space.map { space in Self.encoded.contains(space) || Self.plain.contains(space) || Self.wide[space] != nil ? [] : [space] } ?? [])
+        strange.formUnion(isPictured && laid(node).scale.min() < 0 ? ["mirrored coordinates"] : [])
+        strange.formUnion(node.file?.space.map { space in Self.spaces.contains(space) ? [] : [space] } ?? [])
     }
 
-    private func isLost(_ value: SurfaceGraph.Value) -> Bool { value.link.map { link in signals[link.node] == nil && charts[link.node] == nil && surfaces[link.node] == nil } ?? false }
+    private func isLost(_ value: SurfaceGraph.Value) -> Bool { value.link.map { link in !known.contains(link.node) } ?? false }
 
     // --- [PICTURES]
 
@@ -423,7 +431,7 @@ private struct SurfaceEvaluation {
         case .text, .file: nil
         case .link(let link):
             signals[link.node].map { signal in
-                ["r": 0, "g": 1, "b": 2, "a": 3, "x": 0, "y": 1, "z": 2, "w": 3][(link.outlet ?? "").replacing("out", with: "")].map { lane in signal.lane(lane) } ?? signal
+                Self.lanes[(link.outlet ?? "").replacing("out", with: "")].map { lane in signal.lane(lane) } ?? signal
             }
         }
     }
@@ -500,7 +508,7 @@ private struct SurfaceEvaluation {
     private static func eased(_ share: Signal) -> Signal { share.joined(.product, share).joined(.product, Signal(3).joined(.difference, share.applied(.product, 2))) }
 
     private static func swizzled(_ value: Signal, _ channels: String) -> Signal {
-        let lanes = channels.map { letter in ["r": 0, "g": 1, "b": 2, "a": 3, "x": 0, "y": 1, "z": 2, "w": 3][letter].map { lane in value.lane(lane) } ?? Signal(letter == "1" ? 1 : 0) }
+        let lanes = channels.map { letter in Self.lanes[String(letter)].map { lane in value.lane(lane) } ?? Signal(letter == "1" ? 1 : 0) }
         return lanes.count == 1 ? lanes[0] : .gathered(Array(lanes.prefix(4)))
     }
 
@@ -553,8 +561,9 @@ private struct SurfaceEvaluation {
         let (mode, cutoff) = (port.number("alpha_mode", 0), port("alpha_cutoff", 0.5))
         let depth = port["attenuation_distance"].flatMap { depth in port.isOn("thickness") ? depth : nil }
         let tint = port("attenuation_color", 1)
+        let opacity = mode == 0 ? Signal(1) : mode == 1 ? alpha.reaching(cutoff) : alpha
         return [
-            .color: color, .opacity: mode == 0 ? Signal(1) : mode == 1 ? alpha.reaching(cutoff) : alpha, .metalness: port("metallic", 1), .roughness: port("roughness", 1), .ior: port["ior"],
+            .color: color, .opacity: opacity, .metalness: port("metallic", 1), .roughness: port("roughness", 1), .ior: port["ior"],
             .specular: port["specular_color"], .strength: port["specular"], .transmission: port["transmission"], .clear: depth == nil ? color : tint, .depth: depth, .coat: port["clearcoat"],
             .varnish: port["clearcoat_roughness"], .fuzz: sheen, .nap: sheen.map { _ in Signal(1) }, .fibers: port("sheen_roughness", 0).applied(.power, 0.4), .light: port("emissive", 0),
             .luminance: port("emissive_strength", 1), .film: port("iridescence_thickness", 100).applied(.product, 0.001), .filmed: port["iridescence"], .bending: port("iridescence_ior", 1.3),
@@ -576,12 +585,14 @@ private struct SurfaceEvaluation {
         let (seen, mirrored, index, held) = (port("diffuseColor", 0.18), port("specularColor", 0), port("ior", 1.5), port("opacity", 1))
         let isClear = port.text("opacityMode") != "presence" && least <= 0
         let split = divided(seen, mirrored)
-        return [
-            .color: isSplit ? split.color : seen, .metalness: isSplit ? split.metalness : port["metallic"], .specular: isSplit ? tinted(mirrored, index, split.metalness) : nil,
-            .roughness: port("roughness", 0.5), .ior: index, .opacity: isClear ? Signal(1) : least > 0 ? held.reaching(Signal(least)) : held, .transmission: isClear ? held.rest : nil,
-            .coat: port["clearcoat"], .varnish: port("clearcoatRoughness", 0.01), .light: port("emissiveColor", 0), .luminance: Signal(1), .occlusion: port["occlusion"], .normal: port["normal"],
+        let body: [SurfaceInput: Signal?] =
+            isSplit ? [.color: split.color, .metalness: split.metalness, .specular: tinted(mirrored, index, split.metalness)] : [.color: seen, .metalness: port["metallic"]]
+        let clear: [SurfaceInput: Signal?] = isClear ? [.opacity: Signal(1), .transmission: held.rest] : [.opacity: held.cut(below: least)]
+        let rest: [SurfaceInput: Signal?] = [
+            .roughness: port("roughness", 0.5), .ior: index, .coat: port["clearcoat"], .varnish: port("clearcoatRoughness", 0.01), .light: port("emissiveColor", 0), .luminance: Signal(1), .occlusion: port["occlusion"], .normal: port["normal"],
             .height: port["displacement"]
         ]
+        return rest.merging(body) { _, own in own }.merging(clear) { _, own in own }
     }
 
     private static func divided(_ diffuse: Signal, _ specular: Signal) -> (color: Signal, metalness: Signal) {
@@ -616,7 +627,7 @@ private struct SurfaceEvaluation {
             .color: kept.joined(.product, port("albedo_brightness", 1)).joined(.sum, port("albedo_add", 0)).joined(.product, port("diffuse_tint", 1)),
             .roughness: measured("reflection_roughness", 0.5, lane: 1, "reflectionroughness_texture"), .metalness: measured("metallic", 0, lane: 2, "metallic_texture"),
             .occlusion: packed?.lane(0) ?? shade, .strength: port("specular_level", 0.5).applied(.product, 2).share, .light: light,
-            .luminance: port.given("enable_emission", port("emissive_intensity", 40).applied(.quotient, .pi)), .opacity: port.given("enable_opacity", least > 0 ? cut.reaching(Signal(least)) : cut),
+            .luminance: port.given("enable_emission", port("emissive_intensity", 40).applied(.quotient, .pi)), .opacity: port.given("enable_opacity", cut.cut(below: least)),
             .coat: port.given("enable_clearcoat", port("clearcoat_weight", 1)), .varnish: port["clearcoat_reflection_roughness"],
             .normal: port["normalmap_texture"].map { map in faced(map, turned) }
         ]
@@ -636,7 +647,7 @@ private struct SurfaceEvaluation {
             .transmission: port.given("enable_specular_transmission", shown("specular_transmission_weight", 0)), .clear: shown("specular_transmission_color", 1), .coat: shown("coat_weight", 0),
             .varnish: shown("coat_roughness", 0.1), .light: shown("emission_color", 1),
             .luminance: shown("emission_intensity", 1).joined(.product, shown("emission_weight", 0)).applied(.quotient, .pi), .film: shown("thin_film_thickness", 400).applied(.product, 0.001),
-            .filmed: port.given("enable_thin_film", Signal(1)), .bending: port["thin_film_ior"], .opacity: port.given("enable_opacity", least > 0 ? cut.reaching(Signal(least)) : cut),
+            .filmed: port.given("enable_thin_film", Signal(1)), .bending: port["thin_film_ior"], .opacity: port.given("enable_opacity", cut.cut(below: least)),
             .normal: port["geometry_normal_image"].map { map in faced(map, turned) }
         ]
     }

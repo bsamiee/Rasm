@@ -82,6 +82,8 @@ struct MeasuredPicture: Sendable {
             isPartClear = isPartClear || value.w > 0 && value.w < 1
         }
 
+        func range(_ lane: Int) -> ClosedRange<Float> { least[lane]...max(least[lane], most[lane]) }
+
         func joined(_ other: Self) -> Self {
             Self(
                 least: pointwiseMin(least, other.least), most: pointwiseMax(most, other.most), sum: sum + other.sum, count: count + other.count, isPartClear: isPartClear || other.isPartClear)
@@ -98,14 +100,14 @@ struct MeasuredPicture: Sendable {
     var isColorful: Bool { (0..<3).contains(where: varies) }
     var offset: SIMD4<Float> { SIMD4(0, picture.second == .span ? bounds.least.y : 0, 0, 0) }
     var scale: SIMD4<Float> {
-        let whole = picture.colors == .peak && color.max() > 0 ? SIMD4(SIMD3(repeating: color.max()), 1) : SIMD4<Float>(repeating: 1)
+        let whole = picture.colors == .peak && color.max() > 0 ? color.max() : 1
         let second: Float =
             switch picture.second {
-            case .unit: whole.y
+            case .unit: whole
             case .peak: most.y > 0 ? most.y : 1
             case .span: varies(1) ? most.y - bounds.least.y : 1
             }
-        return SIMD4(whole.x, second, whole.z, whole.w)
+        return SIMD4(whole, second, whole, 1)
     }
 
     func varies(_ lane: Int) -> Bool { bounds.least[lane] != most[lane] }

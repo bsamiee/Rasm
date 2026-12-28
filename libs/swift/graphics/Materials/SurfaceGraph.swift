@@ -1,3 +1,4 @@
+internal import Foundation
 public import OrderedCollections
 public import Rendering
 
@@ -91,6 +92,20 @@ public struct SurfaceGraph: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceGraph {
+    package init(picture: String, named name: String) {
+        self.init(name)
+        let seen = add("picture", "image", "vector4", ["file": .file(picture, colorSpace: "srgb_texture")])
+        surface = add("surface", "open_pbr_surface", "surfaceshader", ["base_color": seen, "specular_roughness": .number(0.5)])
+    }
+
+    func placed(in document: String) -> Self {
+        var graph = self
+        graph.address = "\(document)#\(address)"
+        return graph
+    }
+
+    var texel: [String: [Float]] { statement["material:texel"].flatMap { text in try? JSONDecoder().decode([String: [Float]].self, from: Data(text.utf8)) } ?? [:] }
+
     @discardableResult public mutating func add(_ name: String, _ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value> = [:]) -> Value {
         nodes[name] = Node(category, type, inputs)
         return .link(Link(node: name, type: type, outlet: nil))
@@ -121,6 +136,11 @@ extension SurfaceGraph {
 }
 
 extension OrderedDictionary<String, String> {
+    init(json text: String?) {
+        let stated = text.flatMap { text in try? JSONDecoder().decode([String: String].self, from: Data(text.utf8)) } ?? [:]
+        self.init(uniqueKeysWithValues: stated.sorted { one, other in one.key < other.key })
+    }
+
     var json: String {
         func quoted(_ text: String) -> String { "\"\(text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\"" }
         return "{\(sorted { one, other in one.key < other.key }.map { key, value in "\(quoted(key)):\(quoted(value))" }.joined(separator: ","))}"
