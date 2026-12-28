@@ -263,7 +263,7 @@ def place_bloom_ring(state: tuple[PlacedEffect[Bloom], float, Rect]) -> Outcome[
     return Ok(Some(Matrix.Translation((*frame.center, 0.0)) @ Matrix.Diagonal((radius, radius, 1.0, 1.0))))
 
 
-def drag_bloom_ring(addon: Addon, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
+def drag_bloom_ring(addon: Addon, context: bpy.types.Context, _gizmo: bpy.types.Gizmo) -> Outcome[Option[Drag]]:
     """Captures the Bloom entry and maps radial travel from the press to its radius."""
 
     def bound(placed: PlacedEffect[Bloom], initial: float, frame: Rect) -> Drag:
