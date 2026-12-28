@@ -7,7 +7,8 @@
         "polyester_film": { "source": "Film of 12.7 um, as crushed by Gottesman and others, arXiv 1807.00899", "thickness": 1.27e-5, "relaxation": 0.008, "softness": 0.3, "crossing": 0.0008 },
         "woven_polyethylene": { "thickness": 0.00018, "relaxation": 0.03, "softness": 0.8, "crossing": 0.005 },
         "linen": { "thickness": 0.0003, "relaxation": 0.02, "softness": 0.9, "crossing": 0.004 },
-        "suiting": { "thickness": 0.0005, "relaxation": 1.0, "softness": 1.2, "crossing": 0.006 }
+        "suiting": { "thickness": 0.0005, "relaxation": 1.0, "softness": 1.2, "crossing": 0.006 },
+        "shirting": { "base": "linen", "thickness": 0.00022, "relaxation": 0.012, "crossing": 0.008 }
     },
     "material_broken_face": {
         "paper": {
@@ -27,49 +28,18 @@
         "cloth": { "core": [0.72, 0.68, 0.6], "baring": 0.3, "roughness": 0.85, "tuft": 0.0005, "nap": 2e-5 },
         "browned_paper": { "source": "Fold shadows of a map of 1862, Library of Congress 2003630414 (public domain), at six distances up to 6 mm within 1 percent: the same matter, more of it and farther", "base": "handled_paper", "gathered": 2.0, "spread": 0.0023 }
     },
-    "material_split": {
-        "gash": {
-            "source": "Holes of 15 to 164 mm2 at 5 of 16 crossings of a railroad map of 1891, Library of Congress 95682120 (public domain). On two maps of 1908 and 1918 splits start at crossings and at the edge of the sheet, one running 15 mm one way and 42 mm the other, and one rim bares 0.67 mm where the other stays clean",
-            "width": 0.0046,
-            "length": 0.017,
-            "crossings": 0.5,
-            "baring": 0.00067
-        }
-    },
+    "material_split": { "gash": { "source": "Holes at 5 of 16 crossings of a map of 1891, a split 15 and 42 mm long from one crossing of a map of 1918, one rim bared by 0.67 mm, Library of Congress 95682120 and 2008620446 (public domain)", "width": 0.0046, "length": 0.017, "crossings": 0.5, "baring": 0.00067 } },
     "material_strands": {
         "torn_fibers": { "source": "Softwood pulp of 1 to 3 mm, 30 um wide", "length": 0.0018, "length_spread": 0.9, "width": 3e-5, "width_spread": 0.5, "depth": 8e-6, "curvature_spread": 500.0, "orientation_spread": 1.2, "density": 0.7, "density_spread": 0.8, "taper": 0.4, "seed": 51 },
-        "fold_wrinkles": {
-            "source": "A choice made from the sheet alone: as long as a crease in copy paper takes to level out, four calipers wide and a quarter of one high",
-            "length": 0.012,
-            "length_spread": 0.7,
-            "width": 0.00042,
-            "width_spread": 0.5,
-            "depth": 2.6e-5,
-            "depth_spread": 0.7,
-            "curvature_spread": 20.0,
-            "orientation_spread": 0.15,
-            "density": 0.18,
-            "density_spread": 1.0,
-            "taper": 1.0,
-            "seed": 41
-        },
+        "fold_wrinkles": { "source": "Estimated from the caliper", "length": 0.012, "length_spread": 0.7, "width": 0.00042, "width_spread": 0.5, "depth": 2.6e-5, "depth_spread": 0.7, "curvature_spread": 20.0, "orientation_spread": 0.15, "density": 0.18, "density_spread": 1.0, "taper": 1.0, "seed": 41 },
         "bag_wrinkles": { "base": "fold_wrinkles", "length": 0.011, "width": 0.0008, "depth": 5e-5 },
         "parcel_wrinkles": { "base": "bag_wrinkles", "length": 0.014, "width": 0.001, "depth": 6e-5, "density": 0.35 },
-        "shirt_wrinkles": { "base": "fold_wrinkles", "length": 0.035, "width": 0.0025, "depth": 0.0009, "curvature_spread": 8.0, "density": 0.3 }
+        "shirt_wrinkles": { "base": "fold_wrinkles", "length": 0.035, "width": 0.0025, "depth": 0.0009, "curvature_spread": 8.0, "density": 0.3 },
+        "drape_creases": { "length": 1.2, "length_spread": 0.6, "width": 0.05, "width_spread": 0.6, "depth": 0.004, "depth_spread": 0.6, "curvature_spread": 0.1, "orientation": 1.5708, "orientation_spread": 0.05, "density": 0.5, "density_spread": 0.6, "taper": 0.8, "seed": 5 },
+        "pressed_creases": { "length": 0.24, "length_spread": 0.6, "width": 0.006, "width_spread": 0.35, "depth": -0.00085, "depth_spread": 0.4, "curvature_spread": 0.24, "orientation": 1.5708, "orientation_spread": 0.14, "density": 0.18, "taper": 0.35, "displaced": 0.78, "asymmetry": 0.62, "seed": 6 }
     },
     "Sheet_crushing": {
-        "crushed": {
-            "source": "Slopes, facets and smooth places of ambientCG Paper003 (CC0), taken as 210 mm wide. Ridges end and meet as Blair and Kudrolli measured, arXiv cond-mat/0412678",
-            "size": 0.055,
-            "ratio": 0.62,
-            "count": 6,
-            "slope": 0.085,
-            "evenness": 0.15,
-            "patch": 0.1,
-            "width": 0.0002,
-            "wear": 0.12,
-            "seed": 1
-        },
+        "crushed": { "source": "Slopes, facets and smooth places of ambientCG Paper003 (CC0), taken as 210 mm wide. Ridges end and meet as in Blair and Kudrolli, arXiv cond-mat/0412678", "size": 0.055, "ratio": 0.62, "count": 6, "slope": 0.085, "evenness": 0.15, "patch": 0.1, "width": 0.0002, "wear": 0.12, "seed": 1 },
         "crushed_foil": { "source": "Slope and facets of ambientCG Foil003 (CC0), taken as 210 mm wide", "size": 0.045, "ratio": 0.62, "count": 8, "slope": 0.28, "evenness": 0.7, "patch": 0.12, "width": 8e-5, "seed": 2 },
         "kneaded": { "base": "crushed", "size": 0.09, "ratio": 0.6, "slope": 0.2, "evenness": 0.35, "patch": 0.16, "width": 0.0004, "wear": 0.18, "seed": 5 },
         "lightly_kneaded": { "base": "kneaded", "size": 0.12, "ratio": 0.58, "count": 4, "slope": 0.05, "evenness": 0.1, "patch": 0.2, "width": 0.0005, "wear": 0.1, "seed": 6 },
@@ -90,22 +60,24 @@
         "folded_again": { "source": "Creases 6 to 8 mm beside the old ones where a map was folded again, Library of Congress 2008620446 (public domain), by eye", "base": "map_panels", "from": [0.107, 0.0], "to": [0.105, 1.0], "angle": 1.2, "pitch": 0.2, "wear": 0.12, "crossing": "apart" },
         "miura_ribs": { "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 0.0, "radius": 0.00015, "pitch": 0.03, "wear": 0.05, "band": 0.0004, "crossing": "zigzag" },
         "miura_zigzags": { "base": "miura_ribs", "to": [1.0, 0.364], "angle": 3.1416, "pitch": 0.024 },
-        "bag_left_edge": { "from": [0.05, 0.0], "to": [0.05, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007 },
-        "bag_left_gusset": { "base": "bag_left_edge", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": -3.1416, "wear": 0.1 },
+        "bag_left": { "from": [0.05, 0.0], "to": [0.05, 1.0], "angle": 3.1416, "radius": 0.0003, "wear": 0.12, "band": 0.0007 },
+        "bag_left_gusset": { "base": "bag_left", "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": -3.1416, "wear": 0.1 },
         "bag_right_gusset": { "base": "bag_left_gusset", "from": [0.32, 0.0], "to": [0.32, 1.0] },
-        "bag_right_edge": { "base": "bag_left_edge", "from": [0.37, 0.0], "to": [0.37, 1.0] },
+        "bag_right": { "base": "bag_left", "from": [0.37, 0.0], "to": [0.37, 1.0] },
         "bag_bottom": { "from": [0.0, 0.42], "to": [0.42, 0.42], "angle": 3.1416, "radius": 0.0003, "wear": 0.15, "band": 0.0008, "crossing": "turning" },
         "bag_left_corner": { "from": [0.05, 0.42], "to": [0.1, 0.37], "angle": -2.6, "radius": 0.0004, "taper": 0.012, "wear": 0.12, "band": 0.0006 },
         "bag_right_corner": { "base": "bag_left_corner", "from": [0.37, 0.42], "to": [0.32, 0.37] },
-        "parcel_near_edge": { "from": [0.0, 0.08], "to": [1.0, 0.08], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
-        "parcel_far_edge": { "base": "parcel_near_edge", "from": [0.0, 0.32], "to": [1.0, 0.32] },
+        "parcel_near": { "from": [0.0, 0.08], "to": [1.0, 0.08], "angle": 1.5708, "radius": 0.0008, "wear": 0.2, "band": 0.0012 },
+        "parcel_far": { "base": "parcel_near", "from": [0.0, 0.32], "to": [1.0, 0.32] },
         "parcel_lap": { "from": [0.0, 0.2], "to": [1.0, 0.205], "angle": 3.1416, "radius": 0.0003, "wear": 0.08, "band": 0.0006 },
         "parcel_flap": { "from": [0.09, 0.085], "to": [0.17, 0.165], "angle": 3.1416, "radius": 0.0003, "taper": 0.02, "wear": 0.1, "band": 0.0006 },
-        "parcel_far_flap": { "base": "parcel_flap", "from": [0.09, 0.315], "to": [0.17, 0.235] },
+        "parcel_back_flap": { "base": "parcel_flap", "from": [0.09, 0.315], "to": [0.17, 0.235] },
         "wrapper_bars": { "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.5708, "radius": 0.0004, "pitch": 0.018, "band": 0.0003, "crossing": "turning" },
         "wrapper_rows": { "base": "wrapper_bars", "to": [1.0, 0.0], "pitch": 0.03 },
         "shirt_sides": { "from": [0.1, 0.0], "to": [0.1, 1.0], "angle": 3.1416, "radius": 0.0012, "pitch": 0.23, "wear": 0.04, "band": 0.0015, "crossing": "turning" },
-        "shirt_lengths": { "base": "shirt_sides", "from": [0.0, 0.12], "to": [1.0, 0.12], "radius": 0.0016, "pitch": 0.3, "wear": 0.03 }
+        "shirt_lengths": { "base": "shirt_sides", "from": [0.0, 0.12], "to": [1.0, 0.12], "radius": 0.0016, "pitch": 0.3, "wear": 0.03 },
+        "drapes": { "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.3, "radius": 0.045, "pitch": 0.09, "band": 0.001 },
+        "pleats": { "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.0008, "pitch": 0.025, "wear": 0.15, "band": 0.001 }
     },
     "material_folding": {
         "letter": {
@@ -123,30 +95,9 @@
             "crossing_wear": 0.2,
             "pressing": 0.6
         },
-        "worn_letter": {
-            "source": "Splits as on a railroad map of 1891, Library of Congress 95682120 (public domain). Wear is a choice",
-            "base": "letter",
-            "folds": [{ "base": "letter_first", "wear": 0.4 }, { "base": "letter_second", "wear": 0.35 }, "letter_corner"],
-            "opening": 0.9,
-            "wander": 0.00035,
-            "split": { "base": "gash", "crossings": 0.3 },
-            "crossing_wear": 0.3,
-            "pressing": 0.75,
-            "seed": 1
-        },
+        "worn_letter": { "source": "Wear is a choice", "base": "letter", "folds": [{ "base": "letter_first", "wear": 0.4 }, { "base": "letter_second", "wear": 0.35 }, "letter_corner"], "opening": 0.9, "wander": 0.00035, "split": { "base": "gash", "crossings": 0.3 }, "crossing_wear": 0.3, "pressing": 0.75, "seed": 1 },
         "old_letter": { "source": "Wear estimated", "base": "worn_letter", "face": "handled_paper", "seed": 9 },
-        "road_map": {
-            "source": "Panels of 100 by 135 mm, with half the wear of a railroad map of 1891, Library of Congress 95682120 (public domain), and a third of its holes, a choice",
-            "base": "letter",
-            "folds": ["map_panels", "map_rows"],
-            "center": [0.05, 0.0675],
-            "opening": 0.9,
-            "wander": 0.00025,
-            "wander_length": 0.05,
-            "split": { "base": "gash", "crossings": 0.15 },
-            "pressing": 0.7,
-            "seed": 2
-        },
+        "road_map": { "source": "Half the wear of old_map and a third of its holes, a choice", "base": "letter", "folds": ["map_panels", "map_rows"], "center": [0.05, 0.0675], "opening": 0.9, "wander": 0.00025, "wander_length": 0.05, "split": { "base": "gash", "crossings": 0.15 }, "pressing": 0.7, "seed": 2 },
         "old_map": {
             "source": "Railroad map of 1891, Library of Congress 95682120 (public domain). Of 16 crossings 5 are open by 4.4 to 14.5 mm, the largest hole 9 by 28 to 46 mm along a fold, 10 show a slit and 1 is whole",
             "base": "road_map",
@@ -162,7 +113,7 @@
         "browned_map": { "synonyms": ["old brown map"], "base": "old_map", "source": "The same folds with the shadow of a map of 1862", "face": "browned_paper", "seed": 14 },
         "miura": { "source": "Fold of Miura, half open: ribs of 30 mm crossed by zigzags at 20 degrees", "folds": ["miura_ribs", "miura_zigzags"], "memory": 0.8, "opening": 0.6, "stiffness": { "base": "copy_paper", "relaxation": 1.0 }, "face": "paper", "seed": 3 },
         "kraft_bag": {
-            "folds": ["bag_left_edge", "bag_left_gusset", "bag_right_gusset", "bag_right_edge", "bag_bottom", "bag_left_corner", "bag_right_corner"],
+            "folds": ["bag_left", "bag_left_gusset", "bag_right_gusset", "bag_right", "bag_bottom", "bag_left_corner", "bag_right_corner"],
             "memory": 0.75,
             "opening": 0.75,
             "wander": 0.0003,
@@ -179,7 +130,7 @@
         },
         "parcel": {
             "base": "kraft_bag",
-            "folds": ["parcel_near_edge", "parcel_far_edge", "parcel_lap", "parcel_flap", "parcel_far_flap"],
+            "folds": ["parcel_near", "parcel_far", "parcel_lap", "parcel_flap", "parcel_back_flap"],
             "opening": 0.82,
             "wander": 0.0004,
             "wander_length": 0.06,
@@ -200,7 +151,7 @@
         "tarpaulin": { "memory": 1.0, "crushing": "creased_tarpaulin", "stiffness": "woven_polyethylene", "face": "film" },
         "crumpled": { "memory": 1.0, "crushing": "crumpled_cloth", "stiffness": "linen", "face": "cloth" },
         "packed_shirt": {
-            "source": "Shirt folded to 230 by 300 mm. Untreated cotton opens to about 95 degrees after a pressed fold (US 4900324), finished shirtings to between 65 and 123 (AATCC 66). Height of the crease, wrinkles and crushing estimated",
+            "source": "Untreated cotton opens to about 95 degrees after a pressed fold (US 4900324), finished shirtings to 65 to 123 (AATCC 66). The rest estimated",
             "folds": ["shirt_sides", "shirt_lengths"],
             "memory": 0.47,
             "opening": 0.85,
@@ -210,28 +161,14 @@
             "companion_reach": 0.016,
             "companion_gap": 0.004,
             "crushing": "packed_cloth",
-            "stiffness": { "base": "linen", "thickness": 0.00022, "relaxation": 0.012, "crossing": 0.008 },
+            "stiffness": "shirting",
             "face": "cloth",
             "pressing": 0.4,
             "seed": 11
         },
-        "pressed": {
-            "creases": { "length": 0.24, "length_spread": 0.6, "width": 0.006, "width_spread": 0.35, "depth": -0.00085, "depth_spread": 0.4, "curvature_spread": 0.24, "orientation": 1.5708, "orientation_spread": 0.14, "density": 0.18, "taper": 0.35, "displaced": 0.78, "asymmetry": 0.62, "seed": 6 },
-            "crease_wear": 0.25,
-            "stiffness": "linen",
-            "face": "cloth"
-        },
-        "pleated": { "folds": [{ "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.0008, "pitch": 0.025, "wear": 0.15, "band": 0.001 }], "memory": 0.6, "opening": 0.55, "wander": 0.0006, "wander_length": 0.3, "stiffness": "suiting", "face": "cloth", "seed": 7 },
-        "curtain": {
-            "folds": [{ "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 1.3, "radius": 0.045, "pitch": 0.09, "band": 0.001 }],
-            "memory": 1.0,
-            "wander": 0.02,
-            "wander_length": 0.9,
-            "creases": { "length": 1.2, "length_spread": 0.6, "width": 0.05, "width_spread": 0.6, "depth": 0.004, "depth_spread": 0.6, "curvature_spread": 0.1, "orientation": 1.5708, "orientation_spread": 0.05, "density": 0.5, "density_spread": 0.6, "taper": 0.8, "seed": 5 },
-            "stiffness": "suiting",
-            "face": "cloth",
-            "seed": 8
-        }
+        "pressed": { "creases": "pressed_creases", "crease_wear": 0.25, "stiffness": "linen", "face": "cloth" },
+        "pleated": { "folds": ["pleats"], "memory": 0.6, "opening": 0.55, "wander": 0.0006, "wander_length": 0.3, "stiffness": "suiting", "face": "cloth", "seed": 7 },
+        "curtain": { "folds": ["drapes"], "memory": 1.0, "wander": 0.02, "wander_length": 0.9, "creases": "drape_creases", "stiffness": "suiting", "face": "cloth", "seed": 8 }
     },
     "material_tearing": {
         "torn_copy": {
@@ -252,22 +189,7 @@
         },
         "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0006, "fringe": 0.0003, "seed": 2 },
         "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
-        "label_torn_off": {
-            "source": "Face stock left behind where a label was pulled off. An estimate",
-            "share": 0.45,
-            "size": 0.03,
-            "grain": 0.2,
-            "fingering": 3.0,
-            "stray": 0.0004,
-            "reach": 0.006,
-            "bevel": 0.0009,
-            "pull": 1.0,
-            "depth": 0.55,
-            "fibers": { "base": "torn_fibers", "density": 0.3 },
-            "face": "paper",
-            "seed": 4,
-            "hurst": 0.78
-        },
+        "label_torn_off": { "source": "Estimated", "share": 0.45, "size": 0.03, "grain": 0.2, "fingering": 3.0, "stray": 0.0004, "reach": 0.006, "bevel": 0.0009, "pull": 1.0, "depth": 0.55, "fibers": { "base": "torn_fibers", "density": 0.3 }, "face": "paper", "seed": 4, "hurst": 0.78 },
         "liner_torn_off": {
             "source": "Outline of the torn liner in ambientCG Cardboard001 (CC0), fingers along the fibers",
             "share": 0.45,
