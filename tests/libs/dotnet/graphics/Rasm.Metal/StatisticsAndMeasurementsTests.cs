@@ -174,7 +174,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void ChartReadbackAveragesEachPatchAtItsPlacedCoordinatesInRowMajorOrder() {
         PixelExtent extent = PixelExtent.Validated(16, 14).ThrowIfFail();
         FrameQuad quad = FrameQuad.Validated(new(2f, 4f), new(14f, 4f), new(14f, 12f), new(2f, 12f)).ThrowIfFail();
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
+        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 

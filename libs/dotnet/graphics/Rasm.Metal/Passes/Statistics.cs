@@ -377,20 +377,19 @@ internal static class Statistics {
             from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
             let parameters = new Chart_patches { homography = quad.Homography, columns = chart.Columns, taps_across = (int)taps.X, taps_down = (int)taps.Y, sides = sides }
             let dispatch = KernelPrograms.Kernel(parameters, long.Min(parameters.taps_across, InternalMetalTypes.chart_patch_taps) * long.Min(parameters.taps_down, InternalMetalTypes.chart_patch_taps))
-            from sampled in placement switch {
-                ChartPlacement.Flat => target.Dispatch(dispatch, [target.Source]),
-                ChartPlacement.LatLong latLong => Viewed(target, latLong, dispatch),
-            }
+            from sampled in placement.Panorama.Match(
+                Some: held => Viewed(target, held.View, held.Lens, dispatch),
+                None: () => target.Dispatch(dispatch, [target.Source]))
             select sampled;
     }
 
-    private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong, KernelDispatch dispatch) {
+    private static IO<Unit> Viewed(Target target, PanoramaView taken, Projection.Rectilinear lens, KernelDispatch dispatch) {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
-            from view in target.Scope.Scratch(latLong.Lens.Extent)
+            from view in target.Scope.Scratch(lens.Extent)
             from warp in IO.lift(WarpMaps.Encode(new Picture.Warped(
                 new Picture.Frame(),
-                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
+                [new WarpSample(new CoordinateMap.Reprojection(lens, panorama, taken.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
             from warped in target.Scope.Dispatch(warp, view, [target.Source])
             from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();
