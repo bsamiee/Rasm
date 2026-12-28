@@ -31,6 +31,9 @@ public closed record SolvedScene(NodaTime.Duration Interval) {
     + "The history is the bytes each keeps for earlier frames")]
 public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong history) : IDisposable {
     private sealed record Standing<TSolver>(SimulationWorld World, TSolver Solver, Seq<IDisposable> Parts) : IDisposable {
+        [Description("Names its frames, so what a picture draws from one of them is found again for the next picture")]
+        internal UInt128 Name { get; } = MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
+
         public void Dispose() => Parts.Iter(static part => part.Dispose());
     }
 
@@ -46,7 +49,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
         return Roomed((from world in standing
                        from frame in use(world.World.Advance(now, progress))
                        from stated in frame.Volume(world.Solver, quantity)
-                       let cells = Deferred(flow, standing, (reached, solver) => reached.Volume(solver, quantity).Map(static grid => grid.Cells))
+                       let cells = Deferred(flow, world.Name, (uint)quantity, standing, (reached, solver) => reached.Volume(solver, quantity).Map(static grid => grid.Cells))
                        select new Func<NodaTime.Duration, VolumeGrid>(time => new VolumeGrid(cells(time), stated.Reading with {
                            picture = new field_picture_slot { form = field_picture_form.volume },
                            time = (float)flow.Moment(time).TotalSeconds,
@@ -60,8 +63,8 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
                        from frame in use(world.World.Advance(now, progress))
                        from stated in frame.Sea(world.Solver.Sea)
                        let side = world.Solver.Foam.Capacity
-                       let waves = Deferred(water, standing, static (reached, solver) => reached.Sea(solver.Sea).Map(static relief => relief.Waves))
-                       let foam = Deferred(water, standing, static (reached, solver) => reached.Sea(solver.Sea, Some(solver.Foam))
+                       let waves = Deferred(water, world.Name, 0u, standing, static (reached, solver) => reached.Sea(solver.Sea).Map(static relief => relief.Waves))
+                       let foam = Deferred(water, world.Name, 1u, standing, static (reached, solver) => reached.Sea(solver.Sea, Some(solver.Foam))
                            .Bind(static relief => IO.lift(relief.Foam.Map(static white => white.Ages).ToFin(Fault.Of(MetalReason.Missing, typeof(OceanFoam))))))
                        select new Func<NodaTime.Duration, SeaRelief>(time => new SeaRelief(waves(time), stated.Bands) { Foam = (foam(time), Region(stated.Bands, side, time)) })).Bracket());
 
@@ -71,15 +74,14 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
         }
     }
 
-    private Func<NodaTime.Duration, KernelVolume> Deferred<TSolver>(SolvedScene scene, IO<Standing<TSolver>> standing, Func<SimulationFrame, TSolver, IO<KernelVolume>> read) {
-        UInt128 name = MemoryMarshal.Read<UInt128>(Guid.NewGuid().ToByteArray());
-        return time => new KernelVolume.Deferred(name ^ (UInt128)scene.Moment(time).ToInt128Nanoseconds(), Roomed(standing.Bind(world =>
+    [Description("What is read of a world at every moment. The number tells one thing read of it from another")]
+    private Func<NodaTime.Duration, KernelVolume> Deferred<TSolver>(SolvedScene scene, UInt128 name, uint number, IO<Standing<TSolver>> standing, Func<SimulationFrame, TSolver, IO<KernelVolume>> read)
+        => time => new KernelVolume.Deferred(name ^ ((UInt128)number << 96) ^ (UInt128)scene.Moment(time).ToInt128Nanoseconds(), Roomed(standing.Bind(world =>
             (from frame in use(world.World.Advance(scene.Moment(time)))
              from cells in read(frame, world.Solver)
              from lent in IO.lift(cells is KernelVolume.Held { Resource: TextureLease { Texture: var texture } }
                  ? Fin.Succ<IGpuResource>(TextureLease.Lent(texture, owner: frame)) : Fault.Of(MetalReason.Unsupported, cells.GetType()))
              select lent).BracketFail()).Bracket()));
-    }
 
     // --- [WORLDS]
 
