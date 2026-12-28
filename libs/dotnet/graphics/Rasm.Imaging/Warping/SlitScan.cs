@@ -6,7 +6,7 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record SlitScan : IEffect<SlitScan> {
+public sealed partial record SlitScan : IEffect<SlitScan> {
     public bool Idle => Speed is 0f || ((float)Band is 0f && Opening is 0f);
 
     public EffectNeeds Needs => new() { Time = true, Shot = true };
