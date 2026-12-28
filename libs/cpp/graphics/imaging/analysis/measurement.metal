@@ -663,7 +663,6 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
         const float line = drawing.width > 0.0F ? metal::saturate(metal::min(high, inside.y + 0.5F) - metal::max(low, inside.y - 0.5F)) : 0.0F;
         return metal::max(line, drawing.fill * metal::saturate(0.5F * (ends.x + ends.y) - inside.y + 0.5F));
     };
-    const auto over = [](const float4 under, const float4 ink) { return ink + (1.0F - ink.a) * under; };
     const auto added = [](const float4 under, const float4 ink) { return float4(under.rgb + ink.rgb, ink.a + (1.0F - ink.a) * under.a); };
     const float4 trace = fold(Steps<scope_planes>(planes), float4(0.0F), [&](const uint plane, const float4 held) {
         const bool shown = inked(plane) && (drawing.apart == 0U || before[plane] == place);
@@ -679,9 +678,9 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
         const float2 to = placed(float3(mark.to), float2(mark.to_place));
         const float reach = 0.5F * mark.width - metal::length(segment_offset(inside, from, to));
         const float covered = present(from) && present(to) ? metal::saturate(metal::min(reach + 0.5F, mark.width)) : 0.0F;
-        return over(under, covered * float4(mark.ink));
+        return source_over(under, covered * float4(mark.ink));
     };
-    const float4 plot = over(float4(drawing.ground), trace);
+    const float4 plot = source_over(float4(drawing.ground), trace);
     output.write(fold(Steps<uint(imaging_scope_most_marks)>(drawing.marks), plot, marked), position);
 }
 

@@ -51,17 +51,6 @@ static inline auto zone_bounds(const overlay_zone_instance& zone, const overlay_
 
 static inline auto zone_reach(const overlay_zone_instance& zone, const float morph) -> float { return metal::select(0.0F, morph, (zone.flags & overlay_flags_spanned) != 0U); }
 
-template <typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold_zones(const uint count, const State start, const Step step) -> State {
-    constexpr uint width = 128U;
-    const uint batches = count / width + uint(count % width != 0U);
-    return fold(Steps<UINT_MAX / width + 1U>(batches), start, [&](const uint batch, const State held) {
-        const uint first = batch * width;
-        const Steps<width> remaining(metal::min(width, metal::subsat(count, first)));
-        return fold(remaining, held, [&](const uint index, const State prior) { return step(first + index, prior); });
-    });
-}
-
 [[gnu::always_inline]] static inline auto zone_sample(const overlay_zone_instance zone, const float2 point, const overlay_frame& frame) -> Zone_sample {
     const Overlay_box box = Overlay_box::of(zone.bounds);
     const float2 local = point - box.center;
@@ -160,7 +149,7 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
 [[vertex]] auto window_control_zone_field_vertex(
     const uint vertex_id [[vertex_id]], const device overlay_zone_pass_uniforms& uniforms [[buffer(0)]], const device overlay_zone_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
     const device overlay_zone_instance* const zones = instances + uniforms.zone_offset;
-    const float4 box = fold_zones(uniforms.zone_count, float4(float2(FLT_MAX), float2(-FLT_MAX)), [&](const uint index, const float4 held) {
+    const float4 box = fold(Steps<INT_MAX>(uniforms.zone_count), float4(float2(FLT_MAX), float2(-FLT_MAX)), [&](const uint index, const float4 held) {
         const float4 bounds = zone_bounds(zones[index], uniforms.frame);
         const float reach = zone_reach(zones[index], uniforms.morph_k);
         return float4(metal::min(held.xy, bounds.xy - reach), metal::max(held.zw, bounds.zw + reach));
@@ -193,7 +182,7 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
         };
         return near ? drawn() : held;
     };
-    const Zone_groups groups = fold_zones(uniforms.zone_count, Zone_groups{Zone_group::of(uniforms.morph_k), Zone_group::of(0.0F)}, joined);
+    const Zone_groups groups = fold(Steps<INT_MAX>(uniforms.zone_count), Zone_groups{Zone_group::of(uniforms.morph_k), Zone_group::of(0.0F)}, joined);
     return zone_surface(groups.apart.with(groups.flowing.sample()).sample(), in, uniforms);
 }
 
