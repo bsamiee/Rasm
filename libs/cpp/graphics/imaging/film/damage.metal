@@ -26,14 +26,18 @@ constant bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && ga
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return [marked, middle, half_box, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const Film_layers layers) {
+    return [marked, middle, half_box, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const auto asked) {
         const bool listed = total <= film_damage_limit_listed && metal::all(metal::abs(point - middle) <= half_box);
         const auto summed = [&] {
-            return fold(Steps<film_damage_limit_listed>(total), float4(0.0F), [&](const uint index, const float4 sum) { return sum + marked.wear(found[index], point, layers); });
+            return fold(Steps<film_damage_limit_listed>(total), float4(0.0F), [&](const uint index, const float4 sum) { return sum + marked.wear(found[index], point, asked); });
         };
-        return listed ? summed() : marked.worn(point, layers);
+        return listed ? summed() : marked.worn(point, asked);
     };
 }
+
+static inline auto rolled(const Film_damage damage) -> float { return wound(damage.contact); }
+
+static inline auto rolled(const Film_gate) -> float { return 0.0F; }
 
 template <typename Source, typename Marks>
 [[gnu::always_inline]] static inline auto drawn_film(const Film_damage damage, const float2 at, const Source film, const thread Marks& marks) -> float4 {
@@ -78,7 +82,7 @@ template <typename Record, film_place_code Place>
     const uint2 at = grid_position();
     const Record record = settings;
     const Film_frame frame = record.marking.frame;
-    const Film_marked marked{record.marking, Place, Film_rows::after(&settings + 1, record.marking), {drawings, guide}};
+    const Film_marked marked{record.marking, Place, Film_rows::after(&settings + 1, record.marking), {drawings, guide}, rolled(record)};
     const float2 half_box = 0.5F * float2(group);
     const float2 middle = float2(at - within) + half_box;
     const auto marks = listed_marks(marked, Place == film_place_code_gate ? frame.passing(middle) : frame.point(middle), half_box * frame.pixel, {lane, group.x * group.y}, count, found);

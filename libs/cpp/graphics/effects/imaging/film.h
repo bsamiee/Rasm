@@ -35,9 +35,9 @@ typedef struct SUBJECT(age) effect_worn_film {
     uint32_t leaks PARAMETER(parameter_unit_one, 0U, light_leak_limit_leaks, "Light_leak records that follow this one, each with a color of the palette over its own");
 } effect_worn_film;
 
-static_assert(sizeof(effect_film_strip) == 292U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 268U);
-static_assert(sizeof(effect_worn_film) == 768U && alignof(effect_worn_film) == 4U);
-static_assert(__builtin_offsetof(effect_worn_film, print) == 292U && __builtin_offsetof(effect_worn_film, gate) == 588U && __builtin_offsetof(effect_worn_film, corner) == 744U);
+static_assert(sizeof(effect_film_strip) == 324U && alignof(effect_film_strip) == 4U && __builtin_offsetof(effect_film_strip, grain) == 300U);
+static_assert(sizeof(effect_worn_film) == 832U && alignof(effect_worn_film) == 4U);
+static_assert(__builtin_offsetof(effect_worn_film, print) == 324U && __builtin_offsetof(effect_worn_film, gate) == 652U && __builtin_offsetof(effect_worn_film, corner) == 808U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,9 +59,9 @@ struct Film_run {
     const thread effect_worn_film& film;
     Site at;
 
-    [[gnu::always_inline]] static auto marks(const device uchar* const rows, const Film_marking marking, const film_place_code place, const float strength) {
-        return [strength, marked = Film_marked{marking, place, Film_rows::after(rows, marking), Film_drawings{}}](const float2 point, const Film_layers layers)
-                   __attribute__((always_inline)) { return strength * marked.worn(point, layers); };
+    [[gnu::always_inline]] static auto marks(const device uchar* const rows, const Film_marking marking, const film_place_code place, const float strength, const float roll = 0.0F) {
+        return [strength, marked = Film_marked{marking, place, Film_rows::after(rows, marking), Film_drawings{}, roll}](const float2 point, const auto asked)
+                   __attribute__((always_inline)) { return strength * marked.worn(point, asked); };
     }
 
     auto scaled(const Film_frame frame) const -> Film_frame { return with<&Film_frame::pixel>(frame, frame.pixel * at.pixel); }
@@ -89,10 +89,10 @@ struct Film_run {
         const auto damaged_here = [&]() __attribute__((always_inline)) {
             Film_marking softened = wear.marking;
             softened.frame.pixel = metal::length(float2(frame.pixel, 2.0F * blur));
-            return damaged_picture(developed, place, wear, marks(at.payload + strip.rows, softened, film_place_code_strip, strip.marked));
+            return damaged_picture(developed, place, wear, marks(at.payload + strip.rows, softened, film_place_code_strip, strip.marked, wound(wear.contact)));
         };
         const bool marked = strip.marked > 0.0F && wear.marking.marks > 0U;
-        const bool aged = metal::any(float3(wear.fading) > 0.0F) || wear.stain > 0.0F || wear.unevenness > 0.0F;
+        const bool aged = metal::any(float3(wear.fading) > 0.0F) || metal::any(float3(wear.contact.fading) > 0.0F) || wear.stain > 0.0F || wear.unevenness > 0.0F;
         return marked || aged ? damaged_here() : developed;
     }
 

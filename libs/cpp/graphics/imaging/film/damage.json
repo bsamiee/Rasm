@@ -41,6 +41,13 @@
             "source": "Sample a in figure 2 of Heritage 2023, 6(4), 181, CC BY 4.0, an Eastman Kodak film of the late 1970s whose stock its authors could not name. Densities read off the figure by eye, the cyan lost worked out from what its neutral dark patch needs. Stain estimated",
             "fading": [0.69, 0.0, 0.0],
             "stain": 0.1
+        },
+        "vinegar": {
+            "base": "print",
+            "title": "Decayed in its roll",
+            "source": "Estimated. The acid of decaying acetate took dye where the layers of a roll of 5 cm touched, and left it around hairs and specks and along the edges",
+            "synonyms": ["vinegar syndrome", "acetate decay"],
+            "contact": { "fading": [0.15, 0.15, 0.05], "roll": 50000.0, "softness": 0.3, "edge": 2000.0, "unevenness": 0.3, "unevenness_size": 4000.0 }
         }
     },
     "Film_event": { "reel_end": { "title": "End of a reel", "source": "Estimated", "span": { "count": 48, "fade": 24.0 }, "lift": 5.0 } },
@@ -200,6 +207,26 @@
         },
         "tear": { "source": "Estimated", "shape": "stroke", "size": 18000.0, "width": 420.0, "taper": 1.0, "angle": 1.4, "wander": 600.0, "pace": 90.0, "depth": 10000.0, "shadow": 0.5, "across": 9000.0 },
         "splice": { "source": "Estimated", "shape": "stroke", "size": 200000.0, "width": 1800.0, "angle": 1.5707964, "opacity": 0.25, "shadow": 0.6, "along": -0.5 },
+        "cemented_splice": {
+            "base": "splice",
+            "title": "Splice made with cement",
+            "source": "Estimated. The cement softened the emulsion beside the joint, which drew into islands, cracked farther out and holds a brown line where it dried",
+            "synonyms": ["cement splice"],
+            "depth": 24.0,
+            "seepage": { "reach": 900.0, "lobes": 0.25, "loosened": 0.35, "cracked": 0.7, "cell": 300.0, "crack": 25.0, "depth": 12.0, "rim": 60.0, "deposit": [0.1, 0.3, 0.45], "bleaching": [0.05, 0.15, 0.4] }
+        },
+        "tide_lines": {
+            "title": "Tide lines along the frames",
+            "source": "Estimated. Moisture crept in from the line between two frames and dried",
+            "synonyms": ["water damage"],
+            "shape": "stroke",
+            "size": 200000.0,
+            "width": 100.0,
+            "angle": 1.5707964,
+            "along": -0.5,
+            "interval": 1.0,
+            "seepage": { "reach": 700.0, "lobes": 0.4, "rim": 90.0, "deposit": [0.05, 0.08, 0.1], "bleaching": [0.1, 0.1, 0.05] }
+        },
         "tape": { "source": "Estimated", "shape": "stroke", "size": 200000.0, "width": 19000.0, "angle": 1.5707964, "opacity": 0.05, "shadow": 0.35, "along": -0.5 }
     }
 }
