@@ -160,11 +160,14 @@ def place_rig(
 
     def place_parts(placed: PlacedRig, home: bpy.types.Collection, middle: bpy.types.Object) -> Outcome[StandingRig]:
         reached = None if receivers is None else tuple(receivers)
-        aim = StackEntry(kind="TRACK_TO", values={"target": middle, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})
 
         def facing(location: tuple[float, float, float], values: Mapping[str, Value]) -> ObjectState:
             """Returns the state of an object that keeps facing the middle wherever either moves."""
-            return ObjectState(values={**values, "parent": middle}, placement=Matrix.Translation(location), constraints={"Aim": aim})
+            return ObjectState(
+                values={**values, "parent": middle},
+                placement=Matrix.Translation(location),
+                constraints={"Aim": StackEntry(kind="TRACK_TO", values={"target": middle, "track_axis": "TRACK_NEGATIVE_Z", "up_axis": "UP_Y"})},
+            )
 
         def place_light(slot: int, held: PlacedLight) -> Outcome[bpy.types.Object]:
             name = f"{middle.name} {label(held.light.role)}"
