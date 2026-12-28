@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "comparison.h"
 #include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color.h"
@@ -8,8 +9,7 @@
 #include "graphics/shading/lines.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-#include "visualization/comparison.h"
-#include "visualization/visualization.h"
+#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

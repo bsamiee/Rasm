@@ -2,14 +2,14 @@
 
 #include <metal_stdlib>
 
+#include "comparison.h"
 #include "effect.h"
 #include "graphics/effects/marks.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
-#include "visualization/comparison.h"
-#include "visualization/visualization.h"
+#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

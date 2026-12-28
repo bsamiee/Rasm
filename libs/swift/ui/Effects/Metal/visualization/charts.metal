@@ -8,7 +8,7 @@
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
-#include "visualization/visualization.h"
+#include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

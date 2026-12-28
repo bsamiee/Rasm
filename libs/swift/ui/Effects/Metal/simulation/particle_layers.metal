@@ -7,7 +7,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/numerics/morton.h"
 #include "graphics/shading/primitives.h"
-#include "simulation/particle_flow.h"
+#include "particle_flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -12,8 +12,8 @@
 #include "graphics/vector/bezier.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/strokes.h"
-#include "visualization/pigment.h"
-#include "visualization/visualization.h"
+#include "pigment.h"
+#include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

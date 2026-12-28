@@ -6,8 +6,8 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/lines.h"
-#include "visualization/pigment.h"
-#include "visualization/visualization.h"
+#include "pigment.h"
+#include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
