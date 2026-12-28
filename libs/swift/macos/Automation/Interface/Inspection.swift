@@ -14,9 +14,20 @@ extension InterfaceQuery {
     @MemberwiseInit(.public) public struct Inspection: Decodable, Sendable {
         public enum Detail: String, Decodable, Hashable, Sendable {
             case allAttributes
+            case attributeNames
             case actions
             case actionDescriptions
             case parameterizedAttributes
+
+            var snapshotDetail: ElementSnapshotRequest.Details {
+                switch self {
+                case .attributeNames: .attributeNames
+                case .actions: .actions
+                case .actionDescriptions: .actionDescriptions
+                case .parameterizedAttributes: .parameterizedAttributes
+                case .allAttributes: []
+                }
+            }
         }
 
         public enum XML: String, Decodable, Sendable {
@@ -50,6 +61,8 @@ extension InterfaceQuery {
                 public let parameterizedAttributes: EncodedResult<[String]>?
                 public let limits: [TraversalLimit]
                 public let error: EncodedError?
+                public var attributeNames: EncodedResult<[String]>? = nil
+                public var writability: [String: EncodedResult<Bool>]? = nil
             }
 
             public let root: ElementReference
@@ -67,6 +80,7 @@ extension InterfaceQuery {
         public var maxArrayCount: Int? = nil
         public var arrayOffsets: [String: Int]? = nil
         public var details: Set<Detail>? = nil
+        public var checkingSettable: [String]? = nil
         public var xml: XML? = nil
 
         fileprivate func hierarchyRequest(for root: Root, policy: SessionPolicy) throws(AutomationError) -> Hierarchy<Element>.Request {
@@ -85,6 +99,7 @@ extension InterfaceQuery {
             let page = min(policy.walkBudget, maxArrayCount ?? InterfaceQuery.defaultLimit)
             let maximum = policy.maxProjectedAttributes
             let details = details ?? defaults.details
+            let writable = checkingSettable?.map(NSAccessibility.Attribute.init(rawValue:)) ?? []
             let excluded = Set(excludedAttributes?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [])
             let (navigation, boundary): ([NSAccessibility.Attribute], Int) =
                 switch (relationships, depth) {
@@ -108,12 +123,12 @@ extension InterfaceQuery {
             return switch (depth, limit, page, policy.handleLimit) {
             case (_, _, _, ...0): throw AutomationError(AccessibilityError.incomplete(.results))
             case _ where policy.walkBudget == 0: throw AutomationError(AccessibilityError.incomplete(.nodes))
-            case (0..., 1..., 0..., _) where reserved.count <= maximum && offsets.values.allSatisfy({ $0 >= 0 }) && Set(links).isDisjoint(with: InterfaceQuery.protectionAttributes + [.role]):
+            case (0..., 1..., 0..., _)
+            where max(reserved.count, writable.count) <= maximum && offsets.values.allSatisfy({ $0 >= 0 }) && Set(links).isDisjoint(with: InterfaceQuery.protectionAttributes + [.role]):
                 .init(
                     attributes: selected, requiredAttributes: probes, relationships: links.elements, excludingAttributes: excluded, excludingRoles: roles, maxDepth: depth,
                     maxNodes: min(policy.walkBudget, policy.handleLimit, limit), maxAttributes: maximum - reserved.count, maxArrayCount: page, maxBoundaryReferences: boundary, arrayOffsets: offsets,
-                    timeout: policy.messagingTimeout, includeActions: details.contains(.actions), includeActionDescriptions: details.contains(.actionDescriptions),
-                    includeParameterizedAttributes: details.contains(.parameterizedAttributes))
+                    timeout: policy.messagingTimeout, excludingProtectedContent: true, details: .init(details.map(\.snapshotDetail)), checkingSettable: writable)
             default: throw invalid
             }
         }
@@ -175,24 +190,41 @@ private struct ProjectedNode {
     func bindReferences(_ references: [Element: ElementReference]) -> InterfaceQuery.Inspection.Result.Node? {
         references[node.id].map { reference in
             let (attributes, edges) = fields.partitioned { links.contains($0.name) }
-            let actions = content?.actionNames.map { result in
-                EncodedResult(
-                    result.map { names in
-                        names.map { action in
-                            InterfaceQuery.Inspection.Result.Node.Action(
-                                identifier: action.rawValue, description: node.descriptionResults[action].map { EncodedResult($0.mapError(AutomationError.init)) })
-                        }
-                    }.mapError(AutomationError.init))
-            }
-            let parameters = content?.parameterizedAttributeNames.map { result in EncodedResult(result.map { $0.map(\.rawValue) }.mapError(AutomationError.init)) }
+            let match = InterfaceQuery.Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) }, metadata: content?.metadata)
             return .init(
-                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: attributes.map { $0.bind(references) }, edges: edges.map { $0.bind(references) },
-                actions: actions, parameterizedAttributes: parameters, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) })
+                reference: reference, depth: node.depth, source: node.source, frame: frame, attributes: match.attributes, edges: edges.map { $0.bind(references) }, actions: match.actions,
+                parameterizedAttributes: match.parameterizedAttributes, limits: limits, error: node.error.map { EncodedError(AutomationError($0)) }, attributeNames: match.attributeNames,
+                writability: match.writability)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension InterfaceQuery.Results.Match {
+    init(reference: ElementReference, attributes: [InterfaceQuery.Results.Attribute], metadata: ElementMetadata?) {
+        self.reference = reference
+        self.attributes = attributes
+        func names<Name: RawRepresentable<String>>(_ result: Result<[Name], AccessibilityError>?) -> EncodedResult<[String]>? {
+            result.map { EncodedResult($0.map { $0.map(\.rawValue) }.mapError(AutomationError.init)) }
+        }
+        attributeNames = names(metadata?.attributeNames)
+        parameterizedAttributes = names(metadata?.parameterizedAttributeNames)
+        actions = metadata?.actions.map { result in
+            EncodedResult(
+                result.map { offered in
+                    offered.map { action in
+                        InterfaceQuery.Inspection.Result.Node.Action(identifier: action.rawValue, description: metadata?.descriptions?[action].map { EncodedResult($0.mapError(AutomationError.init)) })
+                    }
+                }.mapError(AutomationError.init))
+        }
+        writability =
+            switch metadata?.writability {
+            case let answers? where !answers.isEmpty: Dictionary(uniqueKeysWithValues: answers.map { name, result in (name.rawValue, EncodedResult(result.mapError(AutomationError.init))) })
+            default: nil
+            }
+    }
+}
 
 extension ApplicationSession {
     func inspect(_ inspection: InterfaceQuery.Inspection, under source: InterfaceQuery.Root) async throws(AutomationError) -> InterfaceQuery.Results {

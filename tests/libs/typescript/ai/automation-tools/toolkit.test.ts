@@ -35,15 +35,17 @@ it.effect('serves only the tools named', () =>
     }),
 );
 
-it.effect('adds each description given to the tool it names, and loads view always but diagnostics on demand', () =>
+it.effect('adds product descriptions and exposes interface and process inspection through one tool', () =>
     Effect.gen(function* () {
-        const { view, execute_script, diagnostics } = yield* listed({ descriptions: { view: 'Shows the Sketchbook canvas' }, script: { description: 'Evaluates Sketchbook JavaScript', run: () => Effect.die(new Error('unexpected script')) } });
+        const { view, execute_script, inspect, diagnostics } = yield* listed({ descriptions: { view: 'Shows the Sketchbook canvas' }, script: { description: 'Evaluates Sketchbook JavaScript', run: () => Effect.die(new Error('unexpected script')) } });
         assert.include(view?.description, 'Shows the Sketchbook canvas');
         assert.include(execute_script?.description, 'Evaluates Sketchbook JavaScript');
-        assert.notInclude(diagnostics?.description, 'Sketchbook');
+        assert.notInclude(inspect?.description, 'Sketchbook');
+        assert.isUndefined(diagnostics);
+        assert.property(inspect?.inputSchema.properties, 'diagnostics');
         assert.deepStrictEqual(
-            [view, diagnostics].map((tool) => tool?._meta?.['anthropic/alwaysLoad']),
-            [true, undefined],
+            [view, inspect].map((tool) => tool?._meta?.['anthropic/alwaysLoad']),
+            [true, true],
         );
     }),
 );
@@ -86,7 +88,7 @@ it.effect('asks for as many rows, key frames, pixels and log entries as its limi
         });
         yield* call('inspect', { in: 5 });
         yield* call('view', { duration: 300 });
-        yield* call('diagnostics');
+        yield* call('inspect', { diagnostics: {} });
         assert.deepStrictEqual(yield* Ref.get(requestedLimits), { rows: 7, longestSide: Option.some(640), keyFrames: 2, logEntries: 11 });
     }),
 );
@@ -95,11 +97,7 @@ it.effect('asks for as many rows, key frames, pixels and log entries as its limi
 
 it.effect.each([
     { from: 'the options', options: { toolkit: { script: { description: 'Evaluates Sketchbook JavaScript', run: ({ application }, code) => Effect.succeed({ result: Option.some(`${application.name}: ${code}`), written: Result.succeed([]) }) } } }, result: 'Sketchbook: opacity("layer 3")' },
-    {
-        from: 'the target dictionary',
-        options: { client: { execute: (request) => Effect.succeed({ reply: request.arguments, written: Result.succeed([]) }) } },
-        result: { direct: 'opacity("layer 3")' },
-    },
+    { from: 'the target dictionary', options: { client: { execute: (request) => Effect.succeed({ reply: request.arguments, written: Result.succeed([]) }) } }, result: { direct: 'opacity("layer 3")' } },
 ] satisfies readonly { readonly from: string; readonly options: NonNullable<Parameters<typeof open>[0]>; readonly result: Schema.Json }[])('passes code unchanged to the script of $from', ({ options, result }) =>
     Effect.gen(function* () {
         const { call } = yield* targeted(options);
