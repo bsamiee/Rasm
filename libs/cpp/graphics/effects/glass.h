@@ -56,20 +56,8 @@ typedef struct shader_liquid_surface {
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that mass at which a surface forms");
 } shader_liquid_surface;
 
-typedef struct shader_caustics {
-    simd_float4 across;
-    simd_float4 down;
-    simd_float4 phase;
-    simd_float4 distance;
-    float focusing;
-    float turbulence;
-    float dispersion;
-    uint32_t seed;
-} shader_caustics;
-
 static_assert(sizeof(shader_glass_drops) == 688U && alignof(shader_glass_drops) == 16U);
 static_assert(sizeof(shader_liquid_surface) == 188U && alignof(shader_liquid_surface) == 4U);
-static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

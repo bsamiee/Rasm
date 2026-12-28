@@ -3,10 +3,7 @@
 #include "graphics/effects/glass.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -88,39 +85,7 @@ struct Glazed {
     }
 };
 
-struct Caustics {
-    shader_caustics record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const float2 raw = at.site.centered();
-        const float frequency = metal::max(metal::sqrt(metal::length_squared(record.across) + metal::length_squared(record.down)), FLT_MIN);
-        const auto warped = [&] {
-            const float2 tide(metal::cospi(record.phase.x), metal::sinpi(record.phase.y));
-            const float2 place = 0.5F * raw * frequency + 0.25F * tide;
-            return raw + float2(perlin_noise(place, branch(record.seed, 0U)), perlin_noise(place, branch(record.seed, 1U))) * (record.turbulence / frequency);
-        };
-        const auto lit = [&] {
-            const float2 point = record.turbulence > 0.0F ? warped() : raw;
-            const float4 band = sinc(0.5F * at.site.pixel * record.across) * sinc(0.5F * at.site.pixel * record.down);
-            const float4 phase = record.across * point.x + record.down * point.y + record.phase;
-            const float4 slopes = record.distance * band * metal::sinpi(phase);
-            const metal::float3x4 bends(record.across * record.across, record.down * record.down, record.across * record.down);
-            const auto focus = [&](const float shift) {
-                const float3 curvature = (M_PI_F * record.focusing) * ((record.distance * band * metal::cospi(phase + shift)) * bends);
-                return 1.0F / metal::max((1.0F + curvature.x) * (1.0F + curvature.y) - curvature.z * curvature.z, FLT_EPSILON);
-            };
-            const float3 focused = record.dispersion != 0.0F ? float3(focus(-record.dispersion), focus(0.0F), focus(record.dispersion)) : float3(focus(0.0F));
-            const float4 seen = at.clamped_linear()(at.site.position + float2(metal::dot(record.across, slopes), metal::dot(record.down, slopes)));
-            return at.site.shown(float4(seen.rgb * metal::fma(focused - 1.0F, at.site.linear(at.site.colors[0]).rgb, 1.0F), seen.a));
-        };
-        return metal::any(record.distance > 0.0F) ? lit() : at.center();
-    }
-};
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_NAMED_VIEW("glass_drops", Glazed<shader_glass_drops>);
 INSTANTIATE_NAMED_EFFECT("image_glass_drops", Glazed<shader_glass_drops>);
-INSTANTIATE_NAMED_VIEW("caustics", Caustics);
-INSTANTIATE_NAMED_EFFECT("image_caustics", Caustics);
