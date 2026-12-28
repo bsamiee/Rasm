@@ -16,6 +16,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         pipelines.mm
         queue.mm
         schedule.mm
+        timing.mm
         transients.mm
     )
     target_sources(
