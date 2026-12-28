@@ -1,5 +1,8 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -23,19 +26,26 @@ public sealed record NodeKey(Guid Type, string Id) {
 
 public sealed record NodeDrop(ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets Target, Guid Id, uint Document);
 
-public sealed class NodeParameter {
-    private NodeParameter(Guid id, CommandPresentation presentation, string name, IO<object> read, Option<Func<object, IO<Unit>>> write)
-        => (Id, Presentation, Name, Read, Write) = (id, presentation, name, read, write);
+[Description("Value of a node in Rhino's Object Manager, whose name a script reads and sets it by")]
+public sealed record NodeParameter {
+    private NodeParameter(Guid id, CommandPresentation presentation, IO<object> read, Option<Func<object, IO<Unit>>> write)
+        => (Id, Presentation, Name, Read, Write) = (id, presentation, presentation.Name, read, write);
 
     public Guid Id { get; }
-    public CommandPresentation Presentation { get; }
-    public string Name { get; }
+    public CommandPresentation Presentation { get; init; }
+    public string Name { get; init; }
     internal IO<object> Read { get; }
     internal Option<Func<object, IO<Unit>>> Write { get; }
 
-    public static NodeParameter Of<T>(Guid id, CommandPresentation presentation, IO<T> read, Func<T, IO<Unit>>? write = null, string? name = null) where T : notnull
-        => new(id, presentation, name ?? presentation.Name, read.Map<object>(static value => value),
+    public static NodeParameter Of<T>(Guid id, CommandPresentation presentation, IO<T> read, Func<T, IO<Unit>>? write = null) where T : notnull
+        => new(id, presentation, read.Map<object>(static value => value),
             Optional(write).Map<Func<object, IO<Unit>>>(apply => value => IO.lift(() => Conversions.Cast<T>(value, id)).Bind(apply)));
+
+    [Description("A property of a state as a panel, a prompt and a menu show it, within the limits it has there")]
+    public static NodeParameter Of<TState, T>(StateSource<TState> source, Property<TState, T> property) where TState : notnull where T : notnull
+        => Of(Uuid.NewNameBased(typeof(TState).GUID, property.Key.Identifier), new CommandPresentation(property.Key.Identifier) { Caption = property.Name, Help = property.Help },
+            source.Read.Bind(targets => IO.lift(targets.Head.Bind(property.Read).ToFin(Fault.Of(RhinoReason.Missing, property.Key)))),
+            property.Settable ? value => source.Write(new Commit<TState>(property.Name, state => property.Written(state, value))) : null);
 }
 
 public sealed record NodeDefinition(NodeKey Key, CommandPresentation Presentation) {
