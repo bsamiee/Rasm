@@ -10,10 +10,10 @@
                 "base": "terrazzo_tile",
                 "mixes": {
                     "floor": {
-                        "matrix": { "body": { "color": [0.47, 0.41, 0.335] } },
+                        "matrix": { "body": { "color": [0.531, 0.453, 0.364] } },
                         "chips": {
                             "packing": {
-                                "volume": 0.58,
+                                "volume": 0.47,
                                 "grading": {
                                     "sieves": [
                                         { "opening": 0.0435, "passing": 1 },
@@ -25,19 +25,19 @@
                                 }
                             },
                             "parts": [
-                                { "kind": "botticino", "share": 0.46 },
-                                { "kind": "breccia", "share": 0.21 },
-                                { "kind": "verona", "share": 0.12 },
-                                { "kind": "bardiglio", "share": 0.15 },
-                                { "kind": "basalt", "share": 0.06 }
+                                { "kind": "botticino", "share": 0.809 },
+                                { "kind": "breccia", "share": 0.051 },
+                                { "kind": { "base": "verona", "body": { "color": [0.349, 0.203, 0.123] } }, "share": 0.043 },
+                                { "kind": { "base": "bardiglio", "body": { "color": [0.289, 0.263, 0.222] } }, "share": 0.082 },
+                                { "kind": { "base": "basalt", "body": { "color": [0.189, 0.168, 0.138] } }, "share": 0.015 }
                             ]
                         }
                     }
                 },
-                "panels": { "size": [0.356, 0.356], "joint": [0.001, 0.001] }
+                "panels": { "size": [0.356, 0.356], "joint": [0.00025, 0.00025], "depth": 0.00025, "edge": { "width": 0.00028, "depth": 0.00013, "corner": 0.00027 } }
             },
             { "stage": "material_abrasion", "base": "terrazzo_polished" },
-            { "stage": "material_pointing", "base": "grey_grout" }
+            { "stage": "material_pointing", "base": "grey_grout", "joint": { "recess": 0.00012, "hollow": 0.00004 } }
         ]
     },
     {
