@@ -24,14 +24,14 @@ public import ShadingLayout
     public var fogs: [effect_sky_fog] = []
     public var clouds: Clouds? = nil
     public var night: Night? = nil
-    public var aurora: (any MTLTexture)? = nil
+    public var aurora: AuroraCurtains? = nil
     public var cover: (any MTLTexture)? = nil
     public var showsBodies: Bool = true
     public var samples: Int = 32
     public var exposure: Float = 1.27e-5
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
-    public var drivers: EffectDriver { (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true ? .clock : [] }
+    public var drivers: EffectDriver { (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || aurora?.isMoving == true ? .clock : [] }
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
         var turned = night ?? Night()
@@ -48,9 +48,15 @@ public import ShadingLayout
         let linear = shading_color_encoding()
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
         let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Sky")
-        let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }]
+        let view = try scene.views(of: target).seen
+        let curtains = try aurora.map { aurora throws(RenderingError) -> any MTLTexture in
+            let light = try graph.effectTexture(like: target, label: "Effects.Aurora")
+            _ = try graph.encode(aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]))
+            return light
+        }
+        let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
         let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in Pass.Plan.Stream() }
-        _ = try graph.encode(plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)], following: stream))
+        _ = try graph.encode(plan(seen: view, at: frame.context.time, reading: given, writing: [.picture: .texture(target)], following: stream))
         try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }
 
@@ -58,6 +64,7 @@ public import ShadingLayout
         seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
         writing: [effect_sky_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(aurora == nil || (given[.aurora] ?? nil) != nil, .requiredInput)
         let bound = try clouds?.bound(at: time, on: writing.values.firstNonNil { made in made.texture?.device })
         let numbered = [effect_sky_role.faces: bodies.prefix(Int(effect_sky_most_bodies)).map(\.face), .cloud_textures: bound?.textures.map(Optional.some) ?? []].flatMap { first, pictures in
             pictures.enumerated().compactMap { index, picture in
@@ -65,7 +72,7 @@ public import ShadingLayout
             }
         }
         let own: [effect_sky_role: Pass.Plan.Resource?] = [
-            .cover: cover.map { .texture($0) }, .aurora: aurora.map { .texture($0) }, .galaxy: night?.galaxy.map { .texture($0) }, .stars: night?.stars.map { .buffer($0) }
+            .cover: cover.map { .texture($0) }, .galaxy: night?.galaxy.map { .texture($0) }, .stars: night?.stars.map { .buffer($0) }
         ]
         let reading = own.merging(numbered) { _, picture in picture }.merging(given) { own, given in given ?? own }
         let most = writing.values.contains { $0.texture?.pixelFormat == .rgba16Float } ? Float(Float16.greatestFiniteMagnitude) : .infinity
