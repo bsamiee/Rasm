@@ -131,7 +131,8 @@ public sealed class MaterialPreview {
            from shading in use(() => new DisplayMaterial(surface))
            let split = rows.Map(row => (Row: row, Restyled: laid.IsEmpty && row.Faces.IsEmpty && row.Placed.Within.IsEmpty)).Strict()
            let whole = split.Filter(static held => held.Restyled).Map(static held => held.Row.Placed.Object.Id).Strict()
-           from graphics in Shaded(split.Filter(static held => !held.Restyled && held.Row.Placed.Shows()).Map(static held => held.Row).Strict(), shading, laid)
+           from listed in IO.lift(() => _document.Objects.FindByObjectType(ObjectType.ClipPlane).OfType<ClippingPlaneObject>().Any(static plane => plane.ClippingPlaneGeometry.ParticipationListsEnabled))
+           from graphics in Shaded(split.Filter(static held => !held.Restyled && held.Row.Placed.Shows()).Map(static held => held.Row).Strict(), shading, laid, listed)
            let raised = new Graphic.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, graphics)
            select new ViewConduit(_document) {
                Presence = ConduitPresence.LiveOnly,
@@ -139,11 +140,12 @@ public sealed class MaterialPreview {
                Looks = Atom(whole.IsEmpty ? [] : Seq(new ObjectLook(new ObjectScope { Objects = whole }) { Material = surface })),
            };
 
-    private static IO<Seq<Graphic>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid)
+    [Description("One drawing for each placement, and one for each object where a clipping plane lists what it cuts or spares")]
+    private static IO<Seq<Graphic>> Shaded(Seq<ReachedSurface> rows, DisplayMaterial shading, HashMap<Guid, TexturePlacement> laid, bool listed)
         => toSeq(rows.DistinctBy(static row => (row.Placed.Object.RuntimeSerialNumber, row.Faces)))
             .MapM(row => Drawable(row, laid.Find(row.Placed.Object.Id)).Map(shapes => ((row.Placed.Object.RuntimeSerialNumber, row.Faces), shapes)))
             .Map(static drawn => toHashMap(drawn))
-            .Map(shapes => toSeq(rows.GroupBy(static row => (row.Placed.Placement, row.Placed.Path))).Map(placed => {
+            .Map(shapes => toSeq(rows.GroupBy(row => (row.Placed.Placement, Path: listed ? row.Placed.Path : []))).Map(placed => {
                 Graphic graphic = new Graphic.Geometry(shading, toSeq(placed).Bind(row => shapes[(row.Placed.Object.RuntimeSerialNumber, row.Faces)]).Strict());
                 (Transform placement, Seq<Guid> path) = placed.Key;
                 return (Graphic)new Graphic.Held(new DrawState { ModelTransform = Conversions.Present(!placement.IsIdentity, placement), StandsFor = path }, [graphic]);
