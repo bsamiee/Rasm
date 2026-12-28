@@ -35,7 +35,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     // --- [READING]
 
     internal static Seq<LaidLine> Of(MasonryOpening opening, double joint)
-        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: Is(unit, UnitKind.Jamb) ? int.Sign(unit.Address.Place) : 0)))
+        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: Is(unit, UnitKind.Jamb) ? unit.Address.Place : 0)))
             .Choose(alike => (alike.Key.Side is 0 ? Ringing(toSeq(alike).Strict(), joint) : Standing(toSeq(alike).Strict(), alike.Key.Side, joint)).ToOption().Map(line => line with {
                 Zone = line.Zone with { Name = LayoutEntry.Of(string.Create(CultureInfo.InvariantCulture, $"arch {alike.Key.Work:x8} {alike.Key.Layer} {alike.Key.Side}")) },
             })).Strict();
