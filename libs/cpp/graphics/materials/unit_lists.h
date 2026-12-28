@@ -50,7 +50,7 @@ typedef struct material_unit_tally {
 
 typedef struct material_unit_order {
     const char* _Nullable lot_name;
-    const char* _Nullable kind_name MEANING("Kind bought in a size of its own, null for the unit the others are sawn from");
+    const char* _Nullable kind_name MEANING("Kind bought as itself, for its size or its molded face, null for the plain unit the others are sawn from");
     packed_float3 size MEANING("Sides of the whole unit, the longest first");
     uint32_t kind;
     uint32_t lot;

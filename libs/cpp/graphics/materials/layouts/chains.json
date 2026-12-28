@@ -591,7 +591,7 @@
                                     { "base": "stretchers", "name": "string", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }] },
                                     { "base": "stretchers", "name": "bevels", "cut": "last", "endings": [], "units": [{ "base": "stretcher", "kind": "bevel" }] },
                                     { "base": "stretchers", "name": "ogees", "cut": "last", "endings": [], "units": [{ "base": "stretcher", "kind": "cut_ogee" }] },
-                                    { "base": "stretchers", "name": "bullnoses", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "bullnose" }] }
+                                    { "base": "stretchers", "name": "bullnoses", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "small_bullnose" }] }
                                 ]
                             },
                             "zones": [
@@ -623,7 +623,7 @@
                                     { "name": "jamb", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
                                     { "name": "string", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
                                     { "name": "cut_ogee", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
-                                    { "name": "bullnose", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
+                                    { "name": "small_bullnose", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
                                     { "name": "red" },
                                     { "name": "salmon" },
                                     { "name": "brown" },

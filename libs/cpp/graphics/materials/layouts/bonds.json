@@ -58,7 +58,7 @@
         "cavity": { "name": "cavity", "vacancy": "open" },
         "bevel": { "synonyms": ["plinth brick", "splay"], "name": "bevel", "section": "bevel" },
         "bullnose": { "name": "bullnose", "section": "bullnose" },
-        "small_bullnose": { "base": "bullnose", "section": "small_bullnose" },
+        "small_bullnose": { "name": "small_bullnose", "section": "small_bullnose" },
         "cut_ogee": { "synonyms": ["ogee brick"], "name": "cut_ogee", "section": "cut_ogee" }
     },
     "material_joint_width": {

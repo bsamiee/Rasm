@@ -74,6 +74,7 @@ struct Layout_record {
 
     std::map<std::uint32_t, const char* _Nullable> names;
     std::vector<std::uint32_t> joints;
+    std::vector<std::uint32_t> molded;
 };
 
 struct Unit_search {
@@ -335,7 +336,7 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
 
 // --- [TALLIES]
 
-auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, float saw) -> Unit_count {
+auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, std::span<const std::uint32_t> molded, float saw) -> Unit_count {
     const auto batch = [](const material_set_unit& unit) static { return std::tuple{unit.kind, unit.lot}; };
     const auto named = [](const material_set_unit& unit) static { return std::tuple{unit.element, unit.address[0], unit.address[1], unit.address[2]}; };
     const auto sorted = [&] {
@@ -385,7 +386,9 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         const auto own = longest_first({nominal(whole[0U]), nominal(whole[1U]), nominal(whole[2U])});
         const auto from_stock = stock[0U] > 0.0F ? sawn(whole, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
         const auto from_own = [&] { return sawn(sides, own, saw).value_or(Sawing{.length = own[0U], .width = own[1U], .layers = 1U}); };
-        return from_stock ? Item{.lot = unit.lot, .kind = 0U, .stock = stock, .sawing = *from_stock} : Item{.lot = unit.lot, .kind = unit.kind, .stock = own, .sawing = from_own()};
+        const bool itself = unit.address[2] != material_leaf_voussoir && std::ranges::contains(molded, unit.kind);
+        return from_stock ? Item{.lot = unit.lot, .kind = itself ? unit.kind : 0U, .stock = stock, .sawing = *from_stock}
+                          : Item{.lot = unit.lot, .kind = unit.kind, .stock = own, .sawing = from_own()};
     };
     const auto shares =
         sorted | std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return batch(a) == batch(b); }) | std::views::transform(shared) | std::ranges::to<std::vector>();
@@ -445,17 +448,21 @@ auto lines_of(std::span<const material_set_corner> corners) -> std::vector<cavc:
     return corners | std::views::chunk_by(alike) | std::views::transform(line) | std::ranges::to<std::vector>();
 }
 
+auto rows_of(const Record_bytes& record, const Address& at, std::size_t member) -> std::span<const std::byte> {
+    const auto linked = [&](const List_link& link) { return link.block == at.list && link.offset == at.offset + member; };
+    const auto found = std::ranges::find_if(record.links, linked);
+    return found != record.links.end() ? std::span<const std::byte>{record.lists[found->target - 1U]} : std::span<const std::byte>{};
+}
+
 auto edges_of(const Record_bytes& record, std::span<const Address> objects, std::uint32_t object) -> std::vector<material_set_corner> {
     const auto number = [&](const Address& at) { return got<material_unit_object>(record.at(at)).object; };
     const auto own = objects.size() > 1U ? std::ranges::find(objects, object, number) : objects.begin();
-    const auto linked = [&](const List_link& link) { return link.block == own->list && link.offset == own->offset + offsetof(material_unit_object, edges); };
-    const auto found = own != objects.end() ? std::ranges::find_if(record.links, linked) : record.links.end();
     const auto rows = [&](std::span<const std::byte> bytes) {
         return std::views::indices(bytes.size() / sizeof(material_set_corner))
                | std::views::transform([=](std::size_t index) { return got<material_set_corner>(bytes.subspan(index * sizeof(material_set_corner))); })
                | std::ranges::to<std::vector>();
     };
-    return found != record.links.end() ? rows(record.lists[found->target - 1U]) : std::vector<material_set_corner>{};
+    return own != objects.end() ? rows(rows_of(record, *own, offsetof(material_unit_object, edges))) : std::vector<material_set_corner>{};
 }
 
 auto within(const cavc::Polyline<double>& line, const cavc::Polyline<double>& inner) -> bool { return cavc::getWindingNumber(line, inner[0U].pos()) != 0; }
@@ -621,6 +628,8 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 };
                 const auto objects = places("material_unit_object");
                 const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
+                const auto kind = [&](const Address& at) { return got<material_unit_kind>(made.at(at)).name; };
+                const auto molded = [&](const Address& at) { return rows_of(made, at, offsetof(material_unit_kind, section.corners)).size() >= 2U * sizeof(field_section_corner); };
                 const auto entries = data::outcomes::borrowed(design.graph.described[surface - 1U].entries, design.graph.described[surface - 1U].entry_count);
                 return Layout_record{
                     .stage = &stage,
@@ -634,6 +643,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                         return std::pair<const std::uint32_t, const char* _Nullable>{word_number(text_of(entry.name)), entry.name};
                     }) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
                     .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
+                    .molded = places("material_unit_kind") | std::views::filter(molded) | std::views::transform(kind) | std::ranges::to<std::vector>(),
                 };
             };
             return layout != parts.end() ? std::optional{found()} : std::nullopt;
@@ -1158,7 +1168,7 @@ extern "C" auto material_design_units_read(const material_design* design,
         return prepared(*design, stated, *request).and_then([&](const Prepared& held) {
             const auto& [library, record] = held;
             return set_out(library, record, *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
-                write(record, found, counted(found.units, found.corners, request->saw), *list);
+                write(record, found, counted(found.units, found.corners, record.molded, request->saw), *list);
             });
         });
     }));
@@ -1180,7 +1190,7 @@ extern "C" auto material_design_starts_read(const material_design* design,
             return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
                 return set_out(library, landed(record, along, up), *request, stated ? stated->object : 0U).transform([&](const Set_units& found) {
-                    return start_of(found, counted(found.units, found.corners, request->saw), along, up);
+                    return start_of(found, counted(found.units, found.corners, record.molded, request->saw), along, up);
                 });
             });
         };
