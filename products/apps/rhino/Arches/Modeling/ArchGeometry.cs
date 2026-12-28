@@ -26,7 +26,7 @@ internal static class ArchGeometry {
     internal static IO<Seq<GeometryBase>> Parts(Conditions conditions, Arch arch)
         => arch.Ring.IsSome
             ? Scopes.Acquired(Stones(conditions, arch))
-                .Bind(stones => new BrepCombination.Appended().Single(conditions, stones.Values))
+                .Bind(stones => BrepCombination.Appended.Single(conditions, stones.Values))
                 .Map(static solid => Seq<GeometryBase>(solid)).Bracket()
             : Bays(conditions, arch, bay => SoffitOf(conditions, bay).Map(static curve => Seq(curve)))
                 .Map(static outlines => outlines.Geometry);
@@ -156,7 +156,7 @@ internal static class ArchGeometry {
                select solid).Bracket()
             : (from faces in Scopes.Acquired(Scopes.Transfer(Seq(through.T0, through.T1).Map(face)))
                from sides in Scopes.Acquired(new Loft.Ruled().Single(conditions, faces))
-               from solid in new EditSequence<Brep>(new BrepEdit.SplitKinks(), new BrepEdit.Cap()).Single(conditions, sides)
+               from solid in new EditSequence<Brep>(new BrepEdit.SplitKinks(), BrepCleanup.CapHoles).Single(conditions, sides)
                select solid).Bracket());
 
     private static IO<Curve> Placed(Curve face, Transform transform) => Scopes.Transfer(face.DuplicateCurve,

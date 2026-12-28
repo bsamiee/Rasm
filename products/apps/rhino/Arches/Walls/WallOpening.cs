@@ -191,7 +191,7 @@ internal static class WallOpening {
                 .Map(static cuts => cuts.Flatten().Strict()))
             from valid in IO.lift(() => Fault.Unless(!pieces.IsEmpty && pieces.ForAll(static piece => piece.IsSolid && piece.IsValid),
                 RhinoReason.Declined, nameof(WallOpening)))
-            from whole in new BrepCombination.Appended().Single(tolerances, pieces)
+            from whole in BrepCombination.Appended.Single(tolerances, pieces)
             select whole).Bracket();
 
     // --- [EDITS]

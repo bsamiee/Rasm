@@ -15,7 +15,7 @@ public abstract record Shapes : IDisposable {
     public abstract Seq<GeometryBase> Geometry { get; }
 
     public Seq<Finding> Findings { get; init; }
-    public virtual Seq<(int Source, Error Error)> Refusals => [];
+    public virtual Seq<(int Source, Error Error)> Refusals { get; init; }
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
@@ -52,14 +52,15 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => [.. Values];
 
     public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
-        Some: owned => Values switch {
-            [T only] => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
+        Some: owned => (Refusals, Values) switch {
+            ([_, ..], _) => Calls.Disposed(owned).Return(Refusals.Joined),
+            (_, [T only]) => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
             _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
 
     internal Seq<Finding> Unused(int inputs)
-        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
+        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten()).Except(Refusals.Map(static row => row.Source))).Strict() switch {
             [] => [],
             var unused => [new Finding.Unused(unused)],
         };
@@ -152,7 +153,7 @@ public closed record Finding {
 
     public sealed record Unused(Seq<int> Inputs) : Finding;
 
-    public sealed record ToleranceRaised : Finding;
+    public sealed record ToleranceRaised(Seq<int> Inputs) : Finding;
 
     public sealed record Code(Enum Value) : Finding;
 
