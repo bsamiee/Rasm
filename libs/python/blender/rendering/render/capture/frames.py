@@ -15,6 +15,7 @@ import PyOpenColorIO
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.image_data.color.management import display_view
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.processors import color_space
@@ -79,6 +80,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     scene_name: str = ""
     camera_name: str = ""
     engine: str = ""
+    version: int | None = None
     codes: Outcome[Path | None] = Ok(None)
     written: tuple[Written, ...] = ()
 
@@ -133,10 +135,20 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     scene_name: str
     camera_name: str
     engine: str
+    version: int | None
 
     @classmethod
     def of(
-        cls, scene: bpy.types.Scene, config: PyOpenColorIO.Config, /, *, number: int, blend_file: str, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, layer: str | None = None
+        cls,
+        scene: bpy.types.Scene,
+        config: PyOpenColorIO.Config,
+        /,
+        *,
+        number: int,
+        blend_file: str,
+        version: int | None,
+        effects: tuple[bpy.types.SceneCompositorEffect, ...] | None,
+        layer: str | None = None,
     ) -> Outcome[Self]:
         """Reads what made the picture a scene just rendered.
 
@@ -145,6 +157,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             config: Color definitions it rendered with.
             number: The render's own number.
             blend_file: File the scene is from.
+            version: Number of the output path it rendered under, `None` without one.
             effects: Compositor effects the picture went through in order, `None` when nobody knows, which leaves its encoding, view, frame and camera out.
             layer: View layer rendered alone.
 
@@ -193,6 +206,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 scene_name=scene.name,
                 camera_name="" if camera is None else camera.name,
                 engine=scene.render.engine,
+                version=version,
             )
 
         return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(read)
@@ -227,12 +241,18 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             scene_name=self.scene_name,
             camera_name=self.camera_name,
             engine=self.engine,
+            version=self.version,
             codes=Ok(None) if codes is None else codes,
             written=written,
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def source_file(namespace: str, /) -> RecordProperty[str]:
+    """Names the file a scene was copied from, on a scene saved for a render queue."""
+    return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
 
 
 def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSource, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING) -> Outcome[ImageFile]:

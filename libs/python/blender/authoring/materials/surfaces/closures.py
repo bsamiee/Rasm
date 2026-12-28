@@ -11,7 +11,8 @@ import msgspec
 
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor
-from rasm.nodes.expressions.values import broadcast, Expr, Input, mix
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_math
 from rasm.nodes.interfaces.sockets import NodeInput
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -132,6 +133,7 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
 
     Lengths stay in scene units, the film turns to micrometers, and emission keeps the unit Blender renders it in.
     What OpenPBR adds under a coat has no term here: it bends light at the coat and roughens what lies below.
+    A solid body takes its color at two surfaces, which Principled spreads over both and OpenPBR puts on each.
 
     Args:
         native: Terms by socket name, an unlinked direction left out.
@@ -147,21 +149,29 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
     shared = {openpbr_term(roles.get(name, name)): term for name, term in native.items() if term is not None and name not in {"Anisotropic Rotation", "Subsurface IOR"}}
     level, index, metallic, clear = (read(name) for name in ("Specular IOR Level", "IOR", "Metallic", "Transmission Weight"))
     stretch, thickness, radius = product(read("Anisotropic"), 0.9), product(read(FILM_THICKNESS), 0.001), read("Subsurface Radius")
-    reach = max(radius) if isinstance(radius, tuple) else 1.0
     return {
         **shared,
         **_reflectance(level, index, plain=metallic == 0.0 or clear != 0.0),
         "specular_roughness": product(read("Roughness"), stretch_gain(stretch)),
         "specular_roughness_anisotropy": stretch,
-        "transmission_color": read("Base Color"),
+        "transmission_color": read("Base Color") if native.get("Thin Wall") is True else simplified(vector_math("SQRT", read("Base Color"))),
         "subsurface_color": read("Base Color"),
-        **({"subsurface_radius": product(read("Subsurface Scale"), reach), "subsurface_radius_scale": tuple(lane / reach for lane in radius)} if isinstance(radius, tuple) and reach > 0.0 else {}),
+        **_reach(radius, read("Subsurface Scale")),
         "coat_darkening": 0.0,
         "geometry_coat_normal": option.of_optional(native.get("Coat Normal")).default_value(native.get("Normal")),
         "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else 1.0,
         "thin_film_thickness": thickness,
         "thin_film_ior": read("Thin Film IOR"),
     }
+
+
+def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
+    """States how far light goes below a surface by its longest lane, as OpenPBR holds the lanes to that at most."""
+    match radius:
+        case (int() | float() as red, int() | float() as green, int() | float() as blue) if (longest := max(red, green, blue)) > 0.0:
+            return {"subsurface_radius": product(scale, longest), "subsurface_radius_scale": (red / longest, green / longest, blue / longest)}
+        case _:
+            return {}
 
 
 def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
@@ -178,6 +188,88 @@ def stretch_gain(anisotropy: Input, /) -> Input:
         return 1.0
     ratio = arithmetic("SUBTRACT", 1.0, anisotropy)
     return arithmetic("POWER", product(arithmetic("ADD", ratio, arithmetic("DIVIDE", 1.0, ratio)), 0.5), 0.25)
+
+
+def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, *, members: Mapping[str, Value] = MappingProxyType({})) -> tuple[dict[str, Input], str]:
+    """States what a closure of Blender scatters or gives off in the terms of OpenPBR.
+
+    A stretched highlight follows `geometry_tangent` turned by `tangent_turns`, around the object's own Z
+    where the tangent is missing. `conductor_weight` is stated where the specular weight dims no metal.
+
+    Args:
+        kind: Class of the node.
+        native: Terms by socket name, an unlinked direction as `None`.
+        members: Settings of the node.
+
+    Returns:
+        Terms, those left at OpenPBR's own default missing, and what they leave out of the closure, blank where both shade alike.
+    """
+    read = native.get
+    color, facing = read("Color"), {"geometry_normal": read("Normal")}
+    matte: dict[str, Input] = {"base_color": color, "specular_weight": 0.0, **facing}
+    match kind:
+        case bpy.types.ShaderNodeBsdfOpenPBR:
+            return {openpbr_term(name): term for name, term in native.items()}, ""
+        case bpy.types.ShaderNodeBsdfPrincipled:
+            shine = {"specular_weight": product(read("Specular IOR Level", 0.5), 2.0), "specular_ior": read("IOR"), "conductor_weight": 1.0}
+            return {**principled_openpbr(native), **shine, "tangent_turns": read("Anisotropic Rotation", 0.0)}, ""
+        case bpy.types.ShaderNodeBsdfDiffuse:
+            return {**matte, "base_diffuse_roughness": read("Roughness")}, ""
+        case bpy.types.ShaderNodeBsdfAnisotropic:
+            return {"base_metalness": 1.0, "base_color": color, **_widths(native, crossed=True), **facing}, ""
+        case bpy.types.ShaderNodeBsdfMetallic:
+            tint = {"base_color": read("Base Color"), "specular_color": read("Edge Tint")} if members.get("fresnel_type") == "F82" else {"base_color": _conductor_color(read("IOR"), read("Extinction"))}
+            return {"base_metalness": 1.0, **tint, **_widths(native), **_filmed(native), **facing}, ""
+        case bpy.types.ShaderNodeBsdfGlass:
+            body = {"transmission_weight": 1.0, "transmission_color": color, "specular_color": color, "specular_ior": read("IOR")}
+            return {**body, **_widths(native, crossed=True), **_filmed(native), **facing}, ""
+        case bpy.types.ShaderNodeBsdfRefraction:
+            return {"transmission_weight": 1.0, "transmission_color": color, "specular_weight": 0.0, "specular_ior": read("IOR"), "specular_roughness": read("Roughness"), **facing}, ""
+        case bpy.types.ShaderNodeBsdfTranslucent:
+            return {**matte, "geometry_thin_walled": 1.0, "subsurface_weight": 1.0, "subsurface_color": color}, ""
+        case bpy.types.ShaderNodeSubsurfaceScattering:
+            reach = {"subsurface_radius": read("Scale"), "subsurface_radius_scale": read("Radius"), "subsurface_scatter_anisotropy": read("Anisotropy")}
+            return {**matte, "subsurface_weight": 1.0, "subsurface_color": color, **reach}, ""
+        case bpy.types.ShaderNodeBsdfSheen:
+            return {**matte, "base_weight": 0.0, "fuzz_weight": 1.0, "fuzz_color": color, "fuzz_roughness": read("Roughness")}, ""
+        case bpy.types.ShaderNodeEmission:
+            return {"emission_color": color, "emission_luminance": read("Strength")}, ""
+        case bpy.types.ShaderNodeHoldout:
+            return {"geometry_opacity": 0.0}, ""
+        case bpy.types.ShaderNodeBsdfTransparent if color is None or color == (1.0, 1.0, 1.0, 1.0):
+            return {"geometry_opacity": 0.0}, ""
+        case bpy.types.ShaderNodeBsdfTransparent:
+            return {"transmission_weight": 1.0, "transmission_color": color, "geometry_thin_walled": 1.0, "specular_weight": 0.0, "specular_ior": 1.0, "specular_roughness": 0.0}, ""
+        case _ if color is None:
+            return {"geometry_opacity": 0.0}, f"No property describes {kind.bl_rna.name}, so it stands as nothing"
+        case _:
+            return matte, f"No property describes {kind.bl_rna.name}, so a matte body of its color stands in"
+
+
+def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[str, Input]:
+    """States the two widths of a highlight. A `crossed` closure stretches it across the tangent, by the square of what its anisotropy leaves."""
+    roughness, amount, turns = (native.get(name, default) for name, default in (("Roughness", 0.0), ("Anisotropy", 0.0), ("Rotation", 0.0)))
+    if amount == 0.0:
+        return {"specular_roughness": roughness}
+    if crossed:
+        narrow = arithmetic("SUBTRACT", 1.0, arithmetic("ABSOLUTE", amount))
+        stretch, turns = arithmetic("SUBTRACT", 1.0, product(narrow, narrow)), arithmetic("ADD", turns, product(arithmetic("GREATER_THAN", amount, 0.0), 0.25))
+    else:
+        stretch = product(amount, 0.9)
+    return {"specular_roughness": product(roughness, stretch_gain(stretch)), "specular_roughness_anisotropy": stretch, "geometry_tangent": native.get("Tangent"), "tangent_turns": turns}
+
+
+def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
+    """States a film that is there wherever its thickness in nanometers is above 0."""
+    thickness = product(native.get(FILM_THICKNESS, 0.0), 0.001)
+    return {"thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", thickness, 0.0), "thin_film_thickness": thickness, "thin_film_ior": native.get("Thin Film IOR")}
+
+
+def _conductor_color(ior: Input, extinction: Input, /) -> Input:
+    """Color of a metal seen head-on, from its complex index of refraction in each band."""
+    absorbed = vector_math("MULTIPLY", extinction, extinction)
+    away, toward = (vector_math("ADD", vector_math("MULTIPLY", step, step), absorbed) for step in (vector_math("SUBTRACT", ior, 1.0), vector_math("ADD", ior, 1.0)))
+    return simplified(vector_math("DIVIDE", away, toward))
 
 
 @cache

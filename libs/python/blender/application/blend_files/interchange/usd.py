@@ -45,11 +45,9 @@ def register_hook(scope: ExitStack, factory: UsdHookFactory, scene: bpy.types.Sc
 
 
 def write_layer(
-    path: Path, settings: Mapping[str, object], run: Callable[[Path, Mapping[str, bool]], Outcome[object]], /, *, scene: bpy.types.Scene, hook: UsdHookFactory | None
+    path: Path, settings: Mapping[str, object], run: Callable[[Path], Outcome[object]], /, *, scene: bpy.types.Scene, hook: UsdHookFactory | None
 ) -> Outcome[tuple[tuple[Path, ...], Mapping[str, tuple[Fault, ...]]]]:
     """Gives a layer its path once `run` wrote it in a hidden folder beside it, the hook translated its materials and its files have their places.
-
-    A hook starts from Blender's MaterialX network, which `run` is told to write even where the settings leave it out.
 
     Returns:
         The files written, the layer last, and what it lost of each material the hook translated, by prim path, or the faults of `run`, of each material the hook refused, or of the write.
@@ -61,7 +59,7 @@ def write_layer(
         with ExitStack() as scope:
             networks = settings["export_materials"] and (settings["generate_preview_surface"] or settings["generate_materialx_network"])
             hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else None
-            layered = run(layer, {}) if hooked is None else hooked.bind(lambda _: run(layer, {"generate_materialx_network": True}))
+            layered = run(layer) if hooked is None else hooked.bind(lambda _: run(layer))
             settled = layered.bind(lambda _: accumulated(Error(faults) for faults in untranslated(reports).values()))
             if layer.suffix.casefold() == ".usdz":
                 return settled.map(lambda _: None)

@@ -401,11 +401,11 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
         [&](const CRhinoCurvatureAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawCurvaturePreview(&object, settings, mesh..., tint, nullptr); },
         [&](const CRhinoDraftAngleAnalysisSettings& settings, const auto& object, const auto&... mesh) { target.DrawDraftAnglePreview(&object, settings, mesh..., tint, nullptr); }
     };
-    return values::as<ON_Geometry>(preview.geometry).and_then([&](const ON_Geometry& subject) {
+    return values::present(preview.geometry, values::Rhino_error::invalid).and_then([&](const ON_Geometry& subject) {
         return values::present(ON_Mesh::Cast(&subject), values::Rhino_error::unsupported).transform([&](const ON_Mesh& mesh) { draw(analysis, mesh); }).or_else([&](values::Rhino_error) {
-            return values::build_from([&](const ON_Brep& brep, const ON_MeshParameters& meshing) { draw(analysis, brep, meshing); },
-                values::present(ON_Brep::Cast(&subject), values::Rhino_error::unsupported),
-                values::mesh_parameters_of(borrowed(preview.mesh_parameters)));
+            return values::present(ON_Brep::Cast(&subject), values::Rhino_error::unsupported).transform([&](const ON_Brep& brep) {
+                draw(analysis, brep, borrowed(preview.mesh_parameters).value_or(ON_MeshParameters::DefaultMesh));
+            });
         });
     });
 }
@@ -418,7 +418,7 @@ auto outlined(const rhino_object& object) -> std::expected<std::reference_wrappe
 
 }
 
-extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* preview) noexcept {
+extern "C" rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, const rhino_preview* preview) noexcept {
     return values::boundary(
         [](CRhinoDisplayPipeline& target, const rhino_preview& described) static {
             return values::require_main_thread().and_then([&] {
@@ -446,7 +446,7 @@ extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* 
                     });
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(pipeline),
         borrowed(preview));
 }
 

@@ -34,7 +34,8 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
 from rasm.render.capture.results import intermediate
-from rasm.render.execution.render import NativeRenderer, RenderCall, Renderer
+from rasm.render.execution.render import RenderCall
+from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.execution.samples import ENGINE_SAMPLES
 from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
 from rasm.render.previews.lighting import PreviewLighting, White
@@ -210,7 +211,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         """Stages the scene, renders it, and reads its compositor output."""
 
         def render(scene: bpy.types.Scene) -> Outcome[object]:
-            return self.render.rendered(addon, scene, RenderCall(rasters=staging.rasters))
+            return self.render.rendered(addon, scene, RenderCall())
 
         value = Some(addon.identifier(self.value)) if staging.value else NOTHING
         with intermediate(addon, staging.source), self.staged(addon, staging) as staged:

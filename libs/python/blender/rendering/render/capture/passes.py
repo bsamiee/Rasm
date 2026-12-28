@@ -1,84 +1,88 @@
-"""Native compositor capture settings and the passes of an exact scene frame."""
+"""Every pass of one frame rendered into a lossless file."""
 
 from contextlib import ExitStack
 import os
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Option
+from expression import Error, Ok
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.color.processors import color_space
-from rasm.records.faults import Outcome
-from rasm.records.transactions import unwrap
+from rasm.rasters.frames import Rectangle
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render.capture.files import exr_format
-from rasm.render.capture.results import intermediate
 from rasm.render.capture.slots import private_slot
-from rasm.render.execution.render import NativeRenderer, RenderCall
+from rasm.render.execution.render import framed_region, render, RenderCall
 from rasm.render.view_layers.passes import enable_passes, PassRequest
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import layer_of, used
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def capture_passes(
-    addon: Addon,
     scene: bpy.types.Scene,
-    frame: int,
+    sample: SceneFrame,
     path: Path,
     config: PyOpenColorIO.Config,
+    /,
     *,
-    subframe: float = 0.0,
-    layer: Option[str] = NOTHING,
-    passes: frozenset[Descriptor] = frozenset(),
-    vectors: bool = False,
-    depth: bool = False,
-) -> Outcome[None]:
-    """Capture an exact sample as private 32-bit multipart EXR, with native passes enabled for the selected layers."""
-    call = RenderCall(write_still=True, review=False, layer=layer)
+    layers: tuple[str, ...] | None = None,
+    passes: frozenset[str] = frozenset(),
+    region: Rectangle | None = None,
+) -> Outcome[Path]:
+    """Renders a frame of a scene alone, without its effects, sequencer or own output, into a 32-bit multilayer EXR.
+
+    Args:
+        scene: Scene to render, back at its own frame afterwards.
+        sample: Frame and share of the way to the next.
+        path: File to write.
+        config: Color definitions, whose scene-linear space the file is in.
+        layers: View layers to render, `None` for those in use.
+        passes: Data paths of the passes to turn on for each layer beside those already on, such as `use_pass_z`.
+        region: Part of the frame the file holds alone, `None` for what the scene renders.
+
+    Returns:
+        The path, or the faults of a layer, a setting or the render.
+    """
     settings = scene.render
-    flags = passes.union(
-        Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name, enabled in (("combined", True), ("vector", vectors), ("z", depth)) if enabled
-    )
 
-    def captured(selected: Option[bpy.types.ViewLayer], space: PyOpenColorIO.ColorSpace) -> Outcome[None]:
+    def captured(chosen: tuple[bpy.types.ViewLayer, ...], space: PyOpenColorIO.ColorSpace) -> Outcome[Path]:
         with ExitStack() as scope:
-            scope.enter_context(intermediate(addon, scene))
             SceneFrame.preserve(scope, scene)
-            unwrap(
-                write(
-                    settings,
-                    {
-                        "use_compositing": False,
-                        "use_sequencer": False,
-                        "use_render_cache": False,
-                        "use_file_extension": False,
-                        "use_stamp": False,
-                        "use_stamp_frame": True,
-                        "use_stamp_scene": True,
-                        "filepath": os.fsdecode(bpy.path.template_escape(os.fspath(path))),
-                    },
-                    scope=scope,
-                )
+            alone = write(
+                settings,
+                {
+                    "use_compositing": False,
+                    "use_sequencer": False,
+                    "use_render_cache": False,
+                    "use_file_extension": False,
+                    "use_stamp": False,
+                    "use_stamp_frame": True,
+                    "use_stamp_scene": True,
+                    "filepath": os.fsdecode(bpy.path.template_escape(os.fspath(path))),
+                },
+                scope=scope,
             )
-            SceneFrame(frame, subframe).apply(scene)
-            layers = selected.map(lambda held: (held,)).default_with(lambda: used(scene))
-            requests = tuple(PassRequest(layer=held.name, passes=frozenset(flag.path for flag in flags)) for held in layers)
+            sample.apply(scene)
+            requests = tuple(PassRequest(layer=held.name, passes=passes | {"use_pass_combined"}) for held in chosen)
+            call = RenderCall(write=True, layers=tuple(held.name for held in chosen))
             return (
-                private_slot(scope, scene)
+                alone
+                .bind(lambda _: private_slot(scope, scene))
                 .bind(lambda _: enable_passes(scene, requests, scope=scope))
+                .bind(lambda _: Ok(None) if region is None else framed_region(scope, settings, region, crop=True))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
-                .bind(lambda _: NativeRenderer().rendered(addon, scene, call))
-                .map(lambda _: None)
+                .bind(lambda _: render(scene, call, namespace=__name__))
+                .bind(lambda files: Ok(path) if files else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
             )
 
-    return call.selected_layer(scene).bind(lambda selected: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda space: captured(selected, space)))
+    chosen = Ok(used(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)
+    return chosen.bind(lambda held: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda space: captured(held, space)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["capture_passes"]
+__all__ = ()
