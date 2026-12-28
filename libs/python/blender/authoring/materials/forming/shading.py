@@ -97,7 +97,7 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
         metalness=dry.metalness,
         specular_color=dry.edge_tint,
         substrate_ior=dry.ior,
-        substrate_normal=Bevel(samples=8, radius=math("DIVIDE", arris, held.meters_per_unit)).node(),
+        substrate_normal=Bevel(samples=8, radius=arris / held.meters_per_unit).node(),
         diffuse_roughness=dry.roughness * chalkiness * (1.0 - filled),
         height_m=held.height,
         geometry_m=held.carried * (held.step > 0.0),
@@ -136,8 +136,8 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         One output for each property.
     """
     held = SurfaceState.entered(surface)
-    distance = math("DIVIDE", reach, held.meters_per_unit)
-    marks = held.draw(seed, 97.0)
+    distance = reach / held.meters_per_unit
+    marks = held.draw(held.object + seed, 97.0)
     shown = held.visible
     return {
         "site": held.site,
@@ -183,7 +183,7 @@ def blend_surfaces(
     first, other = SurfaceState.entered(surface), SurfaceState.entered(second)
     leaning = clamp(first.hollow / depth, -1.0, 1.0) * hollows
     margin = math("MULTIPLY_ADD", softness, 0.5, 0.001)
-    reach = math("ADD", math("ABSOLUTE", hollows), margin) + 1.0
+    reach = math("ABSOLUTE", hollows) + margin + 1.0
     share = profile(leaning + mix(amount, reach * -1.0, reach), (margin * -1.0, margin))
     return first.joined(other, share).bundle
 
@@ -211,8 +211,8 @@ def surroundings(
     vectors = bpy.types.NodeSocketVector
     geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=vectors)
     normal = geometry.at("True Normal", vectors)
-    start, upward = geometry + normal * math("DIVIDE", 0.0005, meters_per_unit), vector_math("NORMALIZE", up)
-    length = math("DIVIDE", reach, meters_per_unit)
+    start, upward = geometry + normal * (0.0005 / meters_per_unit), vector_math("NORMALIZE", up)
+    length = reach / meters_per_unit
     eave, above = Raycast(length=length).sampled({attribute: bpy.types.NodeSocketFloat}, start, upward)
     toward = vector_math("NORMALIZE", upward - wind)
     ceiling, ground = Raycast(length=length).node(start, toward), Raycast(length=length).node(start, upward * -1.0)

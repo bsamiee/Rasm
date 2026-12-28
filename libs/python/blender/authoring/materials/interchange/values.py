@@ -40,7 +40,7 @@ from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
-from rasm.materials.weathering.attributes import geometry_attribute
+from rasm.materials.weathering.events import geometry_attribute
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.settings.images import FileImage
 from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor

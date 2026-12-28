@@ -18,9 +18,10 @@ from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, update_processes, vary_by_object
-from rasm.materials.forming.processes import Layer, Length, number, Process, Stock, Substance, SurfaceState
+from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
+from rasm.nodes.expressions.values import Expr
 from rasm.nodes.trees.sockets import socket_at
 from rasm.testing.outcomes import settled
 
@@ -95,9 +96,9 @@ def render_kind(tone: float) -> type[Process]:
         depth: Length = 0.003
 
         @override
-        def formed(self, held: SurfaceState, /) -> SurfaceState:
+        def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
             """Lays it even."""
-            return held.laid(Layer(substance=Substance.of((tone, tone, tone, 1.0), 0.9), thickness=number(self.depth)), 0.01)
+            return held.laid(Layer.of((tone, tone, tone, 1.0), 0.9, self.depth, 0.0001), 0.01)
 
     return Render
 

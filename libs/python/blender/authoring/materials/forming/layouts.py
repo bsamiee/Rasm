@@ -83,16 +83,16 @@ class Units(Process, frozen=True, kw_only=True):
     edge: EdgeSection = EdgeSection()
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds the unit at each place, and gives it an identity, a frame, an edge and a seat."""
-        seed, turn = held.object + self.seed, math("MULTIPLY", self.angle, -1.0)
+        turn = self.angle * -1.0
         flat = vector_rotate(vector_math("SUBTRACT", held.site, self.origin), turn)
         point = combine_xyz(flat["X"], flat["Y"])
         order = picked(Bond, self.bond, self.order)
         address, middle, size, header = (mix(order.herringbone, *pair) for pair in zip(self._courses(point, seed, order), self._herringbone(point), strict=True))
         crosswise, local = header * order.herringbone, point - middle
         placed = msgspec.structs.replace(held, element=address + combine_xyz(0.0, 0.0, seed))
-        cut, seat = placed.draw(self.seed, 1.0), placed.draw(self.seed, 2.0)
+        cut, seat = placed.draw(seed, 1.0), placed.draw(seed, 2.0)
 
         def framed(value: Expr, swapped: Expr, /) -> Expr:
             """Turns a value into the frame of the unit, whose X runs along its length."""
@@ -111,7 +111,7 @@ class Units(Process, frozen=True, kw_only=True):
         shoulder = (1.0 - math("DIVIDE", positive(inset), math("MAXIMUM", edge.width, 0.000001), clamp=True)) ** edge.fullness * edge.depth
         slope = combine_xyz(deviate(seat["Red"]), deviate(seat["Green"])) * tolerance.tilt
         rise = deviate(seat["Blue"]) * tolerance.thickness + vector_math("DOT_PRODUCT", slope, within) + header * self.projection
-        fallen = profile(inset * -1.0, (0.0, math("MAXIMUM", held.step * 2.0, math("MULTIPLY", self.depth, 0.2))))
+        fallen = profile(inset * -1.0, (0.0, math("MAXIMUM", held.step * 2.0, self.depth * 0.2)))
         unit = msgspec.structs.replace(
             placed,
             stock=stock,
@@ -129,15 +129,15 @@ class Units(Process, frozen=True, kw_only=True):
 
     def _courses(self, point: Expr, seed: Expr, order: Order, /) -> tuple[Expr, Expr, Expr, Expr]:
         """Address, middle, size and kind of the unit at a point of a coursed order."""
-        pitch, half = math("ADD", self.height, self.bed_joint), math("ADD", self.length, self.head_joint) * 0.5
-        shift = math("MULTIPLY", self.tolerance.shift, sqrt(3.0))
+        pitch, half = self.height + self.bed_joint, (self.length + self.head_joint) * 0.5
+        shift = self.tolerance.shift * sqrt(3.0)
         courses = Courses(pitch=pitch, departure=math("MINIMUM", shift, pitch * 0.2), seed=seed)
         row = courses.at(point["Y"])
         heading = math("GREATER_THAN", order.header_courses, 0.0) * (row % math("MAXIMUM", order.header_courses, 1.0) < 0.5)
         stretchers = mix(heading, math("ROUND", order.stretchers), 0.0)
         headed = math("MAXIMUM", heading, order.headed)
         period = stretchers * 2.0 + headed
-        climbed = row - math("FLOOR", math("DIVIDE", row, order.header_courses))
+        climbed = row - math("FLOOR", row / order.header_courses)
         start = mix(heading, climbed * order.advance * 2.0, 0.5) * half
         heads = Courses(pitch=half, departure=math("MINIMUM", shift, half * 0.2), seed=seed + 1.0, course=row)
         slot = heads.at(point["X"] - start)
@@ -152,8 +152,8 @@ class Units(Process, frozen=True, kw_only=True):
 
     def _herringbone(self, point: Expr, /) -> tuple[Expr, Expr, Expr, Expr]:
         """Address, middle, size and kind of the unit at a point of a herringbone, the upright ones its headers."""
-        pitch = math("ADD", self.height, self.bed_joint)
-        ratio = math("MAXIMUM", math("ROUND", math("ADD", self.length, self.head_joint) / pitch), 2.0)
+        pitch = self.height + self.bed_joint
+        ratio = math("MAXIMUM", math("ROUND", (self.length + self.head_joint) / pitch), 2.0)
         cell = vector_math("FLOOR", point / pitch)
         phase = (cell["X"] + cell["Y"]) % (ratio * 2.0)
         upright = 1.0 - (phase < ratio)
@@ -173,19 +173,19 @@ class Breaks(Process, frozen=True, kw_only=True):
     halvings: Annotated[int, Fixed] = 2
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Strikes each size of chip in turn, each biting into what the last one left."""
-        torn = ruggedness(held.stock, math("MULTIPLY", self.size, 0.3), self.raggedness, seed=math("ADD", self.seed, 40.0))
+        torn = ruggedness(held.stock, self.size * 0.3, self.raggedness, seed=seed + 40.0)
 
         def struck(state: SurfaceState, chip: tuple[Expr, Expr, Input[float]], /) -> SurfaceState:
             inside, radius, size = chip
             bowl = math("DIVIDE", inside, radius, clamp=True)
             depth = bowl * (2.0 - bowl) * radius * self.slope * (1.0 + torn * self.jag)
-            return state.carved(depth, size, deviation=math("MULTIPLY", size, 0.05))
+            return state.carved(depth, size, deviation=size * 0.05)
 
-        strewn = bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=held.object + self.seed)
+        strewn = bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=seed)
         chips = (
-            (mix(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, math("MULTIPLY", self.size, 0.5**index))
+            (mix(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, self.size * 0.5**index)
             for index, body in enumerate(strewn)
             for margin in (held.half_extent - abs(held.within - body.offset),)
             for near in (math("MINIMUM", margin["X"], margin["Y"]) < body.radius * 0.6,)
@@ -235,30 +235,30 @@ class Pointing(Process, frozen=True, kw_only=True):
     age: Annotated[Years, msgspec.Meta(description="Time since it was pointed, less than the wall's own after a repair")] = 100.0
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Beds the mortar behind the faces, then keeps it wherever it stands above them, as it does over a chipped arris."""
-        smeared = held.laid(self._smear(held), math("MULTIPLY", self.reach, 0.5))
-        mortar = self._packed(held)
+        smeared = held.laid(self._smear(held, seed), self.reach * 0.5)
+        mortar = self._packed(held, seed + 20.0)
         contact = mortar.coat_height - smeared.coat_height
-        width = math("MAXIMUM", held.step, math("MULTIPLY", self.mortar.sand, 0.4))
+        width = math("MAXIMUM", held.step, self.mortar.sand * 0.4)
         return smeared.joined(mortar, profile(contact, (width * -0.5, width * 0.5)))
 
-    def _smear(self, held: SurfaceState, /) -> Layer:
+    def _smear(self, held: SurfaceState, seed: Expr, /) -> Layer:
         """Thin residue, thickest at the arris, broken up by the drag of the trowel."""
         behind = positive(held.edge_distance * -1.0) / self.reach
-        load = positive(ruggedness(held.site, math("MULTIPLY", self.reach, 2.0), 0.6, seed=math("ADD", self.seed, 11.0)) + deviate(self.smear) - behind)
-        return Layer(substance=Substance.of(self.mortar.color, self.mortar.roughness), thickness=load * 0.00012, hiding=number(0.00009))
+        load = positive(ruggedness(held.site, self.reach * 2.0, 0.6, seed=seed + 11.0) + deviate(self.smear) - behind)
+        return Layer.of(self.mortar.color, self.mortar.roughness, load * 0.00012, 0.00009)
 
-    def _packed(self, held: SurfaceState, /) -> SurfaceState:
+    def _packed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Mortar at every place, as it lies in the joint and as it would feather over the faces beside it."""
-        joint, mortar, seed = self.joint, self.mortar, math("ADD", self.seed, 20.0)
+        joint, mortar = self.joint, self.mortar
         across = math("DIVIDE", held.edge_distance * 2.0, held.joint_width, clamp=True)
         bowed = 1.0 - math("POWER", 1.0 - across, joint.fullness)
         above = mix(held.inward["Y"] < held.inward["X"], 0.0, math("SIGN", held.within["Y"]))
-        level = held.bed - joint.recess - bowed * joint.hollow - above * (1.0 - across) * math("MULTIPLY", joint.splay, 0.5)
+        level = held.bed - joint.recess - bowed * joint.hollow - above * (1.0 - across) * (joint.splay * 0.5)
         feathered = positive(held.edge_distance * -1.0) * joint.feather
-        fallen = patches(ruggedness(held.site, self.crumble, 0.6, seed=seed), self.missing) * profile(held.edge_distance, (0.0, math("MULTIPLY", self.reach, 0.2)))
-        batch = math("EXPONENT", ruggedness(held.site, 0.4, 0.6, seed=math("ADD", seed, 3.0)) * mortar.mottle)
+        fallen = patches(ruggedness(held.site, self.crumble, 0.6, seed=seed), self.missing) * profile(held.edge_distance, (0.0, self.reach * 0.2))
+        batch = math("EXPONENT", ruggedness(held.site, 0.4, 0.6, seed=seed + 3.0) * mortar.mottle)
         flat = msgspec.structs.replace(
             held.replaced(Substance.of(mortar.color, mortar.roughness).toned(batch), hardness=mortar.hardness, pores=mortar.pores),
             stock=held.site + combine_xyz(7.0, 3.0, 5.0),
@@ -271,21 +271,19 @@ class Pointing(Process, frozen=True, kw_only=True):
             plane=level,
             age=number(self.age),
         )
-        rough = ruggedness(held.site, 0.02, 0.6, seed=math("ADD", seed, 5.0)) * mortar.relief
-        dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, strands(held.site, 0.03, mortar.sand, 0.3, stray=0.002, seed=math("ADD", seed, 7.0)), number(0.0))
-        loosened = 1.0 - math("MULTIPLY", self.tooling, 0.7)
-        packed = flat.raised(rough * loosened - fallen * self.cavity - dragged * self.tooling * math("MULTIPLY", mortar.sand, 0.25), 0.01, deviation=mortar.relief)
+        rough = ruggedness(held.site, 0.02, 0.6, seed=seed + 5.0) * mortar.relief
+        dragged = reduce(lambda sum_, mark: sum_ + mark.pressure, strands(held.site, 0.03, mortar.sand, 0.3, stray=0.002, seed=seed + 7.0), number(0.0))
+        loosened = 1.0 - self.tooling * 0.7
+        packed = flat.raised(rough * loosened - fallen * self.cavity - dragged * self.tooling * (mortar.sand * 0.25), 0.01, deviation=mortar.relief)
 
         def bedded(state: SurfaceState, body: tuple[int, Expr, Expr, Expr], /) -> SurfaceState:
             index, cover, dome, shade = body
-            breadth = math("MULTIPLY", mortar.sand, 0.5**index)
+            breadth = mortar.sand * 0.5**index
             grain = Substance.of(mix(shade, mortar.dark, mortar.pale), 0.6)
             shown = msgspec.structs.replace(state, body=grain.over(state.body, cover))
             return shown.raised(cover * dome * breadth * 0.35 * loosened, breadth, deviation=breadth * 0.08)
 
-        grains = tuple(
-            (index, body.cover(math("MULTIPLY", mortar.sand, 0.15)), body.dome, body.shade) for index, body in enumerate(bodies(flat.stock, mortar.sand, mortar.share, halvings=2, seed=seed))
-        )
+        grains = tuple((index, body.cover(mortar.sand * 0.15), body.dome, body.shade) for index, body in enumerate(bodies(flat.stock, mortar.sand, mortar.share, halvings=2, seed=seed)))
         return reduce(bedded, grains, packed)
 
 

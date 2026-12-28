@@ -1,7 +1,7 @@
 """The surface a material's processes pass along, and what each process is."""
 
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import Enum
 from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
@@ -17,7 +17,7 @@ from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.bundles import combine_bundle, separate_bundle
 from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.groups.functions import GroupFunction, node_group
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
@@ -45,12 +45,12 @@ type _Vector = Annotated[Expr, bpy.types.NodeSocketVector]
 
 def number(value: Input[float], /) -> Expr:
     """States a number as an expression."""
-    return math("ADD", value, 0.0)
+    return value if isinstance(value, Expr) and value.socket_type is bpy.types.NodeSocketFloat else math("ADD", value, 0.0)
 
 
 def colored(value: Input, /) -> Expr:
     """States a color as an expression."""
-    return mix(0.0, value, value, socket_type=bpy.types.NodeSocketColor)
+    return value if isinstance(value, Expr) and value.socket_type is bpy.types.NodeSocketColor else mix(0.0, value, value, socket_type=bpy.types.NodeSocketColor)
 
 
 class Substance(msgspec.Struct, frozen=True, kw_only=True):
@@ -94,6 +94,11 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
     thickness: Expr
     hiding: Expr = number(0.0001)
     clear: Expr = number(0.0)
+
+    @classmethod
+    def of(cls, color: Input, roughness: Input[float], thickness: Input[float], hiding: Input[float], /, *, ior: Input[float] = 1.5, clear: Input[float] = 0.0) -> Self:
+        """States a skin, film or crust by its color, roughness and thickness."""
+        return cls(substance=Substance.of(color, roughness, ior=ior), thickness=number(thickness), hiding=number(hiding), clear=number(clear))
 
     @property
     def opacity(self) -> Expr:
@@ -202,9 +207,9 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Distances from the piece's straight sides, along it and up it."""
         return self.half_extent - abs(self.within)
 
-    def draw(self, seed: Input[float], stream: float, /) -> Expr:
-        """Three uniform numbers of the piece, apart for every stream and object."""
-        return draws(self.element, self.object + seed + stream)
+    def draw(self, seed: Expr, stream: float, /) -> Expr:
+        """Three uniform numbers of the piece, apart for every stream."""
+        return draws(self.element, seed + stream)
 
     @property
     def hollow(self) -> Expr:
@@ -229,10 +234,14 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             thin_film_thickness=number(0.0),
         )
 
+    def changed(self, change: Callable[[Substance], Substance], /) -> Self:
+        """The same surface with one change made to its body and to every layer."""
+        first, second, third = (msgspec.structs.replace(layer, substance=change(layer.substance)) for layer in self.layers)
+        return msgspec.structs.replace(self, body=change(self.body), layers=(first, second, third))
+
     def toned(self, factor: Expr, /) -> Self:
         """The same surface in a lighter or darker tone, through every layer."""
-        first, second, third = (msgspec.structs.replace(layer, substance=layer.substance.toned(factor)) for layer in self.layers)
-        return msgspec.structs.replace(self, body=self.body.toned(factor), layers=(first, second, third))
+        return self.changed(lambda substance: substance.toned(factor))
 
     @property
     def bare(self) -> Expr:
@@ -248,7 +257,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         else:
             kept = resolved(self.footprint, pitch)
             seen, meshed = rise * kept, rise * kept * resolved(self.step * 2.0, pitch)
-            hidden = (1.0 - kept * kept) * math("DIVIDE", math("MULTIPLY", deviation, tau), pitch) ** 2.0
+            hidden = (1.0 - kept * kept) * (deviation * tau / pitch) ** 2.0
         return msgspec.structs.replace(self, height=self.height + seen, coat_height=self.coat_height + seen, carried=self.carried + meshed, slope_variance=self.slope_variance + hidden)
 
     def coated(self, layer: Layer, /) -> Self:
@@ -299,12 +308,13 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def polished(self, share: Expr, /) -> Self:
         """Takes a share of the roughness off every layer and the relief too fine to see."""
+        smoothed = self.changed(lambda substance: msgspec.structs.replace(substance, roughness=substance.roughness * (1.0 - share)))
+        return msgspec.structs.replace(smoothed, slope_variance=self.slope_variance * (1.0 - share) ** 2.0)
 
-        def smoothed(substance: Substance, /) -> Substance:
-            return msgspec.structs.replace(substance, roughness=substance.roughness * (1.0 - share))
-
-        first, second, third = (msgspec.structs.replace(layer, substance=smoothed(layer.substance)) for layer in self.layers)
-        return msgspec.structs.replace(self, body=smoothed(self.body), layers=(first, second, third), slope_variance=self.slope_variance * (1.0 - share) ** 2.0)
+    def stroked(self, direction: Expr, share: Expr, /) -> Self:
+        """Turns the finest marks the way a tool ran in the frame of the piece, where it left more of them than there were."""
+        heading = vector_rotate(direction, self.turn)
+        return msgspec.structs.replace(self, lay=mix(share > self.anisotropy, self.lay, heading), anisotropy=math("MAXIMUM", self.anisotropy, share))
 
     @property
     def visible(self) -> Substance:
@@ -356,8 +366,8 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
     seed: Annotated[Input[float], msgspec.Meta(description="Draw of everything the process leaves to chance")] = 0.0
 
     @abstractmethod
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
-        """Forms the surface it is given."""
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
+        """Forms the surface it is given, drawing whatever it leaves to chance by a seed that joins its own to the object's."""
 
     def __call__(self, surface: Expr | None = None, /) -> Expr:
         """Places the process after the ones that formed a surface."""
@@ -377,7 +387,8 @@ class _Body:
         self.__signature__ = Signature((Parameter("surface", Parameter.POSITIONAL_ONLY, default=None), *(Parameter(name, Parameter.KEYWORD_ONLY, default=getattr(self.plain, name)) for name in names)))
 
     def __call__(self, surface: Expr | None, /, **controls: object) -> Mapping[str, Input]:
-        return msgspec.structs.replace(self.plain, **controls).formed(SurfaceState.entered(surface)).bundle
+        held, process = SurfaceState.entered(surface), msgspec.structs.replace(self.plain, **controls)
+        return process.formed(held, held.object + process.seed).bundle
 
 
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
@@ -431,7 +442,7 @@ class Stock(Process, frozen=True, kw_only=True):
     meters_per_unit: Annotated[Amount, msgspec.Meta(description="Meters in one unit of the scene")] = 1.0
 
     @override
-    def formed(self, _held: SurfaceState, /) -> SurfaceState:
+    def formed(self, _held: SurfaceState, _seed: Expr, /) -> SurfaceState:
         """Starts a surface, whatever came before it."""
         vectors, coordinate = bpy.types.NodeSocketVector, Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
         normal = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="True Normal", socket_type=vectors)
@@ -495,7 +506,7 @@ class Stock(Process, frozen=True, kw_only=True):
 @node_group(bpy.types.ShaderNodeTree)
 def _bare() -> dict[str, Input]:
     """Plain mineral in the object's own meters, where a process is given no surface."""
-    return Stock().formed(SurfaceState()).bundle
+    return Stock().formed(SurfaceState(), number(0.0)).bundle
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

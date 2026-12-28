@@ -1,13 +1,16 @@
 """Processes under the names an artist looks for, and materials as the processes they went through, each a starting point to change."""
 
 from collections.abc import Mapping
+from math import pi
 from types import MappingProxyType
 from typing import Final
+
+from msgspec.structs import replace
 
 from rasm.materials.forming.aggregates import Aggregate, Clouds, Fractures, Matrix, Patches, Spots
 from rasm.materials.forming.ceramics import Creases, Firing, Flame, Forming, Glaze, Lot, Marks
 from rasm.materials.forming.concrete import Formwork, Lifts, Ties, WoodGrain
-from rasm.materials.forming.finishes import Abrasion, Blows, Machined, SawMarks, Scratches
+from rasm.materials.forming.finishes import Abrasion, Blows, Machined, Scratches
 from rasm.materials.forming.layouts import Bond, Breaks, EdgeSection, Joint, Mortar, Pointing, Tolerance, Units
 from rasm.materials.forming.metals import Alloy, Metal
 from rasm.materials.forming.processes import Process, Stock
@@ -15,7 +18,7 @@ from rasm.materials.forming.shading import blend_surfaces, surface_properties, s
 from rasm.materials.forming.stone import Attitude, Banded, Beds, Crystals, Mineral, Shells, Veined
 from rasm.materials.weathering.corrosion import Corroding, Corrosion, Tarnish
 from rasm.materials.weathering.deposits import Dust, Erosion, Growth, Leaks, Preference
-from rasm.materials.weathering.liquids import Salt, Water
+from rasm.materials.weathering.storms import Salt, Water
 from rasm.nodes.groups.functions import GroupFunction
 from rasm.nodes.interfaces.controls import item_key
 
@@ -42,6 +45,7 @@ def _named(*kinds: type[Process]) -> Mapping[str, tuple[Process, ...]]:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _CLOUDS: Final = Clouds(share=0.33)
+_SAWN: Final = Machined(angle=pi / 2.0, feed=0.004, ridge=0.00015, fullness=1.0, unevenness=0.7, runout=0.0, shake=0.12, faded=0.3)
 _GRANITE: Final = Crystals(
     size=0.005,
     spread=1.0,
@@ -65,7 +69,7 @@ PROCESSES: Final[Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], .
     "concrete": {"paste": paste(_CLOUDS), **_named(Lifts, WoodGrain, Formwork, Ties)},
     "stone": {**_named(Banded, Veined, Crystals, Shells), "granite": (_GRANITE,)},
     "metals": _named(Metal, Tarnish, Corrosion),
-    "finishes": _named(SawMarks, Machined, Blows, Scratches, Abrasion),
+    "finishes": {"saw_marks": (_SAWN,), **_named(Machined, Blows, Scratches, Abrasion)},
     "weathering": _named(Growth, Leaks, Dust, Erosion, Water),
     "surfaces": {function.body.__name__: (function,) for function in (blend_surfaces, surface_properties, surroundings)},
 })
@@ -129,7 +133,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
             edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
         ),
         WoodGrain(),
-        SawMarks(pitch=0.0045, depth=-0.00012),
+        replace(_SAWN, feed=0.0045, ridge=-0.00012),
         Formwork(),
         Spots(opacity=0.0, size=0.008, share=0.006, relief=-0.9, gathering=1.4, cluster=0.25),
     ),
@@ -159,7 +163,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
         Banded(),
         Shells(),
         Spots(opacity=0.0, size=0.0025, share=0.03, relief=-0.7, gathering=1.0, cluster=0.05),
-        SawMarks(depth=0.00006, faded=0.6),
+        replace(_SAWN, ridge=0.00006, faded=0.6),
         Pointing(joint=Joint(recess=0.001), smear=0.02),
     ),
     "sandstone": (

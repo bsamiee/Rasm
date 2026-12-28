@@ -6,7 +6,7 @@ from typing import Annotated, override
 import msgspec
 
 from rasm.materials.forming.fields import bodies, gathered, ruggedness, spread_since
-from rasm.materials.forming.processes import Amount, Layer, Length, number, picked, Process, Share, Substance, SurfaceState, Temperature, Years
+from rasm.materials.forming.processes import Amount, Layer, Length, number, picked, Process, Share, SurfaceState, Temperature, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.weathering.deposits import Preference
 from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, positive
@@ -41,9 +41,9 @@ class Pollutant(msgspec.Struct, frozen=True, kw_only=True):
 
     def lost(self, climate: Climate, settling: Input[float], /) -> Expr:
         """Micrometers this pollutant takes in the first year."""
-        over = math("SUBTRACT", climate.temperature, self.reference)
+        over = climate.temperature - self.reference
         warmth = over * mix(over < 0.0, self.warming, self.cooling)
-        return math("POWER", settling, self.exponent) * math("EXPONENT", math("MULTIPLY", self.humidity, climate.humidity) + warmth) * self.loss
+        return math("POWER", settling, self.exponent) * math("EXPONENT", self.humidity * climate.humidity + warmth) * self.loss
 
 
 # --- [METALS]
@@ -65,7 +65,7 @@ class Product(msgspec.Struct, frozen=True, kw_only=True):
         """The layer after a depth of metal was lost to it."""
         grown = 1.0 - math("EXPONENT", lost * self.swelling / math("MAXIMUM", self.limit, 0.0000001) * -1.0)
         color = mix(1.0 - math("EXPONENT", years * -1.0 / self.turning), self.fresh, self.aged)
-        return Layer(substance=Substance.of(color, self.roughness), thickness=positive(grown * uneven) * self.limit, hiding=number(self.hiding))
+        return Layer.of(color, self.roughness, positive(grown * uneven) * self.limit, self.hiding)
 
 
 class Corrodible(msgspec.Struct, frozen=True, kw_only=True):
@@ -136,9 +136,9 @@ class Corrosion(Process, frozen=True, kw_only=True):
     preference: Preference = Preference(edge=1.0, pit=1.0, moisture=2.0, reach=0.002, clustering=0.9, cluster=0.12)
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Finds how long each place has corroded, takes that much metal, and builds both layers from it."""
-        seed, answer = held.object + self.seed, picked(Corroding, self.metal, self.answer)
+        answer = picked(Corroding, self.metal, self.answer)
         years = math("MINIMUM", self.age, held.age) * held.bare
         speed = self.preference.rate(held, seed + 60.0) * self.speed
         since = spread_since(held.site, years, spacing=self.spacing, speed=speed, delay=self.delay, variety=self.variety, raggedness=self.raggedness, seed=seed)
@@ -147,16 +147,16 @@ class Corrosion(Process, frozen=True, kw_only=True):
         lost = answer.lost(first, corroding)
 
         grains = ruggedness(held.site, self.crystal, 0.55, seed=seed + 61.0, octaves=3.0) * self.crumble
-        patches = math("EXPONENT", ruggedness(held.site, math("MULTIPLY", self.spacing, 2.0), 0.55, seed=seed + 62.0) * self.crumble)
+        patches = math("EXPONENT", ruggedness(held.site, self.spacing * 2.0, 0.55, seed=seed + 62.0) * self.crumble)
         inner = answer.inner.layer(lost, corroding, patches)
         started = math("MINIMUM", corroding, answer.outer.onset)
         outer = answer.outer.layer(lost - answer.lost(first, started), corroding - started, patches * (1.0 + grains))
-        ahead = math("EXPONENT", math("MINIMUM", since, 0.0) * speed / math("ADD", self.bleed, 0.000001))
+        ahead = math("EXPONENT", math("MINIMUM", since, 0.0) * speed / (self.bleed + 0.000001))
         soaked = msgspec.structs.replace(outer, thickness=outer.thickness + ahead * self.stain * (1.0 - math("EXPONENT", years * -0.5)))
 
-        dug = gathered(bodies(held.stock, self.pit, self.pits, raggedness=0.25, seed=seed + 63.0), math("MULTIPLY", self.pit, 0.12))
+        dug = gathered(bodies(held.stock, self.pit, self.pits, raggedness=0.25, seed=seed + 63.0), self.pit * 0.12)
         deepened = dug[1] * self.digging * (1.0 - math("EXPONENT", corroding * -0.2))
-        eaten = msgspec.structs.replace(held.carved(lost + deepened, self.pit, deviation=math("MULTIPLY", self.pit, 0.01)), age=held.age)
+        eaten = msgspec.structs.replace(held.carved(lost + deepened, self.pit, deviation=self.pit * 0.01), age=held.age)
         crusted = eaten.laid(inner, self.crystal).laid(soaked, self.crystal, deviation=outer.thickness * 0.2)
         return msgspec.structs.replace(crusted, pores=mix(outer.opacity, held.pores, 0.35), hardness=mix(outer.opacity, held.hardness, held.hardness * 0.6))
 
@@ -175,11 +175,11 @@ class Tarnish(Process, frozen=True, kw_only=True):
     preference: Preference = Preference(edge=0.4, pit=0.4, moisture=1.0, reach=0.01, clustering=0.0)
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Follows growth against wear from the film the metal already had."""
         years = math("MINIMUM", self.age, held.age) * held.bare
-        uneven = math("EXPONENT", ruggedness(held.stock, self.patch, 0.6, seed=held.object + self.seed) * self.unevenness)
-        gained = self.preference.rate(held, held.object + self.seed + 1.0) * uneven * self.growth
+        uneven = math("EXPONENT", ruggedness(held.stock, self.patch, 0.6, seed=seed) * self.unevenness)
+        gained = self.preference.rate(held, seed + 1.0) * uneven * self.growth
         settled = gained / (gained + self.wear)
         share = settled + (held.thin_film_thickness / self.limit - settled) * math("EXPONENT", (gained + self.wear) * years * -1.0)
         dulled = msgspec.structs.replace(held.body, color=held.body.color * (1.0 - clamp(share) * self.dulling))

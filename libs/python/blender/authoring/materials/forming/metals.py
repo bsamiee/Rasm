@@ -57,9 +57,9 @@ class Metal(Process, frozen=True, kw_only=True):
     hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.35
 
     @override
-    def formed(self, held: SurfaceState, /) -> SurfaceState:
+    def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
         """Replaces the substance by the metal, and lays its swells and its skin over the relief it finds."""
-        seed, indices = held.object + self.seed, picked(Alloy, self.alloy, self.indices)
+        indices = picked(Alloy, self.alloy, self.indices)
         face, edge = conductor_colors(indices.refractive_index, indices.extinction)
         gloss = clamp(math("EXPONENT", ruggedness(held.stock, self.patch, 0.55, seed=seed) * self.mottle) * self.roughness, 0.005, 1.0)
         body = Substance(color=mix(self.measured, self.color, face), roughness=gloss, ior=number(1.5), metalness=number(1.0), edge_tint=mix(self.measured, self.edge_tint, edge))
