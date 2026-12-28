@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -50,8 +52,8 @@ inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, st
 
 // --- [SCENE]
 
-inline auto named(const Kept_fields& follows) -> std::vector<id<MTLAllocation>> {
-    return follows.textures() | std::views::transform([](void* texture) static -> id<MTLAllocation> { return (__bridge id<MTLTexture>)texture; }) | std::ranges::to<std::vector>();
+inline auto named(std::span<void* const> textures, std::string_view member) -> std::vector<Named> {
+    return textures | std::views::transform([member](void* texture) { return Named{.allocation = (__bridge id<MTLTexture>)texture, .member = member}; }) | std::ranges::to<std::vector>();
 }
 
 struct Bodies {
@@ -75,9 +77,9 @@ struct Bodies {
 
     auto rows(Field_moment moment) const -> std::expected<Rows, scheduling::Failure> { return followed(Rows{}, follows->stated(), list, std::span{held}, moment).transform_error(refusal_of); }
 
-    auto needs(std::span<const id<MTLTexture> _Nullable> pictures, bool passing) const -> Needs {
-        Needs made{.named = named(*follows), .passing = passing};
-        std::ranges::for_each(pictures, [&](id<MTLTexture> _Nullable picture) { made.named.append_range(scheduling::filled(picture)); });
+    auto needs(std::initializer_list<Named> pictures, bool passing) const -> Needs {
+        Needs made{.named = named(follows->textures(), "follows"), .passing = passing};
+        made.named.append_range(pictures | std::views::filter([](const Named& picture) static { return picture.allocation != nil; }));
         return made;
     }
 };

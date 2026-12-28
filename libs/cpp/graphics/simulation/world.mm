@@ -27,6 +27,7 @@ namespace graphics::simulation {
 // --- [STORAGE]
 
 auto Pool::leased(const Kind& kind, const std::shared_ptr<Lease>& lease, std::invocable auto make) -> std::expected<id<MTLResource>, Failure> {
+    const std::unique_lock held{access_};
     auto& alike = entries_[kind];
     const auto idle = std::ranges::find_if(alike, [](const Entry& entry) static { return entry.lease.expired(); });
     const auto added = [&] { return std::invoke(std::move(make)).transform([&](id<MTLResource> made) { return alike.insert(alike.end(), Entry{.resource = made}); }); };
@@ -51,7 +52,15 @@ auto Pool::room(std::size_t length, MTLResourceOptions options, const std::share
     });
 }
 
+auto Pool::lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<const Lease>> {
+    const std::unique_lock held{access_};
+    auto alike = entries_ | std::views::values | std::views::join;
+    const auto found = std::ranges::find_if(alike, [named](const Entry& entry) { return entry.resource == named; });
+    return found != alike.end() ? std::optional{(*found).lease} : std::nullopt;
+}
+
 auto Pool::trim(std::uint64_t rest) -> void {
+    const std::unique_lock held{access_};
     ++turn_;
     std::ranges::for_each(entries_ | std::views::values | std::views::join, [&](Entry& entry) { entry.turn = entry.lease.expired() ? entry.turn : turn_; });
     std::ranges::for_each(entries_ | std::views::values, [&](std::vector<Entry>& alike) { std::erase_if(alike, [&](const Entry& entry) { return turn_ - entry.turn > rest; }); });
@@ -92,14 +101,17 @@ auto Member::join(std::int64_t frame) -> void {
 auto Member::opens(std::int64_t standing, std::int64_t target) const -> std::int64_t { return std::max(made_, target > standing && states_.contains(standing) ? standing + 1 : standing); }
 
 auto Member::change(std::int64_t frame, Scene_entry next) -> void {
+    const auto sizes = [](const Needs& needs) static {
+        return needs.named | std::views::transform([](const Named& row) static {
+            return row.lease != nullptr ? std::pair{static_cast<const void*>(row.lease.get()), row.lease->bytes}
+                                        : std::pair{(__bridge const void*)row.allocation, std::size_t{row.allocation.allocatedSize}};
+        }) | std::ranges::to<std::map>();
+    };
     const auto later = scenes_.lower_bound(frame);
     const auto held = later != scenes_.end() && later->first == frame ? std::optional{later->second} : std::nullopt;
-    const auto before = later != scenes_.begin() ? std::prev(later)->second.needs : nullptr;
+    const auto before = later != scenes_.begin() ? sizes(*std::prev(later)->second.needs) : std::map<const void*, std::size_t>{};
     auto entry = held ? joined(*held, next) : std::move(next);
-    entry.bytes = std::ranges::fold_left(entry.needs->named, entry.bytes, [&](std::size_t bytes, id<MTLAllocation> allocation) {
-        const bool known = before != nullptr && std::ranges::contains(before->named, allocation);
-        return bytes + (known ? 0U : allocation.allocatedSize);
-    });
+    entry.bytes = std::ranges::fold_left(sizes(*entry.needs), entry.bytes, [&](std::size_t bytes, const auto& kept) { return bytes + (before.contains(kept.first) ? 0U : kept.second); });
     brought_ = std::ranges::fold_left(later, scenes_.end(), brought_ + entry.bytes, [](std::size_t bytes, const auto& gone) static { return bytes - gone.second.bytes; });
     scenes_.erase(later, scenes_.end());
     scenes_.emplace(frame, std::move(entry));
@@ -210,6 +222,18 @@ auto Member::keep() -> std::expected<void, Failure> {
 }
 
 // --- [MEMBERSHIP]
+
+auto World::leased(Needs needs) const -> std::expected<Needs, Failure> {
+    return each(needs.named, [&](Named& row) {
+        const auto entry = pool_.lease(row.allocation);
+        row.lease = entry ? entry->lock() : nullptr;
+        return valid(
+            {{.holds = !entry || row.lease != nullptr,
+                .cause = Cause::missing,
+                .reason = "names a result of a frame that was let go before the scene took it, so another frame may stand in it",
+                .control = row.member}});
+    }).transform([&] { return std::move(needs); });
+}
 
 auto World::absorb(std::int64_t target) -> void {
     const auto taken = [&] {
