@@ -1,28 +1,225 @@
 {
     "imaging_paint_pigment": {
-        "yellow_ochre": { "source": "Grain, density and staining as usual for natural ochre", "body": "pigment_yellow_ochre", "share": 0.5, "grain": 4.0, "density": 3000.0, "staining": 0.3 },
-        "chrome_yellow": { "source": "Grain, density and staining as usual for lead chromate", "body": "pigment_chrome_yellow", "share": 0.5, "grain": 0.5, "density": 5900.0, "staining": 0.3 },
-        "vermilion": { "source": "Grain, density and staining as usual for mercuric sulfide", "body": "pigment_vermilion", "share": 0.5, "grain": 3.0, "density": 8100.0, "staining": 0.2 },
-        "iron_oxide_red": { "source": "Grain, density and staining as usual for synthetic iron oxide", "body": "pigment_iron_oxide_red", "share": 0.5, "grain": 0.4, "density": 5000.0, "staining": 0.6 },
-        "burnt_umber": { "source": "Grain, density and staining as usual for burnt umber", "body": "pigment_burnt_umber", "share": 0.5, "grain": 3.0, "density": 3500.0, "staining": 0.4 },
-        "ultramarine": { "source": "Grain, density and staining as usual for ultramarine", "body": "pigment_ultramarine", "share": 0.45, "grain": 4.0, "density": 2350.0, "staining": 0.15 },
-        "phthalo_blue": { "source": "Grain, density and staining as usual for copper phthalocyanine", "body": "pigment_phthalo_blue", "share": 0.3, "grain": 0.1, "density": 1600.0, "staining": 0.85 },
-        "viridian": { "source": "Grain, density and staining as usual for hydrated chromium oxide", "body": "pigment_viridian", "share": 0.45, "grain": 5.0, "density": 3300.0, "staining": 0.1 },
-        "ivory_black": { "source": "Grain, density and staining as usual for bone black", "body": "pigment_ivory_black", "share": 0.45, "grain": 3.0, "density": 2500.0, "staining": 0.3 },
-        "lead_white": { "source": "Grain, density and staining as usual for basic lead carbonate", "body": "pigment_lead_white", "share": 0.45, "grain": 1.0, "density": 6700.0, "staining": 0.2 },
-        "titanium_white": { "source": "Grain, density and staining as usual for rutile", "body": "pigment_titanium_white", "share": 0.35, "grain": 0.25, "density": 4200.0, "staining": 0.4 }
+        "yellow_ochre": {
+            "source": "Grain, density and staining as usual for natural ochre",
+            "body": "pigment_yellow_ochre",
+            "share": 0.5,
+            "grain": 4.0,
+            "density": 3000.0,
+            "staining": 0.3
+        },
+        "chrome_yellow": {
+            "source": "Grain, density and staining as usual for lead chromate",
+            "body": "pigment_chrome_yellow",
+            "share": 0.5,
+            "grain": 0.5,
+            "density": 5900.0,
+            "staining": 0.3
+        },
+        "vermilion": {
+            "source": "Grain, density and staining as usual for mercuric sulfide",
+            "body": "pigment_vermilion",
+            "share": 0.5,
+            "grain": 3.0,
+            "density": 8100.0,
+            "staining": 0.2
+        },
+        "iron_oxide_red": {
+            "source": "Grain, density and staining as usual for synthetic iron oxide",
+            "body": "pigment_iron_oxide_red",
+            "share": 0.5,
+            "grain": 0.4,
+            "density": 5000.0,
+            "staining": 0.6
+        },
+        "burnt_umber": {
+            "source": "Grain, density and staining as usual for burnt umber",
+            "body": "pigment_burnt_umber",
+            "share": 0.5,
+            "grain": 3.0,
+            "density": 3500.0,
+            "staining": 0.4
+        },
+        "ultramarine": {
+            "source": "Grain, density and staining as usual for ultramarine",
+            "body": "pigment_ultramarine",
+            "share": 0.45,
+            "grain": 4.0,
+            "density": 2350.0,
+            "staining": 0.15
+        },
+        "phthalo_blue": {
+            "source": "Grain, density and staining as usual for copper phthalocyanine",
+            "body": "pigment_phthalo_blue",
+            "share": 0.3,
+            "grain": 0.1,
+            "density": 1600.0,
+            "staining": 0.85
+        },
+        "viridian": {
+            "source": "Grain, density and staining as usual for hydrated chromium oxide",
+            "body": "pigment_viridian",
+            "share": 0.45,
+            "grain": 5.0,
+            "density": 3300.0,
+            "staining": 0.1
+        },
+        "ivory_black": {
+            "source": "Grain, density and staining as usual for bone black",
+            "body": "pigment_ivory_black",
+            "share": 0.45,
+            "grain": 3.0,
+            "density": 2500.0,
+            "staining": 0.3
+        },
+        "lead_white": {
+            "source": "Grain, density and staining as usual for basic lead carbonate",
+            "body": "pigment_lead_white",
+            "share": 0.45,
+            "grain": 1.0,
+            "density": 6700.0,
+            "staining": 0.2
+        },
+        "titanium_white": {
+            "source": "Grain, density and staining as usual for rutile",
+            "body": "pigment_titanium_white",
+            "share": 0.35,
+            "grain": 0.25,
+            "density": 4200.0,
+            "staining": 0.4
+        }
     },
     "imaging_paint_palette": {
-        "watercolor": { "pigments": ["chrome_yellow", "yellow_ochre", "vermilion", "iron_oxide_red", "ultramarine", "phthalo_blue", "viridian", "ivory_black"], "count": 8, "binder": 1.4, "roughness": 0.9 },
-        "oil": { "pigments": ["lead_white", "chrome_yellow", "yellow_ochre", "vermilion", "burnt_umber", "ultramarine", "viridian", "ivory_black"], "count": 8, "binder": 1.5, "roughness": 0.35, "body": 60.0 },
-        "four_earths": { "base": "oil", "source": "Ochre, vermilion, black and white, the restricted palette of Anders Zorn's portraits", "pigments": ["lead_white", "yellow_ochre", "vermilion", "ivory_black"], "count": 4 }
+        "watercolor": {
+            "pigments": [
+                "chrome_yellow",
+                "yellow_ochre",
+                "vermilion",
+                "iron_oxide_red",
+                "ultramarine",
+                "phthalo_blue",
+                "viridian",
+                "ivory_black"
+            ],
+            "count": 8,
+            "binder": 1.4,
+            "roughness": 0.9
+        },
+        "oil": {
+            "pigments": [
+                "lead_white",
+                "chrome_yellow",
+                "yellow_ochre",
+                "vermilion",
+                "burnt_umber",
+                "ultramarine",
+                "viridian",
+                "ivory_black"
+            ],
+            "count": 8,
+            "binder": 1.5,
+            "roughness": 0.35,
+            "body": 60.0
+        },
+        "four_earths": {
+            "base": "oil",
+            "source": "Ochre, vermilion, black and white, the restricted palette of Anders Zorn's portraits",
+            "pigments": [
+                "lead_white",
+                "yellow_ochre",
+                "vermilion",
+                "ivory_black"
+            ],
+            "count": 4
+        }
+    },
+    "imaging_paint_sheet": {
+        "cold_pressed": {
+            "source": "Color chosen, as watercolor paper of cotton",
+            "color": [
+                0.9,
+                0.89,
+                0.85
+            ],
+            "tooth": "cold_press",
+            "sizing": 1.0
+        },
+        "hot_pressed": {
+            "base": "cold_pressed",
+            "tooth": "hot_press"
+        },
+        "rough": {
+            "base": "cold_pressed",
+            "tooth": "rough"
+        },
+        "canvas": {
+            "source": "Chosen, as primed linen of 11 threads a centimeter",
+            "color": [
+                0.88,
+                0.87,
+                0.83
+            ],
+            "tooth": {
+                "height": 1.5e-05,
+                "size": [
+                    0.0004,
+                    0.0004
+                ],
+                "crossings": 2,
+                "detail": 2.0,
+                "roughness": 0.5,
+                "laid": 0.0009,
+                "chain": 0.0009,
+                "mark": 0.0001
+            },
+            "sizing": 1.0
+        }
     },
     "imaging_paint_water": {
-        "watercolor": { "source": "Rim measured on scans of Cézanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
-        "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
-        "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
+        "watercolor": {
+            "source": "Rim measured on scans of C\u00e9zanne and Demuth. The rest chosen",
+            "viscosity": 0.001,
+            "drying": 600.0,
+            "rim": 0.5,
+            "rim_width": 0.0002,
+            "spreading": 0.001,
+            "straying": 0.5
+        },
+        "wet_in_wet": {
+            "base": "watercolor",
+            "drying": 1800.0,
+            "rim": 0.1,
+            "spreading": 0.006
+        },
+        "oil": {
+            "source": "Chosen",
+            "viscosity": 10000.0,
+            "drying": 10000000.0
+        }
     },
-    "imaging_paint_wash": { "wash": { "source": "Chosen", "strength": 1.0, "water": 0.00015, "unevenness": 0.5, "pooling": 0.03, "ending": 0.25, "bare": 0.05 }, "drop": { "base": "wash", "strength": 0.0, "water": 0.0004, "unevenness": 0.0 }, "lift": { "base": "drop", "water": 5e-5, "stirring": 0.7, "blotting": 0.9 } },
+    "imaging_paint_wash": {
+        "wash": {
+            "source": "Chosen",
+            "strength": 1.0,
+            "water": 0.00015,
+            "unevenness": 0.5,
+            "pooling": 0.03,
+            "ending": 0.25,
+            "bare": 0.05
+        },
+        "drop": {
+            "base": "wash",
+            "strength": 0.0,
+            "water": 0.0004,
+            "unevenness": 0.0
+        },
+        "lift": {
+            "base": "drop",
+            "water": 5e-05,
+            "stirring": 0.7,
+            "blotting": 0.9
+        }
+    },
     "imaging_paint_brush": {
         "hog_flat": {
             "source": "Chosen",
@@ -36,8 +233,14 @@
             "streaking": 0.4,
             "rounding": 0.3,
             "lifting": 0.4,
-            "pickup": [0.2, 0.5],
-            "mingling": [0.3, 0.7],
+            "pickup": [
+                0.2,
+                0.5
+            ],
+            "mingling": [
+                0.3,
+                0.7
+            ],
             "carrying": 0.02,
             "stacking": 0.8,
             "length": 5.0,
@@ -45,7 +248,11 @@
             "tolerance": 0.05,
             "following": 1.0,
             "swing": 0.2,
-            "variation": [0.03, 0.08, 0.05],
+            "variation": [
+                0.03,
+                0.08,
+                0.05
+            ],
             "refill": 3,
             "dirt": 0.15
         },
@@ -59,41 +266,96 @@
             "furrow": 0.1,
             "streaking": 0.1,
             "rounding": 0.8,
-            "pickup": [0.0, 0.1],
-            "mingling": [0.2, 0.5],
+            "pickup": [
+                0.0,
+                0.1
+            ],
+            "mingling": [
+                0.2,
+                0.5
+            ],
             "carrying": 0.005,
             "length": 6.0,
             "spacing": 0.8,
             "tolerance": 0.04,
             "following": 1.0,
             "swing": 0.1,
-            "variation": [0.02, 0.05, 0.03],
+            "variation": [
+                0.02,
+                0.05,
+                0.03
+            ],
             "refill": 4
         },
-        "dry_hog": { "base": "hog_flat", "film": 5e-5, "spending": 0.03, "streaking": 0.8, "lifting": 0.7, "pickup": [0.0, 0.1], "refill": 1 },
-        "clean_flat": { "base": "hog_flat", "film": 0.0, "pigment": 0.0, "pickup": [0.4, 0.8], "mingling": [0.8, 1.0] }
-    },
-    "imaging_stipple": {
-        "pen": {
-            "source": "Defaults of the C# and Swift stipples. Colors, dots, sizes and carrying chosen",
-            "ink": [0.0, 0.0, 0.0, 1.0],
-            "paper": [1.0, 1.0, 1.0, 1.0],
-            "luminance": [0.2126, 0.7152, 0.0722],
-            "dots": 20000,
-            "rounds": 12,
-            "least_radius": 0.0005,
-            "greatest_radius": 0.003,
-            "carrying": 1.0,
-            "jitter": 0.7,
-            "relaxation": 0.85,
-            "power": 1.0,
-            "faint": 0.12,
-            "stretch": 1.0
+        "dry_hog": {
+            "base": "hog_flat",
+            "film": 5e-05,
+            "spending": 0.03,
+            "streaking": 0.8,
+            "lifting": 0.7,
+            "pickup": [
+                0.0,
+                0.1
+            ],
+            "refill": 1
+        },
+        "clean_flat": {
+            "base": "hog_flat",
+            "film": 0.0,
+            "pigment": 0.0,
+            "pickup": [
+                0.4,
+                0.8
+            ],
+            "mingling": [
+                0.8,
+                1.0
+            ]
         }
     },
-    "imaging_kuwahara": {
-        "anisotropic": { "source": "Defaults of the C# Painterly", "radius": 0.013, "sharpness": 8.0, "eccentricity": 1.0, "uniformity": 0.0031, "faintest": 0.015, "strongest": 0.15 },
-        "classic": { "base": "anisotropic", "sharpness": 16.0, "eccentricity": 0.0, "uniformity": 0.0 },
-        "held": { "base": "anisotropic", "hold": 0.25 }
+    "imaging_paint_step": {
+        "washed": {
+            "kind": "wash",
+            "seconds": 1000000.0,
+            "wash": "wash",
+            "brush": "hog_flat"
+        },
+        "left_wet": {
+            "base": "washed",
+            "seconds": 60.0
+        },
+        "dropped": {
+            "base": "washed",
+            "wash": "drop"
+        },
+        "lifted": {
+            "base": "washed",
+            "wash": "lift"
+        },
+        "glazed": {
+            "base": "washed",
+            "kind": "glaze",
+            "seconds": 0.0
+        },
+        "worked_up": {
+            "base": "washed",
+            "kind": "brush",
+            "seconds": 0.0
+        },
+        "blocked_in": {
+            "base": "worked_up",
+            "brush": {
+                "width": 0.02,
+                "tolerance": 0.0
+            }
+        },
+        "detailed": {
+            "base": "worked_up",
+            "brush": "sable_round"
+        },
+        "scumbled": {
+            "base": "worked_up",
+            "brush": "dry_hog"
+        }
     }
 }

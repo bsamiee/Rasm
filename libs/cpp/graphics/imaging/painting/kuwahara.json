@@ -1,0 +1,23 @@
+{
+    "imaging_kuwahara": {
+        "anisotropic": {
+            "source": "Defaults of the C# Painterly",
+            "radius": 0.013,
+            "sharpness": 8.0,
+            "eccentricity": 1.0,
+            "uniformity": 0.0031,
+            "faintest": 0.015,
+            "strongest": 0.15
+        },
+        "classic": {
+            "base": "anisotropic",
+            "sharpness": 16.0,
+            "eccentricity": 0.0,
+            "uniformity": 0.0
+        },
+        "held": {
+            "base": "anisotropic",
+            "hold": 0.25
+        }
+    }
+}

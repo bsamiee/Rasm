@@ -320,5 +320,5 @@ inline auto total(const device uint* const words) -> float { return float(words[
         const int ahead = int(side_of & 2U) - 1;
         return metal::max(held, covered((side_of & 1U) != 0U ? int2(ahead, 0) : int2(0, ahead)));
     });
-    output.write(metal::mix(float4(stipple.paper), float4(stipple.ink), coverage) * picture.read(at).a, at);
+    output.write(metal::mix(associated(float4(float3(stipple.paper), stipple.covering)), associated(float4(float3(stipple.ink), stipple.inking)), coverage) * picture.read(at).a, at);
 }

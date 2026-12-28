@@ -51,9 +51,11 @@ typedef struct SUBJECT(pattern) Stippling {
 static_assert(sizeof(Stippling) == 92U && alignof(Stippling) == 4U);
 
 typedef struct SUBJECT(pattern) imaging_stipple {
-    packed_float4 ink COLOR("Color of a dot, premultiplied");
-    packed_float4 paper COLOR("Color between dots, premultiplied. Clear for one ink of several");
-    packed_float3 luminance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of red, green and blue in the light a dot stands against, one of them alone for a plate of one ink");
+    packed_float3 ink COLOR("Linear color of a dot");
+    float inking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of a dot");
+    packed_float3 paper COLOR("Linear color between dots");
+    float covering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of that paper, 0 for one ink of several");
+    packed_float3 luminance SUPPLIED("Share of red, green and blue in the light a dot stands against, one of them alone for a plate of one ink");
     uint32_t dots PARAMETER(parameter_unit_one, 1.0F, 16777216.0F, "Dots that share the darkness of the picture") USUAL(1000.0F, 200000.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Times every dot moves to the middle of the darkness nearest to it. In a frame that goes on from the last one they move once")
         USUAL(4.0F, 24.0F);
@@ -66,7 +68,7 @@ typedef struct SUBJECT(pattern) imaging_stipple {
     float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness under which dots fade out") USUAL(0.0F, 0.1F);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Length of a dot over its width, along the form") USUAL(1.0F, 4.0F);
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.001F, 0.02F);
-    uint32_t seed;
+    uint32_t seed SEED("Draw of the places dots start from");
 } imaging_stipple;
 
 typedef struct imaging_stipple_cells {

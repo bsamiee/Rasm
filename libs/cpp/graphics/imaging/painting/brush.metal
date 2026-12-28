@@ -217,7 +217,8 @@ inline auto stroke_order(const uint turn) -> int2 {
     const auto followed = [&](const Paint_layer start) {
         const float4 place = contact.read(at);
         const float4 left = read_or(drawing, at, float4(0.0F, 0.0F, 1.0F, float(place.z > 0.0F)));
-        const Paint_film pigment = Paint_film::of(planes, [&](const uint plane) { return float4(brush.mix[plane]) * (film * brush.pigment); });
+        const Paint_film pigment =
+            Paint_film::of(planes, [&](const uint plane) { return lanes_of<4, float>([&](const int lane) { return brush.mix[4U * plane + uint(lane)]; }) * (film * brush.pigment); });
         const Paint_mark mark{place.x, INFINITY, metal::clamp(place.y, -1.0F, 1.0F), place.z, left.w, left.z, bearing(place.w), 0.0F, brush.seed};
         return left.w > 0.0F ? marked(start, mark, pigment) : start;
     };

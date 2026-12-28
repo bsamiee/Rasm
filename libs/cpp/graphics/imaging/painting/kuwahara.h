@@ -65,7 +65,7 @@ typedef struct SUBJECT(pattern) imaging_kuwahara {
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture kept where it changes most");
     float faintest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change of light between neighbors from which the picture is kept") USUAL(0.0F, 0.1F);
     float strongest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change at which the whole share is kept") USUAL(0.05F, 0.5F);
-    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
+    uint32_t labeled SUPPLIED("1 where the picture of regions holds integers, 0 where it holds numbers");
 } imaging_kuwahara;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role : uint32_t {

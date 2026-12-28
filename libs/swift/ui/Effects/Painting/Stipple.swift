@@ -31,13 +31,14 @@ public import SwiftUI
     private func record(over source: any MTLTexture, in frame: EffectFrame) -> imaging_stipple {
         let space = frame.context.destination.stored(in: source.pixelFormat).linear
         let side = Double(min(frame.bounds.width, frame.bounds.height))
-        func light(_ color: Color) -> SIMD4<Float> {
+        func light(_ color: Color) -> (color: SIMD3<Float>, opacity: Float) {
             let light = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: space)
-            return light * SIMD4(light.w, light.w, light.w, 1)
+            return (SIMD3(light.x, light.y, light.z), light.w)
         }
+        let (dot, ground) = (light(ink), light(paper))
         func share(_ length: EffectLength) -> Float { Float(min(max(frame.points(length) / side, 0), 1)) }
         return imaging_stipple(
-            ink: light(ink), paper: light(paper), luminance: .init(space.gamut.luminanceWeights), dots: UInt32(clamping: dots), rounds: UInt32(clamping: rounds), least_radius: share(least),
+            ink: .init(dot.color), inking: dot.opacity, paper: .init(ground.color), covering: ground.opacity, luminance: .init(space.gamut.luminanceWeights), dots: UInt32(clamping: dots), rounds: UInt32(clamping: rounds), least_radius: share(least),
             greatest_radius: share(greatest), carrying: carrying, jitter: jitter, relaxation: relaxation, power: power, faint: faint, stretch: stretch, uniformity: share(uniformity), seed: seed)
     }
 
