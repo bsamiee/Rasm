@@ -54,11 +54,13 @@ public:
 
     auto strokes() -> Stroke_buffers& { return strokes_; }
 
-    auto stroke(MTLBlendFactor destination) const -> viewport::Stage;
+    auto stroke(MTLBlendFactor destination, bool projected = false) const -> viewport::Stage;
 
     auto burst() const -> viewport::Stage;
 
     auto surface(id<MTLFunction> _Nullable fragment) const -> viewport::Stage;
+
+    auto letters() const -> viewport::Stage;
 
     auto inset() const -> viewport::Stage;
 
@@ -67,10 +69,12 @@ public:
 private:
     enum class Entry : std::uint8_t {
         rhino_widget_stroke_vertex,
+        rhino_widget_path_vertex,
         rhino_widget_stroke_fragment,
         rhino_widget_burst_vertex,
         rhino_widget_burst_fragment,
         rhino_widget_surface_vertex,
+        rhino_widget_letters_fragment,
         rhino_widget_inset_fragment,
         imaging_present_placed_vertex,
         imaging_present_projected_vertex,
@@ -94,6 +98,8 @@ auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void
 auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
 
 auto packed(const ON_3dPoint& point) -> packed_float3;
+
+auto packed(const ON_Xform& to_clip) -> packed_float4x4;
 
 auto rgba(const ON_Color& color) -> simd_float4;
 

@@ -755,7 +755,7 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
     });
 }
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, const Draw_pass& target, const Selection& selection, Clock::time_point now) -> void {
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](std::span<const Candidate> alike) {
         const Reader reader{list, evaluation, alike.front().part};
@@ -772,23 +772,23 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
         const Resolved_style style = resolved_style_of(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
-            label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(style, mark.fade), false, reader.rows());
+            label(target, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(style, mark.fade), false, reader.rows());
         });
     });
     std::ranges::for_each(drawn(Claim::readout) | std::views::join | visible_candidates, [&](const Candidate& candidate) {
         const Reader reader{list, evaluation, candidate.part};
         const Resolved_style style = readout_style_of(reader, now);
-        label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, style, reader.list().interaction.focused == candidate.part, reader.rows());
+        label(target, *evaluation.readouts[candidate.part]->run, candidate.anchor, style, reader.list().interaction.focused == candidate.part, reader.rows());
     });
 }
 
 // --- [DRAWING]
 
-auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
+auto label(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
-    draw_panel(pipeline, box, style, rows);
-    draw_rounded_rectangle(pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
-    write(pipeline, run, anchor, style);
+    draw_panel(target.pipeline, box, style, rows);
+    draw_rounded_rectangle(target.pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
+    write(target, run, anchor, style);
 }
 
 // --- [CAPTIONS]

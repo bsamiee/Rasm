@@ -11,6 +11,8 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum : uint32_t { rhino_widget_path_most_planes = 32U };
+
 enum : uint32_t { rhino_widget_stroke_most_gaps = 1U << 8U };
 
 enum : uint32_t { rhino_widget_inset_most_arcs = 1U << 12U };
@@ -41,6 +43,18 @@ struct Surface_fragment {
 enum rhino_widget_stroke_cap : uint32_t { rhino_widget_stroke_cap_flat, rhino_widget_stroke_cap_round };
 
 enum __attribute__((flag_enum)) rhino_widget_stroke_ends : uint32_t { rhino_widget_stroke_ends_joined = 0U, rhino_widget_stroke_ends_start = 1U << 0U, rhino_widget_stroke_ends_finish = 1U << 1U };
+
+struct rhino_widget_path {
+    packed_float4x4 projection;
+    packed_float4x4 biased;
+    packed_float4 radial;
+    packed_float2 interval;
+    uint32_t plane_count;
+    uint32_t measured;
+    packed_float4 planes[rhino_widget_path_most_planes];
+};
+
+static_assert(sizeof(rhino_widget_path) == 160U + 16U * rhino_widget_path_most_planes && alignof(rhino_widget_path) == 4U && __builtin_offsetof(rhino_widget_path, planes) == 160U);
 
 struct rhino_widget_stroke_point {
     simd_float4 clip;

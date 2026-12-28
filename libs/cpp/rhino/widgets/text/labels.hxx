@@ -109,8 +109,8 @@ auto screen_box_of(const Reader& reader) -> ON_BoundingBox;
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, const Draw_pass& target, const Selection& selection, Clock::time_point now) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
+auto label(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
 
 }

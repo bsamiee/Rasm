@@ -1175,14 +1175,6 @@ auto color_of(const rhino_picture_frame& frame, MTLPixelFormat source, MTLPixelF
     return frame.primaries == rhino_picture_primaries_target ? imaging_present_color{} : converted();
 }
 
-auto packed(const ON_Xform& to_clip) -> packed_float4x4 {
-    const auto column = [&to_clip](const ON_4dPoint& axis) {
-        const simd_float4 at = clipped(to_clip * axis);
-        return packed_float4{at.x, at.y, at.z, at.w};
-    };
-    return {.rows = {column({1.0, 0.0, 0.0, 0.0}), column({0.0, 1.0, 0.0, 0.0}), column({0.0, 0.0, 1.0, 0.0}), column({0.0, 0.0, 0.0, 1.0})}};
-}
-
 auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to_clip) -> std::vector<simd_float4> {
     const auto turned = [clip_to_world = world_to_clip.Inverse()](const ON_PlaneEquation& plane) {
         const ON_4dPoint held = ON_4dPoint{plane.x, plane.y, plane.z, plane.d} * clip_to_world;
@@ -1328,7 +1320,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
                     const ON_2fPoint to{ON_2dPoint{box.ClosestPoint(ON_3dPoint{*candidate.origin})}};
                     pipeline.Draw2dLine(from.x, from.y, to.x, to.y, color, static_cast<float>(style.dpi), RhinoDashStyle::Solid, false);
                 });
-                backed ? write(pipeline, run, candidate.anchor, style) : label(pipeline, run, candidate.anchor, style, reader.list().interaction.focused == reader.part(), reader.rows());
+                backed ? write(target, run, candidate.anchor, style) : label(target, run, candidate.anchor, style, reader.list().interaction.focused == reader.part(), reader.rows());
             });
             return all<values::Rhino_error>();
         },

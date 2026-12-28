@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
 #include "rhino/widgets/drawing/uniforms.hxx"
 
@@ -81,25 +82,25 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     return metal::mix(sample.first, sample.last, safe_div(weights.y, weights.x + weights.y));
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[vertex]] auto rhino_widget_stroke_vertex(
-    const uint corner [[vertex_id]], const uint segment [[instance_id]], constant rhino_widget_stroke_point* const points [[buffer(0)]], constant rhino_widget_stroke_uniforms& uniforms [[buffer(1)]])
-    -> Stroke_fragment {
-    const rhino_widget_stroke_point start = points[segment + 1U];
-    const rhino_widget_stroke_point finish = points[segment + 2U];
-    const auto screen = [&](const rhino_widget_stroke_point point) { return point.clip.xy / point.clip.w * uniforms.half_viewport; };
-    const float2 from = screen(start);
-    const float2 to = screen(finish);
+static inline auto stroke_corner(const uint corner,
+    const rhino_widget_stroke_point start,
+    const rhino_widget_stroke_point finish,
+    const float4 before,
+    const float4 after,
+    const uint ends,
+    constant rhino_widget_stroke_uniforms& uniforms) -> Stroke_fragment {
+    const auto screen = [&](const float4 point) { return point.xy / point.w * uniforms.half_viewport; };
+    const float2 from = screen(start.clip);
+    const float2 to = screen(finish.clip);
     const float2 chord = to - from;
     const float span = metal::length(chord);
     const float2 axis = safe_div(chord, float2(span));
     const float2 normal = float2(-axis.y, axis.x);
-    const uint opens = segment == 0U ? uint(uniforms.ends) & uint(rhino_widget_stroke_ends_start) : 0U;
-    const uint closes = segment + 4U == uniforms.count ? uint(uniforms.ends) & uint(rhino_widget_stroke_ends_finish) : 0U;
+    const uint opens = ends & uint(rhino_widget_stroke_ends_start);
+    const uint closes = ends & uint(rhino_widget_stroke_ends_finish);
     const auto local = [&](const float2 direction) { return float2(metal::dot(direction, axis), metal::dot(direction, normal)); };
-    const float2 opening = opens != 0U ? float2(0.0F) : local(bisector_of(safe_normalize(from - screen(points[segment])), axis));
-    const float2 closing = closes != 0U ? float2(0.0F) : local(bisector_of(axis, safe_normalize(screen(points[segment + 3U]) - to)));
+    const float2 opening = opens != 0U ? float2(0.0F) : local(bisector_of(safe_normalize(from - screen(before)), axis));
+    const float2 closing = closes != 0U ? float2(0.0F) : local(bisector_of(axis, safe_normalize(screen(after) - to)));
     const bool tail = corner >= 2U;
     const float side = (corner & 1U) != 0U ? 1.0F : -1.0F;
     const rhino_widget_stroke_point anchor = tail ? finish : start;
@@ -119,6 +120,69 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
         span,
         opens | closes
     };
+}
+
+static inline auto clip_span(const float2 range, const float2 distances) -> float2 {
+    const bool2 cut = distances < 0.0F;
+    const float crossing = safe_div(distances.x, distances.x - distances.y);
+    const float2 trimmed(metal::max(range.x, crossing), metal::min(range.y, crossing));
+    return metal::all(cut) ? float2(1.0F, 0.0F) : metal::select(range, trimmed, cut);
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[vertex]] auto rhino_widget_stroke_vertex(
+    const uint corner [[vertex_id]], const uint segment [[instance_id]], constant rhino_widget_stroke_point* const points [[buffer(0)]], constant rhino_widget_stroke_uniforms& uniforms [[buffer(1)]])
+    -> Stroke_fragment {
+    const rhino_widget_stroke_point start = points[segment + 1U];
+    const rhino_widget_stroke_point finish = points[segment + 2U];
+    const uint opens = segment == 0U ? uint(uniforms.ends) & uint(rhino_widget_stroke_ends_start) : 0U;
+    const uint closes = segment + 4U == uniforms.count ? uint(uniforms.ends) & uint(rhino_widget_stroke_ends_finish) : 0U;
+    return stroke_corner(corner, start, finish, points[segment].clip, points[segment + 3U].clip, opens | closes, uniforms);
+}
+
+[[vertex]] auto rhino_widget_path_vertex(const uint corner [[vertex_id]],
+    const uint segment [[instance_id]],
+    const device float4* const points [[buffer(0)]],
+    constant rhino_widget_stroke_uniforms& uniforms [[buffer(1)]],
+    constant rhino_widget_path& path [[buffer(2)]],
+    const device float* const phases [[buffer(3)]]) -> Stroke_fragment {
+    const metal::float4x4 projection = transform(path.projection);
+    const metal::float4x4 biased = transform(path.biased);
+    const float4 first = points[segment + 1U];
+    const float4 last = points[segment + 2U];
+    const auto place = [&](const float4 point) { return float4(point.xyz, 1.0F); };
+    const float4 a = projection * place(first);
+    const float4 b = projection * place(last);
+    const float2 near = float2(a.z, b.z);
+    const float2 far = float2(a.w, b.w) - near;
+    const float2 depth = clip_span(clip_span(float2(0.0F, 1.0F), near), far);
+    const float2 span = fold(Steps<rhino_widget_path_most_planes>(path.plane_count), depth, [&](const uint index, const float2 held) {
+        const float4 plane = float4(path.planes[index]);
+        return clip_span(held, -float2(metal::dot(plane, place(first)), metal::dot(plane, place(last))));
+    });
+    const auto screen = [&](const float4 point) { return point.xy / point.w * uniforms.half_viewport; };
+    const auto at = [&](const float t) { return t <= 0.0F ? first : t >= 1.0F ? last : metal::mix(first, last, t); };
+    const auto node = [&](const float t) {
+        const float4 point = at(t);
+        const float3 coord =
+            uniforms.gradient == vector_paint_kind_radial ? (point.xyz - float4(path.radial).xyz) * path.radial.w : float3(metal::mix(path.interval.x, path.interval.y, point.w), 0.0F, 0.0F);
+        const auto phase = [&] {
+            return t <= depth.x ? phases[segment] : t >= depth.y ? phases[segment + 1U] : phases[segment] + metal::distance(screen(projection * place(at(depth.x))), screen(projection * place(point)));
+        };
+        return rhino_widget_stroke_point{biased * place(point), packed_float3(coord), path.measured != 0U ? phase() : 0.0F};
+    };
+    const auto draw = [&]() {
+        const auto start = node(span.x);
+        const auto finish = node(span.y);
+        const float4 before = biased * place(points[segment]);
+        const float4 after = biased * place(points[segment + 3U]);
+        const auto joint = [&](const float4 from, const float4 to) { return metal::length_squared(screen(from) - screen(to)) > FLT_MIN; };
+        const uint opens = span.x > 0.0F || !joint(before, start.clip) ? uint(rhino_widget_stroke_ends_start) : 0U;
+        const uint closes = span.y < 1.0F || !joint(finish.clip, after) ? uint(rhino_widget_stroke_ends_finish) : 0U;
+        return stroke_corner(corner, start, finish, before, after, opens | closes, uniforms);
+    };
+    return span.x < span.y ? draw() : Stroke_fragment{};
 }
 
 [[fragment]] auto rhino_widget_stroke_fragment(const Stroke_fragment sample [[stage_in]],
@@ -148,7 +212,12 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     return uniforms.color * (1.0F - smootherstep(uniforms.solid, 1.0F, 2.0F * metal::distance(point, float2(0.5F))));
 }
 
-[[vertex]] auto rhino_widget_surface_vertex(const uint index [[vertex_id]], constant rhino_widget_surface_corner* const corners [[buffer(0)]]) -> Surface_fragment {
+[[vertex]] auto rhino_widget_surface_vertex(const uint index [[vertex_id]], const device rhino_widget_surface_corner* const corners [[buffer(0)]]) -> Surface_fragment {
     const rhino_widget_surface_corner corner = corners[index];
     return Surface_fragment{float4(corner.clip), float2(corner.plane)};
+}
+
+[[fragment]] auto rhino_widget_letters_fragment(const Surface_fragment sample [[stage_in]], const metal::texture2d<float> letters [[texture(0)]]) -> float4 {
+    constexpr metal::sampler filtered(metal::filter::linear, metal::address::clamp_to_zero);
+    return letters.sample(filtered, sample.plane / float2(texture_extent(letters)));
 }

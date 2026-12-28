@@ -304,7 +304,10 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
                 ON_4iRect port{};
                 const bool known = pipeline.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
                 const auto at = caption_at(*active, known ? port : reader.evaluation().view.port, box, plate_of(run, style.row, dpi), style.row.get().gap * dpi);
-                label(pipeline, run, anchor_of(run, at, 0.0, style.row, dpi), style, false, *held.rows);
+                const auto scene = lock_scene(owner->display);
+                std::ranges::for_each(borrowed(scene.get()), [&](Scene& active_scene) {
+                    label({.scene = active_scene, .view = reader.evaluation().view, .pipeline = pipeline}, run, anchor_of(run, at, 0.0, style.row, dpi), style, false, *held.rows);
+                });
             });
         });
     });

@@ -18,6 +18,7 @@ namespace rhino::widgets {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Draw_pass;
+struct Path_vertices;
 struct Resolved_style;
 struct Rows;
 
@@ -48,6 +49,7 @@ struct Stroke {
     CRhinoCacheHandle cache{};
     std::optional<Shaft> shaft{};
     std::vector<ON_Line> segments{};
+    std::shared_ptr<Path_vertices> vertices{};
     ON_Interval segmented{ON_Interval::EmptyInterval};
     std::array<CRhinoCacheHandle, 2> head_caches{};
     std::array<ON_Arrowhead::arrow_type, 2> heads{};

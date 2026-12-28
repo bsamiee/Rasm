@@ -18,6 +18,8 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Draw_pass;
+struct Glyph_atlas;
 struct Refusal;
 struct Resolved_style;
 struct Rows;
@@ -87,6 +89,7 @@ struct Run {
     ON_2dPoint min;
     ON_2dPoint max;
     std::optional<Raster> raster{};
+    std::shared_ptr<const Glyph_atlas> atlas{};
 };
 
 struct Lettering {
@@ -157,7 +160,7 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool on_track = false) -> Run;
 
-auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
+auto write(const Draw_pass& target, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
 

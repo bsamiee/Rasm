@@ -224,7 +224,15 @@ private:
             const Resolved_style style = resolved_style_of(reader, now);
             const double dpi = dpi_of(pipeline);
             Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
-            label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi), style, false, *list_->rows);
+            const auto scene = lock_scene(list_->state);
+            std::ranges::for_each(borrowed(scene.get()), [&](Scene& active_scene) {
+                label({.scene = active_scene, .view = reader.evaluation().view, .pipeline = pipeline},
+                    run,
+                    anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi),
+                    style,
+                    false,
+                    *list_->rows);
+            });
         });
     }
 

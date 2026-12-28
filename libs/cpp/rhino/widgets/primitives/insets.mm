@@ -756,12 +756,12 @@ auto caption_of(const Lens& lens, const Reader& reader, const rhino_format& stat
     return resolved.font_size > 0.0 ? lettered() : std::nullopt;
 }
 
-auto draw_caption(Scale_caption& caption, const Resolved_style& style, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_caption(Scale_caption& caption, const Resolved_style& style, const ON_Color& ink, const Draw_pass& target) -> void {
     Resolved_style plain = style;
     plain.ink = ink;
     plain.fill = style.halo;
     plain.width = 0.0;
-    label(pipeline, caption.run, caption.anchor, plain, false, std::nullopt);
+    label(target, caption.run, caption.anchor, plain, false, std::nullopt);
 }
 
 }
@@ -819,7 +819,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 std::ranges::for_each(leader_of(lens, candidate, style), [&](const ON_Line& leader) { draw_lines(std::span{&leader, 1UZ}, style, rim, style.width * style.dpi, pipeline); });
                 std::ranges::for_each(ruler, [&](const Calibration& placed) {
                     draw_lines(scale_bar(lens, placed, style.dpi), style, ink, 2.0 * style.dpi, pipeline);
-                    std::ranges::for_each(caption_of(lens, reader, *stated, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
+                    std::ranges::for_each(caption_of(lens, reader, *stated, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, target); });
                 });
             });
         })

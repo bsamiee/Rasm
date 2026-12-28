@@ -92,8 +92,8 @@ auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shader
 
 auto Shaders::at(Entry entry) const -> id<MTLFunction> { return functions_[std::to_underlying(entry)]; }
 
-auto Shaders::stroke(MTLBlendFactor destination) const -> viewport::Stage {
-    return {.vertex = at(Entry::rhino_widget_stroke_vertex), .fragment = at(Entry::rhino_widget_stroke_fragment), .destination = destination};
+auto Shaders::stroke(MTLBlendFactor destination, bool projected) const -> viewport::Stage {
+    return {.vertex = at(projected ? Entry::rhino_widget_path_vertex : Entry::rhino_widget_stroke_vertex), .fragment = at(Entry::rhino_widget_stroke_fragment), .destination = destination};
 }
 
 auto Shaders::burst() const -> viewport::Stage {
@@ -101,6 +101,8 @@ auto Shaders::burst() const -> viewport::Stage {
 }
 
 auto Shaders::surface(id<MTLFunction> fragment) const -> viewport::Stage { return {.vertex = at(Entry::rhino_widget_surface_vertex), .fragment = fragment}; }
+
+auto Shaders::letters() const -> viewport::Stage { return surface(at(Entry::rhino_widget_letters_fragment)); }
 
 auto Shaders::inset() const -> viewport::Stage { return surface(at(Entry::rhino_widget_inset_fragment)); }
 
@@ -116,7 +118,9 @@ auto Shaders::picture(bool flat, bool sectioned) const -> viewport::Stage {
 auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error> {
     return viewport::draw_in_pass(target.pipeline, [&](const viewport::Pass& pass) {
         return shaders_on(target.scene, pass.encoder.device).and_then([&](const std::shared_ptr<Shaders>& shaders) {
-            const std::array stages{shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->burst(), shaders->inset()};
+            const std::array stages{
+                shaders->stroke(MTLBlendFactorOneMinusSourceAlpha), shaders->stroke(MTLBlendFactorOneMinusSourceAlpha, true), shaders->burst(), shaders->inset(), shaders->letters()
+            };
             shaders->pipelines().prepare(pass.format, stages);
             return draw(*shaders, pass);
         });
@@ -130,6 +134,14 @@ auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, st
 // --- [SHADER_VALUES]
 
 auto packed(const ON_3dPoint& point) -> packed_float3 { return {.x = static_cast<float>(point.x), .y = static_cast<float>(point.y), .z = static_cast<float>(point.z)}; }
+
+auto packed(const ON_Xform& to_clip) -> packed_float4x4 {
+    const auto column = [&to_clip](const ON_4dPoint& axis) {
+        const simd_float4 at = clipped(to_clip * axis);
+        return packed_float4{at.x, at.y, at.z, at.w};
+    };
+    return {.rows = {column(ON_4dPoint{1.0, 0.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 1.0, 0.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 1.0, 0.0}), column(ON_4dPoint{0.0, 0.0, 0.0, 1.0})}};
+}
 
 auto rgba(const ON_Color& color) -> simd_float4 {
     const CColorVec channels{color};
@@ -411,7 +423,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                 const auto left_out = [&](std::uint32_t primitive) { return !is_selected(Reader{list, evaluation, list.rows->owners[primitive]}, {}); };
                 std::ranges::for_each((interactive || output ? std::span<const std::uint32_t>{list.rows->pictures} : std::span<const std::uint32_t>{}) | std::views::filter(left_out),
                     [&](std::uint32_t primitive) { leave_out_picture(Reader{list, evaluation, list.rows->owners[primitive]}, primitive, list, pipeline); });
-                with_depth(pipeline, viewport::Depth_test::Shown::always, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
+                with_depth(pipeline, viewport::Depth_test::Shown::always, [&] { draw_labels(list, evaluation, {.scene = state, .view = evaluation.view, .pipeline = pipeline}, selection, frame.at); });
                 const bool current = interactive && list.registration.active();
                 const auto shown = current ? result.transform([&] { publish(list, evaluation); }) : result;
                 const auto animation = current ? next_redraw(state, list, evaluation, pipeline) : std::nullopt;
