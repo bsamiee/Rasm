@@ -88,7 +88,7 @@ public closed record Measurement {
     [Description("Colors the picture holds most of, each with its share and its place. Two that look alike but for their brightness count as one")]
     public sealed record Palette(int Size) : Measurement, IMeasurement<Color.Palette>;
 
-    public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement, IMeasurement<MeasuredLighting>;
+    public sealed record Lighting(PixelExtent Analysis, int PaletteSize) : Measurement, IMeasurement<MeasuredLighting>;
 
     [Description("Mean color of each patch of a chart")]
     public sealed record Patches(ChartPlacement Placement) : Measurement, IMeasurement<ChartSamples>;

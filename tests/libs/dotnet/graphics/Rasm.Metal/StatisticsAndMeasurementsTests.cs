@@ -279,7 +279,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, _ => gray), extent);
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
 
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
         Assert.False(measured.Backlit);
@@ -298,7 +298,7 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
 
         Expect.Close(toward, Vector2.Normalize(measured.Direction), 1e-4);
         Assert.False(measured.Backlit);
@@ -310,7 +310,7 @@ public sealed class StatisticsAndMeasurementsTests {
         float[] levels = [1f, 1f, 0.1f, 0.1f, 0.1f, 0.1f, 1f, 1f];
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(levels[p.X]), 1f)), extent);
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(Gamut.StandardRgb, extent, 1))).Run();
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
 
         Assert.True(measured.Backlit);
         Assert.Equal(0f, measured.Direction.Length(), 1e-4f);

@@ -120,7 +120,7 @@ internal static class Statistics {
             Measurement.ScopeCells cells => (sample => IO.lift(Plot(cells.Kind, sample.Target.Extent)).Bind(plot => ScopeCells(sample.Target, Placed(cells.Kind, plot, sample))), Fin.Succ),
             Measurement.Palette palette => At(palette.Size, 2, sample => Cluster(sample, palette.Size)),
             Measurement.Lighting lighting => At(Strip(int.Max(s_steepest + 1 + LuminanceBand.Ranks.Count, Clusters(lighting.PaletteSize)), 3),
-                target => Light(target, lighting, stored)),
+                sample => Light(sample, lighting)),
             Measurement.Patches patches => At(patches.Placement.Chart.Columns, patches.Placement.Chart.Rows, sample => Patches(sample, patches.Placement)),
         };
         return Work.Transform(input, (input.Content, measurement),
@@ -341,7 +341,10 @@ internal static class Statistics {
 
     // --- [LIGHTING]
 
-    private static IO<Unit> Light(Target target, Measurement.Lighting lighting, bool stored) {
+    private static int Clusters(int size) => int.Max(size, 1);
+
+    private static IO<Unit> Light(Sample seen, Measurement.Lighting lighting) {
+        Target target = seen.Target;
         PixelExtent bound = target.Extent.Fitted(lighting.Analysis);
         Rectangle frame = Whole(bound);
         Rectangle subject = Inset(0.12f);
@@ -361,10 +364,10 @@ internal static class Statistics {
             from ranks in target.Scope.Scratch(Strip(LuminanceBand.Ranks.Count, 1))
             from steepest in target.Scope.Scratch(Bounds)
             from palette in target.Scope.Scratch(Strip(clusters, 2))
-            let whole = new Target(target.Scope, sample, ranks, bound)
+            let whole = new Sample(new Target(target.Scope, sample, ranks, bound), subject, None, seen.Working, Stored: false)
             from prepared in Filtering.Bilinear(target.Scope, target.Source, bound)
-                .Bind(scaled => Quantified(new Target(target.Scope, scaled, sample, bound), Colors(frame, lighting.Working, stored))).Bracket()
-            from leveled in target.Scope.Dispatch(KernelRecord.Of(new Lighting_levels { weights = lighting.Working.Luminance, floor = FrameStatistic.Floor }), levels, [sample])
+                .Bind(scaled => Quantified(whole with { Target = new Target(target.Scope, scaled, sample, bound) }, Colors(frame, seen.Working, seen.Stored))).Bracket()
+            from leveled in target.Scope.Dispatch(KernelRecord.Of(new Lighting_levels { weights = seen.Working.Luminance, floor = FrameStatistic.Floor }), levels, [sample])
             from across in Weighed(target.Scope, bound, s_across, levels)
             from down in Weighed(target.Scope, bound, s_down, levels)
             from turned in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients()), values, [levels, across, down])
@@ -372,7 +375,7 @@ internal static class Statistics {
             from sloped in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients { steepest = true.Flag }), values, [levels, across, down])
             from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
             from extreme in target.Scope.Encode(bounds, values, steepest)
-            from ranked in Rank(whole, Levels(subject, lighting.Working, stored: false), LuminanceBand.Ranks)
+            from ranked in Rank(whole, whole.Levels(imaging_measure.light), LuminanceBand.Ranks)
             from areaTotals in areas.MapM(region => Totaled(target.Scope, levels, region))
             from bandTotals in LuminanceBand.Items.MapM(band =>
                 target.Scope.Dispatch(
@@ -381,9 +384,9 @@ internal static class Statistics {
                     }),
                     values, [sample, levels, ranks])
                     .Bind(_ => Totaled(target.Scope, values, subject)))
-            from logged in Quantified(whole with { Destination = values }, Levels(subject, lighting.Working, stored: false) with { stops = true.Flag })
+            from logged in Quantified(whole.Into(values), whole.Levels(imaging_measure.light) with { stops = true.Flag })
             from logTotal in Totaled(target.Scope, values, subject)
-            from clustered in Cluster(whole with { Destination = palette }, subject, clusters, stored: false)
+            from clustered in Cluster(whole.Into(palette), clusters)
             from placed in target.Scope.Copy(target.Destination, [
                 .. Tabled(momentsTotal.Cons(areaTotals + bandTotals).Add(logTotal)), (steepest, new Rectangle(1, 0, 1, 1), new Point(s_steepest, 0)),
                 (ranks, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(s_steepest + 1, 0)), (palette, new Rectangle(0, 0, clusters, 2), new Point(0, 1)),
@@ -453,7 +456,7 @@ internal static class Statistics {
                 new PaletteColor(new Unicolour(measured.Working.Configuration, ColourSpace.RgbLinear, found.Light.X, found.Light.Y, found.Light.Z), found.Light.W) {
                     Place = Some(found.Place),
                 })).Map(static found => found.Joined())),
-            Measurement.Lighting lighting => Answered(lighting, Lit(texels, lighting.Working, Clusters(lighting.PaletteSize))),
+            Measurement.Lighting lighting => Answered(lighting, Lit(texels, measured.Working, Clusters(lighting.PaletteSize))),
             Measurement.Patches patches => Answered(patches, toSeq(texels.Span.ToArray().Cast<Vector4>())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
