@@ -267,7 +267,7 @@ auto Shading::look(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, 
     };
     const auto changed = [&](Sight sight) {
         const auto [draws, cuts] = sight.records();
-        graphics::scheduling::Storing storing{.device = pass.encoder.device};
+        graphics::scheduling::Storing storing{.memory = {.device = pass.encoder.device}};
         view.draws = storing.copy(draws);
         view.cuts = storing.copy(cuts);
         const std::uint32_t frame = pass.frame.get().serial;

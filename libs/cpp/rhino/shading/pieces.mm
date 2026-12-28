@@ -170,7 +170,7 @@ auto Piece::of(id<MTLDevice> device, std::variant<Render_meshes, Limit_mesh> sou
     std::ranges::for_each(made.places, [&](const ON_3dPoint& place) { box.Set(place, 1); });
     const ON_3dPoint origin = box.Center();
     const auto vertex = [&origin](const ON_3dPoint& place, const ON_3fVector& normal) { return rhino_shading_vertex{.place = packed(place - origin), .normal = packed(normal)}; };
-    graphics::scheduling::Storing storing{.device = device};
+    graphics::scheduling::Storing storing{.memory = {.device = device}};
     const auto vertices = storing.copy(std::views::zip_transform(vertex, made.places, made.normals) | std::ranges::to<std::vector>());
     const auto corners = storing.copy(made.corners);
     return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] {
@@ -240,7 +240,7 @@ auto Piece::coordinates(const ON_TextureMapping& mapping) const -> std::expected
         [&](const Limit_mesh& held) { return traverse(fragments_of(held.mesh), [&](const ON_SubDMeshFragment& fragment) { return of_fragment(fragment); }); }
     });
     return laid.and_then([this](const std::vector<std::vector<packed_float3>>& rows) {
-        return graphics::scheduling::buffer(vertices.device, std::as_bytes(std::span{rows | std::views::join | std::ranges::to<std::vector>()})).transform_error(viewport::refusal_of);
+        return graphics::scheduling::buffer({.device = vertices.device}, std::as_bytes(std::span{rows | std::views::join | std::ranges::to<std::vector>()})).transform_error(viewport::refusal_of);
     });
 }
 

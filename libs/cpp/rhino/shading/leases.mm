@@ -129,7 +129,7 @@ auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expe
     const auto extent = MTLSizeMake(static_cast<NSUInteger>(sight->size.cx), static_cast<NSUInteger>(sight->size.cy), 1U);
     const auto target = [&](MTLPixelFormat format) { return graphics::scheduling::Shape{.format = format, .extent = extent, .usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead}; };
     auto [draws, cuts] = sight->records();
-    graphics::scheduling::Storing storing{.device = engine.pipelines().device()};
+    graphics::scheduling::Storing storing{.memory = {.device = engine.pipelines().device()}};
     const auto triangles = storing.image(target(MTLPixelFormatR32Uint));
     const auto depth = storing.image(target(MTLPixelFormatDepth32Float));
     const auto draw_rows = storing.copy(draws);
@@ -139,17 +139,19 @@ auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expe
     const auto drawn = [&](std::size_t index) {
         const Draw& draw = sight->draws[index];
         return graphics::scheduling::Draw{
-            .kernel =
-                {.name = "rhino_shading_visible",
-                    .constants = {{.index = rhino_shading_constant_cuts, .value = draw.sections.empty() ? 0U : 1U, .type = scheduling_constant_type_bool}},
-                    .raster =
-                        graphics::scheduling::Raster{.vertex = "rhino_shading_corner", .targets = {{.format = MTLPixelFormatR32Uint}}, .comparison = scheduling_comparison_less, .deepens = true}},
-            .grid = MTLSizeMake(draw.triangles.count * 3UZ, 1U, 1U),
-            .origin = MTLSizeMake(0U, index, 0U),
-            .stages =
-                {graphics::scheduling::Stage_arguments{.arguments = {rows, {.slot = 1U, .value = graphics::scheduling::Range{.buffer = cut_rows}}}},
-                    graphics::scheduling::Stage_arguments{.arguments = {rows}}},
-            .reached = std::ranges::to<std::vector<id<MTLAllocation>>>(draw.buffers())
+            .pass =
+                {.kernel =
+                        {.name = "rhino_shading_visible",
+                            .constants = {{.index = rhino_shading_constant_cuts, .value = draw.sections.empty() ? 0U : 1U, .type = scheduling_constant_type_bool}},
+                            .raster =
+                                graphics::scheduling::Raster{
+                                    .vertex = "rhino_shading_corner", .targets = {{.format = MTLPixelFormatR32Uint}}, .comparison = scheduling_comparison_less, .deepens = true
+                                }},
+                    .grid = MTLSizeMake(draw.triangles.count * 3UZ, 1U, 1U),
+                    .origin = MTLSizeMake(0U, index, 0U),
+                    .arguments = {rows, {.slot = 1U, .value = graphics::scheduling::Range{.buffer = cut_rows}}},
+                    .reached = std::ranges::to<std::vector<id<MTLAllocation>>>(draw.buffers())},
+            .stages = {graphics::scheduling::Stage_arguments{.arguments = {rows}}}
         };
     };
     const auto found = [&] {
