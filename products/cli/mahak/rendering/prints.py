@@ -1,4 +1,4 @@
-"""Prints as surfaces ready to draw: each sheet a look of the native print library, with the pictures its plates are made from."""
+"""Print editions, plate images and stroke fields for the native press."""
 
 from collections.abc import Callable, Mapping, Sequence
 import copy
@@ -24,6 +24,7 @@ from rasm.rasters.lettering import Cartouches
 from rasm.records.faults import combined, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -98,11 +99,10 @@ class Print(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):
-    """A picture the press is given, over the part of the sheet it is printed on.
+    """The first picture sets the placement of all plates and screen fields.
 
-    `width` is the meters it covers, the whole sheet when left out, and `corner` those from the sheet's top left to its own,
-    which centers it when left out. Any other `role` of the print library lies over the same part: `artwork` for plates
-    drawn by hand, `strokes`, `form` or `bends` for the way a screen runs. Those hold numbers as they stand, and what is printed is color.
+    Width defaults to the sheet width. The corner defaults to centered. Both are in meters.
+    Only the picture role converts to linear Rec.709.
     """
 
     file: Name
@@ -120,7 +120,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         return size, (left + (size[0] - sheet[0]) / 2.0, top + (size[1] - sheet[1]) / 2.0)
 
     def read(self, path: Path, /) -> Outcome[NDArray[numpy.float16]]:
-        """Reads it as four channels, one to be printed as linear Rec.709 over its coverage."""
+        """Read a four-channel plate and apply any inscriptions."""
         config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
         light = read_file(path, config).bind(lambda image: image.converted(config, REC709_SCENE) if self.role == "picture" else Ok(image))
         plane = light.map(lambda image: image.rgba().astype(numpy.float16))
@@ -128,7 +128,7 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
-    """A printed sheet: its look, its size in meters, its number in the edition, and the places in a design, counted from 1, of the sheet it lies on and of the print on its back."""
+    """One impression with one-based references to the sheet beneath it and the print on its back."""
 
     look: Mapping[str, object]
     pictures: tuple[Picture, ...]
@@ -197,28 +197,24 @@ def printed(design: Print, source: Shaders, subject: str, /) -> Outcome[Drawing]
 
 
 def sheets(stages: Sequence[Mapping[str, object]], before: tuple[Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[Sheet, ...]:
-    """Reads the one print of a design after the sheets already read `before` it and those it names, itself last.
-
-    `on` holds the design of the sheet it lies on, and `back` that of what is printed on its other side, which has the
-    paper and the size of its `face`.
+    """Use the front paper and dimensions for the reverse.
 
     Returns:
-        Every sheet in the order the press takes them.
+        Sheets in press order, each after its support and reverse.
 
     Raises:
-        ValueError: The stages are no single print, or its paper has no size.
+        ValueError: A sheet lacks a single print stage or its paper size.
     """
 
     def named(key: str, held: tuple[Sheet, ...], size: tuple[float, float] | None = None, /) -> tuple[Sheet, ...]:
         return sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
 
-    pictures = msgspec.convert(tuple(stage for stage in stages if stage.get("stage") == "picture"), tuple[Picture, ...])
-    strokes = tuple(msgspec.convert(stage.get("stroke"), dict[str, object]) for stage in stages if stage.get("stage") == "stroke")
-    match tuple(stage for stage in stages if stage.get("stage") not in {"picture", "stroke"}):
-        case ({"stage": "print", **look},):
-            pass
+    match grouped((msgspec.convert(stage.get("stage"), str), stage) for stage in stages):
+        case {"print": ({"stage": _, **look},), **inputs} if inputs.keys() <= {"picture", "stroke"}:
+            pictures = msgspec.convert(inputs.get("picture", ()), tuple[Picture, ...])
+            strokes = tuple(msgspec.convert(stage.get("stroke"), dict[str, object]) for stage in inputs.get("stroke", ()))
         case _:
-            raise ValueError("a print is its pictures, strokes and one stage named print")
+            raise ValueError("a print takes pictures, strokes and exactly one print stage")
     match look, face:
         case {"sheet": {"paper": {"size": [float() | int() as across, float() | int() as down]}}}, None:
             sheet, size = look["sheet"], (float(across), float(down))
