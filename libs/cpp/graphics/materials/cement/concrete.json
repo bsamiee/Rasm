@@ -498,14 +498,14 @@
                 {
                     "stage": "material_concrete",
                     "base": "blowholed",
-                    "matrix": { "base": "white_paste", "body": { "color": [0.252, 0.228, 0.208] }, "mottle": 0.135, "pitch": 0.022, "relief": 0.00084, "patch": 0.61 },
+                    "matrix": { "base": "white_paste", "body": { "color": [0.301, 0.281, 0.27] }, "mottle": 0.149, "pitch": 0.012, "relief": 0.00042, "patch": 0.61, "skin": { "thickness": 0.00091, "tint": [0.8, 0.78, 0.74], "leveling": 0.67 }, "speckle": 0.212 },
                     "ties": { "radius": 0 },
-                    "air": { "volume": 0.017 },
+                    "air": { "volume": 0.0092 },
                     "exposure": {
                         "recess": {
                             "field": { "stage": "field_noise", "wavelength": [0.38, 1.1, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 83 },
                             "knots": [
-                                [-2, 1e-5],
+                                [-2, 0.00001],
                                 [0, 0.000465],
                                 [2, 0.00092]
                             ],
@@ -513,11 +513,11 @@
                         }
                     },
                     "cement": "uneven_cure",
-                    "form": { "tears": { "base": "stripped_paste", "share": 0.18 }, "depth": 0.0036 }
+                    "form": { "tears": { "base": "stripped_paste", "share": 0.123, "border": 0.017, "sizes": { "least": 0.013, "most": 0.157, "exponent": 1.06, "reach": 0.35, "contrast": 0.72, "bare": 0.18 } }, "depth": 0.0047, "transfer": 0.35 }
                 },
                 { "stage": "material_weathering", "base": "wall_rain" },
-                { "stage": "material_frost_damage", "base": "scaling_stone", "frosts": 6, "years": 45, "critical": 0.58, "breadth": 0.05, "thickness": 0.05, "face": 0.58 },
-                { "stage": "material_spots", "base": "ironstone", "color": [0.162, 0.134, 0.112], "dark": [0.079, 0.068, 0.054], "marks": { "size": 0.034, "share": 0.067, "depth": 0.096 } }
+                { "stage": "material_frost_damage", "base": "scaling_stone", "frosts": 3, "years": 45, "critical": 0.58, "breadth": 0.123, "thickness": 0.071, "face": 0.58 },
+                { "stage": "material_spots", "base": "ironstone", "color": [0.162, 0.134, 0.112], "dark": [0.079, 0.068, 0.054], "marks": { "size": 0.027, "share": 0.096, "depth": 0.096 } }
             ]
         },
         "sawn_board_form": {

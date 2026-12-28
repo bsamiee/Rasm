@@ -596,7 +596,15 @@
                 {
                     "stage": "material_plaster",
                     "base": "smooth_gypsum",
-                    "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.42, 0.42, 0.416] }, "relief": 0.0012, "pitch": 0.082, "hurst": 0.69, "mottle": 0.016 } }, "tool": { "base": "trowel", "load": 0.06, "bead": 0.00014 }, "struck": 0.23, "waves": "hand_wall" } }
+                    "coats": {
+                        "undercoat": {
+                            "mix": { "matrix": { "body": { "color": [0.42, 0.42, 0.416] }, "relief": 0.00056, "pitch": 0.016, "hurst": 0.69, "mottle": 0.016 } },
+                            "tool": { "base": "trowel", "direction": 0.067, "pass": [0.211, 0.072], "load": 0.37, "feather": 0.014, "swing": 0.13, "bead": 0.00063, "lip": 0.00024, "bow": 1.013, "drops": 0.0029 },
+                            "struck": 0.18,
+                            "waves": { "base": "hand_wall", "wavelength": 0.174, "finest": 0.048, "amplitude": 0.00139, "stretch": 2.95, "hurst": 0.69, "direction": 0.131, "ductility": 0.86 },
+                            "leveling": 0.081
+                        }
+                    }
                 }
             ]
         },
@@ -693,12 +701,46 @@
             "width": 2.5,
             "source": "Aged distemper beneath successive coats of emulsion, studies/evidence/masonry/coats.md 2 and 4. Pigment content, flake sizes and degree of failure are estimates.",
             "stages": [
-                { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.25, 0.236, 0.225] } } }, "thickness": 0.0035 } } },
+                { "stage": "material_matrix", "body": { "color": [0.155, 0.141, 0.119], "roughness": 0.86, "ior": 1.5 }, "pitch": 0.008, "relief": 0.00061 },
+                {
+                    "stage": "material_plaster",
+                    "base": "gypsum_skim",
+                    "coats": {
+                        "undercoat": {
+                            "mix": { "matrix": { "body": { "color": [0.25, 0.236, 0.225] } } },
+                            "thickness": 0.006,
+                            "loss": { "torn": { "share": 0.0012, "border": 0.014, "hurst": 0.68, "sizes": { "least": 0.011, "most": 0.142, "exponent": 0.85, "reach": 0.29, "contrast": 0.21, "bare": 0.48 }, "seed": 39 }, "crumbling": 0.001, "edge": 0.6, "crazing": 0.009, "lift": 0.00025 }
+                        }
+                    }
+                },
                 {
                     "stage": "material_paint",
                     "base": "peeling_plaster",
-                    "coats": { "color": { "pigments": { "colorants": [{ "pigment": { "color": [0.546, 0.552, 0.558], "scattering": 38000 }, "share": 1 }] }, "film": { "coats": 4, "roughness": 0.78 } }, "primer": { "pigments": "aged_lime" } },
-                    "loss": { "edge": 0.6, "crumbling": 0.0003, "age": 12, "base": "damp_flaking", "fronts": { "sites": { "delay": 10, "speed": 0.0013, "sizes": { "least": 0.0009, "most": 0.128, "exponent": 1.36, "reach": 0.47, "contrast": 0.9, "bare": 0.28 }, "speed_spread": 1 } } }
+                    "coats": { "color": { "pigments": { "colorants": [{ "pigment": { "color": [0.662, 0.674, 0.695], "scattering": 38000 }, "share": 1 }] }, "film": { "coats": 4, "roughness": 0.78 } }, "primer": { "pigments": "aged_lime" } },
+                    "loss": {
+                        "torn": {
+                            "share": {
+                                "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" },
+                                "knots": [
+                                    [0, 0.000021],
+                                    [0.73, 0.00004],
+                                    [0.91, 0.0021],
+                                    [1, 0.071]
+                                ]
+                            },
+                            "border": 0.009,
+                            "hurst": 0.68,
+                            "sizes": { "least": 0.021, "most": 0.214, "exponent": 0.63, "reach": 0.29, "contrast": 0.21, "bare": 0.17 },
+                            "seed": 39,
+                            "stretch": 1.79
+                        },
+                        "edge": 0.42,
+                        "crumbling": 0.00051,
+                        "crazing": 0.019,
+                        "lift": 0.0007,
+                        "age": 0,
+                        "breakage": 0
+                    }
                 }
             ]
         },
