@@ -1,10 +1,8 @@
 #include <metal_stdlib>
 
 #include "color/views.h"
-#include "graphics/effects/imaging/film.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
@@ -38,18 +36,6 @@ struct Mosaic_cell {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto media_extent(const Site at) -> uint2 { return uint2(metal::max(metal::round(at.extent() / at.pixel), 1.0F)); }
-
-static inline auto media_pixel(const float2 uv, const uint2 extent) -> uint2 { return metal::min(uint2(metal::saturate(uv) * float2(extent)), extent - 1U); }
-
-// --- [FILM]
-
-struct Damaged {
-    Picture_damage record;
-
-    auto operator()(const Site at) const -> float4 { return at.shown(damaged(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record, at.items<Film_marks>())); }
-};
-
 // --- [SIGNALS]
 
 struct Phosphor {
@@ -59,58 +45,24 @@ struct Phosphor {
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const device shader_tube_display* const set = site.items<shader_tube_display>();
-        const display::Raster raster{&set->tube};
-        const float2 size = set->tube.screen.face.size;
+        const display::Raster raster{&set->tube, float2(0.0F)};
+        const display::Mask mask{&set->tube.screen, display::No_tile{}};
+        const Display_face face = set->tube.screen.face;
+        const float2 size = face.size;
         const float2 sweep = raster.swept();
         const float2 pixel = (site.position - site.bounds.xy) / site.pixel;
         const auto picture = [&](const float2 place) { return metal::all(place == metal::saturate(place)) ? site.linear(at.clamped(site.bounds.xy + place * site.bounds.zw)) : float4(0.0F); };
-        const auto beam = [&](const float2 place) {
-            const float3 light = picture(float2((place.x - 0.5F) * size.x / sweep.x + 0.5F, place.y)).rgb;
-            return display::Beam{light, raster.spot(light)};
+        const auto glow = [&](const float2 point, const display::Wall_face shown) { return raster.gathered() * picture(shown.place((point / sweep + 0.5F) * size)).rgb; };
+        const auto lit = [&](const display::Sight sight, const display::Wall_face shown) {
+            const auto beam = [&](const display::Footprint place) {
+                const float2 swept((place.center.x - 0.5F) * size.x / sweep.x + 0.5F, place.center.y);
+                const float3 light = picture(shown.place(swept * size)).rgb;
+                return display::Beam{light, raster.spot(light)};
+            };
+            const auto older = [](const display::Footprint, const display::Beam landed) { return landed.energy; };
+            return float4(raster.shown(set->view, sight, beam, older, glow(sight.point, shown), mask), picture(shown.place(sight.point + 0.5F * size)).a);
         };
-        const auto older = [](const float2, const display::Beam landed) { return landed.energy; };
-        const auto halo = [&](const float2 point) { return raster.gathered() * picture(point / sweep + 0.5F).rgb; };
-        const auto lit = [&](const display::Sight sight) { return float4(raster.shown(set->view, sight, beam, older, halo), picture(sight.point / size + 0.5F).a); };
-        return site.shown(display::viewed(set->tube.screen.face, set->view, pixel, site.extent() / site.pixel, lit, halo));
-    }
-};
-
-struct Tape_static {
-    shader_tape_static record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const Site site = at;
-        const Video_raster raster = record.path.standard.raster;
-        const Steps<video_copy_limit> copies(site.items<uint>()[0]);
-        const float rate = record.path.tape.band.luma > 0.0F ? 2.5F * record.path.tape.band.luma : site.extent().x / (site.pixel * raster.picture);
-        const video::Raster_clock clock{record.path, rate};
-        const float2 signal(raster.picture * clock.rate, float(raster.active));
-        const float2 place = site.uv() * signal;
-        const uint row = metal::min(uint(place.y), raster.active - 1U);
-        const auto position = [&](const int column, const uint line) { return site.bounds.xy + (float2(float(column), float(line)) + 0.5F) / signal * site.bounds.zw; };
-        const auto scanned = [&](const float2 point) {
-            const float3 straight = unpremultiply(float4(at.clamped(point))).rgb;
-            const float3 light = transferred(site.encoding) ? srgb_decoded(straight) : straight;
-            return float4(video::component_of(metal::powr(metal::max(light, 0.0F), 1.0F / clock.path.standard.gamma)), 0.0F);
-        };
-        const auto track = [&](const int column, const uint line) {
-            const float2 point = position(column, line);
-            const bool varies = record.dropouts.least != 1.0F && record.dropouts.value != 0.0F;
-            const float dropouts = varies ? varied(record.dropouts, with<&Site::position>(site, point), [&] { return at.clamped(point); }) : record.dropouts.value;
-            const Video_path path = with<&Video_path::tape>(clock.path, with<&Video_tape::dropouts>(clock.path.tape, dropouts));
-            return fold(copies, scanned(point), [&](const uint index, const float4 prior) {
-                const video::Raster_clock copy{with<&Video_path::generation>(path, path.generation + index), clock.rate};
-                return video::read_tape_signal(copy, column, line, [&](const int sample, const uint from) { return from == line ? prior : scanned(position(sample, from)); });
-            });
-        };
-        const video::Raster_clock playback{with<&Video_path::generation>(clock.path, clock.path.generation + metal::max(copies.count, 1U) - 1U), clock.rate};
-        const auto component = [&](const float moved, const uint line) {
-            return copies.count > 0U ? video::played(playback, video::playback_filter(playback), moved, line, track) : scanned(position(int(moved), line));
-        };
-        const float3 light = video::render_scan_sample(clock, place.x, row, component);
-        const float alpha = float(at.center().a);
-        return premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha));
+        return site.shown(display::viewed(face, set->tube.screen.wall, set->view, pixel, site.extent() / site.pixel, lit, glow));
     }
 };
 
@@ -225,10 +177,7 @@ struct Glyph_mosaic {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("effect_picture_grain_view", Picture_grain);
-INSTANTIATE_NAMED_VIEW("film_damage", Damaged);
 INSTANTIATE_NAMED_VIEW("phosphor", Phosphor);
-INSTANTIATE_NAMED_VIEW("tape_static", Tape_static);
 INSTANTIATE_NAMED_VIEW("glitch", Glitched);
 INSTANTIATE_NAMED_VIEW("dither", Dither);
 INSTANTIATE_NAMED_VIEW("mosaic", Mosaic);

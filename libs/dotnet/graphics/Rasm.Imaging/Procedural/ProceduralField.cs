@@ -344,13 +344,21 @@ public closed record ProceduralField {
         public float Stops { get; init; }
     }
 
-    public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField {
+    public sealed record VideoReception(PixelPass Picture, Video_path Path) : ProceduralField {
         public Option<PixelPass> Following { get; init; }
+        public Seq<PixelPass> Drives { get; init; }
+        public Option<PixelPass> Shown { get; init; }
     }
 
     public sealed record DisplayResponse(PixelPass Picture, Display_response Response = default, Option<PixelPass> Prior = default) : ProceduralField;
 
-    public sealed record DisplayFace(PixelPass Picture, DisplayMachine Machine, Display_view View, Option<PixelPass> Prior = default) : ProceduralField;
+    public sealed record DisplayWear(PixelPass Picture, Display_screen Screen, Display_wear Wear, Option<PixelPass> Prior = default) : ProceduralField;
+
+    public sealed record DisplayFace(PixelPass Picture, DisplayMachine Machine, Display_view View, Option<PixelPass> Prior = default) : ProceduralField {
+        public Option<PixelPass> Dose { get; init; }
+        public Option<PixelPass> Wall { get; init; }
+        public Option<PixelPass> Tile { get; init; }
+    }
 }
 
 [SmartEnum]

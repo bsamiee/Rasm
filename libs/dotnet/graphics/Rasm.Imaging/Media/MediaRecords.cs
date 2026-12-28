@@ -63,13 +63,16 @@ public static class MediaRecords {
     // --- [VIDEO]
 
     extension(Video_path path) {
-        public Fin<PixelExtent> Samples(double perCycle = 4d)
+        public Fin<PixelExtent> Signal
             => PixelExtent.Validated(
-                int.CreateSaturating(double.Ceiling(perCycle * path.standard.carrier.cycles / path.standard.carrier.run * path.standard.raster.picture / path.standard.raster.line)),
-                int.CreateSaturating(path.standard.raster.active));
+                int.CreateSaturating(double.Ceiling((path.samples > 0f ? path.samples : 4d) * path.standard.carrier.cycles / path.standard.carrier.run)),
+                int.CreateSaturating(path.standard.raster.lines));
 
-        public Video_path After(NodaTime.Duration time)
-            => path with { frame = unchecked(path.frame + (uint)(long)double.Floor(time.TotalSeconds / ((double)path.standard.raster.line * path.standard.raster.lines))) };
+        public Fin<PixelExtent> Shown
+            => path.Signal.Bind(signal => PixelExtent.Validated(
+                int.CreateSaturating(double.Ceiling((double)signal.Width * path.standard.raster.picture / path.standard.raster.line)), int.CreateSaturating(path.standard.raster.active)));
+
+        public Video_path After(NodaTime.Duration time) => path with { seconds = path.seconds + time.TotalSeconds };
     }
 
     // --- [DISPLAYS]
@@ -81,8 +84,8 @@ public static class MediaRecords {
 
     extension(Display_face face) {
         public Fin<PixelExtent> Halo(float perRadius = 8f) {
-            float radius = 2f * face.glass.thickness / float.Sqrt(face.glass.index * face.glass.index - 1f);
-            int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / radius)), 16, 256);
+            float radius = face.glass is { thickness: > 0f, index: > 1f } glass ? 2f * glass.thickness / float.Sqrt(glass.index * glass.index - 1f) : 0f;
+            int width = int.Clamp(int.CreateSaturating(float.Ceiling(perRadius * face.size.X / float.Max(radius, face.size.X / 256f))), 16, 256);
             return PixelExtent.Validated(width, int.Max(1, int.CreateSaturating(float.Round(width * face.size.Y / face.size.X, MidpointRounding.ToEven))));
         }
     }
@@ -94,7 +97,10 @@ public static class MediaRecords {
     }
 
     extension(Display_view view) {
-        public Display_view After(NodaTime.Duration time, float rate) => view with { opening = (float)((view.opening + time.TotalSeconds) % (1d / rate)) };
+        public Display_view After(NodaTime.Duration time, float rate) => view with {
+            opening = (float)((view.opening + time.TotalSeconds) % (1d / rate)),
+            refresh = view.refresh + uint.CreateSaturating(double.Floor((view.opening + time.TotalSeconds) * rate)),
+        };
     }
 
     // --- [PRINT]

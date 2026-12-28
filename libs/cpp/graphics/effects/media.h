@@ -9,7 +9,6 @@
 #include "coverage.h"
 #include "graphics/imaging/painting/mosaics.h"
 #include "graphics/imaging/video/displays.h"
-#include "graphics/imaging/video/signals.h"
 #include "graphics/imaging/video/tubes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -20,11 +19,6 @@ typedef struct shader_tube_display {
     Display_view view;
     Display_tube tube;
 } shader_tube_display;
-
-typedef struct shader_tape_static {
-    shader_varying dropouts;
-    Video_path path;
-} shader_tape_static;
 
 typedef enum shader_threshold : uint32_t { shader_threshold_dispersed, shader_threshold_white, shader_threshold_blue, shader_threshold_mask } shader_threshold;
 
@@ -48,8 +42,7 @@ typedef struct shader_glyph_mosaic {
     uint32_t tinted;
 } shader_glyph_mosaic;
 
-static_assert(sizeof(shader_tube_display) == 864U && alignof(shader_tube_display) == 4U);
-static_assert(sizeof(shader_tape_static) == 368U && alignof(shader_tape_static) == 16U);
+static_assert(sizeof(shader_tube_display) == 940U && alignof(shader_tube_display) == 4U);
 static_assert(sizeof(shader_dither) == 24U && alignof(shader_dither) == 4U);
 static_assert(sizeof(shader_mosaic) == 20U && alignof(shader_mosaic) == 4U);
 static_assert(sizeof(shader_glyph_mosaic) == 12U && alignof(shader_glyph_mosaic) == 4U);

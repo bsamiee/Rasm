@@ -5,16 +5,15 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <ranges>
-#include <span>
-#include <vector>
 
-#include "graphics/imaging/relief/passes.hpp"
 #include "metal/image.hpp"
+#include "plans.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/video/tubes.h"
+#include "graphics/imaging/video/frames.h"
 }
 
 namespace imaging {
@@ -23,21 +22,18 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+auto seen(const Image& image, const Display_tube& tube, const Display_view& view, id<MTLTexture> picture) -> std::vector<std::array<float, 4>> {
+    const Display_frame frame{.view = view, .width = static_cast<std::uint32_t>(picture.width), .height = static_cast<std::uint32_t>(picture.height)};
+    return run_plan(
+        image,
+        [&](const scheduling_request* request, void* storage, std::size_t size) { return imaging_tube_plan(&tube, &frame, request, storage, size, nullptr); },
+        {{display_role_picture, picture}},
+        display_role_seen)
+        .pixels;
+}
+
 auto mean_light(const Image& image, const Display_tube& tube, const Display_view& view, id<MTLTexture> picture) -> std::array<float, 3> {
-    const Relief_passes passes{image};
-    const test::metal::Buffer_binding record{.index = 0U, .buffer = image.uniform(tube)};
-    const auto beams = passes.target(MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), MTLPixelFormatRGBA16Float);
-    const auto halo = passes.target(MTLSizeMake(1U, 1U, 1U), MTLPixelFormatRGBA16Float);
-    const auto output = passes.target();
-    const auto pixels = image.read(output,
-        std::array{
-            step("tube_beam", MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), {{.index = 0U, .texture = beams}, {.index = 1U, .texture = picture}}, {record}),
-            step("display_halo_across", MTLSizeMake(1U, 1U, 1U), {{.index = 0U, .texture = halo}, {.index = 1U, .texture = picture}}, {{.index = 0U, .buffer = image.uniform(tube.screen.face)}}),
-            step("tube_face",
-                image.extent,
-                {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}, {.index = 3U, .texture = nil}, {.index = 4U, .texture = nil}},
-                {record, {.index = 1U, .buffer = image.uniform(view)}})
-        });
+    const auto pixels = seen(image, tube, view, picture);
     const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static {
         return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])};
     });
@@ -52,10 +48,12 @@ auto close_tube() -> Display_tube {
     tube.lines = 96U;
     tube.backscatter = 0.0F;
     tube.haze = 0.0F;
+    tube.swelling = 0.0F;
+    tube.loosening = 0.0F;
     return tube;
 }
 
-auto close_view(const float headroom) -> Display_view {
+auto close_view(float headroom) -> Display_view {
     auto view = display_view_front;
     view.photosite = 1.0F;
     view.zoom = 1.6F;
@@ -94,6 +92,21 @@ TEST_CASE("Slices of a refresh add up to the light an eye sees", "[gpu][media]")
             return held;
         });
         CHECK_THAT(total, Catch::Matchers::RangeEquals(steady, test::Tolerance{0, 0.005}));
+    });
+}
+
+TEST_CASE("A mask finer than the pixels of the view leaves an even field even", "[gpu][media]") {
+    const float pixels_in_a_tile = GENERATE(0.7F, 1.1F, 1.45F);
+    CAPTURE(pixels_in_a_tile);
+    with_image(320U, 240U, [&](const Image& image) {
+        auto tube = close_tube();
+        auto view = close_view(4.0F);
+        view.photosite = 1.5F;
+        tube.lines = 480U;
+        tube.screen.pitch = pixels_in_a_tile * tube.screen.face.size.y / (view.zoom * 240.0F);
+        const auto pixels = seen(image, tube, view, image.solid({0.5F, 0.5F, 0.5F, 1.0F}));
+        const auto [least, most] = std::ranges::minmax(pixels | std::views::transform([](const auto& pixel) static { return pixel[1]; }));
+        CHECK(most - least < 0.02F * most);
     });
 }
 
