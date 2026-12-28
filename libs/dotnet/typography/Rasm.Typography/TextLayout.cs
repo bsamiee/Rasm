@@ -108,7 +108,7 @@ public sealed class TextLayout {
 
     public FontCollection Fonts => Paragraph.Fonts;
     public Seq<TextRun> Runs => Paragraph.Runs;
-    public TextFace Face => Paragraph.Face;
+    public TextStyle Face => Paragraph.Face;
     public CultureInfo Culture => Paragraph.Culture;
     public ParagraphStyle Style => Paragraph.Style;
     public string Text => Paragraph.Text;

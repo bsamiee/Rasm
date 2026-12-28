@@ -140,7 +140,7 @@ public sealed record SolvedTheme {
     }
 }
 
-public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking) {
+public sealed record SolvedType(TextStyle Face, float Size, Ink Ink, float Tracking) {
     internal Fin<float> Stem(FontCollection fonts)
         => Face.Family.ToFin(Fault.Of(SkiaReason.Missing, Face)).Bind(family => {
             using SKFont font = fonts.Font(Face with { Size = Size });

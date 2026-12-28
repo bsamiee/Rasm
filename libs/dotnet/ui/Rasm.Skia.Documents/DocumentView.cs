@@ -125,14 +125,14 @@ public sealed record DocumentView(string Markdown) : View.Component {
         StyleSheet styles = context.Sheet;
         LineGeometry prose = LineGeometry.Measure(context, TypeRole.Body);
         LineGeometry code = LineGeometry.Measure(context, TypeRole.Code);
-        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LeftToRight, Tab = TabSize });
+        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextStyle { Direction = TextDirection.LeftToRight, Tab = TabSize });
         Option<Key> section = Anchor.Map(target => parsed.Sections.Find(target).IfNone(target)).Filter(parsed.Blocks.ContainsKey);
         return parsed.Keys.IsEmpty ? Empty : new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, parsed.Keys, Listed) {
             Estimate = Some<Func<Key, float>>(key => parsed.Blocks.Find(key).Map(Estimated).IfNone(prose.LineHeight)),
             Anchor = section,
             Rows = StyleRole.Flex,
             Style = ElementStyle.Styled(s_prose, ViewStyle.Unpainted with {
-                Face = new TextFace { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
+                Face = new TextStyle { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
                 Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
             Behavior = Behavior.None with { Interaction = section.Map<Interaction>(target => new Interaction.Choose(parsed.Keys) { Anchor = target }) },
@@ -264,7 +264,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                     .Filter(static flags => flags is not Format.Plain && !s_formatRoles.Exists(item => item.Format == flags))
                     .Map(flags => (StyledRole(flags), Monoid.combine(s_formatRoles.Filter(item => flags.HasFlag(item.Format))
                         .Map(item => styles.Resolve(item.Role))).Combine(ViewStyle.Empty with {
-                            Face = new TextFace {
+                            Face = new TextStyle {
                                 StrikeThrough = flags.HasFlag(Format.Strike) ? Some(true) : None,
                                 Underline = flags.HasFlag(Format.Underline) ? Some(UnderlineStyle.Solid) : None,
                                 Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.Superscript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.Subscript) : None,

@@ -41,8 +41,8 @@ internal sealed class Paragraph {
     }
 
     private readonly CasedText _text;
-    private readonly Seq<(int Start, int Length, TextStyle Style)> _styles;
-    private readonly TextStyle _style;
+    private readonly Seq<(int Start, int Length, ResolvedStyle Style)> _styles;
+    private readonly ResolvedStyle _style;
     private readonly Bidi _bidi;
     private readonly GlyphRun[] _runs;
     private readonly int[] _ends;
@@ -60,7 +60,7 @@ internal sealed class Paragraph {
 
     internal FontCollection Fonts { get; }
     internal Seq<TextRun> Runs { get; }
-    internal TextFace Face { get; }
+    internal TextStyle Face { get; }
     internal CultureInfo Culture { get; }
     internal ParagraphStyle Style { get; }
     internal string Text => _text.Written;
@@ -68,18 +68,18 @@ internal sealed class Paragraph {
     internal (float Baseline, float Height) EmptyLineMetrics { get; }
     internal float CapHeight { get; }
 
-    internal Paragraph(FontCollection fonts, Seq<TextRun> runs, TextFace face, CultureInfo culture, ParagraphStyle style) {
+    internal Paragraph(FontCollection fonts, Seq<TextRun> runs, TextStyle face, CultureInfo culture, ParagraphStyle style) {
         (Fonts, Runs, Face, Culture, Style) = (fonts, runs, face, culture, style);
         using FontCollection.Scope scope = fonts.Borrow();
-        _style = TextStyle.Of(fonts, face);
-        Seq<(string Text, TextStyle Style)> written = runs.Map((run, index) => (run.Text,
-            Style: run.Face.Map(stated => TextStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
+        _style = ResolvedStyle.Of(fonts, face);
+        Seq<(string Text, ResolvedStyle Style)> written = runs.Map((run, index) => (run.Text,
+            Style: run.Face.Map(stated => ResolvedStyle.Of(fonts, stated)).IfNone(_style) with { Language = run.Language, Group = run.Group, Source = index }))
             .Filter(static run => run.Text.Length > 0).Strict();
         _text = CasedText.Of(written.Map(run => (run.Text, run.Style.Case, run.Style.Language.IfNone(culture))));
         Option<(int Columns, float Column)> tab = _style.Tab.Filter(_ => Text.Contains('\t', StringComparison.Ordinal));
         _styles = written.Offsets(0, static (offset, run) => offset + run.Text.Length,
             (run, start) => (start, run.Text.Length, run.Style with { Tab = run.Style.Mask.IsNone ? tab : None })).Strict();
-        Seq<(int Start, int Length, TextStyle Style)> shown = _styles.Map(run => (ToDisplay(run.Start), ToDisplay(run.Start + run.Length) - ToDisplay(run.Start), run.Style)).Strict();
+        Seq<(int Start, int Length, ResolvedStyle Style)> shown = _styles.Map(run => (ToDisplay(run.Start), ToDisplay(run.Start + run.Length) - ToDisplay(run.Start), run.Style)).Strict();
         _bidi = Directed(DisplayText, _style.Direction, shown);
         _words = new(() => TextBoundaries.Words(Text));
         _graphemes = new(() => TextBoundaries.Graphemes(Text));
@@ -125,7 +125,7 @@ internal sealed class Paragraph {
 
     internal int ToSource(int displayOffset) => _text.ToWritten(displayOffset);
 
-    private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(FontCollection fonts, TextStyle style) {
+    private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(FontCollection fonts, ResolvedStyle style) {
         SKTypeface face = fonts.Instance(fonts.Typeface(style), style);
         using SKFont font = TextRuns.FontAt(face, style.FontSize);
         SKFontMetrics metrics = font.Metrics;
@@ -137,16 +137,16 @@ internal sealed class Paragraph {
 
     // --- [RUNS]
 
-    private Bidi Directed(string text, TextDirection direction, Seq<(int Start, int Length, TextStyle Style)> styles)
+    private Bidi Directed(string text, TextDirection direction, Seq<(int Start, int Length, ResolvedStyle Style)> styles)
         => new(text, Culture, direction, toSeq(styles
             .Filter(run => run.Style.Direction is not TextDirection.Auto && run.Style.Direction != direction).AsEnumerable()
             .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.Direction != before.Style.Direction || run.Style.Group != before.Style.Group)
             .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.Direction))).Strict());
 
-    private List<GlyphRun> Shaped(Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> items) {
+    private List<GlyphRun> Shaped(Seq<(int Start, int Length, ResolvedStyle Style, SKTypeface Typeface, byte Level)> items) {
         List<GlyphRun> runs = [];
         float pen = 0f;
-        foreach ((int start, int length, TextStyle style, SKTypeface typeface, byte level) in items) {
+        foreach ((int start, int length, ResolvedStyle style, SKTypeface typeface, byte level) in items) {
             float at = pen;
             GlyphRun run = style.Tab.IsSome && DisplayText[start] is '\t'
                 ? TextRuns.Shaped(Fonts, " ", 0, start, length, style, typeface, level, Culture).Tabbed(ToStop(style, at), level, RunKind.Normal)
@@ -169,7 +169,7 @@ internal sealed class Paragraph {
             }).Set
             : runs;
 
-    private static float ToStop(TextStyle style, float pen)
+    private static float ToStop(ResolvedStyle style, float pen)
         => style.Tab.Map(tab => (MathF.Floor((pen / tab.Column + 0.5f) / tab.Columns) + 1f) * tab.Columns * tab.Column - pen).IfNone(0f);
 
     private GlyphRun Reshaped(GlyphRun run, string context, int contextOffset, int start, int length, byte level, RunKind kind)
@@ -314,8 +314,8 @@ internal sealed class Paragraph {
 
     private GlyphRun Mark(TextDirection direction) {
         using FontCollection.Scope scope = Fonts.Borrow();
-        TextStyle plain = _style with { Face = Face with { Variant = None, Replacement = None, Case = None } };
-        (_, _, TextStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
+        ResolvedStyle plain = _style with { Stated = Face with { Variant = None, Replacement = None, Case = None } };
+        (_, _, ResolvedStyle style, SKTypeface typeface, byte level) = TextRuns.Itemize(Fonts, Ellipsis, [(0, Ellipsis.Length, plain)], new Bidi(Ellipsis, Culture, direction), Culture)[0];
         return TextRuns.Shaped(Fonts, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, level, Culture, RunKind.Ellipsis);
     }
 

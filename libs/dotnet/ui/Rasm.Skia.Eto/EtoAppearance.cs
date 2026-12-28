@@ -26,8 +26,8 @@ public static class EtoAppearance {
         bool Italic,
         string Culture,
         long Version,
-        TextFace Face,
-        TextFace Code,
+        TextStyle Face,
+        TextStyle Code,
         float ControlHeight,
         NodaTime.Duration Repeat);
 
@@ -95,14 +95,14 @@ public static class EtoAppearance {
             });
     }
 
-    public static TextFace Face(Font font)
+    public static TextStyle Face(Font font)
         => new() {
             Family = font.FamilyName,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
         };
 
-    private static TextFace CodeFace(float size) {
+    private static TextStyle CodeFace(float size) {
         using Font font = new(FontFamilies.MonospaceFamilyName, size);
         return Face(font);
     }

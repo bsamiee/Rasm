@@ -29,10 +29,10 @@ public sealed record FontPalette {
     public HashMap<ushort, SKColor> Colors { get; init; }
 }
 
-public sealed record TextFace : Monoid<TextFace> {
-    public static TextFace Empty { get; } = new();
+public sealed record TextStyle : Monoid<TextStyle> {
+    public static TextStyle Empty { get; } = new();
 
-    public static TextFace Tabular { get; } = new() { Features = HashMap((Tag.Parse("tnum"), 1u)) };
+    public static TextStyle Tabular { get; } = new() { Features = HashMap((Tag.Parse("tnum"), 1u)) };
 
     public Option<string> Family { get; init; }
     public Seq<string> FallbackFamilies { get; init; }
@@ -56,7 +56,7 @@ public sealed record TextFace : Monoid<TextFace> {
 
     public bool Masks => Replacement.Exists(static mask => mask is not '\0');
 
-    public TextFace Combine(TextFace rhs)
+    public TextStyle Combine(TextStyle rhs)
         => ReferenceEquals(rhs, Empty) ? this
             : ReferenceEquals(this, Empty) ? rhs
             : new() {
@@ -81,17 +81,17 @@ public sealed record TextFace : Monoid<TextFace> {
             };
 }
 
-internal sealed record TextStyle(TextFace Face) {
-    internal string FontFamily => Face.Family.IfNone(static () => SKTypeface.Default.FamilyName);
-    internal float FontSize => Face.Size.Filter(static size => size > 0f).IfNone(16f);
-    internal SKFontStyleWeight Weight => (SKFontStyleWeight)Face.Weight.IfNone((int)SKFontStyleWeight.Normal);
-    internal SKFontStyleWidth Width => Face.Width.IfNone(SKFontStyleWidth.Normal);
-    internal SKFontStyleSlant Slant => Face.Italic.IfNone(noneValue: false) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
-    internal float LineHeight => Face.LineHeight.IfNone(1f);
-    internal TextDirection Direction => Face.Direction.IfNone(TextDirection.Auto);
-    internal TextCase Case => Face.Case.IfNone(TextCase.Written);
-    internal FontPalette Palette => Face.Palette.IfNone(FontPalette.Default);
-    internal Option<char> Mask => Face.Replacement.Filter(static mask => mask is not '\0');
+internal sealed record ResolvedStyle(TextStyle Stated) {
+    internal string FontFamily => Stated.Family.IfNone(static () => SKTypeface.Default.FamilyName);
+    internal float FontSize => Stated.Size.Filter(static size => size > 0f).IfNone(16f);
+    internal SKFontStyleWeight Weight => (SKFontStyleWeight)Stated.Weight.IfNone((int)SKFontStyleWeight.Normal);
+    internal SKFontStyleWidth Width => Stated.Width.IfNone(SKFontStyleWidth.Normal);
+    internal SKFontStyleSlant Slant => Stated.Italic.IfNone(noneValue: false) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
+    internal float LineHeight => Stated.LineHeight.IfNone(1f);
+    internal TextDirection Direction => Stated.Direction.IfNone(TextDirection.Auto);
+    internal TextCase Case => Stated.Case.IfNone(TextCase.Written);
+    internal FontPalette Palette => Stated.Palette.IfNone(FontPalette.Default);
+    internal Option<char> Mask => Stated.Replacement.Filter(static mask => mask is not '\0');
     internal Option<CultureInfo> Language { get; init; }
     internal Option<Script> Script { get; init; }
     internal Option<float> Cell { get; init; }
@@ -99,16 +99,16 @@ internal sealed record TextStyle(TextFace Face) {
     internal Option<int> Source { get; init; }
     internal Option<int> Group { get; init; }
 
-    internal static TextStyle Of(FontCollection fonts, TextFace face) {
+    internal static ResolvedStyle Of(FontCollection fonts, TextStyle stated) {
         using FontCollection.Scope scope = fonts.Borrow();
-        TextStyle style = new(face);
+        ResolvedStyle style = new(stated);
         SKTypeface primary = fonts.Instance(fonts.Typeface(style), style);
         Font font = fonts.HarfBuzzFont(primary);
         return style with {
             Cell = primary.IsFixedPitch ? Advance('0') : None,
-            Tab = from columns in face.Tab.Filter(static columns => columns > 0)
+            Tab = from columns in stated.Tab.Filter(static columns => columns > 0)
                   from space in Advance(' ')
-                  let column = space + face.LetterSpacing.IfNone(0f)
+                  let column = space + stated.LetterSpacing.IfNone(0f)
                   where column > 0f
                   select (columns, column),
         };

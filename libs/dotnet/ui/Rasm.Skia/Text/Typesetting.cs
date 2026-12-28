@@ -27,8 +27,8 @@ internal static class Typesetting {
     internal static (TextLayout Laid, Inking Inking) Composed(FontCollection fonts, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture,
         float width = float.PositiveInfinity) {
         RoleStyle style = cascade.Enclosing;
-        (TextFace Face, GlyphInk Ink) inherited = Resolved(style);
-        (TextFace Face, GlyphInk Ink) plain = (inherited.Face, inherited.Ink with { InheritsColor = true });
+        (TextStyle Face, GlyphInk Ink) inherited = Resolved(style);
+        (TextStyle Face, GlyphInk Ink) plain = (inherited.Face, inherited.Ink with { InheritsColor = true });
         Seq<ImeClause> clauses = selection.Match(
             Some: static held => held.Clauses.IsEmpty
                 ? held.Marked.Map(static range => Seq(new ImeClause(range.Start, range.End, ImeClauseRole.Input))).IfNone([])
@@ -72,8 +72,8 @@ internal static class Typesetting {
     }
 
     private static (TextRun Run, GlyphInk Ink) Spanned((Span Span, int Head, Option<ImeClauseRole> Clause) held,
-        (TextFace Face, GlyphInk Ink) resolved, SKColorF inputColor, SKColorF convertedColor, SKColorF targetColor) {
-        (TextFace face, GlyphInk ink) = held.Clause.Match(
+        (TextStyle Face, GlyphInk Ink) resolved, SKColorF inputColor, SKColorF convertedColor, SKColorF targetColor) {
+        (TextStyle face, GlyphInk ink) = held.Clause.Match(
             Some: role => role switch {
                 ImeClauseRole.Input => Underlined(UnderlineStyle.Dashed, inputColor),
                 ImeClauseRole.Converted => Underlined(UnderlineStyle.Solid, convertedColor),
@@ -82,12 +82,12 @@ internal static class Typesetting {
             None: () => resolved);
         return (new TextRun(held.Span.Text, face) { Language = held.Span.Language, Group = held.Span.Interaction.Map(_ => held.Head) }, ink);
 
-        (TextFace Face, GlyphInk Ink) Underlined(UnderlineStyle underline, SKColorF color)
+        (TextStyle Face, GlyphInk Ink) Underlined(UnderlineStyle underline, SKColorF color)
             => (resolved.Face with { Underline = underline }, resolved.Ink with { UnderlineColor = color });
     }
 
-    private static (TextFace Face, GlyphInk Ink) Resolved(RoleStyle style) {
-        TextFace face = style.Type.Face.Combine(style.Face);
+    private static (TextStyle Face, GlyphInk Ink) Resolved(RoleStyle style) {
+        TextStyle face = style.Type.Face.Combine(style.Face);
         float size = face.Size.IfNone(style.Type.Size);
         TextPaint paint = style.TextPaint;
         return (face with {

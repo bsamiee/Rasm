@@ -69,7 +69,7 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
 
     private static readonly ParagraphStyle s_plain = new();
     private static readonly float[] s_widthPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
-    private static readonly HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>> s_derived = [
+    private static readonly HashMap<Tag, Func<ResolvedStyle, SKFontVariationAxis, float>> s_derived = [
         (Tag.Parse("wght"), static (style, _) => (float)style.Weight),
         (Tag.Parse("wdth"), static (style, _) => s_widthPercents[int.Clamp((int)style.Width - 1, 0, s_widthPercents.Length - 1)]),
         (Tag.Parse("ital"), static (style, axis) => style.Slant is SKFontStyleSlant.Italic ? axis.Max : axis.Min),
@@ -86,7 +86,7 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
     private readonly WeakValueDictionary<(Instanced Origin, Seq<SKFontVariationPositionCoordinate> Position, int Palette, HashMap<ushort, SKColor> Colors), SKTypeface> _clones =
         [];
-    private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextFace Face, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
+    private readonly WeakValueDictionary<(Seq<TextRun> Runs, TextStyle Face, CultureInfo Culture, ParagraphStyle Style), Paragraph> _paragraphs = [];
     private readonly ThreadLocal<ShapeBuffer> _buffers = new(static () => new ShapeBuffer(), trackAllValues: true);
     private readonly ICache<(string Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, SKFontStyleSlant Slant, string Tag, int Point), Option<SKTypeface>> _fallbacks =
         new ConcurrentLruBuilder<(string, SKFontStyleWeight, SKFontStyleWidth, SKFontStyleSlant, string, int), Option<SKTypeface>>()
@@ -101,9 +101,9 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
     // --- [LAYOUT]
 
     [Description("Text set in lines no wider than the width. The same text is shaped once for as long as a layout of it is held")]
-    public TextLayout Layout(Seq<TextRun> runs, TextFace face, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
+    public TextLayout Layout(Seq<TextRun> runs, TextStyle face, CultureInfo culture, ParagraphStyle? style = null, float width = float.PositiveInfinity) {
         using Scope scope = Borrow();
-        (Seq<TextRun> Runs, TextFace Face, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), face, culture, style ?? s_plain);
+        (Seq<TextRun> Runs, TextStyle Face, CultureInfo Culture, ParagraphStyle Style) written = (runs.Strict(), face, culture, style ?? s_plain);
         Paragraph paragraph = _paragraphs.TryGetValue(written, out Paragraph? kept) ? kept
             : _paragraphs[written] = new Paragraph(this, written.Runs, written.Face, written.Culture, written.Style);
         return paragraph.At(width);
@@ -111,9 +111,9 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
 
     // --- [TYPEFACES]
 
-    public SKFont Font(TextFace face) {
+    public SKFont Font(TextStyle face) {
         using Scope scope = Borrow();
-        TextStyle style = TextStyle.Of(this, face);
+        ResolvedStyle style = ResolvedStyle.Of(this, face);
         return TextRuns.FontAt(Instance(Typeface(style), style), style.FontSize);
     }
 
@@ -131,11 +131,11 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
 
     internal Language LanguageOf(CultureInfo culture) => _languages.GetOrAdd(culture.IetfLanguageTag, static tag => new Lazy<Language>(() => new Language(tag))).Value;
 
-    internal SKTypeface Typeface(TextStyle style)
+    internal SKTypeface Typeface(ResolvedStyle style)
         => (Match(style.FontFamily, style.Weight, style.Width, style.Slant)
             || Match(family: null, style.Weight, style.Width, style.Slant)).IfNone(static () => SKTypeface.Default);
 
-    internal Option<SKTypeface> Covering(TextStyle style, string tag, int point)
+    internal Option<SKTypeface> Covering(ResolvedStyle style, string tag, int point)
         => _fallbacks.GetOrAdd((style.FontFamily, style.Weight, style.Width, style.Slant, tag, point), key => {
             using SKFontStyle matched = new(key.Weight, key.Width, key.Slant);
             return Optional(Manager.MatchCharacter(key.Family, matched, [key.Tag], key.Point));
@@ -147,14 +147,14 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
 
     private Instanced Held(SKTypeface typeface) => _instances.GetOrAdd(typeface, static face => new Instanced(face, None));
 
-    internal SKTypeface Instance(SKTypeface based, TextStyle style) {
+    internal SKTypeface Instance(SKTypeface based, ResolvedStyle style) {
         using Scope scope = Borrow();
         Instanced origin = Held(based);
         Seq<SKFontVariationPositionCoordinate> position = origin.Axes.Map(axis => {
             Tag tag = (uint)axis.Tag;
             return new SKFontVariationPositionCoordinate {
                 Axis = axis.Tag,
-                Value = float.Clamp((style.Face.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis))
+                Value = float.Clamp((style.Stated.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis))
                     || origin.Position.Find(at => at.Axis == axis.Tag).Map(static at => at.Value)).IfNone(axis.Default), axis.Min, axis.Max),
             };
         }).Strict();

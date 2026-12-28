@@ -67,7 +67,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public TextLayout Measure(SolvedTheme theme, WidgetStyle style, ScalarScope? scope = null, Option<float> lineWidth = default, QuantityFormat? format = null) {
         QuantityFormat quantities = format ?? theme.Host.Format;
-        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle face) = Lettered(Some(theme), style, scope ?? ScalarScope.Still, quantities);
         return theme.Host.Fonts.Layout(runs.Map(static row => row.Written), face, quantities.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
     }
 
@@ -80,7 +80,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
         WidgetStyle style = appearance.Style;
         ScalarScope scope = appearance.Scope;
         float scale = appearance.Pixels(1d);
-        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextFace face) = Lettered(theme, style, scope, format);
+        (Seq<(ReadoutRun Run, TextRun Written)> runs, TextStyle face) = Lettered(theme, style, scope, format);
         return anchor.IsValid && scale > 0f && float.IsFinite(radians) && runs.Exists(static row => row.Written.Text.Length > 0) ? Positioned() : static _ => None;
 
         Func<LabelPlace, Option<PlacedReadout>> Positioned() {
@@ -117,14 +117,14 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
             TextVerticalAlignment.BottomOfBoundingBox => box.Bottom,
         });
 
-    private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextFace Face) Lettered(
+    private (Seq<(ReadoutRun Run, TextRun Written)> Runs, TextStyle Face) Lettered(
         Option<SolvedTheme> theme, WidgetStyle style, ScalarScope scope, QuantityFormat format) {
-        TextFace face = theme.Map(static look => look.Host.Face).IfNone(TextFace.Empty)
+        TextStyle face = theme.Map(static look => look.Host.Face).IfNone(TextStyle.Empty)
             .Combine(style.Typeface(WidgetStyle.DefaultFace(theme))) with {
             Size = Points(style.FontSize) || theme.Map(static look => look.Typed(TypeRole.Note).Size) || Some(12f),
         };
         return (WrittenRuns(format, scope).Map(row => {
-            TextFace inherited = row.Run is ReadoutRun.Text ? TextFace.Empty : TextFace.Tabular;
+            TextStyle inherited = row.Run is ReadoutRun.Text ? TextStyle.Empty : TextStyle.Tabular;
             return (row.Run, new TextRun(row.Text, face.Combine(inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) })));
         }), face);
 

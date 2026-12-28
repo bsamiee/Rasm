@@ -155,7 +155,7 @@ public static class CanvasAppearance {
             },
             Face = EtoAppearance.Face(word),
             TextSize = word.Size * StandardFonts.PixelsPerPoint,
-            CodeFace = TextFace.Tabular.Combine(platform.CodeFace).Combine(EtoAppearance.Face(skin.Shape.FontCode)),
+            CodeFace = TextStyle.Tabular.Combine(platform.CodeFace).Combine(EtoAppearance.Face(skin.Shape.FontCode)),
             ControlHeight = StandardLayout.ParameterMinHeight,
             CornerShare = float.Clamp(skin.Shape.Corners.Largest / StandardLayout.ParameterMinHeight, 0f, 0.5f),
             Choices = Settings.Animations.Value ? platform.Choices : platform.Choices.TryAdd(DisplayChoice.LessMotion),

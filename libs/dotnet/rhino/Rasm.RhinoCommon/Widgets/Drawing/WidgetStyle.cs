@@ -222,7 +222,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     internal static string DefaultFace(Option<SolvedTheme> theme)
         => theme.Bind(static held => held.Host.Face.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
 
-    internal TextFace Typeface(string family)
+    internal TextStyle Typeface(string family)
         => new() {
             Family = Face.IfNone(family),
             Weight = Weight.Map(FaceWeight),

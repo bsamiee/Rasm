@@ -23,7 +23,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         ElementStyle mask = RasterFixture.Styled(ViewStyle.Unpainted with {
-            Face = new TextFace {
+            Face = new TextStyle {
                 Replacement = '|',
                 LetterSpacing = 4f,
             },

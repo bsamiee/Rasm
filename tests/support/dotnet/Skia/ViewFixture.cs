@@ -19,7 +19,7 @@ public sealed class ViewFixture : IDisposable {
     public ViewFixture() {
         Host = new HostAppearance(
             new ColorScheme(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
-            new TextFace { Family = SKTypeface.Default.FamilyName },
+            new TextStyle { Family = SKTypeface.Default.FamilyName },
             13f,
             22f,
             Rounding.Standard.Share,

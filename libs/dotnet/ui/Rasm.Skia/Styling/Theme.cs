@@ -34,7 +34,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
                 : host.ColorScheme with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") }) with { Accent = Css.RoyalBlue },
             Metrics = host.Metrics with { Control = 20f },
             Rounding = host.Rounding with { Share = 0.2f },
-            TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextFace { Weight = (int)SKFontStyleWeight.Light }) },
+            TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextStyle { Weight = (int)SKFontStyleWeight.Light }) },
             Rules = host.Rules.Combine(StyleSheet.Hueless),
         };
 
@@ -217,7 +217,7 @@ public sealed partial class CornerCurve {
     public partial SKPath Traced(SKRoundRect shape);
 }
 
-public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
+public sealed record TypeScale(TextStyle Face, float Size, double Ratio = 1.125d) {
     public double Tightening { get; init; } = 0.03d;
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
@@ -228,9 +228,9 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
     internal SolvedType Solved(TypeStyle style) {
         float body = Face.Size.IfNone(Size);
         float size = style.Face.Size.IfNone(() => (float)(body * double.Pow(Ratio, style.Step)));
-        TextFace face = (style.Tabular ? TextFace.Tabular : TextFace.Empty)
+        TextStyle face = (style.Tabular ? TextStyle.Tabular : TextStyle.Empty)
             .Combine(Face)
-            .Combine(new TextFace { Weight = style.Weight })
+            .Combine(new TextStyle { Weight = style.Weight })
             .Combine(style.Face);
         return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
     }
@@ -239,7 +239,7 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
 public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {
     public float Tracking { get; init; }
     public bool Tabular { get; init; }
-    public TextFace Face { get; init; } = TextFace.Empty;
+    public TextStyle Face { get; init; } = TextStyle.Empty;
 }
 
 [SmartEnum]
@@ -247,7 +247,7 @@ public sealed partial class TypeRole {
     public static readonly TypeRole Title = new(new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Heading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
     public static readonly TypeRole Label = new(new TypeStyle(0, None, Ink.Soft));
-    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong) { Face = new TextFace { LineHeight = 1.25f } });
+    public static readonly TypeRole Prose = new(new TypeStyle(1, None, Ink.Strong) { Face = new TextStyle { LineHeight = 1.25f } });
     public static readonly TypeRole Body = new(new TypeStyle(0, None, Ink.Strong));
     public static readonly TypeRole Value = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
     public static readonly TypeRole Note = new(new TypeStyle(-1, None, Ink.Soft) { Tabular = true });

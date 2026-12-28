@@ -61,7 +61,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     public Option<CalloutDimensionStyle> Dimensions { get; init; }
     public CalloutSiting Siting { get; init; } = s_siting;
     public ColorBinding Paper { get; init; } = ColorBinding.Ground;
-    public TextFace Face { get; init; } = TextFace.Empty;
+    public TextStyle Face { get; init; } = TextStyle.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public StyleLength CaptionGap { get; init; } = Gap.Float;
     public CalloutCaption CaptionPlacement { get; init; } = CalloutCaption.Above;
@@ -243,7 +243,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         Func<ColorBinding, Fin<Unicolour>> paint) {
         SolvedTheme theme = layout.Theme;
         SolvedType type = theme.Typed(TypeRole.Note);
-        TextFace face = type.Face.Combine(Face);
+        TextStyle face = type.Face.Combine(Face);
         float size = face.Size.IfNone(type.Size);
         double gap = theme.Points(Gap.Row);
         WidgetStyle letters = new WidgetStyle {
@@ -312,7 +312,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     }
 }
 
-internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
+internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextStyle Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -402,8 +402,8 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
     private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(CalloutMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
         string text = mark.Text.Written(Format, Scope);
         SolvedType type = Theme.Typed(TypeRole.Note);
-        TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
-        TextFace face = type.Face.Combine(authored);
+        TextStyle authored = TextStyle.Tabular.Combine(Face).Combine(mark.Face);
+        TextStyle face = type.Face.Combine(authored);
         TextPaint lettering = TextPaint.Combine(mark.TextPaint);
         float size = authored.Size.IfNone((float)mark.Size);
         return mark.Center.IsValid && double.IsFinite(mark.Angle) && size is > 0f and < float.PositiveInfinity && !string.IsNullOrWhiteSpace(text)
@@ -413,7 +413,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
         Option<(Positioned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
             float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
-            TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
+            TextStyle measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
             SKSize extent = LetterSize(Theme.Host.Fonts.Layout([text], measured, Format.Culture));
             double width = extent.Width / 2d + halo;
             double height = extent.Height / 2d + halo;

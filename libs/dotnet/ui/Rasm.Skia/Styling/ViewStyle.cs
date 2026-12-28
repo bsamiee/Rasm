@@ -101,7 +101,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public Option<Seq<Stroke>> Strokes { get; init; }
     public Option<ColorValue> Text { get; init; }
     public Option<TypeRole> Type { get; init; }
-    public TextFace Face { get; init; } = TextFace.Empty;
+    public TextStyle Face { get; init; } = TextStyle.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public Option<Seq<Shadow>> Shadows { get; init; }
     public Option<Seq<Filter>> Filters { get; init; }

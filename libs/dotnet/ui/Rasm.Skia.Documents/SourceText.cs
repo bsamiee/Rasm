@@ -81,7 +81,7 @@ internal static class SourceText {
             .Prepend(0..0).Append(count..count)
             .Window(2, static pair => Spanned(pair[0].End..pair[1].Start))).Flatten().Strict();
 
-    internal static StyleSheet Faced(StyleRole role, TextFace face) => new([(role, ViewStyle.Empty with { Face = face })]);
+    internal static StyleSheet Faced(StyleRole role, TextStyle face) => new([(role, ViewStyle.Empty with { Face = face })]);
 
     internal static (Seq<Span> Runs, StyleSheet Rules) Marked(string source, Seq<Span> runs, Search find, StyleSheet styles, CultureInfo culture,
         Seq<(System.Range Range, Option<StyleRole> Role, HashSet<StyleState> States)> marks = default) {

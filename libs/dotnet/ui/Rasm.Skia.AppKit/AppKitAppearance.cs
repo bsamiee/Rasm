@@ -15,7 +15,7 @@ namespace Rasm.Skia.AppKit;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitAppearance {
-    private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextFace Face, TextFace Code, float ControlHeight);
+    private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextStyle Face, TextStyle Code, float ControlHeight);
 
     private sealed record CachedAppearance(Option<string> Name, MeasuredMetrics Metrics, HostAppearance Value);
 
@@ -39,7 +39,7 @@ public static class AppKitAppearance {
 
     private static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
 
-    private static TextFace CodeFace(NFloat size)
+    private static TextStyle CodeFace(NFloat size)
         => new() { Family = Optional(NSFont.UserFixedPitchFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) };
 
     internal static Unit Invalidate() {
@@ -100,7 +100,7 @@ public static class AppKitAppearance {
                     size,
                     culture,
                     version,
-                    new TextFace { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
+                    new TextStyle { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
                     CodeFace(size),
                     (float)probe.FittingSize.Height);
                 _ = s_metrics.Swap(_ => Some(measured));

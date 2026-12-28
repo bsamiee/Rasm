@@ -25,7 +25,7 @@ internal sealed record RoleStyle {
     internal Phase Phase { get; }
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
-    internal TextFace Face { get; }
+    internal TextStyle Face { get; }
     internal TextPaint TextPaint { get; }
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
@@ -75,7 +75,7 @@ internal sealed record RoleStyle {
             * (float)(ownsRole || !enclosing.Exists(held => held.Cascaded.Opacity == Cascaded.Opacity) ? Cascaded.Opacity.IfNone(Fraction.MaxValue) : Fraction.MaxValue);
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
-        Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
+        Face = enclosing.Map(static held => held.Face).IfNone(TextStyle.Empty).Combine(Cascaded.Face);
         TextPaint = enclosing.Map(static held => held.TextPaint).IfNone(TextPaint.Empty).Combine(Cascaded.TextPaint);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = ContextColor.Fill.Colors(Cascaded).Head;

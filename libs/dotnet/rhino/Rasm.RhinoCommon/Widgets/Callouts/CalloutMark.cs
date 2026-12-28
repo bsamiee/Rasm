@@ -30,7 +30,7 @@ public closed record CalloutMark {
 
     public sealed record Label(Point2d Center, Readout Text, ColorBinding Ink, double Size) : CalloutMark {
         public double Angle { get; init; }
-        public TextFace Face { get; init; } = TextFace.Empty;
+        public TextStyle Face { get; init; } = TextStyle.Empty;
         public TextPaint TextPaint { get; init; } = TextPaint.Empty;
         public int Priority { get; init; }
         public Seq<Vector2d> Offsets { get; init; }
@@ -45,7 +45,7 @@ public closed record CalloutMark {
         public (double Length, double Weight, Option<ColorBinding> Ink) End { get; init; } = (10d, 1.5d, None);
         public Option<Terminator> StartTerminator { get; init; }
         public Option<Terminator> EndTerminator { get; init; }
-        public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public TextStyle CaptionFace { get; init; } = TextStyle.Empty;
         public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
         public Option<double> CaptionAngle { get; init; }
@@ -100,7 +100,7 @@ public closed record CalloutMark {
         public Option<(Terminator Form, double Length)> Start { get; init; }
         public Option<(Terminator Form, double Length)> End { get; init; }
         public Option<(Readout Text, double Size)> Caption { get; init; }
-        public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public TextStyle CaptionFace { get; init; } = TextStyle.Empty;
         public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
 

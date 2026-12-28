@@ -47,8 +47,8 @@ public static class HostTheme {
 
     // --- [READS]
 
-    public static IO<(TextFace Face, float Size)> Font(Rhino.UI.Fonts.Style style = Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size size = Rhino.UI.Fonts.Size.Normal)
-        => IO.lift(() => Rhino.UI.Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextFace {
+    public static IO<(TextStyle Face, float Size)> Font(Rhino.UI.Fonts.Style style = Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size size = Rhino.UI.Fonts.Size.Normal)
+        => IO.lift(() => Rhino.UI.Fonts.GetUiFont(style, size)).OnMainThread.Map(static font => (new TextStyle {
             Family = font.Name,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,

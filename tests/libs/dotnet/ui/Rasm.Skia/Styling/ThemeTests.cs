@@ -23,7 +23,7 @@ public sealed class ThemeTests(RasterFixture raster) {
 
     public static TheoryData<Func<HostAppearance, HostAppearance>, SkiaReason> InvalidThemes
         => new() {
-            { static appearance => appearance with { Face = TextFace.Empty }, SkiaReason.Missing },
+            { static appearance => appearance with { Face = TextStyle.Empty }, SkiaReason.Missing },
             { static appearance => appearance with { TextSize = 0f }, SkiaReason.Range },
         };
 
