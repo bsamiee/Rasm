@@ -2,7 +2,22 @@
     "material_strands": {
         "bristles": { "length": 0.09, "length_spread": 1.0, "width": 0.0012, "width_spread": 1.0, "depth": 5e-5, "depth_spread": 1.0, "orientation_spread": 0.03, "density": 1.6, "density_spread": 1.5, "taper": 0.8, "displaced": 0.5, "seed": 1 },
         "trowel_edge": { "length": 0.12, "length_spread": 1.5, "width": 0.002, "width_spread": 1.5, "depth": -5e-5, "depth_spread": 1.0, "orientation_spread": 0.05, "density": 0.25, "density_spread": 1.0, "taper": 0.9, "displaced": 0.4, "seed": 2 },
-        "dragged_stones": { "length": 0.09, "length_spread": 0.8, "width": 0.009, "width_spread": 0.6, "depth": -0.005, "depth_spread": 0.8, "orientation_spread": 0.12, "density": 0.55, "density_spread": 0.8, "taper": 0.6, "blunt": 1.0, "displaced": 0.3, "seed": 3 },
+        "dragged_stones": {
+            "source": "SAKRET Munich render: grain of 2 to 3 mm in a coat struck off at its grain, so a groove is as wide as the stone that rolled in it and no deeper than the coat. Length and density are estimates",
+            "length": 0.03,
+            "length_spread": 0.8,
+            "width": 0.0025,
+            "width_spread": 0.26,
+            "depth": -0.002,
+            "depth_spread": 0.6,
+            "orientation_spread": 0.12,
+            "density": 0.25,
+            "density_spread": 0.8,
+            "taper": 0.6,
+            "blunt": 1.0,
+            "displaced": 0.3,
+            "seed": 3
+        },
         "hog_bristles": {
             "source": "Bristles of a flat oil brush, which plough paint that does not level. Under one lamp strands of this width show furrows 0.25, 0.4 and 0.6 mm apart (quartiles), as a canvas of about 1895 does (Cleveland Museum of Art 2020.114, CC0) and as the relief of four painters in oil does (Ji and others 2021, doi.org/10.1186/s40494-021-00618-w, height maps at osf.io/chj62). There the furrows of the thickest touches slope 0.23 to 0.3 (rms), 0.42 to 0.56 in the steepest tenth, and this depth under the film of impasto slopes 0.35. Length is an estimate",
             "length": 0.06,
