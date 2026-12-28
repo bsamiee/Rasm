@@ -380,7 +380,7 @@ def pick_design_stage(call: Call[PickPoint]) -> Outcome[OperatorResult]:
     receiver = Receiver(item=item, frame=numpy.diag((unit, unit, unit, 1.0)) @ numpy.asarray(axes), unit=unit)
     turn = held.rotation.to_quaternion()
     point = (turn @ (axes @ location) + held.origin) * unit
-    bounds = numpy.array([tuple(axes @ matrix @ Vector(corner)) for corner in evaluated.bound_box], numpy.float64)
+    bounds = numpy.array([(axes @ matrix @ Vector(corner)).to_tuple() for corner in evaluated.bound_box], numpy.float64)
     origin = (turn @ Vector(bounds.min(axis=0).tolist()) + held.origin) * unit
     settings = held.settings(unit)
     rows, columns = settings.shape
