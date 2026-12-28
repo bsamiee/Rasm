@@ -16,16 +16,11 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_override {
-    rhino_uuid object_id;
+typedef struct rhino_display_mode_override {
+    uint32_t attributes;
     rhino_uuid viewport;
     rhino_uuid mode;
-} rhino_override;
-
-typedef struct rhino_display_mode_entry {
-    rhino_uuid viewport;
-    rhino_uuid mode;
-} rhino_display_mode_entry;
+} rhino_display_mode_override;
 
 typedef enum rhino_decal_edit_kind : uint32_t {
     rhino_decal_edit_kind_update,
@@ -57,11 +52,11 @@ typedef struct rhino_captive_change {
     size_t count;
 } rhino_captive_change;
 
-typedef struct rhino_captive_link {
+typedef struct rhino_captive {
     rhino_uuid id;
     bool live;
     uint8_t reserved[3];
-} rhino_captive_link;
+} rhino_captive;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,15 +64,11 @@ typedef struct rhino_captive_link {
 
 [[gnu::nothrow]] rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc);
 
-[[gnu::nothrow]] rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides);
-
-[[gnu::nothrow]] rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited);
-
 [[gnu::nothrow]] rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* attributes, rhino_rows entries);
+[[gnu::nothrow]] rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides);
 
-[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode, bool remove_default);
+[[gnu::nothrow]] rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode);
 
 [[gnu::nothrow]] rhino_status rhino_attributes_apply_parental_control(void* attributes, const void* parent_attributes, const void* parent_layer, uint32_t control_limits);
 
@@ -102,8 +93,6 @@ typedef struct rhino_captive_link {
 [[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, const void* _Nullable attributes, rhino_uuid* id);
 
 [[gnu::nothrow]] rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives);
-
-[[gnu::nothrow]] rhino_status rhino_captive_links_read(rhino_object object, rhino_uuid* control, rhino_rows links);
 
 [[gnu::nothrow]] rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed);
 

@@ -92,28 +92,27 @@ public static unsafe class Attributes {
         => IO.lift(() => ReadDisplayModeOverrides(attributes)).OnMainThread;
 
     public static IO<HashMap<Guid, HashMap<Option<Guid>, Guid>>> DisplayModeOverrides(RhinoDoc doc, Seq<Guid> objects)
-        => IO.lift(() => Native.Pinned(objects, ids => Native.Rows<rhino_override, (Guid Object, Option<Guid> Viewport, Guid Mode)>(
-            (Document: doc.RuntimeSerialNumber, Objects: objects.Count),
-            static row => (row.object_id, Conversions.Present(row.viewport), row.mode),
-            rows => DocumentNative.rhino_overrides_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, *rows),
-            doc)))
-            .Map(static rows => toHashMap(rows
-                .GroupBy(static row => row.Object)
-                .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))))
-            .OnMainThread;
+        => IO.lift(() => {
+            Seq<RhinoObject> found = objects.Choose(id => Optional(doc.Objects.FindId(id))).Strict();
+            return Listed(found.Map(static item => item.Attributes).Strict())
+                .Map(rows => toHashMap(rows.AsIterable().Map(row => (found[row.Key].Id, row.Value))));
+        }).OnMainThread;
 
     internal static Fin<HashMap<Option<Guid>, Guid>> ReadDisplayModeOverrides(ObjectAttributes attributes)
         => Native.Available
-            ? Native.Rows<rhino_display_mode_entry, (Option<Guid> Viewport, Guid Mode)>(
-                    nameof(DisplayModeOverrides),
-                    static entry => (Conversions.Present(entry.viewport), entry.mode),
-                    rows => DocumentNative.rhino_attributes_display_modes_read((void*)Native.ConstPointer(attributes), *rows),
-                    attributes)
-                .Map(static pairs => toHashMap(pairs))
+            ? Listed([attributes]).Map(static rows => rows.Find(0).IfNone(HashMap<Option<Guid>, Guid>()))
             : Conversions.Present(attributes.GetDisplayModeOverride(Guid.Empty))
                 .Match(
                     Some: static mode => HashMap((Option<Guid>.None, mode)),
                     None: static () => HashMap<Option<Guid>, Guid>());
+
+    private static Fin<HashMap<int, HashMap<Option<Guid>, Guid>>> Listed(Seq<ObjectAttributes> attributes)
+        => Native.Pinned(attributes.Map(static held => Native.ConstPointer(held)).Strict(), pointers =>
+                Native.Rows<rhino_display_mode_override, (int Attributes, Option<Guid> Viewport, Guid Mode)>(
+                    nameof(DisplayModeOverrides), static row => (checked((int)row.attributes), Conversions.Present(row.viewport), row.mode),
+                    rows => DocumentNative.rhino_attributes_display_modes_read((void**)pointers, (nuint)attributes.Count, *rows), attributes))
+            .Map(static rows => toHashMap(rows.GroupBy(static row => row.Attributes)
+                .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.Viewport, row.Mode)))))));
 
     public static IO<uint> EditDecal(ObjectAttributes staged, DecalEdit edit) {
         IO<uint> Apply(Func<rhino_decal_edit> change)
@@ -317,7 +316,7 @@ public static unsafe class AttributeSteps {
                 : use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(wanted)))).As()
             .Bind(description => Native.Available
                 ? IO.lift(() => Native.Value<byte>((mode, id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                    (void*)Native.NonConstPointer(staged), id, Conversions.Unset(mode), remove_default: mode.IsNone && id == Guid.Empty), staged)).Map(unit)
+                    (void*)Native.NonConstPointer(staged), id, Conversions.Unset(mode)), staged)).Map(unit)
                 : description.Match(
                     Some: value => IO.lift(() => {
                         _ = staged.SetDisplayModeOverride(value, id);

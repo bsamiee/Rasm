@@ -54,8 +54,8 @@ public static unsafe class Cages {
             new CaptiveSet(read.Control, read.Captives.Filter(static captive => captive.Live).Map(static captive => captive.Id).Strict())));
 
     public static IO<Option<(Guid Control, Seq<(Guid Id, bool Live)> Captives)>> Relationships(RhinoDoc doc, Guid id)
-        => IO.lift(() => Native.Rows<Guid, rhino_captive_link, (Guid Id, bool Live)>(id, static link => (link.id, link.live),
-                (control, rows) => DocumentNative.rhino_captive_links_read(Address(doc, id), control, rows))
+        => IO.lift(() => Native.Rows<Guid, rhino_captive, (Guid Id, bool Live)>(id, static link => (link.id, link.live),
+                (control, rows) => DocumentNative.rhino_captives_read(Address(doc, id), control, rows))
             .Map(static read => (Control: read.Value, Captives: read.Rows)).Found).OnMainThread;
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, Guid control, Seq<Guid> objects, CaptiveChange change)

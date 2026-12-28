@@ -96,15 +96,21 @@ auto live_object(unsigned int document, ON_UUID id) -> std::optional<const CRhin
 
 auto is_display_mode(const ON_DisplayMaterialRef& ref) -> bool { return ref.m_display_material_id != ON_DisplayMaterialRef::m_invisible_in_detail_id; }
 
-auto display_modes_of(const ON_3dmObjectAttributes& attributes [[clang::lifetimebound]]) {
-    return attributes.m_dmref | std::views::filter(is_display_mode) | std::views::transform([](const ON_DisplayMaterialRef& ref) static {
-        return rhino_display_mode_entry{.viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)};
+auto display_modes_of(std::span<const std::reference_wrapper<const ON_3dmObjectAttributes>> attributes) -> std::vector<rhino_display_mode_override> {
+    std::vector<rhino_display_mode_override> overrides;
+    std::ranges::for_each(std::views::indices(attributes.size()), [&](std::size_t index) {
+        overrides.append_range(attributes[index].get().m_dmref | std::views::filter(is_display_mode) | std::views::transform([index](const ON_DisplayMaterialRef& ref) {
+            return rhino_display_mode_override{
+                .attributes = static_cast<std::uint32_t>(index), .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .mode = std::bit_cast<rhino_uuid>(ref.m_display_material_id)
+            };
+        }));
     });
+    return overrides;
 }
 
-auto erase_display_modes(ON_3dmObjectAttributes& attributes, std::optional<ON_UUID> viewport) -> std::expected<void, values::Rhino_error> {
+auto erase_display_modes(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> std::expected<void, values::Rhino_error> {
     auto& refs = attributes.m_dmref;
-    const auto removed = std::ranges::remove_if(refs, [&viewport](const ON_DisplayMaterialRef& ref) { return is_display_mode(ref) && (!viewport || ref.m_viewport_id == *viewport); });
+    const auto removed = std::ranges::remove_if(refs, [&viewport](const ON_DisplayMaterialRef& ref) { return is_display_mode(ref) && ref.m_viewport_id == viewport; });
     refs.SetCount(refs.Count() - static_cast<int>(removed.size()));
     return {};
 }
@@ -173,47 +179,10 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edi
     });
 }
 
-auto restaged(const rhino_archive& staged, const rhino_rows& edited, std::invocable<ON_3dmObjectAttributes&> auto edit) {
-    return values::archived<ON_3dmObjectAttributes>(staged).and_then([&](const std::unique_ptr<ON_3dmObjectAttributes>& attributes) {
-        return std::invoke(edit, *attributes).and_then([&](const auto&... answer) {
-            return values::written(*attributes, staged, [&edited](const rhino_archive& archive) { values::deliver(edited, std::views::single(archive)); }).transform([&] { return (answer, ...); });
-        });
-    });
-}
-
-auto overrides_of(const CRhinoDoc& found, std::span<const rhino_uuid> objects) -> std::vector<rhino_override> {
-    return objects
-           | std::views::transform([serial = found.RuntimeSerialNumber()](rhino_uuid id) { return borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); })
-           | std::views::join
-           | std::views::transform([](const CRhinoObject& object) static {
-                 return display_modes_of(object.Attributes()) | std::views::transform([id = values::identity_of(object).id](const rhino_display_mode_entry& entry) {
-                     return rhino_override{.object_id = id, .viewport = entry.viewport, .mode = entry.mode};
-                 });
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
-}
-
 }
 
 extern "C" rhino_status rhino_object_attributes_crc(uint32_t document, uint32_t serial, uint32_t seed, uint32_t* crc) noexcept {
     return values::boundary(borrowed(crc), [=] { return object_numbered(document, serial).transform([seed](const CRhinoObject& found) { return attributes_crc(found.Attributes(), seed); }); });
-}
-
-extern "C" rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides) noexcept {
-    return values::boundary(
-        [=](const rhino_rows& receiver) {
-            return values::build_from(overrides_of, document_at(document), values::elements_of(ids, count)).transform([&receiver](const std::vector<rhino_override>& rows) {
-                values::deliver(receiver, rows);
-            });
-        },
-        values::receiver_of(overrides));
-}
-
-extern "C" rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited) noexcept {
-    return values::boundary(
-        [staged](const rhino_rows& receiver) { return restaged(staged, receiver, [](ON_3dmObjectAttributes& attributes) static { return erase_display_modes(attributes, ON_nil_uuid); }); },
-        values::receiver_of(edited));
 }
 
 extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhino_decal_edit* edit, uint32_t* crc) noexcept {
@@ -224,24 +193,21 @@ extern "C" rhino_status rhino_attributes_decal_edit(void* attributes, const rhin
         borrowed(edit));
 }
 
-extern "C" rhino_status rhino_attributes_display_modes_read(const void* attributes, rhino_rows entries) noexcept {
+extern "C" rhino_status rhino_attributes_display_modes_read(const void* _Nonnull const* _Nullable attributes, size_t count, rhino_rows overrides) noexcept {
     return values::boundary(
-        [attributes](const rhino_rows& receiver) {
-            return values::as<ON_3dmObjectAttributes>(attributes).transform([&receiver](const ON_3dmObjectAttributes& held) {
-                values::deliver(receiver, display_modes_of(held) | std::ranges::to<std::vector>());
-            });
+        [attributes, count](const rhino_rows& receiver) {
+            return values::bounded_count<std::uint32_t>(count)
+                .and_then([&](std::uint32_t) { return values::elements_of(attributes, count); })
+                .and_then([](std::span<const void* const> held) static { return traverse(held, [](const void* lent) static { return values::as<ON_3dmObjectAttributes>(lent); }); })
+                .transform([&receiver](const std::vector<std::reference_wrapper<const ON_3dmObjectAttributes>>& read) { values::deliver(receiver, display_modes_of(read)); });
         },
-        values::receiver_of(entries));
+        values::receiver_of(overrides));
 }
 
-extern "C" rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode, bool remove_default) noexcept {
+extern "C" rhino_status rhino_attributes_display_mode_set(void* attributes, rhino_uuid viewport, rhino_uuid mode) noexcept {
     return values::boundary([=] {
-        return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([=](ON_3dmObjectAttributes& target) {
-            const auto view = std::bit_cast<ON_UUID>(viewport);
-            const auto material = std::bit_cast<ON_UUID>(mode);
-            return remove_default           ? erase_display_modes(target, ON_nil_uuid)
-                   : ON_UuidIsNil(material) ? erase_display_modes(target, ON_UuidIsNil(view) ? std::nullopt : std::optional{view})
-                                            : add_display_mode(target, view, material);
+        return as_mutable<ON_3dmObjectAttributes>(attributes).and_then([view = std::bit_cast<ON_UUID>(viewport), wanted = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& target) {
+            return ON_UuidIsNil(wanted) ? erase_display_modes(target, view) : add_display_mode(target, view, wanted);
         });
     });
 }
@@ -507,24 +473,6 @@ auto has_other_controller(const CRhinoMorphControl& original, std::span<const ON
     });
 }
 
-auto read_captive_links(rhino_object object, std::optional<rhino_uuid&> control, rhino_rows rows, auto project) noexcept -> rhino_status {
-    return values::boundary(
-        control,
-        [&](const rhino_rows& receiver) {
-            return object_at(object).and_then(controller_of).and_then([&](const CRhinoMorphControl& owner) {
-                return values::present(captive_ids_of(owner), values::Rhino_error::declined).transform([&](const ON_UuidList& held) {
-                    const auto address = values::identity_of(owner);
-                    const auto links = std::views::counted(held.Array(), held.Count()) | std::views::transform([document = address.document](ON_UUID id) {
-                        return rhino_captive_link{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value(), .reserved = {}};
-                    });
-                    values::deliver(receiver, std::invoke(project, links) | std::ranges::to<std::vector>());
-                    return address.id;
-                });
-            });
-        },
-        values::receiver_of(rows));
-}
-
 auto stage_captive(const CRhinoObject& source) -> std::expected<Staged_captive, values::Rhino_error> {
     return values::require(is_editable(source) && source.GripsOn() == 0, values::Rhino_error::declined).and_then([&] {
         std::unique_ptr<CRhinoObject> replacement{source.DuplicateRhinoObject()};
@@ -756,11 +704,21 @@ auto change_captives(const CRhinoMorphControl& control, std::vector<ON_UUID> ids
 }
 
 extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives) noexcept {
-    return read_captive_links(
-        object, borrowed(control), captives, [](auto links) static { return std::move(links) | std::views::filter(&rhino_captive_link::live) | std::views::transform(&rhino_captive_link::id); });
+    return values::boundary(
+        borrowed(control),
+        [&object](const rhino_rows& receiver) {
+            return object_at(object).and_then(controller_of).and_then([&receiver](const CRhinoMorphControl& owner) {
+                return values::present(captive_ids_of(owner), values::Rhino_error::declined).transform([&](const ON_UuidList& held) {
+                    const auto address = values::identity_of(owner);
+                    values::deliver(receiver, std::views::counted(held.Array(), held.Count()) | std::views::transform([document = address.document](ON_UUID id) {
+                        return rhino_captive{.id = std::bit_cast<rhino_uuid>(id), .live = live_object(document, id).has_value(), .reserved = {}};
+                    }) | std::ranges::to<std::vector>());
+                    return address.id;
+                });
+            });
+        },
+        values::receiver_of(captives));
 }
-
-extern "C" rhino_status rhino_captive_links_read(rhino_object object, rhino_uuid* control, rhino_rows links) noexcept { return read_captive_links(object, borrowed(control), links, std::identity{}); }
 
 extern "C" rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed) noexcept {
     return values::boundary(
