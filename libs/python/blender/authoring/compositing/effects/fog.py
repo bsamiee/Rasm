@@ -8,9 +8,8 @@ import bpy
 from expression import Ok, Some
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, depth_precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import antialiased, blurred
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.optics import camera_object, to_camera_space, view_ray
@@ -25,6 +24,7 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.views import camera_type
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -127,7 +127,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
         return Ok(set_alpha(mix(coverage, color, light), math("MULTIPLY_ADD", color["Alpha"], 1.0 - coverage, coverage)))
 
-    requested = staticmethod(depth_precise)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -137,7 +137,7 @@ fog: Final = CompositorEffect(
     category="Creative",
     mix=Mix.RESULT,
     synonyms=("atmosphere", "haze", "mist", "smog", "depth fog", "height fog", "ground fog", "aerial perspective", "scattering", "beer-lambert"),
-    check=Some(lambda _addon, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
+    check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, Some(placed.scene)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

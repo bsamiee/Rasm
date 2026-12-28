@@ -13,7 +13,6 @@ import bpy
 from expression import Error, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
-import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -27,8 +26,9 @@ from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import Entry
+from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.compositing.effects.entries import group_context, PlacedEffect
+from rasm.compositing.effects.graphs import effect_group
 from rasm.compositing.panels.effect_commands import Choice
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership
@@ -40,7 +40,6 @@ from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.rasters.color.processors import called
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
 
@@ -101,7 +100,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Equals(
         descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
     )
-    rows: EffectCatalog
+    catalog: EffectCatalog
 
     @cached_property
     def placing(self) -> Operator[StripChoice]:
@@ -115,13 +114,19 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         """Native choices from the actual sequencer scene, logging seed failures."""
-        return option.of_optional(context).bind(addon.log.logging_faults(self.standalone)).map(lambda rows: enum_items((row.kind, row.title, row.description) for row in rows)).default_value(())
+        return (
+            option
+            .of_optional(context)
+            .bind(addon.log.logging_faults(self.standalone))
+            .map(lambda found: enum_items((effect.kind, effect.title, effect.description) for effect in found))
+            .default_value(())
+        )
 
     def menu_drawn(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
         """Draws the scene's standalone effects after their seed and pass requirements resolve."""
-        for rows in addon.log.to_option(self.standalone(context)).to_list():
-            for row in rows:
-                Button(OperatorCall(self.placing, {"kind": row.kind}), text=row.title).draw(layout, context, addon)
+        for found in addon.log.to_option(self.standalone(context)).to_list():
+            for effect in found:
+                Button(OperatorCall(self.placing, {"kind": effect.kind}), text=effect.title).draw(layout, context, addon)
 
     def standalone(self, context: bpy.types.Context, /) -> Outcome[tuple[CompositorEffect, ...]]:
         """Returns effects available in the workspace's Sequencer scene."""
@@ -129,7 +134,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             struct_at(context, Strips.active.owner, bpy.types.SequenceEditor)
             .bind(lambda struct: owning_id(struct, bpy.types.Scene))
             .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
-            .bind(self.rows.standalone)
+            .bind(self.catalog.standalone)
         )
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[OperatorResult]:
@@ -139,7 +144,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 target: Outcome[tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip]] = Ok((scene, editor, strip))
             case _:
                 target = Error(Fault.of(Reason.ABSENT, call.context.workspace, member=ACTIVE_STRIP_PATH.partition(".")[2]))
-        offered = self.rows.offering(call.properties.kind)
+        offered = self.catalog.find(call.properties.kind)
 
         def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[OperatorResult]:
             scene, editor, strip = found
@@ -155,7 +160,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns strip group ownerships, placement command, its menu in the stock strip modifier add menu, and asset save command."""
         return (
-            *(strip_ownership(owner, holder) for row in self.rows.rows for owner in row.ownerships for holder in StripHolder),
+            *(strip_ownership(effect.ownership, holder) for effect in self.catalog.effects for holder in StripHolder),
             self.placing,
             self.menu,
             Append(target=SEQUENCER_MT_modifier_add, items=(Button(self.menu),)),
@@ -203,12 +208,20 @@ def placed_effect(
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
             return definition.install(addon.manifest.id, of=Some(scene), scope=held)
 
+        structure, namespace = effect.structure(record), addon.manifest.id
+        codec = PlacedEffect.stored(namespace, effect.record)
+
+        def filled(holder: CompositorStripHolder) -> Outcome[CompositorStripHolder]:
+            placed = PlacedEffect(effect=effect, scene=scene, owner=holder, namespace=namespace)
+            return placed.enter(effect.values(record)).bind(lambda _: placed.refresh()).map(lambda _: holder)
+
         return commit(
-            called(PyOpenColorIO.GetCurrentConfig, effect.kind)
-            .bind(lambda config: effect.grouped(addon, scene, record, config, scope=held))
+            group_context(scene, namespace)
+            .bind(lambda context: effect_group(effect, structure, context, scope=rollback))
             .bind(installed)
+            .bind(lambda group: codec.write(group, structure).map(lambda _: group))
             .bind(lambda group: placed_compositor(group, target, name=effect.title, scope=held))
-            .bind(lambda holder: effect.derive(addon, scene, holder).map(lambda _: holder)),
+            .bind(filled),
             rollback,
             scope,
         )

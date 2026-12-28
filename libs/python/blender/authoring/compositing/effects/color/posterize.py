@@ -8,9 +8,8 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.color.transforms import hsy
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import grayscale
 from rasm.datablocks.rna.enums import DescribedEnum

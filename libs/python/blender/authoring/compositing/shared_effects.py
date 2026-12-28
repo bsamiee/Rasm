@@ -1,46 +1,39 @@
 """Effects several scenes take from one of them, each scene keeping what was changed in it alone."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import chain, starmap
 from types import GenericAlias, MappingProxyType
 from typing import ClassVar
 
 import bpy
-from expression import Ok, Option, Some
+from expression import Ok, Option
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
-from rasm.compositing.effects.inputs import captured, input_sockets, regrouped, restored, snapshot
-from rasm.compositing.effects.presets import applied, recorded, Valued
-from rasm.compositing.effects.records import CompositorRecord, Entry
+from rasm.compositing.effects.catalog import EffectCatalog
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry
 from rasm.compositing.panels.layer_stack import LayerStackEditor
-from rasm.compositing.stacks.layers import LayerStack, TITLE
-from rasm.compositing.stacks.store import LayerStackService
-from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.rna.paths import prefixes
-from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.compositing.stacks.layers import LayerStack, NodeSource, TITLE
+from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
+from rasm.compositing.stacks.values import filled, structure, values
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
-from rasm.records.iterables import grouped
-from rasm.records.trees import Node
-from rasm.render.compositor_effects import COLOR_INPUT, Enabled
+from rasm.records.transactions import commit
+from rasm.render.compositor_effects import Enabled
 from rasm.render.sets.locks import ENTRY_LOCKS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class EffectValues[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True):
-    """Effects of a scene by name in stack order, its layer stack and the look picked for it, with every value a person can change."""
+    """Effects of a scene by name in stack order, the layer stack that runs with its evaluations, and the look picked for it, with every value a person can change."""
 
-    effects: Mapping[Name, Valued[Entry[R]]] = MappingProxyType({})
-    stack: Valued[LayerStack[R]] | None = None
+    effects: Mapping[Name, Entry[R]] = MappingProxyType({})
+    stack: LayerStack[R] | None = None
+    enables: frozenset[Enabled] = frozenset(Enabled)
     look: tuple[str, int] | None = None
 
 
@@ -66,32 +59,23 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Registers the stacks and looks a scene holds."""
         return (self.editor,)
 
+    @property
+    def catalog(self) -> EffectCatalog:
+        """Effects the scenes take."""
+        return self.editor.commands.catalog
+
     def stored(self, addon: Addon) -> RecordProperty[EffectValues]:
         """Names where a scene keeps the effects it last took."""
-        return RecordProperty.of(addon.manifest.id, self.key, msgspec.msgpack.Decoder(GenericAlias(EffectValues, (self.editor.stacks.rows.form,))))
+        return RecordProperty.of(addon.manifest.id, self.key, msgspec.msgpack.Decoder(GenericAlias(EffectValues, (self.catalog.form,))))
 
     # --- [READS]
 
     def read(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[EffectValues]:
         """Reads the effects, layer stack and look of a scene."""
-
-        def shown(name: Name, held: Valued[Entry]) -> Outcome[tuple[Name, Valued[Entry]]]:
-            return visible(addon, scene.compositor_effects[name], held.captured.default_with(lambda: snapshot({}))).map(lambda values: (name, msgspec.structs.replace(held, values=values)))
-
-        def stacked(service: LayerStackService) -> Outcome[Valued[LayerStack] | None]:
-            match service.head(scene):
-                case Ok((entry, tree)):
-                    values = captured(addon, entry).bind(partial(visible, addon, entry))
-                    enables = frozenset(flag for flag in Enabled if flag.descriptor.read(entry) is True)
-                    return combined(service.read(tree), values).map(lambda stack, held: Valued(stack, values=held, enables=enables))
-                case _:
-                    return Ok(None)
-
+        stack = self.editor.stacks(addon, scene).find().to_option().to_optional()
         return combined(
-            recorded(self.editor.stacks.rows, addon, scene).bind(lambda held: accumulated(starmap(shown, held.items()))),
-            self.editor.stacks.bound(addon).bind(stacked),
-            self.editor.looking.read(addon, scene).map(lambda pick: (pick.look, pick.strength)),
-        ).map(lambda effects, stack, look: EffectValues(effects=dict(effects), stack=stack, look=look))
+            self.editor.commands.on(addon, scene).read(), Ok(None) if stack is None else stack.read(), self.editor.looking.read(addon, scene).map(lambda pick: (pick.look, pick.strength))
+        ).map(lambda effects, layers, look: EffectValues(effects=effects, stack=layers, enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner), look=look))
 
     def remembered(self, addon: Addon, source: bpy.types.Scene, target: bpy.types.Scene) -> Outcome[None]:
         """Counts what a scene holds as taken from `source`, for a copy of the whole scene, which brings its effects along."""
@@ -113,80 +97,47 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """
 
         def onto(held: EffectValues, target: bpy.types.Scene) -> Outcome[EffectCopy]:
-            return combined(self.read(addon, target), self.stored(addon).read(target)).bind(
-                lambda current, taken: self._written(addon, (source, held), (target, current), taken_or_matching(taken, held, current) if keep_changes else current)
-            )
+            def joined(current: EffectValues, stored: Option[EffectValues]) -> Outcome[EffectCopy]:
+                taken = taken_or_matching(stored, held, current) if keep_changes else current
+                shared = ((name, taken.effects.get(name, current.effects[name]), entry, current.effects[name]) for name, entry in held.effects.items() if name in current.effects)
+                entries = accumulated(joined_entry(self.catalog, prior, entry, own).map(lambda found, name=name: (name, found)) for name, prior, entry, own in shared)
+                return combined(entries.map(dict[Name, Entry]), joined_stack(self.catalog, taken.stack, held.stack, current.stack)).bind(
+                    lambda effects, stack: self._written(addon, (source, held), (target, current), taken, effects, stack)
+                )
+
+            return combined(self.read(addon, target), self.stored(addon).read(target)).bind(joined)
 
         return tuple(self.read(addon, source).bind(partial(onto, target=target)) for target in targets if target != source)
 
-    def _written(self, addon: Addon, source: tuple[bpy.types.Scene, EffectValues], target: tuple[bpy.types.Scene, EffectValues], taken: EffectValues, /) -> Outcome[EffectCopy]:
+    def _written(
+        self, addon: Addon, source: tuple[bpy.types.Scene, EffectValues], target: tuple[bpy.types.Scene, EffectValues], taken: EffectValues, shared: Mapping[Name, Entry], stack: LayerStack | None, /
+    ) -> Outcome[EffectCopy]:
         (origin, held), (scene, current) = source, target
-        rows, own = self.editor.stacks.rows, current.effects
-        following = {
-            name: value if name not in own else merged(taken.effects.get(name, own[name]), value, own[name]) for name, value in held.effects.items() if name in own or name not in taken.effects
-        }
+        own, effects = current.effects, self.editor.commands.on(addon, scene)
+        following = {name: shared.get(name, entry) for name, entry in held.effects.items() if name in own or name not in taken.effects}
         arranged = tuple(filter(following.__contains__, own)) == tuple(filter(following.__contains__, taken.effects))
         recipe = following if arranged else {name: following[name] for name in dict.fromkeys((*own, *following)) if name in following}
         dropped = tuple(name for name, value in own.items() if name not in held.effects and value == taken.effects.get(name))
-        stack = self._followed_stack(taken.stack, held.stack, current.stack)
+        enables = joined_flags(taken.enables, held.enables, current.enables)
         look = held.look if current.look == taken.look else current.look
         rewritten = any(value != own.get(name) for name, value in recipe.items()) or tuple(filter(own.__contains__, recipe)) != tuple(filter(recipe.__contains__, own))
-
-        def effected(locks: Mapping[Name, frozenset[str]]) -> Outcome[None]:
-            return applied(rows, addon, scene, recipe, locks=locks) if rewritten else Ok(None)
-
-        changed = rewritten or bool(dropped) or stack != current.stack or look != current.look
+        restacked = stack is not None and (stack != current.stack or enables != current.enables)
+        stacks = partial(self.editor.stacks, addon)
         return (
             ENTRY_LOCKS
             .read(addon, scene)
-            .bind(lambda locks: effected(locks.held))
-            .bind(lambda _: accumulated(rows.removed(addon, scene, name) for name in dropped))
-            .bind(lambda _: Ok(None) if stack is None or stack == current.stack else self._stacked(addon, origin, scene, current.stack, stack))
-            .bind(lambda _: Ok(None) if look is None or look == current.look else self._picked(addon, scene, look))
+            .bind(lambda locks: effects.write(recipe, locks=locks.held) if rewritten else Ok(False))
+            .bind(lambda _: accumulated(map(effects.remove, dropped)))
+            .bind(lambda _: copy_layers(stacks(origin), stacks(scene), stack, enables) if stack is not None and restacked else Ok(None))
+            .bind(lambda _: Ok(False) if look is None or look == current.look else self.editor.pick(addon, scene, *look))
             .bind(lambda _: self.stored(addon).write(scene, held))
             .map(
                 lambda _: EffectCopy(
-                    changed=changed,
+                    changed=rewritten or bool(dropped) or restacked or look != current.look,
                     kept=(*(name for name, value in recipe.items() if value != held.effects[name]), *((TITLE,) if stack is not None and held.stack is not None and stack != held.stack else ())),
                 )
             )
         )
-
-    # --- [STACKS]
-
-    @staticmethod
-    def _followed_stack(taken: Valued[LayerStack] | None, source: Valued[LayerStack] | None, own: Valued[LayerStack] | None, /) -> Valued[LayerStack] | None:
-        match source, own:
-            case Valued() as held, Valued() as kept:
-                return merged(kept if taken is None else taken, held, kept)
-            case Valued(), None:
-                return source if taken is None else None
-            case _:
-                return own if own is None or own != taken else Valued(LayerStack())
-
-    def _stacked(self, addon: Addon, source: bpy.types.Scene, scene: bpy.types.Scene, own: Valued[LayerStack] | None, stack: Valued[LayerStack], /) -> Outcome[None]:
-        """Gives a scene its own copy of the source's stack where the layers differ, then writes every value."""
-
-        def layered(service: LayerStackService) -> Outcome[bpy.types.SceneCompositorEffect]:
-            prior = service.head(scene).map(lambda pair: (pair[1],)).default_value(())
-            if own is not None and stack.structure == own.structure:
-                return service.head(scene).map(lambda pair: pair[0])
-            if not stack.structure.layers:
-                return service.head(scene).bind(lambda pair: service.reconciled(scene, pair[1], bpy.context, record=Some(stack.structure)).map(lambda _: pair[0]))
-            return service.head(source).bind(lambda pair: service.switched(scene, pair[1], bpy.context)).bind(lambda _: remove_ids(prior)).bind(lambda _: service.head(scene)).map(lambda pair: pair[0])
-
-        def valued(entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-            return combined(stack.captured.map(partial(restored, addon, entry)).default_value(Ok(False)), Enabled.write(entry, stack.enables)).map(lambda *_: None)
-
-        with bpy.context.temp_override(scene=scene):
-            return self.editor.stacks.bound(addon).bind(layered).bind(valued)
-
-    def _picked(self, addon: Addon, scene: bpy.types.Scene, look: tuple[str, int], /) -> Outcome[None]:
-        """Shows the look a stack came from without applying its preset over the stack."""
-        guard = self.editor.picking_guard
-        with ExitStack() as scope:
-            scope.callback(guard.reset, guard.set(True))
-            return self.editor.looking.read(addon, scene).bind(lambda pick: write(pick, {"look": look[0], "strength": look[1]})).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -197,21 +148,55 @@ def followed[K: Hashable, V](taken: Mapping[K, V], source: Mapping[K, V], own: M
     return {key: held[key] for key in dict.fromkeys((*source, *own)) for held in (source if (key in own) == (key in taken) and (key not in own or own[key] == taken[key]) else own,) if key in held}
 
 
-def merged[T](taken: Valued[T], source: Valued[T], own: Valued[T], /) -> Valued[T]:
-    """Joins two later states of one effect input by input, a curve or ramp whole."""
-    states = (taken, source, own)
-    branches = followed(*(branched(state) for state in states))
-    enables = followed(*({flag: flag in state.enables for flag in Enabled} for state in states))
-    return Valued(
-        source.structure if own.structure == taken.structure else own.structure,
-        values=regrouped(snapshot({}), dict(chain.from_iterable(branches.values()))),
-        enables=frozenset(flag for flag, enabled in enables.items() if enabled),
-    )
+def joined_flags(taken: Iterable[Enabled] | None, source: Iterable[Enabled] | None, own: Iterable[Enabled] | None, /) -> frozenset[Enabled]:
+    """Joins two later states of the evaluations that run an effect, one by one."""
+    states = (frozenset(Enabled if state is None else state) for state in (taken, source, own))
+    return frozenset(flag for flag, enabled in followed(*({flag: flag in state for flag in Enabled} for state in states)).items() if enabled)
 
 
-def branched(state: Valued[object], /) -> dict[str, tuple[tuple[str, Node[Value, str, str]], ...]]:
-    """Groups captured values by the input they belong to."""
-    return grouped((prefixes(path)[0], (path, node)) for path, node in state.captured.map(lambda values: values.tree.rows).default_value(()) if path)
+def joined_entry(catalog: EffectCatalog, taken: Entry, source: Entry, own: Entry, /) -> Outcome[Entry]:
+    """Joins two later states of one effect control by control, a curve or ramp whole. An effect exchanged for another kind goes whole."""
+    if len({type(state.record) for state in (taken, source, own)}) > 1:
+        return Ok(source if own == taken else own)
+
+    def joined(effect: CompositorEffect) -> Outcome[Entry]:
+        shape = effect.structure(source if effect.structure(own) == effect.structure(taken) else own)
+        held = effect.filled(shape, followed(*(effect.values(state) for state in (taken, source, own))))
+        return held.map(lambda entry: msgspec.structs.replace(entry, enables=joined_flags(taken.enables, source.enables, own.enables)))
+
+    return catalog.find(type(own.record)).bind(joined)
+
+
+def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: LayerStack | None, own: LayerStack | None, /) -> Outcome[LayerStack | None]:
+    """Joins two later states of a layer stack input by input, one removed on either side staying away unless it was changed on the other."""
+    if source is None:
+        return Ok(own if own is None or own != taken else LayerStack())
+    if own is None:
+        return Ok(source if taken is None else None)
+    states = (own if taken is None else taken, source, own)
+
+    def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, object], ...]) -> Outcome[LayerStack]:
+        before, theirs, ours = shapes
+        return filled(theirs if ours == before else ours, followed(*held), catalog)
+
+    return combined(accumulated(structure(state, catalog) for state in states), accumulated(values(state, catalog) for state in states)).bind(joined)
+
+
+def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, enables: frozenset[Enabled], /) -> Outcome[None]:
+    """Gives a scene these layers in a stack of its own, a layer it lacks with its source node as the other scene has it."""
+
+    def written(held: PlacedStack, origin: PlacedStack | None, rollback: ExitStack) -> Outcome[bool]:
+        def noded(tree: bpy.types.NodeTree, prior: LayerStack, sources: bpy.types.NodeTree | None) -> Outcome[tuple[bool, ...]]:
+            known = frozenset(layer.key for layer in prior.layers)
+            fresh = tuple(layer.node for layer in stack.layers if isinstance(layer.source, NodeSource) and layer.key not in known)
+            return accumulated(copy_node(sources, tree, key, key, held.namespace, scope=rollback) for key in (() if sources is None else fresh))
+
+        nodes = combined(held.tree, held.structure(), Ok(None) if origin is None else origin.tree).bind(noded)
+        return nodes.bind(lambda _: held.write(stack, scope=rollback)).bind(lambda _: Enabled.write(held.owner, enables))
+
+    with ExitStack() as rollback:
+        placed = target.find().map(Ok).default_with(lambda _: target.add(scope=rollback))
+        return commit(placed.bind(lambda held: written(held, source.find().to_option().to_optional(), rollback)).map(lambda _: None), rollback)
 
 
 def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: EffectValues, /) -> EffectValues:
@@ -219,16 +204,6 @@ def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: Ef
     return taken.default_with(
         lambda: msgspec.structs.replace(own, effects={name: value for name, value in own.effects.items() if name in source.effects}, stack=None if source.stack is None else own.stack)
     )
-
-
-def visible(addon: Addon, entry: bpy.types.SceneCompositorEffect, values: Snapshot, /) -> Outcome[Snapshot]:
-    """Leaves out the entering image and the inputs a scene writes itself."""
-
-    def filtered(keys: KeyedTree) -> Snapshot:
-        shown = frozenset(key for key, socket in input_sockets(keys).items() if key != COLOR_INPUT.key and not socket.hide_in_modifier)
-        return regrouped(values, {path: node for path, node in values.tree.rows if not shown.isdisjoint(prefixes(path)[:1])})
-
-    return KeyedTree.used_by(entry, addon.manifest.id).map(filtered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

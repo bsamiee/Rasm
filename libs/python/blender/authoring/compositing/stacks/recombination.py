@@ -1,159 +1,139 @@
-"""Beauty recombination from render pass lobes or light groups."""
+"""Beauty added up again from the light passes or light groups of a view layer, each under a gain of its own."""
 
 from collections.abc import Callable, Mapping
 import functools
-from typing import Final, Self
+from typing import Annotated, Self
 
-import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok, option
 import msgspec
 
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.values import Expr, math, mix, set_alpha
+from rasm.compositing.keys import keyed
+from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.panels import Interface, InterfacePanel
-from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
+from rasm.records.fields import Identifier, Unit
 from rasm.records.structs import Case
 from rasm.render.files.nodes import OutputPorts
 from rasm.render.view_layers.passes import EMISSION, ENVIRONMENT, Family, lobed, OCCLUSION, PassFlags, PassRequest
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-GAIN: Final = Socket(key="gain", kind=bpy.types.NodeSocketFloat, min_value=-32.0, max_value=32.0)
-STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloatFactor, description="Ambient occlusion strength over family light", default_value=1.0)
-TINT: Final = Socket(key="tint", kind=bpy.types.NodeSocketColor, description="Color multiplying group light", default_value=(1.0, 1.0, 1.0, 1.0))
-OCCLUSION_PANEL: Final[Identifier] = "occlusion"
-GROUP: Final[Identifier] = "group"
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type LightPass = Family | Descriptor
-type TermFilter = Callable[[Identifier, Expr, Option[Family], Expr, Mapping[str, str]], Expr]
+type TermFilter = Callable[[Identifier, Expr, Family | None, Expr, Mapping[str, str]], Expr]
 type Recombination = Lobes | LightGroups
+type Gain = Annotated[float, msgspec.Meta(ge=-32.0, le=32.0, description="Light in stops", extra={"usual": (-3.0, 3.0)})]
 
-TERMS: Final[tuple[tuple[Identifier, LightPass, str], ...]] = (
-    *((member.label.lower(), member, f"{member.label} light gain") for member in Family),
-    ("emission", EMISSION, "Gain of emitters seen by camera"),
-    ("environment", ENVIRONMENT, "Gain of background seen by camera, dropped under transparent film"),
-)
+
+class LightTerm(msgspec.Struct, frozen=True, kw_only=True):
+    """Light added to the beauty under a gain."""
+
+    use: PanelToggle = True
+    gain: Input[Gain] = 0.0
+
+    def gained(self, light: Expr, /) -> Expr:
+        """Scales light by the gain, to nothing while the term is off."""
+        return light * (math("POWER", 2.0, self.gain) * self.use)
+
+
+class Occlusion(msgspec.Struct, frozen=True, kw_only=True):
+    """Ambient occlusion over the light that surfaces reflect."""
+
+    use: PanelToggle = False
+    strength: Input[Unit] = 1.0
+
+
+class LightGroup(LightTerm, frozen=True, kw_only=True):
+    """Light of one light group of the view layer."""
+
+    name: Annotated[str, Fixed]
+    tint: Annotated[Input[tuple[float, float, float]], msgspec.Meta(description="Color multiplying the light", extra={"color": True})] = (1.0, 1.0, 1.0)
+    key: Annotated[str, Fixed] = ""
 
 
 class Lobes(Case, frozen=True, kw_only=True):
-    """Light passes rebuilt under one gain per summed term and ambient occlusion, each term's panel toggling it."""
+    """Light passes of each kind of surface response, with ambient occlusion over them."""
+
+    diffuse: LightTerm = LightTerm()
+    glossy: LightTerm = LightTerm()
+    transmission: LightTerm = LightTerm()
+    volume: LightTerm = LightTerm()
+    emission: LightTerm = LightTerm()
+    environment: LightTerm = LightTerm()
+    occlusion: Occlusion = Occlusion()
 
 
 class LightGroups(Case, frozen=True, kw_only=True):
-    """Light-group passes summed under group gains and tints, one panel per group in order."""
+    """Light groups of the view layer, each with a tint."""
 
-    groups: tuple[str, ...] = ()
+    groups: tuple[LightGroup, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Gives each new group a key of its own."""
+        msgspec.structs.force_setattr(self, "groups", keyed(self.groups, lambda _: "group"))
+
+    def synced(self, names: tuple[str, ...], /) -> Self:
+        """Returns the groups of a view layer in its order, those it already had with their gain and tint. One new name in the place of a lost one is a rename."""
+        held = {group.name: group for group in self.groups}
+        lost, new = tuple(name for name in held if name not in names), tuple(name for name in names if name not in held)
+        renamed = {new[0]: held[lost[0]]} if len(lost) == len(new) == 1 and tuple(held).index(lost[0]) == names.index(new[0]) else {}
+        return msgspec.structs.replace(self, groups=tuple(held.get(name) or (msgspec.structs.replace(renamed[name], name=name) if name in renamed else LightGroup(name=name)) for name in names))
 
 
 class Recombined(Case, frozen=True, kw_only=True):
-    """View layer's light passes or light groups recombined into beauty."""
+    """Beauty of a view layer added up from its light passes or light groups."""
 
     layer: str
     recombination: Recombination = Lobes()
 
-    @property
-    def interface(self) -> Interface:
-        """Gain panels of the summed terms, each panel's toggle keeping its term."""
+    def requested(self, flags: PassFlags, /) -> PassRequest:
+        """Asks for every pass the sum reads, or for Cycles with light groups."""
         match self.recombination:
             case Lobes():
-                return Interface(
-                    panels=(
-                        *(
-                            InterfacePanel.of(key, Interface(inputs=(msgspec.structs.replace(GAIN, description=f"{description} in stops"),)), description=description, toggle=Some(True))
-                            for key, _, description in TERMS
-                        ),
-                        InterfacePanel.of(OCCLUSION_PANEL, Interface(inputs=(STRENGTH,)), description="Ambient occlusion over family light", toggle=Some(False)),
-                    )
-                )
-            case LightGroups(groups=groups):
-                return Interface(
-                    panels=tuple(
-                        InterfacePanel.of(
-                            item_key(GROUP, index),
-                            Interface(inputs=(msgspec.structs.replace(GAIN, description="Group light in stops"), TINT)),
-                            name=name,
-                            description="View layer light group",
-                            toggle=Some(True),
-                        )
-                        for index, name in enumerate(groups, 1)
-                    )
-                )
-
-    def requested(self, flags: PassFlags) -> PassRequest:
-        """Requests every family, term, and occlusion pass flag, or Cycles for light groups."""
-        match self.recombination:
-            case Lobes():
-                return PassRequest(layer=self.layer, passes=frozenset(flag.path for flag in flags.lobes | {held for _, held, _ in TERMS if isinstance(held, Descriptor)} | {OCCLUSION}))
+                return PassRequest(layer=self.layer, passes=frozenset(flag.path for flag in flags.lobes | {EMISSION, ENVIRONMENT, OCCLUSION}))
             case LightGroups():
                 return PassRequest(layer=self.layer, engines=frozenset({"CYCLES"}))
 
-    def synced(self, names: tuple[str, ...]) -> Self:
-        """Holds the given light group names in order."""
-        match self.recombination:
-            case LightGroups():
-                return msgspec.structs.replace(self, recombination=LightGroups(groups=names))
-            case Lobes():
-                return self
+    def recombined(self, render: Expr, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: TermFilter | None = None, *, transparent: bool = False) -> Outcome[Expr]:
+        """Adds the terms up, each filtered before its gain, every control of the recombination reading its socket.
 
-    def recombined(
-        self, outer: Callable[[Identifier], Expr], render: Expr, scene: bpy.types.Scene, offered: OutputPorts, flags: PassFlags, lobe: NodeGroup, filtered: Option[TermFilter] = NOTHING
-    ) -> Outcome[Expr]:
-        """Recombine the passes with the layer's original alpha, filtering each term before gain and omitting the environment for transparent film."""
+        Returns:
+            The sum under the alpha of the layer, the environment left out for a transparent film, or a fault for a pass the layer lacks.
+        """
         sockets = {name: render.at(*port) for name, port in offered.items()}
         identifiers = {name: identifier for name, (identifier, _) in offered.items()}
 
         def socket(name: str) -> Outcome[Expr]:
             return option.of_optional(sockets.get(name)).to_result_with(functools.partial(Fault.of, Reason.ABSENT, tuple(offered), member=name))
 
-        def guided(key: Identifier, source: Expr, family: Option[Family] = NOTHING) -> Expr:
-            return filtered.map(lambda term: term(key, source, family, render, identifiers)).default_value(source)
+        def cleaned(key: Identifier, source: Expr, family: Family | None = None) -> Expr:
+            return source if filtered is None else filtered(key, source, family, render, identifiers)
 
-        def gained(key: Identifier, source: Expr) -> Expr:
-            return source * (math("POWER", 2.0, outer(item_key(key, GAIN.key))) * outer(key))
-
-        def total(terms: tuple[Expr, ...], requested: Identifier) -> Outcome[Expr]:
+        def total(terms: tuple[Expr, ...], requested: str) -> Outcome[Expr]:
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
-        def finished(color: Outcome[Expr]) -> Outcome[Expr]:
-            return combined(socket("Alpha"), color).map(lambda alpha, rgb: set_alpha(rgb, alpha))
+        def surfaces(held: Lobes) -> Outcome[Expr]:
+            families = {member: item_key(member.label.lower()) for member in Family}
+            lit = tuple(getattr(held, key).gained(cleaned(key, source, member)) for member, key in families.items() for source in lobed(flags.families[member], sockets, lobe).to_list())
+            direct = (("emission", EMISSION, held.emission), *(() if transparent else (("environment", ENVIRONMENT, held.environment),)))
+            seen = accumulated(socket(flag.prop.name).map(lambda source: term.gained(cleaned(key, source))) for key, flag, term in direct)
+
+            def occluded(light: Expr, others: tuple[Expr, ...], cover: Expr) -> Expr:
+                strength = math("MULTIPLY", held.occlusion.use, held.occlusion.strength)
+                return sum(others, mix(strength, light, cover, blend="MULTIPLY"))
+
+            return combined(total(lit, ", ".join(families.values())), seen, socket(OCCLUSION.prop.name).map(functools.partial(cleaned, "occlusion"))).map(occluded)
 
         match self.recombination:
-            case Lobes():
-                kept = tuple((key, held) for key, held, _ in TERMS if not (held is ENVIRONMENT and scene.render.film_transparent))
-                families = tuple((key, held) for key, held in kept if isinstance(held, Family))
-
-                def lobes(held: tuple[Expr, ...]) -> Outcome[Expr]:
-                    *other, occlusion = held
-                    lighting = tuple(gained(key, guided(key, source, Some(family))) for key, family in families for source in lobed(flags.families[family], sockets, lobe).to_list())
-                    strength = math("MULTIPLY", outer(OCCLUSION_PANEL), outer(item_key(OCCLUSION_PANEL, STRENGTH.key)))
-                    return finished(total(lighting, ", ".join(key for key, _ in families)).map(lambda lit: sum(other, mix(strength, lit, occlusion, blend="MULTIPLY"))))
-
-                terms = (socket(held.prop.name).map(lambda node: gained(key, guided(key, node))) for key, held in kept if isinstance(held, Descriptor))
-                occluded = socket(OCCLUSION.prop.name).map(lambda node: guided(OCCLUSION_PANEL, node))
-                return accumulated((*terms, occluded)).bind(lobes)
-
+            case Lobes() as lobes:
+                color = surfaces(lobes)
             case LightGroups(groups=groups):
-
-                def grouped(found: tuple[Expr, ...]) -> Outcome[Expr]:
-                    return finished(
-                        total(
-                            tuple(
-                                gained(item_key(GROUP, index), mix(1.0, guided(name, source), outer(item_key(GROUP, index, TINT.key)), blend="MULTIPLY"))
-                                for index, (name, source) in enumerate(zip(groups, found, strict=True), 1)
-                            ),
-                            "groups",
-                        )
-                    )
-
-                return accumulated(socket(f"Combined_{name}") for name in groups).bind(grouped)
+                color = accumulated(socket(f"Combined_{group.name}").map(lambda source: group.gained(mix(1.0, cleaned(group.name, source), group.tint, blend="MULTIPLY"))) for group in groups).bind(
+                    functools.partial(total, requested="light groups")
+                )
+        return combined(socket("Alpha"), color).map(lambda alpha, rgb: set_alpha(rgb, alpha))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TERMS", "LightGroups", "LightPass", "Lobes", "Recombination", "Recombined", "TermFilter"]
+__all__ = ["LightGroup", "LightGroups", "LightTerm", "Lobes", "Occlusion", "Recombination", "Recombined", "TermFilter"]

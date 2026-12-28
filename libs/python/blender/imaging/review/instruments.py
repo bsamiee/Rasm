@@ -9,9 +9,8 @@ from expression import Ok, option
 import msgspec
 
 from rasm.compositing.color.transforms import extreme
-from rasm.compositing.effects.graph_inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
 from rasm.compositing.operations.filters import antialiased, percentile, statistic
 from rasm.compositing.operations.masks import centered_stroke, luminance, Mask
@@ -25,6 +24,7 @@ from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,7 +75,7 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
 
         return luminance(inputs.config, source).map(contoured)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [MATTE]
@@ -104,9 +104,9 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             covered = self.hatch.over(vector_math("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
             return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
 
-        return self.mask.coverage(source, inputs.input(FRAME_ASPECT), inputs.input(FRAME_SCALE), inputs.config).map(shown)
+        return self.mask.coverage(source, inputs.frame.aspect, inputs.frame.scale, inputs.config).map(shown)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [DIFFERENCE]
@@ -143,7 +143,7 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
         plate = clamp(vector_math("MULTIPLY_ADD", change, switch(self.auto_gain.use, self.gain, measured), midpoint))
         return Ok(set_alpha(plate, math("MAXIMUM", before["Alpha"], after["Alpha"]), mask=True))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

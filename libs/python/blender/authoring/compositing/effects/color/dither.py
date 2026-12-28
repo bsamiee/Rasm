@@ -16,10 +16,9 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.color.display import displayed_frame
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, Mix
+from rasm.compositing.effects.entries import placed_effects, PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -42,6 +41,7 @@ from rasm.render.capture.results import Finish
 from rasm.render.compositor_effects import Enabled
 from rasm.render.files.written import Written
 from rasm.render.formats import OutputFormat
+from rasm.render.view_layers.passes import PassRequest
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -103,15 +103,15 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
 
         return space_item(inputs.config, PyOpenColorIO.ROLE_DATA).map(noised)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def output_codes(_addon: Addon, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
+def output_codes(placed: PlacedEffect, /) -> Outcome[Mapping[Identifier, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
-    written = OutputFormat.stored(scene.render.image_settings)
+    written = OutputFormat.stored(placed.scene.render.image_settings)
     return Ok({STEP.key: written.code_step, STRAIGHT.key: written.rounds_straight})
 
 
@@ -160,8 +160,8 @@ def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> 
             case _:
                 return Ok(None)
 
-    rendered = (entry for entry in dither.entries(addon, scene) if getattr(entry, Enabled.RENDER))
-    return accumulated(dither.read(addon, entry).map(lambda held: held.record) for entry in rendered).bind(copied)
+    found = accumulated(held.read() for held in placed_effects(scene, dither, addon.manifest.id))
+    return found.map(lambda held: tuple(entry.record for entry in held if entry.enables is not None and Enabled.RENDER in entry.enables)).bind(copied)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

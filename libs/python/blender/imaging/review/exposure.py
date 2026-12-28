@@ -28,9 +28,9 @@ from rasm.addons.screens.quads import QuadEdit, QuadHandles
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
-from rasm.compositing.effects.inputs import entered, entry_value
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog
+from rasm.compositing.effects.declaration import CompositorEffect
+from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.updates import when_updated
@@ -239,7 +239,7 @@ MEASUREMENTS: Final = Resource[Measurements](made=lambda _addon: nullcontext(Mea
 class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Meters the input of the `exposure` effect into its `stops`, or keeps them at what a viewport shows."""
 
-    rows: SceneEffects
+    catalog: EffectCatalog
     exposure: CompositorEffect
     stops: Identifier
     gain: Gain
@@ -325,7 +325,11 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
             return (
                 metering.meter
                 .stops(config, file.pixels, working=file.colorspace)
-                .bind(lambda measured: measured.map(lambda stops: entered(addon, entry, {self.stops: stops + metering.bias})).default_value(Ok(False)))
+                .bind(
+                    lambda measured: measured.map(
+                        lambda stops: PlacedEffect(effect=self.exposure, scene=scene, owner=entry, namespace=addon.manifest.id).enter({self.stops: stops + metering.bias})
+                    ).default_value(Ok(False))
+                )
                 .map(lambda changed: Some(self.title) if changed else NOTHING)
             )
 
@@ -334,15 +338,13 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     def stepped(self, addon: Addon, handle: IdReference[bpy.types.Scene], token: object) -> Outcome[Option[str]]:
         """Moves the first shown entry toward the agreed reading while the scene still follows its viewport."""
 
-        def nudge(entry: bpy.types.SceneCompositorEffect, offset: float, /) -> Outcome[Option[str]]:
-            return (
-                entry_value(addon, entry, self.stops)
-                .bind(lambda held: converted_value(float, self.stops, held))
-                .bind(lambda stops: entered(addon, entry, {self.stops: stops + offset}).map(lambda _: NOTHING))
-            )
+        def nudge(held: PlacedEffect, offset: float, /) -> Outcome[Option[str]]:
+            stops = held.values().bind(lambda values: converted_value(float, self.stops, values.get(self.stops)))
+            return stops.bind(lambda now: held.enter({self.stops: now + offset})).map(lambda _: NOTHING)
 
         def move(target: float, scene: bpy.types.Scene, metering: Metering) -> Outcome[Option[str]]:
-            entry = next((held for held in self.exposure.entries(addon, scene) if held.enable_for_preview), None)
+            placed = placed_effects(scene, self.exposure, addon.manifest.id)
+            entry = next((held for held in placed if Enabled.PREVIEW in (held.enabled().default_value(None) or ())), None)
             if entry is None or not metering.use_follow:
                 return Ok(NOTHING)
             follow = metering.follow
@@ -359,7 +361,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     @cached_property
     def chain(self) -> ColorChain:
         """The effects a viewport shows besides the exposure."""
-        return ColorChain(rows=self.rows, kinds=frozenset(row.kind for row in self.rows.rows) - {self.exposure.kind}, enabled=Enabled.PREVIEW)
+        return ColorChain(catalog=self.catalog, kinds=frozenset(self.catalog.keyed) - {self.exposure.kind}, enabled=Enabled.PREVIEW)
 
     @cached_property
     def inverses(self) -> PictureFeed[int, ColorState, PyOpenColorIO.CPUProcessor]:

@@ -15,13 +15,12 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
 from rasm.compositing.color.luts import tabled, TILES
 from rasm.compositing.color.tone_curves import Hable, Logarithmic, PiecewisePower, Reinhard, Rendering, Sigmoid
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch
@@ -174,20 +173,22 @@ def scene_white(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> 
     )
 
 
-def measure_scene_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def measure_scene_white(placed: PlacedEffect[ToneCurve], file: ImageFile, /) -> Outcome[bool]:
     """Measure scene white in the picture entering the curve."""
-    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: tone_curve.revised(addon, scene, entry, lambda record: record.whitened(stops)))
+    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: placed.change(lambda record: record.whitened(stops)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-tone_curve: Final = CompositorEffect(
-    ToneCurve,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("tone curve", "tonemap", "filmic", "sigmoid", "drago", "reinhard", "hable", "uncharted", "piecewise", "rolloff", "highlights", "shoulder", "toe"),
-    main=("sigmoid", "contrast"),
-    registers=(READ.measuring(measure_scene_white),),
+tone_curve: Final = READ.measuring(
+    CompositorEffect(
+        ToneCurve,
+        mix=Mix.STRAIGHT,
+        pointwise=True,
+        synonyms=("tone curve", "tonemap", "filmic", "sigmoid", "drago", "reinhard", "hable", "uncharted", "piecewise", "rolloff", "highlights", "shoulder", "toe"),
+        main=("sigmoid", "contrast"),
+    ),
+    measure_scene_white,
 )
 neutral: Final = CompositorEffect(KhronosPBRNeutral, mix=Mix.STRAIGHT, pointwise=True, synonyms=("neutral", "khronos", "pbr neutral", "tonemap", "gltf", "commerce"))
 photoreceptor: Final = CompositorEffect(Photoreceptor, mix=Mix.RESULT, synonyms=("photoreceptor", "reinhard", "devlin", "tonemap", "adaptation", "hdr"), usual=(-2.0, 2.0))

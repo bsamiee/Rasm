@@ -23,10 +23,10 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.screens.image_editor import shown_image
 from rasm.addons.screens.quads import PickPoint, rectangle_picker
-from rasm.compositing.effects.entries import EXECUTING, Named
-from rasm.compositing.effects.inputs import grouped
-from rasm.compositing.effects.installation import VIEWER
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
+from rasm.compositing.effects.entries import EXECUTING, PlacedEffect, VIEWER
+from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.compositing.preparation.graph import captured_input
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdReference
@@ -53,24 +53,24 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Measure(Protocol):
+class Measure[R: CompositorRecord](Protocol):
     """Read of an entry's entering frame writing what it measures into the entry, its name titling the undo step."""
 
     __name__: str
 
-    def __call__(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile, /) -> Outcome[bool]:
+    def __call__(self, placed: PlacedEffect[R], file: ImageFile, /) -> Outcome[bool]:
         """Measures the frame into the entry."""
         ...
 
 
-class ViewTarget(Named):
+class ViewTarget(EffectForm):
     """Entry and group output to inspect."""
 
     node: Annotated[str, bpy.props.StringProperty(name="Node", description="Group node key holding the output", default=INPUTS)]
     socket: Annotated[str, bpy.props.StringProperty(name="Socket", description="Output socket key", default=COLOR_INPUT.key)]
 
 
-class PickedSpot(PickPoint, Named):
+class PickedSpot(PickPoint, EffectForm):
     """Entry, and the spot of the shown render that sets it."""
 
     radius: Annotated[int, bpy.props.IntProperty(name="Sample Radius", description="Pixels sampled each side of pick", min=0, max=3, default=2)]
@@ -106,18 +106,19 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         self,
         addon: Addon,
         scene: bpy.types.Scene,
-        entry: bpy.types.SceneCompositorEffect,
+        name: str,
         consume: Callable[[Addon, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]],
         region: Option[Rectangle] = NOTHING,
         *,
         native: bool = False,
     ) -> Outcome[None]:
         """Captures the entry input and delivers working-space pixels or the original encoded samples."""
+        entry = scene.compositor_effects[name]
 
         def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
             held, deferred = self._pending[addon]
             handle = IdReference.of(scene)
-            pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
+            pending = held[handle] = PendingRead(name=name, encoding=encoding, region=region, consume=consume)
             deferred(handle, pending, file)
 
         def prepared(config: PyOpenColorIO.Config, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
@@ -130,7 +131,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return combined(
             called(PyOpenColorIO.GetCurrentConfig, entry.name),
-            grouped(entry).bind(lambda tree: (keyed_nodes := KeyedTree.of(tree, addon.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
+            KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: keys.socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keys, source))),
         ).bind(lambda config, nodes: prepared(config, *nodes))
 
     def _delivered(self, addon: Addon, handle: IdReference[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
@@ -158,41 +159,42 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return option.of_optional(held.get(handle)).filter(lambda current: current is pending).map(consumed).default_value(Ok(NOTHING))
 
-    def measuring(self, measure: Measure, /, *, icon: "rna_enums.IconItems | None" = None, condition: Condition | None = None, native: bool = False) -> Operator[Named]:
-        """Builds the command measuring the named entry's entering frame, available while no render runs and the condition holds."""
+    def measuring[R: CompositorRecord](
+        self, effect: CompositorEffect[R], measure: Measure[R], /, *, icon: "rna_enums.IconItems | None" = None, condition: Condition | None = None, native: bool = False
+    ) -> CompositorEffect[R]:
+        """Returns the effect with a command that measures the picture entering it, available while no render runs and the condition holds."""
         running = ~JobRunning(kind="RENDER")
-        return Operator(
-            form=Named, run=update_wrapper(partial(self.measured, measure, native=native), measure), options=frozenset(), icon=icon, condition=running if condition is None else running & condition
+        command = Operator(
+            form=EffectForm,
+            run=update_wrapper(partial(self.measured, effect, measure, native=native), measure),
+            options=frozenset(),
+            icon=icon,
+            condition=running if condition is None else running & condition,
         )
+        return msgspec.structs.replace(effect, registers=(*effect.registers, command))
 
-    def picking(self, measure: Measure, /) -> Operator[PickedSpot]:
-        """Builds the command measuring the spot clicked on in the shown render, as it enters the named entry."""
+    def picking[R: CompositorRecord](self, effect: CompositorEffect[R], measure: Measure[R], /) -> CompositorEffect[R]:
+        """Returns the effect with a command that measures the spot clicked on in the shown render, as it enters the effect."""
 
         @wraps(measure)
         def picked(call: Call[PickedSpot], box: Rect) -> Outcome[OperatorResult]:
-            return self.measured(measure, call, region=Some(Rectangle(left=box.x, bottom=box.y, right=box.right, top=box.top)))
+            return self.measured(effect, measure, call, region=Some(Rectangle(left=box.x, bottom=box.y, right=box.right, top=box.top)))
 
-        return msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
+        command = msgspec.structs.replace(rectangle_picker("EYEDROPPER", PickedSpot, picked), icon="EYEDROPPER", options=frozenset())
+        return msgspec.structs.replace(effect, registers=(*effect.registers, command))
 
-    def measured[F: Named](self, measure: Measure, call: Call[F], *, native: bool = False, region: Option[Rectangle] = NOTHING) -> Outcome[OperatorResult]:
-        """Views the named entry's input, the completed frame read by the measure."""
+    def measured[R: CompositorRecord, F: EffectForm](
+        self, effect: CompositorEffect[R], measure: Measure[R], call: Call[F], *, native: bool = False, region: Option[Rectangle] = NOTHING
+    ) -> Outcome[OperatorResult]:
+        """Views the picture that enters the effect, which the measure reads once the frame is complete."""
         title = bpy.path.display_name(measure.__name__)
 
         def consumed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[Option[str]]:
-            return measure(addon, scene, entry, file).map(lambda wrote: Some(title) if wrote else NOTHING)
+            placed = PlacedEffect(effect=effect, scene=scene, owner=entry, namespace=addon.manifest.id)
+            return measure(placed, file).map(lambda wrote: Some(title) if wrote else NOTHING)
 
-        return (
-            context_member(call.context, bpy.types.Scene)
-            .bind(
-                lambda scene: (
-                    option
-                    .of_optional(scene.compositor_effects.get(call.properties.name))
-                    .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=call.properties.name))
-                    .bind(lambda entry: self.entering(call.addon, scene, entry, consumed, region, native=native))
-                )
-            )
-            .map(lambda _: Finished())
-        )
+        viewed = EffectForm.placed(call, effect).bind(lambda held: self.entering(call.addon, held.scene, call.properties.name, consumed, region, native=native))
+        return viewed.map(lambda _: Finished())
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Acquires pending deliveries and native prefix isolation resources."""
@@ -202,14 +204,14 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Show or clear a pinned result in the compositor or Render Viewer."""
 
-    rows: SceneEffects
+    catalog: EffectCatalog
     entering: ClassVar[End] = End(node=INPUTS, socket=COLOR_INPUT.key)
     leaving: ClassVar[End] = End(node=OUTPUTS, socket=COLOR_RESULT.key)
     ends: ClassVar[tuple[tuple[str, End], ...]] = (("Input", entering), ("Result", leaving))
 
     def entry(self, addon: Addon, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Finds a named offered or pinned entry."""
-        keys = frozenset((*self.rows.keyed, *(row.ownership.key for row in self.rows.pinned)))
+        keys = frozenset((*self.catalog.keyed, *(pinned.ownership.key for pinned in self.catalog.pinned)))
         return (
             option
             .of_optional(scene.compositor_effects.get(name))
@@ -246,14 +248,14 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             context_member(call.context, bpy.types.Scene).bind(lambda scene: self.entry(call.addon, scene, chosen.name)),
         ).bind(
             lambda node_state, viewer_state, entry: (
-                grouped(entry)
-                .map(lambda tree: KeyedTree.of(tree, call.addon.manifest.id))
+                KeyedTree
+                .used_by(entry, call.addon.manifest.id)
                 .bind(partial(viewed, entry))
                 .bind(lambda _: context_member(call.context, bpy.types.WindowManager).bind(partial(focus_editors, node_state, viewer_state)))
             )
         )
 
-    def clear_viewer(self, call: Call[Named]) -> Outcome[OperatorResult]:
+    def clear_viewer(self, call: Call[EffectForm]) -> Outcome[OperatorResult]:
         """Remove effect Viewer to show stack result."""
         return (
             context_member(call.context, bpy.types.Scene)
@@ -267,9 +269,9 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator(form=ViewTarget, run=self.view_output, options=frozenset({"INTERNAL", "UNDO"}))
 
     @cached_property
-    def clearing(self) -> Operator[Named]:
+    def clearing(self) -> Operator[EffectForm]:
         """Command removing an entry's owned Viewer."""
-        return Operator(form=Named, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
+        return Operator(form=EffectForm, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the entering-frame read and the view and clear commands."""
@@ -303,11 +305,10 @@ def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = Non
 def cleared_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outcome[bool]:
     """Removes owned Viewer, answering whether it existed."""
 
-    def cleared(tree: bpy.types.NodeTree) -> Outcome[bool]:
-        keyed_nodes = KeyedTree.of(tree, addon.manifest.id)
-        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: remove_item(tree, viewer).map(lambda _: True)).default_value(Ok(False))
+    def cleared(keys: KeyedTree) -> Outcome[bool]:
+        return option.of_optional(keys.nodes.get(VIEWER)).map(lambda viewer: remove_item(keys.tree, viewer).map(lambda _: True)).default_value(Ok(False))
 
-    return grouped(entry).bind(cleared)
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(cleared)
 
 
 def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:

@@ -5,9 +5,8 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
@@ -20,6 +19,7 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
     seed: Input[Seed] = 0
     clock: Clock = Clock(speed=24.0)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

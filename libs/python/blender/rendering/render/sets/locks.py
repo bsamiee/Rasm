@@ -16,7 +16,6 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
-from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.trees.keys import KeyedTree
@@ -127,10 +126,11 @@ def draw_entry_locks(layout: bpy.types.UILayout, context: bpy.types.Context, dat
 
     match data:
         case bpy.types.SceneCompositorEffect() as entry:
-            for sockets in addon.log.to_option(KeyedTree.used_by(entry, addon.manifest.id).map(input_sockets)).to_list():
+            for keys in addon.log.to_option(KeyedTree.used_by(entry, addon.manifest.id)).to_list():
+                inputs = ((key, item) for (side, key), item in keys.resolved.items() if side in {"INPUT", "TOGGLE"} and isinstance(item, bpy.types.NodeTreeInterfaceSocket))
                 for name, key in (
                     *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
-                    *((named(item), (key,)) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),
+                    *((named(item), key) for key, item in inputs if key != COLOR_INPUT.key and not item.hide_in_modifier),
                 ):
                     line = layout.row(align=True)
                     line.label(text=name)

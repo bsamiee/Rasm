@@ -12,32 +12,31 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import entry_input, path_key
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.blending import BLEND, OPACITY
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
+from rasm.compositing.effects.entries import placed_effects, PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
+from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.compositing.panels.viewers import READ
-from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
+from rasm.datablocks.animation.curves import Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, path_from_id
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.nodes.expressions.conditions import where
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import NonNegative, Unit
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -65,7 +64,7 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
     seed: Input[Seed] = 0
     clock: Clock = Clock(speed=24.0)
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -126,49 +125,39 @@ def exposed(color: Input, stops: Input) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", color), ("Exposure", stops)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def _products(
-    addon: Addon, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[NDArray[numpy.float64]]], /
-) -> Outcome[NDArray[numpy.float64]]:
-    keys = (item_key(Exposure.stops), path_key(BLEND, OPACITY))
-
-    def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[NDArray[numpy.float64], ...]]:
-        return KeyedTree.used_by(entry, addon.manifest.id).bind(
-            lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, "value")) for key in keys), read(entry, enabled.value)))
-        )
+def _products(placed: Iterable[PlacedEffect[Exposure]], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
+    def samples(held: PlacedEffect[Exposure]) -> Outcome[tuple[NDArray[numpy.float64], ...]]:
+        inputs = (held.input(lambda entry: entry.record.stops), held.input(item_key(Entry.blend, Blend.opacity)))
+        return accumulated((*(found.bind(lambda owner: read(owner, "value")) for found in inputs), read(held.owner, enabled.value)))
 
     def product(found: tuple[tuple[NDArray[numpy.float64], ...], ...]) -> NDArray[numpy.float64]:
         values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, count).transpose(1, 0, 2)
         return numpy.asarray(numpy.prod(1.0 + weights * flags * numpy.expm1(values * numpy.log(2.0)), axis=0), dtype=numpy.float64)
 
-    return accumulated(map(samples, entries)).map(product)
+    return accumulated(map(samples, placed)).map(product)
 
 
-def later(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation, ...]]:
-    """Keys the entry's later gain input to the product of the Exposure entries after it over the scene frame range."""
+def later(placed: PlacedEffect, /) -> Outcome[dict[Identifier, Keyframes]]:
+    """Keys the later gain of an effect to what the Exposure effects after it add up to, on each frame of the scene."""
+    scene = placed.scene
     frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
     ordered = tuple(scene.compositor_effects)
-    following = frozenset(held.name for held in ordered[ordered.index(entry) + 1 :])
-    return combined(
-        entry_input(addon, entry, LATER).bind(lambda held: path_from_id(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
-        _products(addon, (held for held in exposure.entries(addon, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sample(owner, path, frames)),
-    ).map(lambda path, source: (Animation(path=f"{path}.value", source=Keyframes(frames=frames, values=source)),))
+    after = frozenset(ordered[ordered.index(placed.owner) + 1 :]) if placed.owner in ordered else frozenset()
+    following = tuple(held for held in placed_effects(scene, exposure, placed.namespace) if held.owner in after)
+    return _products(following, len(frames), Enabled.RENDER, lambda owner, path: sample(owner, path, frames)).map(lambda gains: {LATER.key: Keyframes(frames=frames, values=gains)})
 
 
 def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:
     """Returns opacity-weighted Exposure gain in stops at the evaluated scene position."""
-    names = tuple(entry.name for entry in exposure.entries(addon, scene))
-    if not names:
+    placed = placed_effects(scene, exposure, addon.manifest.id)
+    if not placed:
         return Ok(0.0)
 
     def read(graph: bpy.types.Depsgraph, /) -> Outcome[float]:
         if (evaluated := graph.scene_eval) is None:
             return Error(Fault.of(Reason.ABSENT, graph, member=bpy.types.Scene))
-        entries = evaluated.compositor_effects
-        return accumulated(option.of_optional(entries.get(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=name)) for name in names).bind(
-            lambda found: _products(addon, found, 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: numpy.asarray((value,)))).map(
-                lambda result: float(numpy.log2(result[0]))
-            )
-        )
+        found = _products((held.at(evaluated) for held in placed), 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: numpy.asarray((value,))))
+        return found.map(lambda result: float(numpy.log2(result[0])))
 
     with bpy.context.temp_override(scene=scene):
         layer = bpy.context.view_layer
@@ -180,20 +169,17 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
         )
 
 
-def auto_levels(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def auto_levels(placed: PlacedEffect[Levels], file: ImageFile, /) -> Outcome[bool]:
     """Set the levels to the darkest and brightest light in the picture."""
     return (
         Samples
         .of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace)
         .bind(
             lambda samples: (
-                samples
-                .extent()
-                .filter(lambda extent: extent.white > extent.low)
-                .to_result_with(partial(Fault.of, Reason.OUTSIDE, "Levels", entry.name, member="a picture with both darker and brighter light"))
+                samples.extent().filter(lambda extent: extent.white > extent.low).to_result_with(partial(Fault.of, Reason.OUTSIDE, "Levels", member="a picture with both darker and brighter light"))
             )
         )
-        .bind(lambda extent: levels.revised(addon, scene, entry, lambda _: Ok(Levels(black=extent.low, white=float(numpy.log2(extent.white - extent.low))))))
+        .bind(lambda extent: placed.change(lambda _: Ok(Levels(black=extent.low, white=float(numpy.log2(extent.white - extent.low))))))
     )
 
 
@@ -201,12 +187,10 @@ def auto_levels(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneComp
 
 exposure: Final = CompositorEffect(Exposure, pointwise=True, synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"), main=(Exposure.stops,))
 flicker: Final = CompositorEffect(Flicker, pointwise=True, synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"), main=(Flicker.amplitude,))
-levels: Final = CompositorEffect(
-    Levels,
-    pointwise=True,
-    registers=(READ.measuring(auto_levels, icon="SEQ_HISTOGRAM"),),
-    synonyms=("levels", "auto levels", "black point", "white point", "input levels", "stretch", "range"),
-    main=(Levels.white,),
+levels: Final = READ.measuring(
+    CompositorEffect(Levels, pointwise=True, synonyms=("levels", "auto levels", "black point", "white point", "input levels", "stretch", "range"), main=(Levels.white,)),
+    auto_levels,
+    icon="SEQ_HISTOGRAM",
 )
 
 local_exposure: Final = CompositorEffect(

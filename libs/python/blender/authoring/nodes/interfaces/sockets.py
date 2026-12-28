@@ -324,4 +324,4 @@ def meaning(metadata: tuple[object, ...], /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fixed", "NodeInput", "PanelToggle", "Socket"]
+__all__ = ["Fixed", "NodeInput", "PanelToggle", "Socket", "value_types"]
