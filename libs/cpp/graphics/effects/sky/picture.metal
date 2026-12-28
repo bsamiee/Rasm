@@ -6,8 +6,9 @@
 
 [[gnu::always_inline]] static inline auto body_light(const Sky_place place, const float3 ray, const effect_sky_source body, const float altitude, const Atmosphere atmosphere) -> float4 {
     constexpr float widest_pixel = 0.5F;
+    constexpr float limb_pixels = 8.0F;
     const float3 toward(body.direction);
-    const float radius = 2.0F * metal::fast::sin(0.5F * body.angular_radius);
+    const float radius = metal::fast::sin(body.angular_radius);
     const float reach = radius + widest_pixel;
     const float level = metal::fast::sin(horizon_angle(altitude, *atmosphere.medium));
     const auto disc = [&] {
@@ -24,12 +25,11 @@
         const float covered = metal::saturate(iris_disc_mass(radius, float4(-half_extent.x, rows.x, half_extent.x, rows.y) - center.xyxy) / area);
         const auto lit = [&] {
             const float3 sample = safe_normalize(ray + down * metal::select(0.5F * (rows.x + rows.y), 0.0F, ray.y > level));
-            const float projected = metal::fast::sin(body.angular_radius);
             const float sine = metal::precise::length(metal::cross(sample, toward));
-            const float rim = metal::fast::sqrt(metal::saturate(1.0F - (sine * sine) / (projected * projected)));
-            const float resolved = metal::saturate(M_PI_F * radius * radius / area);
-            const float profile = metal::mix(1.0F, metal::mix(2.0F / 3.0F, rim, resolved), body.limb);
-            const float spread = M_PI_F * projected * projected * (1.0F - body.limb / 3.0F);
+            const float rim = metal::fast::sqrt(metal::saturate(1.0F - (sine * sine) / (radius * radius)));
+            const float pixels = M_PI_F * radius * radius / area;
+            const float profile = metal::mix(1.0F, metal::mix(2.0F / 3.0F, rim, pixels / (pixels + limb_pixels)), body.limb);
+            const float spread = M_PI_F * radius * radius * (1.0F - body.limb / 3.0F);
             return float4(body.irradiance) * atmosphere.passed(float3(0.0F, altitude, 0.0F), sample) * (covered * profile / spread);
         };
         return covered > 0.0F ? lit() : float4(0.0F);
