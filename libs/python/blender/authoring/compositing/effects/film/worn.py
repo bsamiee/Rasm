@@ -224,8 +224,8 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             *(placed("running_scratch", events.scratch_frame) if events.scratch_frame > 0 else ()),
         )
         dirt = scattered("negative_dirt", marks.negative_dirt) if self.process.strip == "print" else ()
-        strips = {"camera": {"grain": (self.grain,) * 3, "reel": self.seed, **({"damage": {"base": "print"}, **worn(dirt)} if dirt else {})}, "print": {"reel": self.seed}}
-        strips[self.process.strip] |= {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}, **worn(travelling)}
+        negative = {"damage": {"base": "print"}, **worn(dirt)} if dirt else {}
+        shown = {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}, **worn(travelling)}
 
         gate, held = self.gate, looks("Film_gate", self.gate.look.name.lower())
         lamp = {"flicker": gate.flicker, "flutter": 12.0} if gate.flicker > 0.0 else {}
@@ -238,7 +238,8 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             "gauge": {"base": self.gauge.native},
             "seconds": max(scene.frame_current, 0) / rate(scene),
             "finish": {"color": self.color},
-            **strips,
+            "camera": {"grain": (self.grain,) * 3, "reel": self.seed, **(shown if self.process.strip == "camera" else negative)},
+            "print": {"reel": self.seed, **(shown if self.process.strip == "print" else {})},
             **({"showing": {"gate": passing, **worn(caught)}} if gate.use else {}),
             **({"leaks": leaks} if leaks else {}),
         }
