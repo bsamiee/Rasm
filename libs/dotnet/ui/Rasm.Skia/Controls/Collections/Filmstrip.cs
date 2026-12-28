@@ -221,7 +221,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         }
 
         View curtain = new Flex(along, Layer(before, 0f, split), Layer(after, split, 1f)) {
-            Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] }),
+            Gap = new StyleLength(0f),
         }.Grown();
         View needle = new Mark(new Figure.Path([along.With(Vector2.Zero, split), along.With(Vector2.One, split)])) { Style = StyleRole.Needle };
         Grips<Fraction> grip = Grips.Fixed(Lens<Fraction, Vector2>.New(
@@ -295,7 +295,7 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private View FrameSurface(View primary, Option<View> track, Sizing height, Behavior transfers, Context context, PhysicalAxis along) {
         View content = track.Map<View>(beside => new Flex(along.Cross, primary, beside) {
-            Style = ElementStyle.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] }),
+            Gap = new StyleLength(0f),
         }).IfNone(primary);
         View scrolled = new Scroll(PhysicalAxis.Horizontal, content) {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),

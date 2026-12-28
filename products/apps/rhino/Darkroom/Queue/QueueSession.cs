@@ -86,7 +86,7 @@ internal static class QueueSession {
                 .. status.Map<View>(PanelLayout.Note).ToSeq(),
             ]) { Align = UnitPoint.Leading },
             new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Style = PanelLayout.Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 0.25f })),
+                Gap = new StyleLength(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 0.25f })),
             },
             .. measure.Map<View>(PanelLayout.Note).ToSeq(),
             .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),

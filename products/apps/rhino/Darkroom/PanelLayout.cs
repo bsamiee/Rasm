@@ -19,7 +19,6 @@ internal static class PanelLayout {
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
     private static readonly ColorValue s_failure = new ColorValue.Hue(HueRole.Failed);
     private static readonly StyleRole s_band = new();
-    private static readonly StyleRole s_line = new();
 
     internal static View Stage((PhysicalAxis Axis, float Height) layout, View heading, Seq<View> sections, Seq<View> controls, Option<string> hint = default) {
         (PhysicalAxis axis, float height) = layout;
@@ -36,16 +35,16 @@ internal static class PanelLayout {
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
         };
-        ElementStyle dock = Spacing(10f);
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(294f), Sizing.Fill),
-            }) : sections)) { Align = UnitPoint.Start, Style = Spacing(wide ? 18f : 5f) }.Stretched(axis.Cross);
+            }) : sections)) { Align = UnitPoint.Start, Gap = new StyleLength(wide ? 18f : 5f) }.Stretched(axis.Cross);
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(axis, body).Grown(),
             Rule,
             new View.Flex(PhysicalAxis.Horizontal, controls.Map(static control => control.Stretched(PhysicalAxis.Horizontal))) {
-                Style = dock with { Rules = dock.Rules.Combine(new StyleSheet([(StyleRole.Button, outlined)])) },
+                Gap = new StyleLength(10f),
+                Style = ElementStyle.None with { Rules = new([(StyleRole.Button, outlined)]) },
             }.Stretched(PhysicalAxis.Horizontal),
             .. hint.Map<View>(Note).ToSeq()]) {
             Align = UnitPoint.Center,
@@ -74,7 +73,7 @@ internal static class PanelLayout {
         => new View.Flex(PhysicalAxis.Horizontal, [
             new View.Flex(PhysicalAxis.Vertical, new View.Text(title) {
                 Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            }, Note(summary)) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal),
+            }, Note(summary)) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal),
             .. end,
         ]) { Align = UnitPoint.Leading };
 
@@ -91,13 +90,9 @@ internal static class PanelLayout {
     internal static View Section(string caption, Seq<View> rows, Option<View> reading = default)
         => new View.Flex(PhysicalAxis.Vertical, [
             Rule, Line(caption, reading.IfNone(static () => new View.Layers()), TypeRole.Heading, 30f), .. rows,
-        ]) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal);
+        ]) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal);
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
-
-    internal static ElementStyle Spacing(float gap) => new(s_line) {
-        Rules = new([(s_line, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(gap))] })]),
-    };
 
     internal static View.Layers Button(string name, Option<IO<Unit>> run, Option<string> help = default)
         => new(new View.Text(name) { Role = TypeRole.Body, MaxLines = 1 }) {

@@ -376,7 +376,7 @@ internal static class Overlays {
                 ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Some(Workspace.Write(workspace.Document,
                     static view => view with { ModelReference = None })), [])
                 : bare) {
-                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(separation))] })]) },
+                Gap = Gap.Group,
                 Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
             };
     }
