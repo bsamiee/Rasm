@@ -13,8 +13,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #else
-#include "graphics/vector/drawings.h"
-#include "graphics/vector/paths.h"
+#include "graphics/vector/outlines.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
