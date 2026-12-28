@@ -420,7 +420,8 @@ auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString*
             made.constantValues = values_of(constants);
             return made;
         };
-        return constants.empty() ? found : specialize();
+        const auto varies = [&] { return [held newFunctionWithName:found.name].functionConstantsDictionary.count > 0U; };
+        return constants.empty() && !varies() ? found : specialize();
     });
 }
 
@@ -550,7 +551,23 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
                 settle(required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }));
             };
             const auto drawn = [settled](id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) { settled(made, made.reflection, error); };
+            const auto restore = [&](std::uint32_t index) {
+                Kernel complete = kernel;
+                const auto clear = [index](std::vector<Constant>& constants) {
+                    std::ranges::for_each(constants, [index](Constant& value) { value.value = value.index == index ? 0U : value.value; });
+                };
+                clear(complete.constants);
+                std::ranges::for_each(complete.chain, [&](Chain& chain) { std::ranges::for_each(chain.steps, [&](Function& step) { clear(step.constants); }); });
+                const auto general = describe_pipeline(complete).and_then([&](MTL4PipelineDescriptor* description) {
+                    return std::expected<std::optional<Pipeline_state>, Failure>{archived(complete, description)};
+                });
+                std::ranges::for_each(general.value_or(std::nullopt), [&](Pipeline_state state) {
+                    const std::unique_lock held{compilation->lock};
+                    compilation->ready.try_emplace(complete, std::move(state), std::nullopt);
+                });
+            };
             const auto compile = [&] {
+                std::ranges::for_each(kernel.omitted | std::views::filter([&](std::uint32_t index) { return !archives_.empty() && omissions(kernel, index) > 0 && !known(kernel); }), restore);
                 kernel.raster ? void([compiler_ newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:drawn])
                               : void([compiler_ newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) compilerTaskOptions:nil completionHandler:dispatched]);
             };
@@ -589,7 +606,7 @@ auto Pipelines::ready(std::span<const Kernel> kernels, std::optional<const std::
 }
 
 auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
-    return built(kernels, cancelled, [](const Compilation&, const Kernel&) static { return false; });
+    return built(kernels, cancelled, [](const Compilation& compilation, const Kernel& kernel) static { return kernel.omitted && compilation.usable(kernel).has_value(); });
 }
 
 auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) const -> std::expected<MTLRenderPipelineDescriptor*, Failure> {
