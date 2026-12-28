@@ -92,6 +92,8 @@ public closed record MaterialTarget {
         public RenderMaterial.AssignToBlockChoices Blocks { get; init; } = RenderMaterial.AssignToBlockChoices.Never;
     }
 
+    public sealed record Pieces(params Seq<Seq<Guid>> Paths) : MaterialTarget;
+
     public sealed record ByLayer(params Seq<ComponentRef<Layer>> Rows) : MaterialTarget;
 
     public sealed record Ground : MaterialTarget;
@@ -111,11 +113,12 @@ public closed record MaterialTarget {
         public Seq<RhinoObject> Objects { get; init; }
         public HashMap<Guid, Seq<ComponentIndex>> Faces { get; init; }
         public bool ClearsFaces { get; init; }
+        public Seq<PlacedObject> Placed { get; init; }
         public FrozenSet<int> Layers { get; init; } = [];
         public FrozenSet<int> Materials { get; init; } = [];
         public bool Grounded { get; init; }
 
-        internal bool IsEmpty => Objects.IsEmpty && Faces.IsEmpty && Layers.Count is 0 && Materials.Count is 0 && !Grounded;
+        internal bool IsEmpty => Objects.IsEmpty && Faces.IsEmpty && Placed.IsEmpty && Layers.Count is 0 && Materials.Count is 0 && !Grounded;
 
         internal bool Stands => Layers.Count is 0 && Materials.Count is 0 && Objects.ForAll(static item => !item.IsInstanceDefinitionGeometry);
 
@@ -162,6 +165,9 @@ public closed record MaterialTarget {
                     ClearsFaces = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Remove,
                 };
             }),
+            Pieces { Paths: var paths } => new ObjectTarget.At(paths).Placed(doc).Map(static found => new Change {
+                Placed = found.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None && !piece.Owner.IsReference).Strict(),
+            }),
             ByLayer { Rows: var rows } => rows.MapM(row => Layers.Table.Find(doc, row)).Map(static layers => new Change { Layers = layers.Map(static layer => layer.Index).ToFrozenSet() }),
             Ground => IO.pure(new Change { Grounded = true }),
             Uses { Material: var material } => from rows in IO.lift(() => toSeq(doc.Materials)
@@ -191,7 +197,8 @@ public closed record MaterialTarget {
             from owners in Owners(doc)
             from standing in change.Stands ? IO.pure(owners) : s_placeable.In(doc)
             from pieces in Instances.Placed(standing)
-            select pieces.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None).Choose(change.Reader()).Strict()).OnMainThread;
+            select change.Placed.Map(static piece => new ReachedSurface(piece, []))
+                + pieces.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None).Choose(change.Reader()).Strict()).OnMainThread;
 
     public IO<int> Select(RhinoDoc doc)
         => (from reached in Reached(doc)
@@ -230,6 +237,7 @@ public closed record MaterialTarget {
     private IO<Unit> Worn(RhinoDoc doc, Change change, RenderMaterial material) {
         return this switch {
             Surfaces surfaces => Assigned(change, surfaces),
+            Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
             ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [
                 Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)]).Map(unit)),
             Ground => Grounded(),

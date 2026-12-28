@@ -89,6 +89,31 @@ public sealed class MaterialTargetTests {
             })
             select unit));
 
+    [Fact]
+    public async Task OneBrickOfOneWindowIsPaintedAloneAndTheOtherWindowsKeepTheirs()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from corner in IO.lift(() => CornerBuilding.Of(doc))
+            from made in IO.lift(() => {
+                using Material basic = new() { Name = "New", DiffuseColor = Color.SeaGreen };
+                return RenderMaterial.CreateBasicMaterial(basic, doc);
+            })
+            from pieces in new ObjectTarget.Ids([corner.Window]).In(doc).Bind(static found => Instances.Placed(found))
+            let target = new MaterialTarget.Pieces(pieces[1].Path)
+            from reached in target.Reached(doc)
+            from before in Worn(doc)
+            from material in target.Assign(doc, made)
+            from after in Worn(doc)
+            from undone in IO.lift(doc.Undo)
+            from returned in Worn(doc)
+            from compared in IO.lift(() => {
+                Assert.Equal(pieces[1].Path, Assert.Single(reached).Placed.Path);
+                Assert.Equal([corner.Window], after.Filter(id => id == material.Id).Keys.Select(static key => key.Path[0]).Distinct());
+                Assert.Equal(Faces(pieces[1].Object).Count, after.Filter(id => id == material.Id).Count);
+                Assert.True(undone);
+                Assert.Equal(before, returned);
+            })
+            select unit));
+
     private static IO<HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid>> Worn(RhinoDoc doc)
         => from owners in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
            from pieces in Instances.Placed(owners)
