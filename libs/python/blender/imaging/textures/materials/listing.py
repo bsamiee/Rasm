@@ -511,6 +511,12 @@ def packaged_listing() -> Outcome[Listing]:
     return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path.parent, remedy, member=path.name))
 
 
+@cache
+def packaged_words() -> Outcome[Shipped]:
+    """Reads the words that name a texture file from the document of the library, which every install holds as it is written, so none has to be listed first."""
+    return RecordFile(path=installed(SHIPPED.with_name("texture_sets.json")), decoder=msgspec.json.Decoder(Shipped)).read()
+
+
 def listed(listing: Listing | None, /) -> Outcome[Listing]:
     """Returns the listing given, or the packaged one."""
     return packaged_listing() if listing is None else Ok(listing)
@@ -518,4 +524,22 @@ def listed(listing: Listing | None, /) -> Outcome[Listing]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Control", "ControlValue", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "listed", "nested_record", "packaged_listing", "stated"]
+__all__ = [
+    "Channel",
+    "Control",
+    "ControlValue",
+    "Listing",
+    "Part",
+    "Plane",
+    "Preset",
+    "Role",
+    "Shipped",
+    "SlotKind",
+    "Stage",
+    "Transform",
+    "listed",
+    "nested_record",
+    "packaged_listing",
+    "packaged_words",
+    "stated",
+]

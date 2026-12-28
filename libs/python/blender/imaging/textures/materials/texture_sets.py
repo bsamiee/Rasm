@@ -22,7 +22,7 @@ from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import opened, read_file
 from rasm.records.faults import accumulated, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.names import words
-from rasm.textures.materials.listing import Channel, listed, Listing, Plane, Transform
+from rasm.textures.materials.listing import Channel, listed, Listing, packaged_words, Plane, Shipped, Transform
 from rasm.textures.materials.maps import ADDRESSES, COVERAGE, MaterialMaps, PITCH, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -411,6 +411,9 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
     `iron_arm` can be photographs. A single file whose name tells nothing is the color where no other file
     is and every other name goes on from its own.
 
+    The words are those of `listing`, else those every install holds. A layout of one's own is held against the
+    properties of a listing, the packaged one where none is given.
+
     Returns:
         Layout of each file, `None` where its name tells nothing, or a fault for a kind or a property nothing has.
     """
@@ -428,17 +431,17 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
         mixed = len({lane.name for lane in file.lanes}) > 1
         return (first == 0 and parted(name, count)) or (mixed and any(parted(name, end) for end in range(first + 1, first + count)))
 
-    def added(held: Listing, /) -> Outcome[dict[str, TextureFile]]:
+    def added(held: Shipped, /) -> Outcome[dict[str, TextureFile]]:
         """Finds what each word of one's own stands for."""
 
         def layout(meant: str | TextureFile, /) -> Outcome[TextureFile]:
             if isinstance(meant, str):
                 return named("texture files", meant, _kinds(held)).map(lambda kind: kind[0])
-            return accumulated(held.channel(lane.name) for lane in meant.lanes).map(lambda _: meant)
+            return listed(listing).bind(lambda whole: accumulated(whole.channel(lane.name) for lane in meant.lanes)).map(lambda _: meant)
 
         return keyed((_text(words(word)), layout(meant)) for word, meant in names.items())
 
-    def settled(held: Listing, own: Mapping[str, TextureFile], /) -> dict[Path, TextureFile | None]:
+    def settled(held: Shipped, own: Mapping[str, TextureFile], /) -> dict[Path, TextureFile | None]:
         kinds = _kinds(held)
         letters, whole = ({word: kind[0] for kind in kinds.values() for word in kind[place]} for place in (2, 1))
 
@@ -470,7 +473,8 @@ def texture_files(paths: Iterable[Path], /, *, names: Mapping[str, str | Texture
             case _:
                 return files
 
-    return listed(listing).bind(lambda held: added(held).map(partial(settled, held)))
+    told_by: Outcome[Shipped] = packaged_words() if listing is None else Ok(listing)
+    return told_by.bind(lambda held: added(held).map(partial(settled, held)))
 
 
 def upright(path: Path, file: TextureFile, /) -> Outcome[TextureFile]:
@@ -501,7 +505,7 @@ def _text(spelled: tuple[str, ...], /) -> str:
 
 
 @cache
-def _kinds(listing: Listing, /) -> Mapping[str, tuple[TextureFile, tuple[str, ...], tuple[str, ...]]]:
+def _kinds(listing: Shipped, /) -> Mapping[str, tuple[TextureFile, tuple[str, ...], tuple[str, ...]]]:
     """Layout of each kind of file the listing states, with the words and the final letters that name it."""
     rows = msgspec.convert(listing.file_names, dict[str, dict[str, object]])
     return {
@@ -514,7 +518,7 @@ def _kinds(listing: Listing, /) -> Mapping[str, tuple[TextureFile, tuple[str, ..
     }
 
 
-def _packed(letters: str, listing: Listing, /) -> TextureFile | None:
+def _packed(letters: str, listing: Shipped, /) -> TextureFile | None:
     """Reads a word whose letters stand for one property in each of three or four channels, `AO` for one, `None` unless one of them is roughness and no two are alike."""
     channels = tuple(listing.packed_letters.get(letter, "") for letter in letters.replace("ao", "o"))
     file = TextureFile(suffix=letters, channels=channels)

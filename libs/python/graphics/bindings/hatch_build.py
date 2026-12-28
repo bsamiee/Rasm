@@ -26,6 +26,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     - `platforms`: Systems and processors their files are for, as `linux-x86_64`, left out where they fit any
     - `folder`: Where the package looks for them, its root if left out
     - `files`: Files and folders each project has to write, `{}` for its name, a library and its listing if left out
+    - `documents`: Files under `libs/cpp` packed beside them as they are, which every install holds, as none of them needs a compiler
     - `headers`, `exports`: Folders the first library is listed from where none is packed, its own first, and what its functions open with
 
     A project that builds `<project>-processor` where there is no Metal has that packed as its library.
@@ -48,17 +49,18 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         listing, listed = f"{projects[0]}.json", "headers" in self.config
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
         if root is None:
-            held = (listing,) if listed else (form.format(project) for project in projects for form in self.config["files"])
-            build_data["artifacts"] = [(self._folder / file).as_posix() for file in held]
+            held = (listing,) if listed else tuple(form.format(project) for project in projects for form in self.config["files"])
+            build_data["artifacts"] = [(self._folder / Path(file).name).as_posix() for file in (*held, *self.config.get("documents", ()))]
             return
+        documents = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
         native = self.target_name == "wheel" and version == "standard" and f"{sys.platform}-{platform.machine()}".lower() in platforms
         try:
-            placed = self._listed(root / "libs/cpp", listing) if listed and not native else self._written(root, projects)
+            placed = documents | (self._listed(root / "libs/cpp", listing) if listed and not native else self._written(root, projects))
         except (OSError, subprocess.CalledProcessError) as error:
             if version == "standard":
                 raise
             self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
-            return
+            placed = documents
         if version == "standard":
             self.build_config.build_force_include.update(placed)
         else:

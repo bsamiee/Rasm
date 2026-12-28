@@ -44,6 +44,7 @@ targets.wheel.sources      = { "." = "rasm/textures" }
 
 [tool.hatch.build.hooks.custom]
 configuration = { darwin = "xcode", linux = "release" }
+documents     = ["graphics/materials/texture_sets.json"]
 folder        = "materials/shaders"
 headers       = ["graphics/materials", "graphics/shading"]
 platforms     = ["darwin-arm64", "linux-x86_64"]
