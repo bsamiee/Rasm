@@ -3,7 +3,7 @@
 __lazy_modules__ = ("tenacity", "rasm.records.locks")
 
 from collections.abc import Callable, Iterable
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from datetime import timedelta
 import errno
 from functools import partial
@@ -313,20 +313,19 @@ def remove_file(path: Path, /) -> Outcome[Path]:
 
 
 def remove_folder(path: Path, /) -> Outcome[Path]:
-    """Removes a folder with everything in it, an absent one already removed. It leaves its path at once, before its files go, and files an earlier removal beside it left when it was cut short go too, or stay for the next one."""
+    """Removes a folder with everything in it, an absent one already removed. It leaves its path at once, before its files go, and files an earlier removal beside it left when it was cut short go too. One of those that cannot go stays for the next removal."""
 
     def remove(path: Path) -> None:
         if path.is_dir():
             removed = path.with_name(f"{_REMOVED}{uuid4().hex}")
             _rename(path, removed)
             shutil.rmtree(removed)
-            for left in path.parent.glob(f"{_REMOVED}*"):
-                with suppress(OSError):
-                    shutil.rmtree(left)
         elif path.exists(follow_symlinks=False):
             raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
 
-    return _changed(remove, path).or_else_with(lambda faults: Ok(path) if isinstance(faults[0].cause, FileNotFoundError) else Error(faults))
+    removed = _changed(remove, path).or_else_with(lambda faults: Ok(path) if isinstance(faults[0].cause, FileNotFoundError) else Error(faults))
+    earlier = removed.bind(lambda _: accumulated(_changed(shutil.rmtree, left) for left in path.parent.glob(f"{_REMOVED}*")))
+    return earlier.map(lambda _: path).or_else(removed)
 
 
 def move(source: Path, target: Path, /) -> Outcome[Path]:
