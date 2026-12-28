@@ -952,7 +952,7 @@ template <uint Most, int N, typename Noise>
     const float persistence = metal::exp2(-hurst);
     const float lasting = persistence * persistence;
     const float power = 1.0F / summed_octaves(lasting, drawable);
-    const auto sampled = [&] {
+    const auto sampled = [&]() __attribute__((always_inline)) {
         const float count = metal::min(-metal::log2(metal::max(width.value, FLT_MIN)), drawable);
         return octave_fold<Most>(Drawn{}, {.detail = count - 1.0F, .roughness = persistence, .lacunarity = 2.0F}, [&](const Drawn sum, const Octave octave) __attribute__((always_inline)) {
             const auto visible = smootherstep(saturate(2.0F * (1.0F - width * octave.frequency)));
