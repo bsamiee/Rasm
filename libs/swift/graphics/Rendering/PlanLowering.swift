@@ -387,9 +387,11 @@ private func statedResources(of plan: scheduling_plan) -> [PlanResource] { unsaf
 
 @unsafe private func constants(_ first: UnsafePointer<scheduling_constant>?, _ count: Int) -> [Int: FunctionConstantValue] {
     let stated = unsafe listed(first, count)
-    return Dictionary(stated.map { constant in (Int(constant.index), FunctionConstantValue(type: MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none, bits: constant.value)) }) {
-        _, last in last
+    let entries = stated.map { constant in
+        let type = MTLDataType(rawValue: UInt(constant.type.rawValue)) ?? MTLDataType.none
+        return (Int(constant.index), type == .bool ? FunctionConstantValue.bool(constant.value != 0) : FunctionConstantValue(type: type, bits: constant.value))
     }
+    return Dictionary(entries, uniquingKeysWith: { _, last in last })
 }
 
 private func groupSize(of step: scheduling_pass) -> MTLSize? { unsafe step.group.0 == 0 ? nil : MTLSize((step.group.0, max(step.group.1, 1), max(step.group.2, 1))) }

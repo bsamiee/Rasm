@@ -53,8 +53,6 @@ struct Function {
     std::vector<Constant> constants{};
 
     auto operator<=>(const Function&) const = default;
-
-    auto specialized() const -> std::string;
 };
 
 struct Chain {

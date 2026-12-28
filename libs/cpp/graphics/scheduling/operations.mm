@@ -235,8 +235,10 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
         return borrowed(names, count) | std::views::transform([](const char* name) static { return std::string{name}; }) | std::ranges::to<std::vector>();
     };
     constexpr auto constants = [](const auto& row) static {
-        return borrowed(row.constants, row.constant_count)
-               | std::views::transform([](const scheduling_constant& constant) static { return Constant{.index = constant.index, .value = constant.value, .type = constant.type}; });
+        return borrowed(row.constants, row.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
+            const auto bits = constant.type == scheduling_constant_type_bool ? std::uint32_t{constant.value != 0U} : constant.value;
+            return Constant{.index = constant.index, .value = bits, .type = constant.type};
+        });
     };
     const auto function = [&](const scheduling_function& step) {
         std::map<std::uint32_t, Constant> values{};

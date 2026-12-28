@@ -230,12 +230,6 @@ struct Pipelines::Compilation {
 
 // --- [KERNELS]
 
-auto Function::specialized() const -> std::string {
-    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static {
-        return std::format("{}_{}_{}_{:x}", held, constant.index, std::to_underlying(constant.type), constant.value);
-    });
-}
-
 auto Kernel::operator<(const Kernel& other) const -> bool {
     const auto key = [](const Kernel& kernel) static {
         return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const std::optional<Raster>&, const void*>{
@@ -439,6 +433,21 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
     auto called = chain.steps | std::ranges::to<std::set<Function>>();
     called.insert(chain.steps.size() > 1U ? Function{.name = chain.advance} : chain.steps.front());
     called.erase(Function{});
+    const auto specialized = [&](const Function& step) {
+        const auto named = [&] {
+            const auto base = std::format("f{}_{}", step.constants.size(), step.name);
+            const auto symbol = std::ranges::fold_left(step.constants, base, [](const std::string& held, const Constant& constant) static {
+                return std::format("{}_{}_{}_{:x}", held, constant.index, std::to_underlying(constant.type), constant.value);
+            });
+            const auto unused = [&] {
+                const auto lengths = called | std::views::transform([](const Function& other) static { return other.constants.empty() ? other.name.size() : 0UZ; });
+                const auto longest = std::max(chain.name.size(), std::ranges::max(lengths));
+                return symbol + std::string(longest - symbol.size() + 1UZ, '_');
+            };
+            return symbol == chain.name || called.contains(Function{.name = symbol}) ? unused() : symbol;
+        };
+        return step.constants.empty() ? step.name : named();
+    };
     const auto graph = [&] {
         const auto node = [](const std::string& name, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
             return [[MTLFunctionStitchingFunctionNode alloc] initWithName:string_of(name) arguments:arguments controlDependencies:@[]];
@@ -450,7 +459,7 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
             NSMutableArray<id<MTLFunctionStitchingNode>>* const arguments = [NSMutableArray arrayWithObject:carried];
             std::ranges::for_each(std::span{inputs}.subspan(1U, inputs.size() - 2U), [&](id<MTLFunctionStitchingNode> shared) { [arguments addObject:shared]; });
             [arguments addObject:record];
-            return node(step.specialized(), arguments);
+            return node(specialized(step), arguments);
         };
         struct Link {
             MTLFunctionStitchingFunctionNode* output;
@@ -474,7 +483,7 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
         return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:string_of(chain.name) nodes:nodes outputNode:last.output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
     };
     return data::outcomes::each(called, [&](const Function& step) {
-        return function(kernel, step, string_of(step.specialized())).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
+        return function(kernel, step, string_of(specialized(step))).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
     }).transform([&] -> MTL4FunctionDescriptor* {
         MTL4StitchedFunctionDescriptor* const made = [MTL4StitchedFunctionDescriptor new];
         made.functionGraph = graph();

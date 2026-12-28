@@ -2,7 +2,9 @@ internal import Algorithms
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 
-// --- [FUNCTIONS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [FUNCTIONS]
 
 public struct FunctionConstantValue: Hashable, Sendable {
     let type: MTLDataType
@@ -21,18 +23,26 @@ public struct FunctionConstantValue: Hashable, Sendable {
             public var constants: [Int: FunctionConstantValue] = [:]
 
             public init(stringLiteral name: String) { self.init(name) }
-
-            fileprivate var specialized: String {
-                constants.sorted { first, second in first.key < second.key }.reduce(name) { held, entry in
-                    "\(held)_\(entry.key)_\(entry.value.type.rawValue)_\(String(entry.value.bits, radix: 16))"
-                }
-            }
         }
 
         public var name: String
         public var steps: [Step]
         public var advance: String? = nil
         public var inputs: Int = 2
+
+        fileprivate func specialized(_ step: Step) -> String {
+            switch step.constants.isEmpty {
+            case true: return step.name
+            case false:
+                let base = "f\(step.constants.count)_\(step.name)"
+                let symbol = step.constants.sorted { first, second in first.key < second.key }.reduce(base) { held, entry in
+                    "\(held)_\(entry.key)_\(entry.value.type.rawValue)_\(String(entry.value.bits, radix: 16))"
+                }
+                let reserved = [name] + [steps.count > 1 ? advance : nil].compactMap(\.self) + steps.compactMap { $0.constants.isEmpty ? $0.name : nil }
+                let longest = reserved.lazy.map(\.utf8.count).max() ?? 0
+                return reserved.contains(symbol) ? symbol + String(repeating: "_", count: max(1, longest - symbol.utf8.count + 1)) : symbol
+            }
+        }
 
         fileprivate var functions: [Step] {
             let next = steps.count > 1 ? advance.map { name in Step(name) } : nil
@@ -43,7 +53,7 @@ public struct FunctionConstantValue: Hashable, Sendable {
             let given = (0..<inputs).map { index -> any MTLFunctionStitchingNode in MTLFunctionStitchingInputNode(argumentIndex: index) }
             func call(_ step: Step, on value: any MTLFunctionStitchingNode, _ record: any MTLFunctionStitchingNode) -> MTLFunctionStitchingFunctionNode {
                 let arguments: [any MTLFunctionStitchingNode] = [value] + given.dropFirst().dropLast() + [record]
-                return MTLFunctionStitchingFunctionNode(name: step.specialized, arguments: arguments, controlDependencies: [])
+                return MTLFunctionStitchingFunctionNode(name: specialized(step), arguments: arguments, controlDependencies: [])
             }
             let first = call(steps[0], on: given[0], given[inputs - 1])
             let links = steps.dropFirst().reductions((nodes: [first], value: first, record: given[inputs - 1])) { held, step in
@@ -67,7 +77,7 @@ public struct FunctionConstantValue: Hashable, Sendable {
             let descriptor = MTL4StitchedFunctionDescriptor()
             descriptor.functionGraph = chain.graph
             descriptor.functionDescriptors = chain.functions.map { step in
-                library.descriptor(of: step.name, constants: step.constants, specializedName: step.constants.isEmpty ? nil : step.specialized)
+                library.descriptor(of: step.name, constants: step.constants, specializedName: step.constants.isEmpty ? nil : chain.specialized(step))
             }
             return descriptor
         }
@@ -77,35 +87,7 @@ public struct FunctionConstantValue: Hashable, Sendable {
     }
 }
 
-extension MTLLibrary {
-    func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:], specializedName: String? = nil) -> MTL4FunctionDescriptor {
-        let function = MTL4LibraryFunctionDescriptor()
-        (function.library, function.name) = (self, name)
-        let isPlain = constants.isEmpty && makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false
-        return isPlain ? function : function.specialized(by: constants, name: specializedName)
-    }
-}
-
-extension MTL4LibraryFunctionDescriptor {
-    fileprivate func specialized(by constants: [Int: FunctionConstantValue], name: String?) -> MTL4FunctionDescriptor {
-        let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
-        constants.forEach { index, value in withUnsafePointer(to: value.bits) { bits in unsafe values.setConstantValue(bits, type: value.type, index: index) } }
-        (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (self, values, name)
-        return specialized
-    }
-}
-
-extension MTL4PipelineOptions {
-    package convenience init(reflection: MTL4ShaderReflection) {
-        self.init()
-        shaderReflection = reflection
-        shaderValidation = .enabled
-    }
-
-    fileprivate convenience init(reflects: Bool) { self.init(reflection: reflects ? PipelineLibrary.bindingReflection : []) }
-}
-
-// --- [REQUESTS] ------------------------------------------------------------------------
+// --- [REQUESTS]
 
 @MemberwiseInit(.public) public struct ComputeRequest: Hashable, Sendable {
     @Init(label: "_") public var function: String
@@ -281,4 +263,34 @@ public enum PipelineBlendMode: String, Codable, Hashable, Sendable {
         pipeline.options = MTL4PipelineOptions(reflects: reflects)
         return pipeline
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLLibrary {
+    func descriptor(of name: String, constants: [Int: FunctionConstantValue] = [:], specializedName: String? = nil) -> MTL4FunctionDescriptor {
+        let function = MTL4LibraryFunctionDescriptor()
+        (function.library, function.name) = (self, name)
+        let isPlain = constants.isEmpty && makeFunction(name: name)?.functionConstantsDictionary.isEmpty != false
+        return isPlain ? function : function.specialized(by: constants, name: specializedName)
+    }
+}
+
+extension MTL4LibraryFunctionDescriptor {
+    fileprivate func specialized(by constants: [Int: FunctionConstantValue], name: String?) -> MTL4FunctionDescriptor {
+        let (specialized, values) = (MTL4SpecializedFunctionDescriptor(), MTLFunctionConstantValues())
+        constants.forEach { index, value in withUnsafePointer(to: value.bits) { bits in unsafe values.setConstantValue(bits, type: value.type, index: index) } }
+        (specialized.functionDescriptor, specialized.constantValues, specialized.specializedName) = (self, values, name)
+        return specialized
+    }
+}
+
+extension MTL4PipelineOptions {
+    package convenience init(reflection: MTL4ShaderReflection) {
+        self.init()
+        shaderReflection = reflection
+        shaderValidation = .enabled
+    }
+
+    fileprivate convenience init(reflects: Bool) { self.init(reflection: reflects ? PipelineLibrary.bindingReflection : []) }
 }
