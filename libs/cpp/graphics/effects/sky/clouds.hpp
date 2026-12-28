@@ -167,6 +167,10 @@ struct Cloud_traits {
     float openness MEANING("Depth and share of the dry air over the stated ones");
     float3 at MEANING("Where its billows are read");
 
+    static auto of(const Cloud_place here, const Cloud_age age, const float base, const float3 at) -> Cloud_traits {
+        return {base, base + here.depth, age.ended, 0.0F, here.water * (1.0F - age.ended), here.refinement, 1.0F, 1.0F, at};
+    }
+
     auto smooth(const float softer, const float calmer) const -> Cloud_traits { return with<&Cloud_traits::weakness, &Cloud_traits::ragged, &Cloud_traits::billowing>(*this, softer, 0.0F, calmer); }
 
     friend auto operator*(const float share, const Cloud_traits held) -> Cloud_traits {
@@ -364,17 +368,9 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
             const float across = metal::length(away);
             const auto swelled = capsule(float2(0.0F), float2(0.0F, metal::max(top - high, 0.3F * low)), low, high)(across, up);
             const float side = metal::dot(away, downwind) / metal::max(across, low);
-            const Cloud_traits tower{
-                .base = level,
-                .top = level + here.depth,
-                .weakness = metal::mix(rise.x, 1.0F, age.ended),
-                .ragged = row.deck.base_spread,
-                .water = here.water * (1.0F - age.ended),
-                .refinement = here.refinement,
-                .billowing = 1.0F,
-                .openness = 1.0F + leeward * ((lives ? age.elapsed : 1.0F - rise.x) * (1.0F + side) - 1.0F),
-                .at = point
-            };
+            const float openness = 1.0F + leeward * ((lives ? age.elapsed : 1.0F - rise.x) * (1.0F + side) - 1.0F);
+            const Cloud_traits tower = with<&Cloud_traits::weakness, &Cloud_traits::ragged, &Cloud_traits::openness>(
+                Cloud_traits::of(here, age, level, point), metal::mix(rise.x, 1.0F, age.ended), row.deck.base_spread, openness);
             const auto shed = [&](const Shape_join<Cloud_traits> under) {
                 constexpr float longer = 1.3F;
                 const float reach = metal::min(body.anvil * low * metal::smoothstep(0.5F, 0.9F, top / here.depth), 0.75F * body.spacing);
@@ -482,17 +478,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float thickness = here.depth * age.fullness * layer.swell;
     const float low = here.base + uneven_base(row, place, 3.0F * body.cell) + body.underside * thickness * (1.0F - crest) - pouched;
     const float half_depth = 0.5F * thickness * crest;
-    const Cloud_traits traits{
-        .base = low - row.deck.base_spread,
-        .top = low + here.depth,
-        .weakness = age.ended,
-        .ragged = row.deck.base_spread,
-        .water = here.water * (1.0F - age.ended),
-        .refinement = here.refinement,
-        .billowing = 1.0F,
-        .openness = 1.0F,
-        .at = point
-    };
+    const Cloud_traits traits = with<&Cloud_traits::top, &Cloud_traits::ragged>(Cloud_traits::of(here, age, low - row.deck.base_spread, point), low + here.depth, row.deck.base_spread);
     return half_depth > 0.0F ? Cloud_surface{corner_distance(side, metal::abs(point.y - low - half_depth) - half_depth), layer.across, traits} : Cloud_surface::none();
 }
 
@@ -508,17 +494,9 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
         const float upright = metal::rsqrt(1.0F + metal::length_squared(slant + fallen * bend));
         const float round = metal::length(float2(metal::length(offset), metal::max(point.y - level, 0.0F))) - size;
         const float2 beside = trailed(drop, here.depth);
-        const Cloud_traits traits{
-            .base = level - here.depth,
-            .top = level + radius,
-            .weakness = metal::mix(0.3F, 1.0F, metal::max(fallen, age.ended)),
-            .ragged = 0.0F,
-            .water = here.water * (1.0F - body.fading * fallen) * (1.0F - age.ended),
-            .refinement = here.refinement,
-            .billowing = 1.0F - 0.7F * fallen,
-            .openness = 1.0F,
-            .at = float3(beside.x, point.y / body.strand, beside.y)
-        };
+        const Cloud_traits plain = Cloud_traits::of(here, age, level - here.depth, float3(beside.x, point.y / body.strand, beside.y));
+        const Cloud_traits traits = with<&Cloud_traits::top, &Cloud_traits::weakness, &Cloud_traits::water, &Cloud_traits::billowing>(
+            plain, level + radius, metal::mix(0.3F, 1.0F, metal::max(fallen, age.ended)), plain.water * (1.0F - body.fading * fallen), 1.0F - 0.7F * fallen);
         return Cloud_surface{metal::max(drop > 0.0F ? round * upright : round, drop - here.depth), 2.0F * size, traits};
     };
     const auto scattered = [&] {
@@ -583,11 +561,8 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float held = grid.sample(bounded, local / size + 0.5F, metal::level(0.0F)).r;
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
     const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
-    const float water = here.coverage * here.share * here.water * (1.0F - age.ended);
-    const Cloud_traits traits{
-        .base = here.base, .top = here.base + here.depth, .weakness = age.ended, .ragged = 0.0F, .water = water, .refinement = here.refinement, .billowing = 1.0F, .openness = 1.0F, .at = point
-    };
-    return age.fullness > 0.0F && water > 0.0F ? Cloud_surface{outside > 0.0F ? outside + metal::max(inside, 0.0F) : inside, INFINITY, traits} : Cloud_surface::none();
+    const Cloud_traits traits = Cloud_traits::of(with<&Cloud_place::water>(here, here.coverage * here.share * here.water), age, here.base, point);
+    return age.fullness > 0.0F && traits.water > 0.0F ? Cloud_surface{outside > 0.0F ? outside + metal::max(inside, 0.0F) : inside, INFINITY, traits} : Cloud_surface::none();
 }
 
 [[gnu::always_inline]] static inline auto drifting(const float3 point, const float width, const device Cloud_row& row) -> Cloud_surface {
@@ -600,17 +575,8 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float3 place = (point - float3(carried.x, low, carried.y)) / body.scale;
     const Density_sample found = body.density(body.upright != 0U ? place : place.xzy, metal::float2x2(width / body.scale));
     const float level = found.density * found.kept * metal::saturate(here.coverage * here.share);
-    const Cloud_traits traits{
-        .base = low - row.deck.base_spread,
-        .top = low + here.depth,
-        .weakness = age.ended,
-        .ragged = row.deck.base_spread,
-        .water = metal::saturate(2.0F * level) * here.water * (1.0F - age.ended),
-        .refinement = here.refinement,
-        .billowing = 1.0F,
-        .openness = 1.0F,
-        .at = point
-    };
+    const Cloud_traits plain = Cloud_traits::of(here, age, low - row.deck.base_spread, point);
+    const Cloud_traits traits = with<&Cloud_traits::top, &Cloud_traits::ragged, &Cloud_traits::water>(plain, low + here.depth, row.deck.base_spread, metal::saturate(2.0F * level) * plain.water);
     const float distance = metal::max(body.softness * (1.0F - 2.0F * level), metal::abs(point.y - low - half_depth) - half_depth);
     return level > 0.0F && half_depth > 0.0F ? Cloud_surface{distance, INFINITY, traits} : Cloud_surface::none();
 }
@@ -789,50 +755,34 @@ static inline auto cloud_rain(const float3 point, const device Cloud_row& row) -
 }
 
 struct Cloud_phase {
-    float3 toward;
-    float3 lean;
+    metal_table_texture droplets;
+    metal_table_texture rainbow;
+    float diameter;
+    float3 shares MEANING("Of ice, of rain and of dust, each over what comes before it");
+    float3 halo MEANING("What traced crystals send toward the eye, below 0 for a smooth glow");
 
-    auto operator()(const float) const -> float3 { return toward; }
-
-    auto asymmetry() const -> float3 { return lean; }
-
-    auto mixed(const Cloud_phase next, const float share) const -> Cloud_phase { return {metal::mix(toward, next.toward, share), metal::mix(lean, next.lean, share)}; }
-
-    static auto of(const metal_phase_parameters lobes, const float cosine) -> Cloud_phase { return {float3(lobes(cosine)), float3(lobes.asymmetry())}; }
-
-    static auto of(const metal_table_texture table, const float diameter, const float cosine) -> Cloud_phase {
-        const shading::Tabulated_phase drops{table};
-        return metal::is_null_texture(table) ? of(shading::droplet_phase(diameter), cosine) : Cloud_phase{drops(cosine), drops.asymmetry()};
+    template <typename Value>
+    auto mixed(const float3 traced, const Value value) const -> float3 {
+        constexpr float raindrop = 1.5e-3F;
+        const auto drops = [&](const metal_table_texture table, const float width) {
+            return metal::is_null_texture(table) ? float3(value(shading::droplet_phase(width))) : float3(value(shading::Tabulated_phase{table}));
+        };
+        const auto lobes = [&](const float lean, const float even) { return float3(value(metal_phase_parameters{{lean, 0.0F}, {0.0F, 0.0F}, even})); };
+        const float3 cloudy = metal::mix(drops(droplets, diameter), metal::any(traced >= 0.0F) ? traced : lobes(0.88F, 0.13F), shares.x);
+        const float3 rained = shares.y > 0.0F ? metal::mix(cloudy, drops(rainbow, raindrop), shares.y) : cloudy;
+        return shares.z > 0.0F ? metal::mix(rained, lobes(0.7F, 0.0F), shares.z) : rained;
     }
 
-    static auto dust(const float cosine) -> Cloud_phase {
-        return of(metal_phase_parameters{.first = {.asymmetry = 0.7F, .alpha = 0.0F}, .second = {.asymmetry = 0.0F, .alpha = 0.0F}, .share = 0.0F}, cosine);
+    auto operator()(const float cosine) const -> float3 {
+        return mixed(halo, [&](const auto phase) { return phase(cosine); });
     }
 
-    static auto crystals(const float cosine) -> Cloud_phase {
-        return of(metal_phase_parameters{.first = {.asymmetry = 0.88F, .alpha = 0.0F}, .second = {.asymmetry = 0.0F, .alpha = 0.0F}, .share = 0.13F}, cosine);
+    auto asymmetry() const -> float3 {
+        return mixed(float3(-1.0F), [](const auto phase) { return phase.asymmetry(); });
     }
 };
-
-template <typename Turned>
-struct Turned_phase {
-    Turned turned;
-    float3 lean;
-
-    auto operator()(const float cosine) const -> float3 { return turned(cosine); }
-
-    auto asymmetry() const -> float3 { return lean; }
-};
-
-template <typename Turned>
-Turned_phase(Turned, float3) -> Turned_phase<Turned>;
 
 // --- [SHELL]
-
-static inline auto cloud_level(const float3 point, const float ground) -> float3 {
-    const float2 across = safe_normalize(point.xz) * (ground * metal::precise::atan2(metal::length(point.xz), ground + point.y));
-    return float3(across.x, Air_level::of(point, float3(0.0F), ground).altitude, across.y);
-}
 
 static inline auto cloud_point(const float3 level, const float ground) -> float3 {
     const float arc = metal::length(level.xz);
@@ -844,9 +794,8 @@ static inline auto cloud_point(const float3 level, const float ground) -> float3
 
 static inline auto cloud_path(const float2 shell, const float ground, const float3 point, const float3 toward, const float farthest) -> shading::Ray_path {
     const Air_level level = Air_level::of(point, toward, ground);
-    const auto crossing = [&](const float height) { return level.crossing(height * metal::fma(2.0F, ground, height)); };
-    const shading::Ray_interval outer = crossing(shell.y);
-    const shading::Ray_interval inner = crossing(shell.x);
+    const shading::Ray_interval outer = level.crossing(shell.y, ground);
+    const shading::Ray_interval inner = level.crossing(shell.x, ground);
     const float first = metal::max(0.0F, outer.first);
     const float last = metal::min3(outer.last, farthest, level.landing());
     return inner.first <= inner.last ? shading::Ray_path{{first, metal::min(last, inner.first)}, {metal::max(first, inner.last), last}} : shading::Ray_path{{first, last}};
@@ -914,7 +863,7 @@ struct Cloud_decks {
     }
 
     auto operator()(const float3 point, const float width) const -> shading::Medium<> {
-        const float3 level = cloud_level(point, ground);
+        const float3 level = over_ground(point, ground);
         return fold(Steps<effect_cloud_most_decks>(count), shading::Medium<>{float3(0.0F), float3(0.0F), float3(0.0F)}, [&](const uint index, const shading::Medium<> held) {
             const auto added = [&] {
                 const shading::Medium<> next = matter(index, sampled(index, level, width), level.y);
@@ -955,14 +904,13 @@ struct Cloud_decks {
 
     auto strode(const float3 point, const float place, const float depth) const -> Strode {
         const float width = footprint(place);
-        const float3 level = cloud_level(point, ground);
+        const float3 level = over_ground(point, ground);
         const Air_level along = Air_level::of(point, sight, ground);
         const float climb = metal::max(metal::abs(along.projection) / (ground + level.y), 1.0e-3F);
         const auto coarsest = [&](const uint index) { return metal::min(0.5F * width, 0.25F * rows[index].deck.depth / climb); };
         const auto crossing = [&](const uint index) {
             const float2 interval(rows[index].heights);
-            const auto met = [&](const float height) { return along.crossing(height * metal::fma(2.0F, ground, height)); };
-            const float entry = level.y < interval.x ? met(interval.x).last : met(interval.y).first;
+            const float entry = level.y < interval.x ? along.crossing(interval.x, ground).last : along.crossing(interval.y, ground).first;
             return entry > 0.0F ? metal::min(entry, farthest) : farthest;
         };
         const Strode clear{{float3(0.0F), float3(0.0F), float3(0.0F)}, farthest, 0.0F, 0.0F, float2(0.0F), 0U};
@@ -999,7 +947,7 @@ struct Cloud_decks {
             uint deck;
         };
 
-        const float3 level = cloud_level(point, ground);
+        const float3 level = over_ground(point, ground);
         return fold(Steps<effect_cloud_most_decks>(count), Nearest{INFINITY, 0U}, [&](const uint index, const Nearest held) {
             const float gap = apart(index, level.y);
             const float clearance = count == 1U || gap >= 0.0F ? gap : cloud_form<5U>(placed(index, level), width, rows[index]).clearance();
@@ -1010,19 +958,18 @@ struct Cloud_decks {
 
 // --- [SHADE]
 
-template <typename Volumes>
 struct Cloud_shades {
     const device Cloud_row* rows;
     uint count;
     uint bodies;
     float ground;
     float farthest;
-    Volumes volumes;
+    const thread metal::array<metal::texture3d<float>, effect_cloud_most_decks>& volumes;
 
     auto stored(const uint deck, const uint body, const float3 level) const -> float4 {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const device Cloud_row& row = rows[deck];
-        const auto volume = volumes(deck);
+        const metal::texture3d<float> volume = volumes[deck];
         const float2 heights(row.heights);
         const float slices = float(volume.get_height() / bodies);
         const float2 across = Cloud_grid::of(row).share(level.xz - float2(row.travel) - float2(row.shaded));
@@ -1032,18 +979,18 @@ struct Cloud_shades {
 
     auto pitch(const uint deck, const float3 level) const -> float {
         const device Cloud_row& row = rows[deck];
-        const auto volume = volumes(deck);
+        const metal::texture3d<float> volume = volumes[deck];
         const float2 across = Cloud_grid::of(row).pitch(level.xz - float2(row.travel) - float2(row.shaded), float(volume.get_width()));
         return metal::max3(across.x, across.y, (row.heights[1] - row.heights[0]) * float(bodies) / float(volume.get_height()));
     }
 
     auto entered(const uint deck, const uint body, const float3 point, const float3 toward) const -> float {
         const shading::Ray_path path = cloud_path(float2(rows[deck].heights), ground, point, toward, farthest);
-        return path.length() > 0.0F ? stored(deck, body, cloud_level(point + toward * path.at(0.0F), ground)).x : 0.0F;
+        return path.length() > 0.0F ? stored(deck, body, over_ground(point + toward * path.at(0.0F), ground)).x : 0.0F;
     }
 
     auto before(const uint home, const uint body, const float3 point, const float3 toward) const -> float {
-        return fold(Steps<effect_cloud_most_decks>(count), stored(home, body, cloud_level(point, ground)).x, [&](const uint index, const float held) {
+        return fold(Steps<effect_cloud_most_decks>(count), stored(home, body, over_ground(point, ground)).x, [&](const uint index, const float held) {
             return index == home ? held : held + entered(index, body, point, toward);
         });
     }
@@ -1060,13 +1007,10 @@ struct Cloud_shades {
 
     auto passed(const float3 point, const float3 toward, const uint body) const -> float {
         return metal::exp(-fold(Steps<effect_cloud_most_decks>(count), 0.0F, [&](const uint index, const float held) {
-            return metal::is_null_texture(volumes(index)) ? held : held + rows[index].transport * entered(index, body, point, toward);
+            return metal::is_null_texture(volumes[index]) ? held : held + rows[index].transport * entered(index, body, point, toward);
         }));
     }
 };
-
-template <typename Volumes>
-Cloud_shades(const device Cloud_row*, uint, uint, float, float, Volumes) -> Cloud_shades<Volumes>;
 
 // --- [PICTURE]
 
