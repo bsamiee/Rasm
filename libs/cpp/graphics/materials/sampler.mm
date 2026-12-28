@@ -566,14 +566,14 @@ auto Sampler::overview_tasks(std::uint32_t entry) -> std::vector<Forming_task> {
     auto over = overview();
     over.owner = known_[entries_[entry]];
     const bool surveyed = crosses();
-    const auto bake = std::make_shared<std::unique_ptr<material_bake>>();
+    const auto bake = std::make_shared<std::unique_ptr<Bake>>();
     const auto open = [=, this] {
         auto around = environment_;
         around.raised = started_;
-        *bake = std::make_unique<material_bake>(stages_.program, over, std::move(around), overview_room(), pace_, surveyed);
+        *bake = std::make_unique<Bake>(stages_.program, over, std::move(around), overview_room(), pace_, surveyed);
     };
     const auto look = [=, this](Progress progress) -> std::expected<bool, Failure> {
-        const auto adopt = [&](const material_bake* made) {
+        const auto adopt = [&](const Bake* made) {
             const auto shared = std::views::zip_transform(
                 [this](const Relief_survey& own, const Relief_survey& found) { return surveys_.crosses(own) ? found.around : std::nullopt; }, surveys_.held, made->surveys.held);
             overviews_[entries_[entry]] = {.pitch = over.bounds.placement.texel, .held = shared | std::ranges::to<std::vector>(), .cuts = made->seams.cuts};
