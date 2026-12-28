@@ -24,6 +24,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
+from rasm.records.fields import Identifier
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -347,7 +348,9 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
     assert float(out[probes.index(anchor)]) == pytest.approx(expected, abs=3e-3)
 
 
-def test_tone_curve_refuses_a_scene_white_measured_in_a_black_picture(extension: Extension, build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage]) -> None:
+def test_tone_curve_refuses_a_scene_white_measured_in_a_black_picture(
+    extension: Extension, build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage]
+) -> None:
     """A picture without light has no scene white to measure."""
     stage = build_stage(numpy.zeros((4, 4, 4), dtype=numpy.float32), {"curve": "Logarithmic", "measure_white": True}, None)
     refused(extension.module("effects.formation.tone").ToneCurve().prepared(stage), extension.vendored(Reason).OUTSIDE)
