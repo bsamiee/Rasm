@@ -316,7 +316,19 @@ public sealed class EtoPaneHost : OverlayHost {
     // --- [SEATS]
 
     protected override IO<IPaneView> Opened(PresentedPane pane)
-        => (pane.Plane == PanePlane.Docked ? IO.pure(_docked) : Floated(pane)).Map<IPaneView>(seat => new PaneView(this, seat, pane));
+        => (pane.Plane == PanePlane.Docked ? IO.pure(_docked) : IO.lift(() => Fault.Unless(!Regions.IsEmpty || Docked.ParentWindow is not null, SkiaReason.Refused, pane.Key))
+            .Bind(_ => IO.lift(() => Seated(Some(pane.Key), Some(new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }))))
+            .Transferring(seat => IO.lift(() => {
+                seat.Form.Iter(form => {
+                    form.Content = seat.Surface;
+                    Frame(form, pane);
+                    form.Closed += (_, _) => {
+                        if (Viewed(pane.Key).Exists(held => ReferenceEquals(held.Seat, seat))) _ = Sent(pane.Key, new InputEvent.Closed());
+                    };
+                    form.Show();
+                });
+                return seat;
+            }), static seat => seat.Released)).Map<IPaneView>(seat => new PaneView(this, seat, pane));
 
     private Seat Seated(Option<Key> pane, Option<FloatingForm> form) {
         PixelLayout layout = new();
@@ -329,21 +341,6 @@ public sealed class EtoPaneHost : OverlayHost {
         Observe(seat);
         return seat;
     }
-
-    private IO<Seat> Floated(PresentedPane pane)
-        => IO.lift(() => Fault.Unless(!Regions.IsEmpty || Docked.ParentWindow is not null, SkiaReason.Refused, pane.Key))
-            .Bind(_ => IO.lift(() => Seated(Some(pane.Key), Some(new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }))))
-            .Transferring(seat => IO.lift(() => {
-                seat.Form.Iter(form => {
-                    form.Content = seat.Surface;
-                    Frame(form, pane);
-                    form.Closed += (_, _) => {
-                        if (Viewed(pane.Key).Exists(held => ReferenceEquals(held.Seat, seat))) _ = Sent(pane.Key, new InputEvent.Closed());
-                    };
-                    form.Show();
-                });
-                return seat;
-            }), static seat => seat.Released);
 
     private void Frame(PaneView held) => held.Seat.Form.Iter(form => Frame(form, held.Pane));
 

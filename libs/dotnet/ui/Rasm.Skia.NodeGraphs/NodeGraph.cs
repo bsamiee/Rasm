@@ -170,7 +170,15 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Span = key => BoxOf(key).Map(static box => new Vector2(box.Width, box.Height)),
             };
             return new View.Layers(drag.Drawn(Plane, s_gridlines + regions + wires.Map(held => Wired(held.Wire, held.Route, cycles)) + Seq(new View.Plotted(Plane, labels).Grown())).Grown()
-                .Cons(Refusal.ToSeq())) {
+                .Cons((from refused in Refused
+                       from spot in BoxOf(refused.At).Map(static box => new Vector2(box.MidX, box.MidY))
+                           || Placed.Wires.Find(refused.At).Bind(static route => route.ToOption()).Map(static route => route.Middle)
+                           || Graph.SlotAt(refused.At).Bind(slot => Placed.FindPort(slot.Key)).Map(static port => port.At)
+                       select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(refused.Reason)) {
+                           Key = s_reason,
+                           Role = TypeRole.Note,
+                           Style = new(StyleRole.Tag) { States = [StyleState.Refused] },
+                       }) { Align = UnitPoint.Bottom }).Grown()).ToSeq())) {
                 Behavior = Behavior.None with {
                     Drop = Editor.Rewires ? Some(new Drop((transfer, _, _) => transfer switch {
                         Seq<Seq<Key>> paths => Detached(paths),
@@ -188,17 +196,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     private Option<View> Outline(Key key, SKRect box, StyleRole role)
         => Figure.Region.Spanning(box).Map<View>(region => new View.Mark(region) { Style = new(role) { States = Chosen.Contains(key) ? [StyleState.Chosen] : [] } });
-
-    private Option<View> Refusal
-        => from refused in Refused
-           from spot in BoxOf(refused.At).Map(static box => new Vector2(box.MidX, box.MidY))
-               || Placed.Wires.Find(refused.At).Bind(static route => route.ToOption()).Map(static route => route.Middle)
-               || Graph.SlotAt(refused.At).Bind(slot => Placed.FindPort(slot.Key)).Map(static port => port.At)
-           select new View.Plotted(Plane, new Positioned(spot, new View.Text(Worded(refused.Reason)) {
-               Key = s_reason,
-               Role = TypeRole.Note,
-               Style = new(StyleRole.Tag) { States = [StyleState.Refused] },
-           }) { Align = UnitPoint.Bottom }).Grown();
 
     private AccessibilityProperties Told(Key key)
         => Refused.Filter(held => held.At == key).Map(held => new AccessibilityProperties {
