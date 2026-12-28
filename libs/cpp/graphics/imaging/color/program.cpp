@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -12,6 +13,7 @@
 #include "aces.h"
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presentation.h"
+#include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
@@ -72,28 +74,6 @@ struct Program {
 
 // --- [STEPS]
 
-template <typename Value>
-auto loaded(std::span<const std::byte> bytes) -> Value {
-    Value held{};
-    std::ranges::copy(bytes.first(std::min(sizeof(Value), bytes.size())), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
-    return held;
-}
-
-auto bytes_of(const imaging_color_work& work) -> std::span<const std::byte> { return borrowed(static_cast<const std::byte*>(work.steps), work.bytes); }
-
-auto functions_of(const imaging_color_work& work) -> std::span<const imaging_color_function> { return borrowed(work.functions, work.functions != nullptr ? work.step_count : 0U); }
-
-auto from(const imaging_color_work& work, std::size_t start) -> std::span<const std::byte> {
-    const auto bytes = bytes_of(work);
-    return bytes.subspan(std::min(start, bytes.size()));
-}
-
-auto starts_of(const imaging_color_work& work) -> std::vector<std::size_t> {
-    std::vector starts{0UZ};
-    std::ranges::for_each(std::views::indices(work.step_count), [&](std::uint32_t) { starts.push_back(starts.back() + loaded<imaging_color_step>(from(work, starts.back())).stride); });
-    return starts;
-}
-
 auto forms_of(imaging_color_step_code code, std::span<const std::byte> record) -> Forms {
     const auto alpha = imaging_color_step_alpha(code);
     const auto shown = [&] {
@@ -103,13 +83,12 @@ auto forms_of(imaging_color_step_code code, std::span<const std::byte> record) -
     return code == imaging_color_step_code_present_step ? shown() : Forms{.takes = alpha, .leaves = alpha};
 }
 
-auto steps_of(const imaging_color_work& work) -> std::vector<Step> {
-    const auto starts = starts_of(work);
-    const auto functions = functions_of(work);
+auto steps_of(const imaging_color_work& work, std::span<const std::byte> records, std::span<const std::size_t> starts) -> std::vector<Step> {
+    const auto functions = borrowed(work.functions, work.step_count);
     const auto given = borrowed(work.textures, work.texture_count);
     const auto step = [&](std::size_t index) {
         const auto start = starts[index];
-        const auto bytes = from(work, start).first(starts[index + 1UZ] - start);
+        const auto bytes = records.subspan(start, starts[index + 1UZ] - start);
         const auto record = bytes.subspan(sizeof(imaging_color_step));
         const auto code = loaded<imaging_color_step>(bytes).code;
         const auto own = [&] {
@@ -184,21 +163,31 @@ auto covered(const imaging_color_work& work, const scheduling_request& request) 
 
 // --- [REFUSALS]
 
-auto carried(const imaging_color_work& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_color_work& work, const scheduling_request& request) -> std::expected<std::vector<Step>, scheduling_refusal> {
+    const auto records = borrowed(static_cast<const std::byte*>(work.steps), work.bytes);
+    const auto starts = step_starts(records, std::min(work.step_count, std::uint32_t{imaging_color_program_limit_steps}));
     const auto stepped = [&](std::size_t start, std::uint32_t row) {
-        const auto rest = from(work, start);
+        const auto rest = records.subspan(start);
         const auto [stride, code, space, kept] = loaded<imaging_color_step>(rest);
-        const auto functions = functions_of(work);
-        const bool own = functions.empty() || functions[row - 1U].name == nullptr;
+        const bool own = work.functions == nullptr || borrowed(work.functions, work.step_count)[row - 1U].name == nullptr;
         return every(
             within("steps.stride", stride, sizeof(imaging_color_step), rest.size(), row), within("steps.code", own ? std::to_underlying(code) : 0U, 0.0, imaging_color_step_code_present_step, row));
     };
-    const auto placed = [&](const imaging_color_texture& texture, std::uint32_t row) {
-        return every(within("textures.offset", texture.offset, sizeof(imaging_color_step), static_cast<double>(starts_of(work).back()) - sizeof(shading_texture_table), row),
-            supplies(request, imaging_color_role_textures + row - 1U, "textures", true, row));
-    };
     const auto [across, down, slices] = covered(work, request);
-    const auto tabled = [&] { return work.texture_count + static_cast<std::size_t>(std::ranges::count(steps_of(work), true, &Step::lacks_table)); };
+    const auto tabled = [&] {
+        auto steps = steps_of(work, records, starts);
+        const auto placed = [&](const imaging_color_texture& texture, std::uint32_t row) {
+            const auto after = std::ranges::upper_bound(starts, texture.offset);
+            const auto index = static_cast<std::size_t>(std::ranges::distance(starts.begin(), after)) - 1UZ;
+            const auto end = index < steps.size() && !steps[index].turns ? *after : starts[index];
+            return every(within("textures.offset", texture.offset, starts[index] + sizeof(imaging_color_step), static_cast<double>(end) - sizeof(shading_texture_table), row),
+                supplies(request, imaging_color_role_textures + row - 1U, "textures", true, row));
+        };
+        const auto count = work.texture_count + static_cast<std::size_t>(std::ranges::count(steps, true, &Step::lacks_table));
+        return every(each_row(borrowed(work.textures, work.texture_count), placed), within("texture_count", count, 0.0, imaging_color_program_limit_textures)).transform([&] {
+            return std::move(steps);
+        });
+    };
     return every(sized(request),
         supplies(request, imaging_color_role_picture, "picture"),
         within_limits(work, work.step_count, work.texture_count, work.slices),
@@ -206,9 +195,8 @@ auto carried(const imaging_color_work& work, const scheduling_request& request) 
         within("top", work.top, 0.0, down - 1.0),
         within("width", work.width, 0.0, across - std::min(work.left, across)),
         within("height", work.height, 0.0, down - std::min(work.top, down)))
-        .and_then([&] { return each_row(starts_of(work) | std::views::take(work.step_count), stepped); })
-        .and_then([&] { return each_row(borrowed(work.textures, work.texture_count), placed); })
-        .and_then([&] { return within("texture_count", tabled(), 0.0, imaging_color_program_limit_textures); });
+        .and_then([&] { return each_row(starts | std::views::take(work.step_count), stepped); })
+        .and_then(tabled);
 }
 
 // --- [TEXTURES]
@@ -236,8 +224,7 @@ auto handles_of(Plan& plan, const imaging_color_work& work, const std::vector<St
 // --- [PLANS]
 
 auto planned(const imaging_color_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return carried(work, request).transform([&] {
-        const auto steps = steps_of(work);
+    return carried(work, request).transform([&](const std::vector<Step>& steps) {
         const auto program = joined(work, steps);
         const auto [across, down, slices] = covered(work, request);
         const bool draws = work.drawn != 0U;

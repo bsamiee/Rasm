@@ -23,6 +23,7 @@
 #include "graphics/imaging/analysis/stripes.hxx"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/color/dither.hxx"
+#include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spectra.h"
@@ -170,14 +171,10 @@ auto mark_plates(std::span<const std::byte> chain) -> scheduling_constant {
         std::uint32_t plates{};
     };
 
-    const auto read = [chain]<typename Item>(std::size_t offset, Item item) {
-        std::ranges::copy(chain.subspan(offset, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
-        return item;
-    };
     const auto step = [&](Walk held, std::uint32_t) {
-        const auto row = read(held.offset, field_step{});
+        const auto row = loaded<field_step>(chain.subspan(held.offset));
         const auto added = [&](std::uint32_t plates, std::size_t index) {
-            const auto follow = read(held.offset + sizeof(field_step) + (row.own + index) * sizeof(field_follower), field_follower{});
+            const auto follow = loaded<field_follower>(chain.subspan(held.offset + sizeof(field_step) + (row.own + index) * sizeof(field_follower)));
             const auto plate = follow.offset / sizeof(imaging_print_plate);
             const auto member = follow.offset % sizeof(imaging_print_plate) - offsetof(imaging_print_plate, screen.mark);
             const bool varies =
@@ -186,7 +183,7 @@ auto mark_plates(std::span<const std::byte> chain) -> scheduling_constant {
         };
         return Walk{held.offset + row.stride, std::ranges::fold_left(std::views::indices(std::size_t{row.followers}), held.plates, added)};
     };
-    const auto seen = std::ranges::fold_left(std::views::indices(read(0UZ, field_chain_header{}).steps), Walk{}, step);
+    const auto seen = std::ranges::fold_left(std::views::indices(loaded<field_chain_header>(chain).steps), Walk{}, step);
     return constant(imaging_plate_constant_marks, seen.plates);
 }
 
