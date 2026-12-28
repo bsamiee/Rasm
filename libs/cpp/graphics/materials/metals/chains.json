@@ -807,8 +807,7 @@
             "synonyms": ["flaking paint on steel", "rusty painted metal"],
             "width": 0.5,
             "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "chain": "mild_steel" },
                 { "stage": "material_painted_metal", "base": "peeling_steel" }
             ]
         },
@@ -816,8 +815,7 @@
             "synonyms": ["old painted steel"],
             "width": 0.5,
             "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "chain": "mild_steel" },
                 { "stage": "material_painted_metal", "base": "weathered_steel" }
             ]
         },
@@ -825,8 +823,7 @@
             "synonyms": ["scratched painted steel"],
             "width": 0.5,
             "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "chain": "mild_steel" },
                 { "stage": "material_painted_metal", "base": "scored_enamel" }
             ]
         },
@@ -834,8 +831,7 @@
             "synonyms": ["chipped enamelware", "old enamel sign"],
             "width": 0.5,
             "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "chain": "mild_steel" },
                 { "stage": "material_painted_metal", "base": "chipped_enamel" }
             ]
         },
@@ -843,8 +839,7 @@
             "synonyms": ["worn black paint on steel"],
             "width": 0.5,
             "stages": [
-                { "stage": "material_alloy", "base": "carbon_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground" },
+                { "chain": "mild_steel" },
                 { "stage": "material_painted_metal", "base": "distressed_black" }
             ]
         },
@@ -883,6 +878,32 @@
                 { "stage": "material_metal_finish", "base": "polish", "seed": 382 },
                 { "stage": "material_tarnish", "base": "shibuichi" }
             ]
-        }
+        },
+        "mild_steel": { "synonyms": ["cold-rolled steel", "bare steel plate"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }] },
+        "removed_sign_steel": { "synonyms": ["ghost of a sign", "bolt holes with rust runs"], "width": 0.7, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "removed_sign" }] },
+        "salt_blistered_steel": { "synonyms": ["blistered paint", "paint blisters by the sea"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "salt_blistered" }] },
+        "stone_chipped_steel": { "synonyms": ["chipped car paint", "gravel-chipped paint"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "stone_chipped" }] },
+        "overpainted_rusty_steel": { "synonyms": ["paint over rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_painted_metal", "base": "overpainted_rust" }] },
+        "peeling_galvanized_steel": { "synonyms": ["paint peeling off zinc"], "width": 0.5, "stages": [{ "chain": "dipped_zinc" }, { "stage": "material_painted_metal", "base": "peeling_galvanized" }] },
+        "flash_rusted_steel": { "synonyms": ["flash rust", "fresh orange rust"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flash_rust" }] },
+        "pitted_rusted_steel": { "synonyms": ["pitting rust", "seaside rust"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "pitted_rust" }] },
+        "rusted_steel": { "synonyms": ["layered rust", "scaling rust", "old rusty iron"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "layered_rust" }] },
+        "young_weathering_steel": { "synonyms": ["new corten", "orange corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_3_months" }] },
+        "weathering_steel": { "synonyms": ["corten", "Cor-Ten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel" }] },
+        "covered_weathering_steel": { "synonyms": ["sheltered corten", "corten soffit"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "covered_weathering_steel" }] },
+        "old_weathering_steel": { "synonyms": ["mature corten", "brown corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_10_years" }] },
+        "browned_copper": { "synonyms": ["aged copper roof", "brown copper patina"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "brown_copper" }] },
+        "verdigris_copper": { "synonyms": ["green copper roof", "copper patina"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "green_copper" }] },
+        "seaside_copper": { "synonyms": ["blue-green copper", "chloride patina"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "sea_green_copper" }] },
+        "blackened_copper": { "synonyms": ["liver of sulfur copper", "sulfide patina"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "copper" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "black_sulfide" }] },
+        "new_outdoor_bronze": { "synonyms": ["young bronze patina"], "width": 0.3, "stages": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_metal_finish", "base": "sand_skin", "seed": 190, "name": "skin" }, { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" }, { "stage": "material_corrosion", "base": "young_bronze" }] },
+        "streaked_bronze": { "synonyms": ["weathered bronze monument", "green-streaked statue"], "width": 0.3, "stages": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_metal_finish", "base": "sand_skin", "seed": 190, "name": "skin" }, { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" }, { "stage": "material_corrosion", "base": "bronze_streaks" }] },
+        "handled_bronze": { "synonyms": ["touched bronze statue", "rubbed bronze"], "width": 0.3, "stages": [{ "stage": "material_alloy", "base": "bronze" }, { "stage": "material_metal_finish", "base": "sand_skin", "seed": 190, "name": "skin" }, { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" }, { "stage": "material_corrosion", "base": "handled_bronze" }] },
+        "white_rusted_steel": { "synonyms": ["white rust", "wet storage stain"], "width": 0.3, "stages": [{ "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "white_rust" }] },
+        "weathered_zinc": { "synonyms": ["gray zinc roof", "patinated zinc"], "width": 0.5, "stages": [{ "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "weathered_zinc" }] },
+        "tarnished_silver": { "synonyms": ["black silver", "sulfided silver"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "silver" }, { "stage": "material_metal_finish", "base": "buff", "seed": 110 }, { "stage": "material_corrosion", "base": "tarnished_silver" }] },
+        "pitted_aluminum": { "synonyms": ["corroded aluminum", "oxidized aluminum"], "width": 0.2, "stages": [{ "stage": "material_alloy", "base": "aluminum" }, { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 }, { "stage": "material_corrosion", "base": "pitted_aluminum" }] },
+        "riveted_mail": { "synonyms": ["chainmail", "hauberk mail"], "width": 0.1, "stages": [{ "stage": "material_mail", "base": "riveted" }, { "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "buff", "seed": 110 }] },
+        "rusted_mail": { "synonyms": ["rusty chainmail"], "width": 0.1, "stages": [{ "chain": "riveted_mail" }, { "stage": "material_corrosion", "base": "lapped_rust" }] }
     }
 }
