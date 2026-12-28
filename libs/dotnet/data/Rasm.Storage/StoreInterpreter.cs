@@ -189,11 +189,11 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [CACHE]
 
-    protected internal virtual Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
+    protected internal virtual Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         where TKey : notnull => Refused();
 
     protected internal virtual Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
-        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
+        CacheEntry<TKey, TValue> entry, Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy)
         where TKey : notnull => Refused();
 
     protected internal virtual Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)

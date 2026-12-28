@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using NodaTime;
 using Rasm.Storage.Serialization;
 
@@ -11,34 +12,8 @@ public enum CacheRemoval {
     Remove,
 }
 
-public closed record CacheLookup<TValue> {
-    public sealed record Fresh(TValue Value) : CacheLookup<TValue>;
-
-    public sealed record Stale(TValue Value) : CacheLookup<TValue>;
-
-    public sealed record Miss : CacheLookup<TValue>;
-
-    public Option<TValue> Present
-        => this switch {
-            Fresh { Value: var value } => Some(value),
-            Stale { Value: var value } => Some(value),
-            Miss => None,
-        };
-}
-
-public sealed record CacheValidator(Option<string> ETag = default, Option<Instant> LastModified = default) {
-    public bool IsEmpty => ETag.IsNone && LastModified.IsNone;
-
-    public Fin<CacheValidator> Validated() => Fault.Unless(ETag.ForAll(static tag => !string.IsNullOrWhiteSpace(tag)), StorageReason.Invalid, this).Map(_ => this);
-}
-
-public sealed record CacheFillContext<TValue>(Option<TValue> StaleValue, CacheValidator Validator, Seq<string> StaleTags);
-
-public closed record CacheFillResult<TValue> {
-    public sealed record Modified(TValue Value, Option<CacheValidator> Validator = default, Option<CacheEntryPolicy> Policy = default) : CacheFillResult<TValue>;
-
-    public sealed record NotModified(Option<CacheEntryPolicy> Policy = default) : CacheFillResult<TValue>;
-}
+[Description("A value with what its source said of it. A fill gets the stale one, and answers with it where the source reports no change")]
+public sealed record Cached<TValue>(TValue Value, Option<string> ETag = default, Option<Instant> LastModified = default, Option<CacheEntryPolicy> Policy = default);
 
 public sealed record CacheEntryPolicy(
     Option<NodaTime.Duration> Expiry = default,
@@ -70,13 +45,13 @@ public sealed record CacheEntryPolicy(
 public sealed record CacheEntry<TKey, TValue>(
     string Region, TKey Key, Option<StoreCodec<TValue>> Codec = default, Option<string> WireIdentity = default)
     where TKey : notnull {
-    public Operation<CacheLookup<TValue>> Lookup(bool allowStale = false)
+    public Operation<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale = false)
         => new(Replay.Idempotent, (target, scope, _) => OutsideBatch(target, scope).Bind(_ => target.LookupCache(this, allowStale)));
 
     public Operation<TValue> GetOrAdd(Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy = default)
-        => GetOrAdd(_ => factory().Map<CacheFillResult<TValue>>(static value => new CacheFillResult<TValue>.Modified(value)), policy);
+        => GetOrAdd(_ => factory().Map(static value => new Cached<TValue>(value)), policy);
 
-    public Operation<TValue> GetOrAdd(Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy = default)
+    public Operation<TValue> GetOrAdd(Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy = default)
         => Write(Replay.Once, policy, target => target.GetOrAddCache(this, factory, policy));
 
     public Operation<Unit> Set(TValue value, Option<CacheEntryPolicy> policy = default)

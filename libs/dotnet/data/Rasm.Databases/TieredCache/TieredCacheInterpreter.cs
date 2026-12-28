@@ -16,9 +16,9 @@ internal sealed class TieredCacheInterpreter(
     Option<Func<ValueTask>> release = default,
     Option<CommandScope.Batch> batch = default) : StoreInterpreter(now) {
     private abstract class Entry<TValue> {
-        internal abstract IO<CacheLookup<TValue>> Lookup(bool allowStale);
+        internal abstract IO<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale);
 
-        internal abstract IO<TValue> Fill(Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy);
+        internal abstract IO<TValue> Fill(Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy);
 
         internal abstract IO<Unit> Set(TValue value, Option<CacheEntryPolicy> policy);
     }
@@ -30,45 +30,33 @@ internal sealed class TieredCacheInterpreter(
         string storageKey,
         Func<TValue, Fin<TStored>> encode,
         Func<TStored, Fin<TValue>> decode) : Entry<TValue> {
-        internal override IO<CacheLookup<TValue>> Lookup(bool allowStale)
-            => Read(tiers.FreshLookupOptions).Bind(found => (found.HasValue, allowStale) switch {
-                (true, _) => IO.lift(decode(found.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Fresh(value))),
-                (false, true) => Read(tiers.StaleLookupOptions).Bind(stale => stale.HasValue
-                    ? IO.lift(decode(stale.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Stale(value)))
-                    : IO.pure<CacheLookup<TValue>>(new CacheLookup<TValue>.Miss())),
-                (false, false) => IO.pure<CacheLookup<TValue>>(new CacheLookup<TValue>.Miss()),
-            });
+        internal override IO<Option<(TValue Value, bool Stale)>> Lookup(bool allowStale)
+            => Read(tiers.FreshLookupOptions, stale: false).Bind(found => found.IsNone && allowStale ? Read(tiers.StaleLookupOptions, stale: true) : IO.pure(found));
 
-        private IO<MaybeValue<TStored>> Read(FusionCacheEntryOptions options)
-            => IO.liftVAsync(env => tiers.Cache.TryGetAsync<TStored>(storageKey, options: options, token: env.Token)).MapFail(ValkeyConnection.Faulted);
+        private IO<Option<(TValue Value, bool Stale)>> Read(FusionCacheEntryOptions options, bool stale)
+            => IO.liftVAsync(env => tiers.Cache.TryGetAsync<TStored>(storageKey, options: options, token: env.Token)).MapFail(ValkeyConnection.Faulted)
+                .Bind(found => found.HasValue ? IO.lift(decode(found.Value).Map(value => Some((Value: value, Stale: stale)))) : IO.pure(Option<(TValue Value, bool Stale)>.None));
 
         internal override IO<Unit> Set(TValue value, Option<CacheEntryPolicy> policy)
             => IO.lift(encode(value)).Bind(stored => IO.liftVAsync(env => tiers.Cache.SetAsync(
                     storageKey, stored, options: Options(policy), tags: Tags(policy), token: env.Token).ToUnit())
                 .MapFail(ValkeyConnection.Faulted));
 
-        internal override IO<TValue> Fill(Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy) {
+        internal override IO<TValue> Fill(Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy) {
             return IO.liftVAsync(env => tiers.Cache.GetOrSetAsync<TStored>(
                     storageKey, BuildAsync, options: Options(policy), tags: Tags(policy), token: env.Token))
                 .MapFail(ValkeyConnection.Faulted)
                 .Bind(stored => IO.lift(decode(stored)));
 
             async Task<TStored> BuildAsync(FusionCacheFactoryExecutionContext<TStored> context, CancellationToken token) {
-                Option<TValue> stale = context.HasStaleValue ? decode(context.StaleValue.Value).ToOption() : None;
-                CacheValidator validator = stale.IsSome
-                    ? new CacheValidator(
-                        ETag: Optional(context.ETag).Filter(static etag => !string.IsNullOrWhiteSpace(etag)),
-                        LastModified: Optional(context.LastModified).Map(Instant.FromDateTimeOffset))
-                    : new CacheValidator();
-                Seq<string> tags = stale.IsSome && context.StaleTags is { Length: > 0 } previous
-                    ? toSeq(previous).Map(tag => CacheTiers.Unscope(region, tag)).Strict()
-                    : [];
-                CacheFillResult<TValue> result = await factory(new CacheFillContext<TValue>(stale, validator, tags)).RunAsync(token).ConfigureAwait(false);
-                return result switch {
-                    CacheFillResult<TValue>.NotModified { Policy: var adaptive } => Retain(context, stale, policy, adaptive),
-                    CacheFillResult<TValue>.Modified { Value: var value, Validator: var replacement, Policy: var adaptive }
-                        => Store(context, policy, value, replacement, adaptive),
-                };
+                Option<Cached<TValue>> stale = (context.HasStaleValue ? decode(context.StaleValue.Value).ToOption() : None).Map(value => new Cached<TValue>(
+                    value,
+                    ETag: Optional(context.ETag).Filter(static etag => !string.IsNullOrWhiteSpace(etag)),
+                    LastModified: Optional(context.LastModified).Map(Instant.FromDateTimeOffset),
+                    Policy: context.StaleTags is { Length: > 0 } previous
+                        ? Some(new CacheEntryPolicy(Tags: toSeq(previous).Map(tag => CacheTiers.Unscope(region, tag)).Strict()))
+                        : None));
+                return Store(context, policy, await factory(stale).RunAsync(token).ConfigureAwait(false));
             }
         }
 
@@ -78,23 +66,13 @@ internal sealed class TieredCacheInterpreter(
             => policy.Filter(static entry => !entry.Tags.IsEmpty)
                 .Map<string[]>(entry => [.. entry.Tags.Map(tag => CacheTiers.Scoped(region, tag))]).ValueUnsafe();
 
-        private TStored Retain(FusionCacheFactoryExecutionContext<TStored> context, Option<TValue> stale, Option<CacheEntryPolicy> policy,
-            Option<CacheEntryPolicy> adaptive) {
-            _ = Required(context, Fault.Unless(stale.IsSome, StorageReason.Invalid, (Region: region, Key: logicalKey, Reason: "NotModified requires a readable stale value")));
-            string[]? tags = Adjust(context, policy, adaptive);
-            TStored retained = context.NotModified();
-            _ = Optional(tags).Iter(held => context.Tags = held);
-            return retained;
-        }
-
-        private TStored Store(FusionCacheFactoryExecutionContext<TStored> context, Option<CacheEntryPolicy> policy, TValue value,
-            Option<CacheValidator> validator, Option<CacheEntryPolicy> adaptive) {
-            _ = Required(context, validator.Traverse(static stated => stated.Validated()).As());
-            string[]? tags = Adjust(context, policy, adaptive);
-            TStored stored = Required(context, encode(value));
-            return context.Modified(stored,
-                etag: validator.Bind(static stated => stated.ETag).ValueUnsafe(),
-                lastModified: validator.Bind(static stated => stated.LastModified).Map(static at => at.ToDateTimeOffset()).ToNullable(),
+        private TStored Store(FusionCacheFactoryExecutionContext<TStored> context, Option<CacheEntryPolicy> policy, Cached<TValue> made) {
+            _ = Required(context, Fault.Unless(made.ETag.ForAll(static tag => !string.IsNullOrWhiteSpace(tag)), StorageReason.Invalid, (Region: region, Key: logicalKey, made.ETag)));
+            string[]? tags = Adjust(context, policy, made.Policy);
+            return context.Modified(
+                Required(context, encode(made.Value)),
+                etag: made.ETag.ValueUnsafe(),
+                lastModified: made.LastModified.Map(static at => at.ToDateTimeOffset()).ToNullable(),
                 tags: tags);
         }
 
@@ -134,11 +112,11 @@ internal sealed class TieredCacheInterpreter(
                 Scope.WriteTransaction or Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(StorageReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Scope: scope))),
             };
 
-    protected override Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
+    protected override Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         => Resolve(entry).Map(bound => Execution.Direct(bound.Lookup(allowStale)));
 
     protected override Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
-        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
+        CacheEntry<TKey, TValue> entry, Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy)
         => Execute(entry, policy, (bound, merged) => bound.Fill(factory, merged));
 
     protected override Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)

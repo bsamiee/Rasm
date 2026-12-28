@@ -69,7 +69,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
     private readonly DocumentSet<PresetRecord> _files = new(name, s_record, new SchemaRange(version, version), version);
     private readonly Channel<Unit> _gate = Channel.CreateBounded<Unit>(1);
     private readonly Ref<Held> _held = Ref(new Held());
-    private readonly Ref<HashMap<PresetLocation, Owned<LiveSnapshot<PresetRecord>>>> _watching = Ref(HashMap<PresetLocation, Owned<LiveSnapshot<PresetRecord>>>());
+    private readonly Ref<HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>> _watching = Ref(HashMap<PresetLocation, Owned<LiveView<Seq<DocumentEntry<PresetRecord>>>>>());
     private readonly Atom<(long Serial, Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)> Others)> _changes =
         Atom((Serial: 0L, Others: Seq<(Option<Preset<T>> Before, Option<Preset<T>> After)>()));
 
@@ -160,7 +160,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private IO<Seq<Preset<T>>> Read(PresetLocation place)
         => Live(place).Bind(watched => watched.Match(
-                Some: live => live.Refresh().Map(static snapshot => snapshot.Entries) | @catch(static error => error.Is(Errors.Closed), _ => Run(place, _files.ListValues())),
+                Some: live => live.Refresh().Map(static reading => reading.Value) | @catch(static error => error.Is(Errors.Closed), _ => Run(place, _files.ListValues())),
                 None: () => Run(place, _files.ListValues())))
             .Map(entries => Entries(place, entries));
 
@@ -168,9 +168,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => Ordered(entries.Choose(entry => entry switch {
             DocumentEntry<PresetRecord>.Decoded { Stored: var stored } => Some(Opened(place, stored.Value, Some((stored.Key, stored.Revision)))),
             DocumentEntry<PresetRecord>.Corrupt { Metadata: var metadata, Error: var error } => Some(Unreadable(place, metadata.Key, metadata.Revision, error)),
-            DocumentEntry<PresetRecord>.Newer { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
-            DocumentEntry<PresetRecord>.Older { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
-            DocumentEntry<PresetRecord>.Missing => None,
+            DocumentEntry<PresetRecord>.Incompatible { Raw: var raw } => Some(Unreadable(place, raw.Key, raw.Revision, Fault.Of(RhinoReason.Unreadable, (raw.Key, raw.SchemaVersion)))),
         }));
 
     private static Seq<Preset<T>> Ordered(Seq<Preset<T>> rows)
@@ -350,10 +348,10 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     // --- [WATCHING]
 
-    private IO<Option<LiveSnapshot<PresetRecord>>> Live(PresetLocation place)
+    private IO<Option<LiveView<Seq<DocumentEntry<PresetRecord>>>>> Live(PresetLocation place)
         => IO.lift(() => _watching.Value.Find(place)).Bind(found => found.Match(
-            Some: static watch => watch.Value.State.Map(state => Conversions.Present(state is not LiveState.Disposed, watch.Value)),
-            None: static () => IO.pure(Option<LiveSnapshot<PresetRecord>>.None)));
+            Some: static watch => watch.Value.Read.Map(reading => Conversions.Present(reading.State is not LiveState.Disposed, watch.Value)),
+            None: static () => IO.pure(Option<LiveView<Seq<DocumentEntry<PresetRecord>>>>.None)));
 
     private IO<Unit> WatchFolders
         => from places in locations.Read.Map(static rows => toSeq(rows.Filter(static place => place is not PresetLocation.Document).Distinct()).Strict())
@@ -367,18 +365,16 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                >> Signalled([])).As()
            select unit;
 
-    private IO<LiveSnapshot<PresetRecord>> Watch(PresetLocation place)
-        => Scopes.Started<LiveSnapshot<PresetRecord>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
-            ChangeNotice.Snapshot(store, _files).Using(snapshot =>
+    private IO<LiveView<Seq<DocumentEntry<PresetRecord>>>> Watch(PresetLocation place)
+        => Scopes.Started<LiveView<Seq<DocumentEntry<PresetRecord>>>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
+            _files.Live(store).Using(snapshot =>
                 from changes in snapshot.Subscribe()
-                from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Entries))))
+                from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Value))))
                 from ready in publish(snapshot)
                 from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
-                    LiveState.Live => Serialized(snapshot.Read.Bind(latest => Retained(place, Entries(place, latest.Entries))))
+                    LiveState.Live => Serialized(snapshot.Read.Bind(latest => Retained(place, Entries(place, latest.Value))))
                         .Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
-                    LiveState.Reconnecting { Cause: var cause } => Failed(cause),
-                    LiveState.Failed { Cause: var cause } => Failed(cause),
-                    LiveState.Disposed => unitIO,
+                    LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
                 }).Map(static _ => Reduced.Continue(unit)))
                 select unit))));
 

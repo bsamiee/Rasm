@@ -43,18 +43,15 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
         }
     }
 
-    protected internal override Fin<Execution<CacheLookup<TValue>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
+    protected internal override Fin<Execution<Option<(TValue Value, bool Stale)>>> LookupCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, bool allowStale)
         => Execution.Direct(IO.lift(() => Region(entry, create: false)).Bind(held => held.Match(
             Some: region => region.Lookup(entry.Key, Now),
-            None: static () => IO.pure<CacheLookup<TValue>>(new CacheLookup<TValue>.Miss()))));
+            None: static () => IO.pure(Option<(TValue Value, bool Stale)>.None))));
 
     protected internal override Fin<Execution<TValue>> GetOrAddCache<TKey, TValue>(
-        CacheEntry<TKey, TValue> entry, Func<CacheFillContext<TValue>, IO<CacheFillResult<TValue>>> factory, Option<CacheEntryPolicy> policy)
-        => Write(entry, policy, region => region.GetOrAdd(entry.Key, () => factory(new(None, new(), [])).Bind(result => result switch {
-            CacheFillResult<TValue>.Modified(var value, _, var revised) => IO.lift(revised.Traverse(static stated => stated.Validated()).As()
-                .Bind(valid => Supported(entry.Region, valid).Map(_ => (value, valid)))),
-            CacheFillResult<TValue>.NotModified => IO.fail<(TValue, Option<CacheEntryPolicy>)>(Fault.Of(StorageReason.Invalid, entry.Key)),
-        }), Now, policy, defaultExpiry));
+        CacheEntry<TKey, TValue> entry, Func<Option<Cached<TValue>>, IO<Cached<TValue>>> factory, Option<CacheEntryPolicy> policy)
+        => Write(entry, policy, region => region.GetOrAdd(entry.Key, () => factory(None).Bind(made => IO.lift(made.Policy.Traverse(static stated => stated.Validated()).As()
+            .Bind(valid => Supported(entry.Region, valid).Map(_ => (made.Value, valid))))), Now, policy, defaultExpiry));
 
     protected internal override Fin<Execution<Unit>> SetCache<TKey, TValue>(CacheEntry<TKey, TValue> entry, TValue value, Option<CacheEntryPolicy> policy)
         => Write(entry, policy, region => region.Set(entry.Key, value, Now, policy, defaultExpiry));

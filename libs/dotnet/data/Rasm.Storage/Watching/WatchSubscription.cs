@@ -1,6 +1,6 @@
+using System.ComponentModel;
 using System.Threading.Channels;
 using NodaTime;
-using Rasm.Storage.Documents;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Watching;
@@ -42,19 +42,12 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
 
     public static Operation<Option<long>> Publish(string channel, string message) => Operation.Write(Replay.Atomic, target => target.Publish(channel, message));
 
-    public static IO<LiveView<T>> Bind<T>(Store store, Operation<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Operation<Unit>> write,
-        Option<string> prefix = default)
-        => Observe(store, read, channel, prefix, (subscription, load, rows) => new LiveView<T>(store, load, keyOf, write, rows).Start(subscription));
-
-    public static IO<LiveSnapshot<T>> Snapshot<T>(Store store, DocumentSet<T> documents, Option<Page> page = default, Option<Schedule> reconnect = default)
-        => Observe(store, documents.ListValues(page), documents.Name, page.Bind(static held => held.Prefix),
-            (subscription, load, rows) => new LiveSnapshot<T>(rows, load).Start(subscription, store.Run(Subscribe(documents.Name, subscription.Prefix)), reconnect));
-
-    private static IO<TResult> Observe<T, TResult>(Store store, Operation<T> read, string channel, Option<string> prefix,
-        Func<WatchSubscription, IO<T>, T, IO<TResult>> start) => IO.lift(() => store.Check(read)).Bind(_ => {
-            IO<T> load = store.Run(read);
-            return store.Run(Subscribe(channel, prefix)).Transferring(
-                subscription => load.Bind(rows => start(subscription, load, rows)),
+    [Description("Reads now and again after each change the channel reports. A watch that ends is opened again as the schedule says")]
+    public static IO<LiveView<T>> Live<T>(Store store, Operation<T> read, string channel, Option<string> prefix = default, Option<Schedule> reconnect = default)
+        => IO.lift(() => store.Check(read)).Bind(_ => {
+            (IO<T> load, IO<WatchSubscription> watch) = (store.Run(read), store.Run(Subscribe(channel, prefix)));
+            return watch.Transferring(
+                subscription => load.Bind(value => new LiveView<T>(store, value, load).Start(subscription, watch, reconnect)),
                 static subscription => subscription.Close);
         });
 }
@@ -111,34 +104,6 @@ internal sealed class NoticeBuffer<T>(int capacity, Func<T, T> overflow) : IDisp
     }
 }
 
-public sealed class WatchSink : IDisposable {
-    private readonly NoticeBuffer<ChangeNotice> _buffer;
-    private readonly StringComparison _comparison;
-
-    internal WatchSink(string channel, Option<string> prefix, int capacity, StringComparison comparison) {
-        (ChannelName, Prefix, _comparison) = (channel, prefix, comparison);
-        _buffer = new(capacity, notice => Invalidated(notice.At));
-    }
-
-    public string ChannelName { get; }
-
-    public Option<string> Prefix { get; }
-
-    public void Publish(ChangeNotice notice) => ignore(notice.Matches(Prefix, _comparison) ? _buffer.Publish(notice) : unit);
-
-    public void Invalidate(Instant at) => Publish(Invalidated(at));
-
-    public void Complete() => ignore(_buffer.Complete());
-
-    public void Fail(Error error) => ignore(_buffer.Complete(error.ToException()));
-
-    internal Source<ChangeNotice> Notices => _buffer.Notices;
-
-    private ChangeNotice Invalidated(Instant at) => new(ChannelName, "", ChangeKind.Invalidated, None, at);
-
-    public void Dispose() => _buffer.Dispose();
-}
-
 public sealed class WatchSubscription : IAsyncDisposable {
     private readonly Lock _gate = new();
     private int _claimed;
@@ -158,10 +123,6 @@ public sealed class WatchSubscription : IAsyncDisposable {
     public Source<ChangeNotice> Notices => new(SourceT.liftIO<IO, Source<ChangeNotice>>(IO.lift(Fin<Source<ChangeNotice>> () =>
             Interlocked.Exchange(ref _claimed, 1) is 0 ? Stream : Fault.Of(StorageReason.Taken, ChannelName)))
         .Bind(static source => source.runSource));
-
-    public static IO<WatchSubscription> Start(string channel, Option<string> prefix, Func<WatchSink, IO<IO<Unit>>> attach, int capacity = 256,
-        StringComparison comparison = StringComparison.Ordinal)
-        => Open(channel, prefix, capacity, () => new WatchSink(channel, prefix, capacity, comparison), attach, static sink => sink.Notices);
 
     public static IO<WatchSubscription> FromEvents<T>(string channel, Option<string> prefix, Func<Action<Option<T>>, IO<IO<Unit>>> attach,
         Func<Option<T>, IO<ChangeNotice>> decode, int capacity = 256, StringComparison comparison = StringComparison.Ordinal)
@@ -204,14 +165,15 @@ public sealed class WatchSubscription : IAsyncDisposable {
 
     public static IO<WatchSubscription> FromSource(string channel, Option<string> prefix, IO<Source<ChangeNotice>> open, int capacity = 256,
         StringComparison comparison = StringComparison.Ordinal) {
-        return Start(channel, prefix, Attach, capacity, comparison);
+        return Open(channel, prefix, capacity,
+            () => new NoticeBuffer<ChangeNotice>(capacity, static notice => notice with { Key = "", Kind = ChangeKind.Invalidated, Data = None }), Attach, static sink => sink.Notices);
 
-        IO<IO<Unit>> Attach(WatchSink sink) => IO.lift(env => Launch(sink, env.SyncContext))
+        IO<IO<Unit>> Attach(NoticeBuffer<ChangeNotice> sink) => IO.lift(env => Launch(sink, env.SyncContext))
             .Transferring(
                 pump => IO.liftAsync(env => pump.Ready.Task.WaitAsync(env.Token).ToUnit()).Map(_ => pump.Stop),
                 static pump => pump.Stop);
 
-        (TaskCompletionSource Ready, IO<Unit> Stop) Launch(WatchSink sink, SynchronizationContext? context) {
+        (TaskCompletionSource Ready, IO<Unit> Stop) Launch(NoticeBuffer<ChangeNotice> sink, SynchronizationContext? context) {
             CancellationTokenSource stopping = new();
             TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Channel<Fin<Unit>> stopped = Channel.CreateBounded<Fin<Unit>>(1);
@@ -222,10 +184,7 @@ public sealed class WatchSubscription : IAsyncDisposable {
 
             async Task PumpAsync() {
                 IO<Unit> drain = open.Bind(source => IO.lift(() => ignore(ready.TrySetResult())) >>
-                    source.ReduceIO(unit, (_, notice) => IO.lift(() => {
-                        sink.Publish(notice);
-                        return Reduced.Continue(unit);
-                    })));
+                    source.ReduceIO(unit, (_, notice) => IO.lift(() => Reduced.Continue(notice.Matches(prefix, comparison) ? sink.Publish(notice) : unit))));
                 Resources resources = new(parent: null);
                 try {
                     Fin<Unit> outcome = await IO.liftVAsync(async () => {
@@ -235,11 +194,8 @@ public sealed class WatchSubscription : IAsyncDisposable {
                     _ = outcome.IfFail(Report);
                 } finally {
                     Fin<Unit> released = await ReleaseIn(resources, context, ReleaseTracked).RunSafeAsync().ConfigureAwait(false);
-                    _ = released.IfFail(error => {
-                        sink.Fail(error);
-                        return unit;
-                    });
-                    sink.Complete();
+                    _ = released.IfFail(error => sink.Complete(error.ToException()));
+                    _ = sink.Complete();
                     _ = stopped.Writer.TryWrite(released);
                     _ = stopped.Writer.TryComplete();
                 }
@@ -249,8 +205,7 @@ public sealed class WatchSubscription : IAsyncDisposable {
                         return ignore(ready.TrySetCanceled(stopping.Token));
 
                     _ = ready.TrySetException(error.ToException());
-                    sink.Fail(error);
-                    return unit;
+                    return sink.Complete(error.ToException());
                 }
             }
         }
