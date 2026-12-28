@@ -1,3 +1,4 @@
+using MaterialStudio.Library;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -25,6 +26,7 @@ internal static class ToolSheet {
         View sheet = new View.Flex(PhysicalAxis.Vertical, [
             .. tabs.Filter(_ => docked).Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })) }).ToSeq(),
             new View.Flex(PhysicalAxis.Horizontal, [
+                .. tool.Key == StudioTools.Find ? MaterialGallery.Chips(form.State) : [],
                 .. search.Map(field => Searched(field, tool)).ToSeq(),
                 .. form.State.Targets.Head.Map(state => Docking(state, docked)).ToSeq(),
             ]) { Align = UnitPoint.Center, Gap = Gap.Cell }.Stretched(PhysicalAxis.Horizontal),

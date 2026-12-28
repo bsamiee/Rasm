@@ -82,7 +82,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
-        Dropped = Some(MaterialFiles.Dropped),
+        Dropped = Some(MaterialGallery.Dropped),
         Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
             (false, true, _) => Some(Close(state.Document)),
             (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
@@ -93,7 +93,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = Placement.Model,
+        Model = static state => Placement.Model(state) + Reach.Outlined(state),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,
@@ -122,7 +122,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
     internal static IO<Unit> Dock(RhinoDoc doc, bool docked) => Arranged(doc, layout => layout with { Panel = docked ? PanelState.Docked : PanelState.Undocked });
 
     internal static IO<Unit> Close(RhinoDoc doc)
-        => StudioState.Bring(doc, static bench => bench with { Tried = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });
+        => StudioState.Bring(doc, static bench => bench with { Tried = None, Hovered = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });
 
     private static IO<Unit> Toggle(RhinoDoc doc)
         => from visible in StudioState.Visible(doc)

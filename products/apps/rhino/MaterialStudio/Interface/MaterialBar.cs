@@ -1,15 +1,17 @@
+using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -163,16 +165,18 @@ internal static class MaterialBar {
         { Bench.Original: true } => "The model as it is",
         { Shown.Appearance.IsNone: true, Selected.IsEmpty: true } => "Click a surface to work on it",
         { Differs: true, Previewed.IsEmpty: true } => "Click a surface to see it there",
+        { Differs: true, Selected.IsEmpty: false, Reached.IsEmpty: true } => "Nothing here would change",
         { Differs: true, Realtime: true } => "Shows here once applied",
         _ => None,
     };
 
-    private static Seq<View> Swatch(StudioState state)
-        => state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.8f }), new Sizing.Fixed(new StyleLength { Controls = 0.8f })),
-            Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
-            }),
-            Spoken = Accessible.Derived with { Label = "Base color" },
-        }).ToSeq();
+    private static Seq<View> Swatch(StudioState state) {
+        Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.8f });
+        return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
+            || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
+                Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
+                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(physical.BaseColor.ToUnicolour()))),
+                }),
+            })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
+    }
 }
