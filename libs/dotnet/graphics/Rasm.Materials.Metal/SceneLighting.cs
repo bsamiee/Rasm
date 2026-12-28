@@ -76,8 +76,11 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     [Description("Texels along each edge of the map the surroundings are sampled from, a power of 2. Omit for 512")] public Option<uint> Side { get; init; }
     [Description("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32. Omit for 128")] public Option<uint> FilteredSide { get; init; }
 
+    [Description("What appears in a reflection. Omit to reflect the lighting")] public Option<SceneSurroundings> Reflection { get; init; }
+    [Description("What the camera sees beyond the scene. Omit to show the lighting")] public Option<SceneSurroundings> Background { get; init; }
+
     internal Seq<Picture> Pictures
-        => (Lamps.Bind(static lamp => lamp.Picture.ToSeq() + lamp.Profile.ToSeq()) + Masks.Choose(static mask => mask.Picture) + (Surroundings switch {
+        => (Lamps.Bind(static lamp => lamp.Picture.ToSeq() + lamp.Profile.ToSeq()) + Masks.Choose(static mask => mask.Picture) + (Seq(Surroundings) + Reflection.ToSeq() + Background.ToSeq()).Bind(static scene => scene switch {
             SceneSurroundings.Panorama panorama => Seq(panorama.Map),
             SceneSurroundings.Radiance sky => Seq(sky.Map),
             SceneSurroundings.Backdrop => Seq<Picture>(),
@@ -184,19 +187,24 @@ internal sealed unsafe class NativeLighting : IDisposable {
         shading_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Lamp.Parameters() with { picture = Bound(lamp.Picture), profile = Bound(lamp.Profile), emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) })];
         shading_light_mask[] masks = [.. rig.Masks.Map(mask => mask.Mask.Parameters() with { picture = Bound(mask.Picture) })];
         shading_lamp[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
+        material_surroundings light = Map(rig.Surroundings);
         material_light_sources shared = new() {
+            panorama = light.panorama, radiance = light.radiance, backdrop = light.backdrop, turn = light.turn,
+            sun = rig.Surroundings is SceneSurroundings.Panorama panorama ? panorama.Sun : 0f,
+            reflection = rig.Reflection.Map(Map).IfNone(default(material_surroundings)),
+            background = rig.Background.Map(Map).IfNone(default(material_surroundings)),
             lights = new() { first = pins.Of<shading_light>(lamps), count = (uint)lamps.Length },
             masks = new() { first = pins.Of<shading_light_mask>(masks), count = (uint)masks.Length },
             emitters = new() { first = pins.Of<shading_lamp>(emitters), count = (uint)emitters.Length },
             gain = rig.Gain, size = rig.Unit.Map(static unit => (float)unit.Meters).IfNone(0f), side = rig.Side.IfNone(0u), filtered_side = rig.FilteredSide.IfNone(0u),
         };
-        return call(pins.Of<material_light_sources>(new[] {
-            rig.Surroundings switch {
-                SceneSurroundings.Backdrop { Light: var light } => shared with { backdrop = light.Parameters() },
-                SceneSurroundings.Radiance sky => shared with { radiance = (void*)(nint)pictures[sky.Map].Texture.Handle, turn = sky.Turn },
-                SceneSurroundings.Panorama { Map: var map, Turn: var turn, Sun: var sun } => shared with { panorama = (void*)(nint)pictures[map].Texture.Handle, turn = turn, sun = sun },
-            },
-        }));
+        return call(pins.Of<material_light_sources>([shared]));
+
+        material_surroundings Map(SceneSurroundings scene) => scene switch {
+            SceneSurroundings.Backdrop backdrop => new() { backdrop = backdrop.Light.Parameters(), gain = rig.Gain, enabled = 1 },
+            SceneSurroundings.Radiance sky => new() { radiance = (void*)(nint)pictures[sky.Map].Texture.Handle, turn = sky.Turn, gain = rig.Gain, enabled = 1 },
+            SceneSurroundings.Panorama map => new() { panorama = (void*)(nint)pictures[map.Map].Texture.Handle, turn = map.Turn, gain = rig.Gain, enabled = 1 },
+        };
 
         shading_texture_picture Bound(Option<Picture> picture) => new() { handle = picture.Map(held => (ulong)(nint)pictures[held].Texture.Handle).IfNone(0UL) };
     }

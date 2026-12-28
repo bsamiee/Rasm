@@ -61,6 +61,15 @@ ROWS(shading_light_mask);
 
 ROWS(shading_lamp);
 
+typedef struct SUBJECT(light) material_surroundings {
+    void* _Nullable panorama MEANING("Equirectangular scene in linear light");
+    void* _Nullable radiance MEANING("Weighted octahedral map with all levels in place of the panorama");
+    shading_light_studio backdrop MEANING("Surroundings without a map");
+    packed_quaternion turn MEANING("Rotation from the scene to the map");
+    packed_float3 gain MEANING("Factor on the radiance");
+    uint32_t enabled MEANING("0 takes the surroundings of the lighting");
+} material_surroundings;
+
 typedef struct MEANING("What lights a scene: lamps as they stand in it, what stands before them and what surrounds them. shading_rig_place gives it for a rig stated by angles") SUBJECT(light)
     material_light_sources {
     shading_light_rows lights
@@ -87,6 +96,8 @@ typedef struct MEANING("What lights a scene: lamps as they stand in it, what sta
     float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans. 0 fits the rig to the scene it lights, around its middle");
     uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2, 0 for 512");
     uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32, 0 for 128");
+    material_surroundings reflection MEANING("What appears in mirrors and glossy reflections");
+    material_surroundings background MEANING("What the camera sees beyond the scene");
 } material_light_sources;
 
 // --- [SHAPES]

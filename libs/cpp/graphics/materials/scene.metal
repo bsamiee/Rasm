@@ -197,6 +197,18 @@ struct Shading_point {
 struct Lit_sample {
     Light_sample light;
     Seen_lamp lamp;
+    bool sky = false;
+};
+
+struct Scene_room {
+    constant material_path_view* view;
+    float3 point;
+
+    auto arriving(const Mirror_lobe lobe) const -> float3 {
+        const bool reflects = !lobe.diffuse && !metal::is_null_texture(view->reflection.radiance);
+        const Environment sky{reflects ? view->reflection : view->environment};
+        return view->round == 0U ? Masked_room{sky, Masks{view->masks, view->mask_count}, point}.arriving(lobe) : float3(0.0F);
+    }
 };
 
 struct Exciting_light {
@@ -920,8 +932,7 @@ struct Scene {
         const bool opens = view->round == 0U;
         const auto shone = [&] {
             const uint before = view->round * material_shaded_lamps;
-            const Environment sky{opens ? view->environment : with<&shading_light_environment::gain>(view->environment, float3(0.0F))};
-            const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
+            const Scene_room room{view, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
             const auto strand = [&] {
                 const device material_part& part = tables->parts[hit.part];
@@ -943,7 +954,7 @@ struct Scene {
         };
         const auto beyond = [&] {
             const float3 glare = lamps().balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
-            return Environment{view->environment}.radiance(ray.direction) + glare;
+            return Environment{metal::is_null_texture(view->background.radiance) ? view->environment : view->background}.radiance(ray.direction) + glare;
         };
         const Seen_light behind{(1.0F - opacity) * (opens && opacity < 1.0F ? beyond() : float3(0.0F)), float3(0.0F)};
         return opacity > 0.0F ? behind + shone() : behind;
@@ -963,7 +974,9 @@ struct Scene {
                     return lit.glowing(exciting);
                 };
                 const float3 scattering = source.lamp.lit(share * (scattered.value - scattered.mirrored), surface.metamerism);
-                const float3 mirroring = source.lamp.lit(share * scattered.mirrored, float4(0.0F));
+                const float3 mirroring = source.sky && path.density == INFINITY && !metal::is_null_texture(view->reflection.radiance)
+                                             ? Environment{view->reflection}.radiance(light.direction) * share * scattered.mirrored
+                                             : source.lamp.lit(share * scattered.mirrored, float4(0.0F));
                 const Seen_light found{scattering + mirroring + (surface.fluorescence.a > 0.0F ? glow() : float3(0.0F)), mirroring};
                 const auto reaching = [&] { return found * visible(at.lifted(light.direction), light.direction, light.distance * (1.0F - 0x1p-10F), at.is_beneath(light.direction)); };
                 return metal::any(found.radiance != 0.0F) ? reaching() : Seen_light{};
@@ -974,19 +987,22 @@ struct Scene {
     }
 
     template <typename Carried>
-    auto arriving(const material_path& path, const float distance, const Carried carried) const -> float3 {
+    auto arriving(const material_path& path, const float distance, const Carried carried) const -> Seen_light {
         const bool viewed = path.density == INFINITY;
         const float3 direction(path.direction);
         const float3 scattered_at = float3(path.origin) - path.crossed * direction;
         const float2 interval(path.crossed, path.crossed + distance);
         const float3 shone = lamps().balanced(scattered_at, direction, interval, path.density, path.strength, viewed, carried);
         const auto surrounded = [&] {
-            const Light_sample found = Environment{view->environment}.found(scattered_at, direction);
+            const Light_sample found = Environment{viewed && !metal::is_null_texture(view->background.radiance) ? view->background : view->environment}.found(scattered_at, direction);
             const Light_sample sky = viewed ? found : open(scattered_at, found);
             const float weight = viewed || has_state(path, material_path_state_scattered) ? 1.0F : safe_div(path.density, path.density + sky.density);
-            return weight * sky.radiance * sky.passed * carried(distance);
+            const float3 reflected = viewed || metal::is_null_texture(view->reflection.radiance) ? sky.radiance : Environment{view->reflection}.radiance(direction);
+            const float3 mirrored = float3(path.mirrored) * reflected;
+            return Seen_light{metal::mix(sky.radiance, reflected, float3(path.mirrored)), mirrored} * (weight * sky.passed * carried(distance));
         };
-        return distance < INFINITY ? shone : shone + surrounded();
+        const Seen_light lamps_seen{shone, shone * float3(path.mirrored)};
+        return distance < INFINITY ? lamps_seen : lamps_seen + surrounded();
     }
 
     // --- [BODIES]
@@ -997,10 +1013,7 @@ struct Scene {
         const Hit hit = met(path.origin, path.direction, flight.distance, key, has_state(path, material_path_state_beneath));
         const bool scattered = hit.missed() && flight.distance < INFINITY;
         const float distance = hit.missed() ? flight.distance : hit.distance;
-        const auto lighted = [&]() __attribute__((always_inline)) {
-            const float3 arrived = arriving(path, distance, [&](const float reach) { return float3(path.throughput) * flight.passed(reach); });
-            return gained(path, {arrived, float3(path.mirrored) * arrived});
-        };
+        const auto lighted = [&]() __attribute__((always_inline)) { return gained(path, arriving(path, distance, [&](const float reach) { return float3(path.throughput) * flight.passed(reach); })); };
         const material_path lit = has_state(path, material_path_state_buried) ? path : lighted();
         const material_path reached = with<&material_path::throughput>(lit, float3(path.throughput) * (scattered ? flight.scattered() : flight.passed(distance)));
         const auto turned = [&]() __attribute__((always_inline)) {
@@ -1058,7 +1071,7 @@ struct Scene {
         const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float distance, const metal::float3x4 random) const -> material_path {
         const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
         const Light_sample sky = open(at.patch.point, Environment{view->environment}.sample(at.patch.point, random[1].xy));
-        const Lit_sample above{sky, {sky.radiance, {}}};
+        const Lit_sample above{sky, {sky.radiance, {}}, true};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
         const Seen_light direct = illuminated(lit, at, path, above, shining);
         const float3 found = direct.radiance + float3(path.throughput) * safe_div(lit.response.lobes.outgoing.emitted, float3(view->white_luminance));

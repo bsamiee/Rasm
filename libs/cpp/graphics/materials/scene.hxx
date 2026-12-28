@@ -185,6 +185,8 @@ struct material_path {
 
 struct material_path_view {
     shading_light_environment environment;
+    shading_light_environment reflection;
+    shading_light_environment background;
     shading_camera_view view MEANING("Camera, whose lens holds the size of one picture");
     shading_camera_pose previous MEANING("Camera of the picture before, for motion");
     shading_kernel_origin corner MEANING("Texel of the target the picture starts at");
@@ -210,4 +212,4 @@ struct material_path_view {
 
 static_assert(sizeof(material_part) == sizeof(material_texel) + 112U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
 static_assert(sizeof(material_vertex) == 36U && sizeof(material_rim) == 28U && __builtin_offsetof(material_rim, flags) == 24U);
-static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 456U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
+static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 552U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 144U);

@@ -202,7 +202,11 @@ struct Lighting {
     std::vector<shading_lamp_source> sources;
     std::vector<id<MTLAllocation>> reached;
     Surrounding_maps maps;
+    std::optional<Surrounding_maps> reflection;
+    std::optional<Surrounding_maps> background;
     shading_light_environment environment;
+    shading_light_environment mirrored;
+    shading_light_environment distant;
     std::map<id<MTLTexture>, id<MTLTexture>> leveled{};
 };
 
@@ -1655,7 +1659,7 @@ auto usual_rig(const Library& library) -> Placed_rig {
 }
 
 auto rig_key(const material_light_sources& rig) -> std::uint64_t {
-    return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
+    return digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.turn, rig.gain, rig.reflection, rig.background, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
         .add(std::as_bytes(rows_of(rig.lights)))
         .add(std::as_bytes(rows_of(rig.masks)))
         .add(std::as_bytes(rows_of(rig.emitters)))
@@ -1791,7 +1795,7 @@ auto read_panorama(const Library& library, id<MTLTexture> image) -> std::expecte
     });
 }
 
-auto surround(const Library& library, const material_light_sources& rig, Surrounding_maps maps) -> std::expected<Surrounding_maps, Failure> {
+auto surround(const Library& library, const material_light_sources& rig, Surrounding_maps maps, bool extract_sun) -> std::expected<Surrounding_maps, Failure> {
     const shading_light_environment measured{.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
     const auto softened = [&](Schedule& schedule, std::size_t level) {
         const std::array place{static_cast<std::uint32_t>(level), static_cast<std::uint32_t>(filtered_levels)};
@@ -1822,17 +1826,21 @@ auto surround(const Library& library, const material_light_sources& rig, Surroun
             });
         });
     };
-    const auto read = filled(maps.panorama).transform([&](id<MTLTexture> image) { return read_panorama(library, image); });
+    const auto read = filled(maps.panorama).transform([&](id<MTLTexture> image) { return extract_sun ? read_panorama(library, image) : std::expected<Panorama, Failure>{Panorama{.image = image}}; });
     return read.value_or(std::expected<Panorama, Failure>{}).and_then(mapped).transform([&] { return maps; });
 }
 
-auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
+auto sized(const material_light_sources& wanted) -> material_light_sources {
     auto rig = wanted;
     const auto radiance = filled(borrowed(wanted.radiance));
     rig.panorama = radiance ? nullptr : wanted.panorama;
     rig.side = radiance ? static_cast<std::uint32_t>((*radiance).width) : wanted.side != 0U ? wanted.side : usual_side;
     rig.filtered_side = wanted.filtered_side != 0U ? wanted.filtered_side : usual_filtered_side;
-    const auto key = rig_key(rig);
+    return rig;
+}
+
+auto maps_of(const Library& library, const material_light_sources& rig, const std::optional<Surrounding_maps>& former, bool extract_sun) -> std::expected<Surrounding_maps, Failure> {
+    const auto radiance = filled(borrowed(rig.radiance));
     const auto surroundings = digest_of(rig.panorama, rig.radiance, rig.backdrop, rig.side, rig.filtered_side).value();
     const auto opened = [&] {
         Storing storing{.memory = library.queue->memory()};
@@ -1843,9 +1851,23 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
             .radiance = radiance ? *radiance : map(rig.side, static_cast<std::size_t>(std::bit_width(rig.side))),
             .filtered = map(rig.filtered_side, filtered_levels)
         };
-        return std::move(storing.outcome).and_then([&] { return surround(library, rig, maps); });
+        return std::move(storing.outcome).and_then([&] { return surround(library, rig, maps, extract_sun); });
     };
-    const auto lit = [&](const Surrounding_maps& maps) {
+    return accepted(library, rig).and_then([&] { return former && former->key == surroundings ? std::expected<Surrounding_maps, Failure>{*former} : opened(); });
+}
+
+auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
+    const auto rig = sized(wanted);
+    const auto key = rig_key(rig);
+    const auto alternate = [&](const material_surroundings& scene, std::optional<Surrounding_maps> Lighting::* previous) -> std::expected<std::optional<Surrounding_maps>, Failure> {
+        const auto source = sized(material_light_sources{.panorama = scene.panorama, .radiance = scene.radiance, .backdrop = scene.backdrop, .side = wanted.side, .filtered_side = rig.filtered_side});
+        return scene.enabled != 0U ? maps_of(library, source, former ? (*former).*previous : std::nullopt, false).transform([](const Surrounding_maps& maps) static { return std::optional{maps}; })
+                                   : std::expected<std::optional<Surrounding_maps>, Failure>{};
+    };
+    const auto lit = [&](const Surrounding_maps& maps, const std::optional<Surrounding_maps>& reflection, const std::optional<Surrounding_maps>& background) {
+        const auto environment = [](const Surrounding_maps& around, const auto& source) static {
+            return shading_light_environment{.radiance = {handle(around.radiance)}, .filtered = {handle(around.filtered)}, .turn = source.turn, .gain = source.gain};
+        };
         const auto lighting = std::make_shared<Lighting>(Lighting{
             .key = key,
             .rig = rig,
@@ -1857,7 +1879,15 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
             }) | std::ranges::to<std::vector>(),
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
-            .environment = {.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .turn = rig.turn, .gain = rig.gain}
+            .reflection = reflection,
+            .background = background,
+            .environment = environment(maps, rig),
+            .mirrored = reflection ? environment(*reflection, rig.reflection) : shading_light_environment{},
+            .distant = background ? environment(*background, rig.background) : shading_light_environment{}
+        });
+        std::ranges::for_each(std::views::concat(reflection, background), [&](const Surrounding_maps& around) {
+            lighting->reached.push_back(around.radiance);
+            lighting->reached.push_back(around.filtered);
         });
         lighting->rig.lights.first = lighting->lights.data();
         lighting->rig.masks.first = lighting->masks.data();
@@ -1879,10 +1909,13 @@ auto make_lighting(const Library& library, const material_light_sources& wanted,
         return library.queue->submit(encoded).transform([&] { return std::shared_ptr<const Lighting>{lighting}; });
     };
     const auto relit = [&] {
-        const bool stays = former != nullptr && former->maps.key == surroundings;
-        return (stays ? std::expected<Surrounding_maps, Failure>{former->maps} : opened()).and_then(lit);
+        return maps_of(library, rig, former ? std::optional{former->maps} : std::nullopt, true).and_then([&](const Surrounding_maps& maps) {
+            return alternate(rig.reflection, &Lighting::reflection).and_then([&](const std::optional<Surrounding_maps>& reflection) {
+                return alternate(rig.background, &Lighting::background).and_then([&](const std::optional<Surrounding_maps>& background) { return lit(maps, reflection, background); });
+            });
+        });
     };
-    return former != nullptr && former->key == key ? std::expected<std::shared_ptr<const Lighting>, Failure>{former} : accepted(library, rig).and_then(relit);
+    return former != nullptr && former->key == key ? std::expected<std::shared_ptr<const Lighting>, Failure>{former} : relit();
 }
 
 // --- [CAMERA]
@@ -2141,7 +2174,13 @@ auto form_picture(material_scene& scene, const Drawing& drawing, const material_
         }) | std::ranges::to<std::vector>());
         const auto seen = [&] {
             const material_path_view view{
-                .environment = drawing.lighting->environment, .view = sized(shot.view, drawing.size), .centered = 1U, .seed = shot.sampling.seed, .exterior_ior = shot.sampling.exterior_ior
+                .environment = drawing.lighting->environment,
+                .reflection = drawing.lighting->mirrored,
+                .background = drawing.lighting->distant,
+                .view = sized(shot.view, drawing.size),
+                .centered = 1U,
+                .seed = shot.sampling.seed,
+                .exterior_ior = shot.sampling.exterior_ior
             };
             std::vector<id<MTLTexture> _Nullable> planes(plane_count);
             planes.append_range(std::array<id<MTLTexture> _Nullable, seen_planes>{places, steps, parts, depths});
@@ -2379,6 +2418,8 @@ auto draw_shot(Drawing& drawing, Schedule& schedule, const material_shot& shot, 
     const auto view_at = [&](MTLSize extent) {
         return material_path_view{
             .environment = drawing.lighting->environment,
+            .reflection = drawing.lighting->mirrored,
+            .background = drawing.lighting->distant,
             .view = sized(shot.view, extent),
             .previous = sized(known ? known->view : shot.view, extent).camera,
             .corner = {.x = static_cast<std::uint32_t>(index * size.width), .y = 0U},

@@ -63,7 +63,17 @@ extension MaterialSurface: Equatable {
 // --- [LIGHTING]
 
 @safe public final class Studio: Sendable {
+    @MemberwiseInit(.public) public struct Map: Sendable {
+        public var backdrop: shading_light_studio = .photographic
+        public var panorama: (any MTLTexture)? = nil
+        public var radiance: (any MTLTexture)? = nil
+        public var turn: packed_quaternion = .zero
+        public var gain: SIMD3<Float> = SIMD3(repeating: 1)
+    }
+
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
+        public var reflection: Map? = nil
+        public var background: Map? = nil
         public var backdrop: shading_light_studio = .photographic
         public var panorama: (any MTLTexture)? = nil
         public var radiance: (any MTLTexture)? = nil
@@ -116,7 +126,16 @@ extension MaterialSurface: Equatable {
             record.emitter = lamp.emitter == nil ? 0 : UInt32(place + 1)
             return record
         }
+        func stated(_ map: Map) throws(RenderingError) -> material_surroundings {
+            var scene = unsafe material_surroundings()
+            unsafe scene.panorama = try map.panorama.map(library.opaque)
+            unsafe scene.radiance = try map.radiance.map(library.opaque)
+            unsafe (scene.backdrop, scene.turn, scene.gain, scene.enabled) = (map.backdrop, map.turn, packed_float3(map.gain), 1)
+            return unsafe scene
+        }
         var rig = unsafe material_light_sources()
+        unsafe rig.reflection = try surroundings.reflection.map(stated) ?? material_surroundings()
+        unsafe rig.background = try surroundings.background.map(stated) ?? material_surroundings()
         unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(records), UInt32(records.count))
         unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
         unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
