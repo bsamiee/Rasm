@@ -116,13 +116,13 @@ public sealed unsafe class MeshScene : MeshHandle {
             }).Map(_ => ((ReadOnlyMemory<Vector4>)open, (ReadOnlyMemory<float>)received));
         });
 
-    public IO<ReadOnlyMemory<float>> Thickness(ReadOnlyMemory<mesh_site> sites, mesh_thickness thickness)
+    public IO<(ReadOnlyMemory<float> Depths, ReadOnlyMemory<mesh_site> Ends)> Thickness(ReadOnlyMemory<mesh_site> sites, mesh_thickness thickness)
         => IO.lift(() => {
-            float[] rows = Rows<float>(sites.Length);
+            (float[] depths, mesh_site[] ends) = (Rows<float>(sites.Length), Rows<mesh_site>(sites.Length));
             return Read(sites, thickness, (scene, first, count) => {
                 mesh_thickness stated = thickness;
-                return NativeMethods.mesh_thickness_measure(scene, first, count, &stated, First(rows));
-            }).Map(_ => (ReadOnlyMemory<float>)rows);
+                return NativeMethods.mesh_thickness_measure(scene, first, count, &stated, First(depths), First(ends));
+            }).Map(_ => ((ReadOnlyMemory<float>)depths, (ReadOnlyMemory<mesh_site>)ends));
         });
 
     public IO<MeshDrainage> Drainage(int body, MeshAtlas atlas, mesh_rain rain, Option<IProgress<double>> progress = default)
