@@ -81,6 +81,8 @@ auto Evaluations::refused(const field_lowered& answer) const -> Failure {
             return std::format("varies, and a control in row {} of a list follows it. A list serves the whole surface, so its controls follow a field_value", answer.part);
         case field_refusal_distribution:
             return "has a knot at a share of the surface and was not measured";
+        case field_refusal_picture:
+            return "reads one of its figures from a picture, and has none or a volume";
         case field_refusal_capacity:
             return "does not fit the room it measured itself";
         case field_refusal_memory:

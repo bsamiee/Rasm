@@ -3,6 +3,7 @@
 #include "field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "pictures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
@@ -32,7 +33,8 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_distance_field_co
     metal_distance_field_code_heart,
     metal_distance_field_code_triangle,
     metal_distance_field_code_capsule,
-    metal_distance_field_code_picture MEANING("Distance read from a picture of the caller: half its size, its slot and the width of its lines, 0 for a filled figure"),
+    metal_distance_field_code_picture MEANING("Figure read from the picture of distances its shape holds: half its size, the length one stored number stands for, 0 where the picture counts its own "
+                                              "texels, and the width of its lines, 0 for a filled figure. The second row starts with the number its outline lies at"),
     metal_distance_field_code_repeated MEANING("Next steps read at the nearest copy of a pattern, with both steps of it and the middle of a figure as the frame, and their number third in the second "
                                                "row. A repeat among them stands in the copy of this one"),
     metal_distance_field_code_placed,
@@ -93,6 +95,7 @@ ROWS(field_figure);
 
 typedef struct LANES("distance", "carried", "width", "covered") SUBJECT(form) field_shape {
     field_figure_rows figures;
+    field_picture_slot picture MEANING("Distances to the outline of a traced figure in red, below 0 inside it, for the figures that read a picture");
     field_placement place SUBJECT(pattern);
     float joined PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance apart at which two figures of a plain list still run together, in any order, 0 to keep their corners") SUBJECT(pattern);
     uint32_t depth PARAMETER(parameter_unit_one, 0, metal_field_limit_stack, "Shapes its own joins hold at once, 0 for a plain list that takes in every figure");
@@ -103,7 +106,7 @@ typedef struct LANES("distance", "carried", "width", "covered") SUBJECT(form) fi
 } field_shape;
 
 static_assert(sizeof(field_figure) == 64U && alignof(field_figure) == 4U);
-static_assert(sizeof(field_shape) == 56U && alignof(field_shape) == 8U && __builtin_offsetof(field_shape, joined) == 44U);
+static_assert(sizeof(field_shape) == 80U && alignof(field_shape) == 8U && __builtin_offsetof(field_shape, picture) == 16U && __builtin_offsetof(field_shape, joined) == 68U);
 
 // --- [TOUCHES]
 
@@ -176,8 +179,9 @@ struct Shape_contour {
     float2 slope;
     float width = INFINITY;
     float gap = INFINITY;
+    float variance MEANING("What a pixel hides of the distance beyond its slope") = 0.0F;
 
-    static auto of(const Shape_sample<Dual<2>> drawn) -> Shape_contour { return {drawn.distance.value, drawn.distance.slope, drawn.width, drawn.gap}; }
+    static auto of(const Shape_sample<Dual<2>> drawn) -> Shape_contour { return {drawn.distance.value, drawn.distance.slope, drawn.width, drawn.gap, drawn.distance.variance}; }
 
     template <typename Shape>
     static auto of(const Shape shape, const float2 point) -> Shape_contour {
@@ -187,17 +191,18 @@ struct Shape_contour {
 
     static auto around(const float2 offset, const float radius) -> Shape_contour { return {metal::length(offset) - radius, safe_normalize(offset), 2.0F * radius}; }
 
-    auto turned(const metal::float2x2 frame) const -> Shape_contour { return {distance, frame * slope, width, gap}; }
+    auto turned(const metal::float2x2 frame) const -> Shape_contour { return {distance, frame * slope, width, gap, variance}; }
 
-    auto grown(const float reach) const -> Shape_contour { return {distance - reach, slope, width + 2.0F * reach, metal::max(gap - 2.0F * reach, 0.0F)}; }
+    auto grown(const float reach) const -> Shape_contour { return {distance - reach, slope, width + 2.0F * reach, metal::max(gap - 2.0F * reach, 0.0F), variance}; }
 
     auto outlined(const float line) const -> Shape_contour {
-        return {metal::abs(distance) - 0.5F * line, metal::copysign(1.0F, distance) * slope, line, metal::max((distance > 0.0F ? gap : width) - line, 0.0F)};
+        return {metal::abs(distance) - 0.5F * line, metal::copysign(1.0F, distance) * slope, line, metal::max((distance > 0.0F ? gap : width) - line, 0.0F), variance};
     }
 
     auto area(const float2 pixel = float2(1.0F)) const -> float {
         const float2 reach = pixel * (metal::any(slope != 0.0F) ? metal::abs(slope) : float2(0.0F, 1.0F));
-        const auto before = [&](const float place) { return trapezoid_cdf(0.5F * (reach.x + reach.y) + place, reach); };
+        const float spread = metal::sqrt(metal::length_squared(pixel * slope) / 12.0F + variance);
+        const auto before = [&](const float place) { return variance > 0.0F ? normal_survival(metal::min(-place / spread, 8.0F)) : trapezoid_cdf(0.5F * (reach.x + reach.y) + place, reach); };
         const float beyond = gap < INFINITY ? 1.0F - before(gap - distance) : 0.0F;
         return width > 0.0F ? metal::saturate(before(-distance) - before(-distance - width) + beyond) : 0.0F;
     }
@@ -248,6 +253,7 @@ struct Shape_join {
     float width = 0.0F;
     float gap = INFINITY;
     float weight = 0.0F;
+    float variance = 0.0F;
 
     auto rate() const -> float { return reach > 0.0F ? 6.0F * M_LN2_F / reach : 0.0F; }
 
@@ -268,18 +274,22 @@ struct Shape_join {
                 kept * steepness + added * metal::length(shape.slope),
                 extent.width,
                 extent.gap,
-                kept * weight + added
+                kept * weight + added,
+                kept * variance + added * shape.variance
             };
         };
         return shape.distance < INFINITY ? merged() : *this;
     }
 
     auto contour() const -> Shape_contour {
-        const float2 mean = safe_div(1.0F, weight) * slope;
+        const float inverse = safe_div(1.0F, weight);
+        const float2 mean = inverse * slope;
+        const float hidden = inverse * variance;
         const float aligned = metal::min(safe_div(metal::length(slope), steepness), 1.0F);
+        const float stretch = safe_div(1.0F, aligned);
         const float level = weight > 0.0F ? distance - reach / 6.0F * metal::log2(weight) * metal::min(2.0F - 2.0F * aligned * aligned, 1.0F) : distance;
         const float away = metal::min(level > 0.0F ? safe_div(level, aligned, distance) : 2.0F * level / (1.0F + aligned), distance);
-        return reach > 0.0F && steepness > 0.0F ? Shape_contour{away, safe_div(1.0F, aligned) * mean, width, gap} : Shape_contour{level, mean, width, gap};
+        return reach > 0.0F && steepness > 0.0F ? Shape_contour{away, stretch * mean, width, gap, stretch * stretch * hidden} : Shape_contour{level, mean, width, gap, hidden};
     }
 
     [[gnu::always_inline]] auto mixed() const -> Carried {
@@ -904,22 +914,24 @@ template <typename Number>
 
 struct No_pictures {
     template <typename Number>
-    auto operator()(const uint, const Number, const Number, const float2) const -> Number {
+    auto operator()(const metal_field_instruction_parameters, const Number, const Number) const -> Number {
         return Number(INFINITY);
     }
 };
 
-template <typename Number>
-static inline auto picture_distance(const metal::texture2d<float, metal::access::read> picture, const Number x, const Number y, const float2 extent, const float2 coding) -> Number {
-    const float2 rate = 0.5F * float2(texture_extent(picture)) / extent;
-    const float2 at = rate * (float2(primal(x), primal(y)) + extent) - 0.5F;
-    const float2 share = metal::fract(at);
-    const auto read = [&](const int2 offset) { return clamped(picture, int2(metal::floor(at)), offset).r; };
-    const float4 corners(read(int2(0)), read(int2(1, 0)), read(int2(0, 1)), read(int2(1)));
-    const float2 across = corners.yw - corners.xz;
-    const float2 rows = corners.xz + share.x * across;
-    const float2 slope(metal::mix(across.x, across.y, share.y), rows.y - rows.x);
-    return chained(Dual<2>(coding.x + coding.y * metal::mix(rows.x, rows.y, share.y), coding.y * rate * slope), x, y);
+MEANING("Distance to the figure a step reads from a picture, which lies about the middle over twice its half size") template <typename Texture>
+[[gnu::always_inline]] static inline auto picture_distance(const Texture picture, const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up) -> Dual<2> {
+    const float4 stated = step.first;
+    const float2 size = float2(texture_extent(picture));
+    const float2 rate = 0.5F / stated.xy;
+    const auto read = [&]() __attribute__((always_inline)) -> Dual<2> {
+        const Filtered_picture<Texture> distances{picture, field_sampling_smooth, {{metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}}};
+        const metal::float2x2 pixel(rate * float2(across.slope.x, up.slope.x), rate * float2(across.slope.y, up.slope.y));
+        const float2 texel = 1.0F / (rate * size);
+        const float unit = stated.z != 0.0F ? stated.z : metal::min(texel.x, texel.y);
+        return unit * (distances(rate * float2(across.value, up.value) + 0.5F, pixel).lane(field_lane_x) - step.second.x);
+    };
+    return metal::all(size > 0.0F && stated.xy > 0.0F) ? read() : Dual<2>(INFINITY);
 }
 
 // --- [PROGRAM]
@@ -956,7 +968,7 @@ template <typename Number, typename Pictures = No_pictures>
         return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
     };
     const auto pictured = [&](const Number across, const Number up) {
-        const Number inside = pictures(uint(first.z), min(max(across, -first.x), first.x), min(max(up, -first.y), first.y), first.xy);
+        const Number inside = pictures(instruction, min(max(across, -first.x), first.x), min(max(up, -first.y), first.y));
         const Number beyond = corner_distance(abs(across) - first.x, abs(up) - first.y);
         return Shape_sample<Number>{inside + max(beyond, 0.0F), first.w > 0.0F ? first.w : INFINITY};
     };
@@ -1483,20 +1495,24 @@ template <typename Read>
     const auto offset = place_duals(place(read.placed(at, place.basis)));
     const Steps<metal_field_limit_instructions> count(figures.count);
     const auto rows = read.rows(figures);
-    const auto seen = [](const Dual<2>& distance, const Shape_contour contour, const Dual<2>& carried) { return Field_sample(distance, carried, Dual<2>(contour.width), Dual<2>(contour.area())); };
+    const auto pictures = [traced = read.picture(picture, 0.0F)](const metal_field_instruction_parameters step, const Dual<2>& across, const Dual<2>& up)
+                              __attribute__((always_inline)) { return picture_distance(traced, step, across, up); };
+    const auto seen = [](const Dual<2>& distance, const Shape_contour contour, const Dual<2>& carried) {
+        return Field_sample(distance, carried, Dual<2>(contour.width), Dual<2>(contour.area(float2(float(metal::any(contour.slope != 0.0F))))));
+    };
     const auto programmed = [&]<typename Slots>(const Slots) __attribute__((always_inline)) {
         const auto held = fold(count, Shape_stack<Dual<2>, Slots, Dual<2>>{}, [&](const uint index, const Shape_stack<Dual<2>, Slots, Dual<2>> stack) __attribute__((always_inline)) {
-            return stack.after(rows[index].shape, offset[0], offset[1], No_pictures{}, Dual<2>(rows[index].carried));
+            return stack.after(rows[index].shape, offset[0], offset[1], pictures, Dual<2>(rows[index].carried));
         });
         return seen(held.samples[0].distance, Shape_contour::of(held.samples[0]), held.carried[0]);
     };
     const auto listed = [&] {
         const auto found = fold(count, Shape_join<Dual<2>>{joined, Dual<2>()}, [&](const uint index, const Shape_join<Dual<2>> held) __attribute__((always_inline)) {
-            const auto drawn = Shape_stack<Dual<2>, metal::make_integer_sequence<ushort, 2>>{}.after(rows[index].shape, offset[0], offset[1]).samples[0];
+            const auto drawn = Shape_stack<Dual<2>, metal::make_integer_sequence<ushort, 2>>{}.after(rows[index].shape, offset[0], offset[1], pictures).samples[0];
             return held.joined(Shape_contour::of(drawn), Dual<2>(rows[index].carried));
         });
         const Shape_contour contour = found.contour();
-        return seen(Dual<2>(contour.distance, contour.slope), contour, found.mixed());
+        return seen(Dual<2>(contour.distance, contour.slope, metal::float2x2(0.0F), contour.variance), contour, found.mixed());
     };
     const auto drawn = [&] {
         return depth == 0U && figures.count > 1U ? listed()

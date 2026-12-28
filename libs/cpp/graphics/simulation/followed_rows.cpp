@@ -1,7 +1,6 @@
 #include "followed_rows.hpp"
 
 #include <format>
-#include <functional>
 #include <string_view>
 
 #include "data/outcomes/borrowed.hpp"
@@ -41,6 +40,8 @@ auto reason_of(field_refusal refusal) -> std::string_view {
         return "varies from place to place, and drives a number that stands for a whole list";
     case field_refusal_distribution:
         return "answers at a share of a surface, which a flow does not have";
+    case field_refusal_picture:
+        return "reads one of its figures from a picture, and has none or a volume";
     case field_refusal_capacity:
     case field_refusal_memory:
         return "takes more memory than there is";
@@ -62,9 +63,14 @@ Kept_fields::Kept_fields(const simulation_fields& stated)
 auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, Failure> {
     const auto fields = borrowed(stated.fields, stated.field_count);
     const auto known = [](const field_node& node) static { return node.type != field_kind_none && node.type < field_kind_added; };
-    const auto pictures = [](const field_node& node) static {
+    const auto pictured = [](const field_node& node) static {
         const auto& type = *field_kind_type(static_cast<field_kind>(node.type));
-        return static_cast<std::size_t>(std::ranges::count(borrowed(type.members, type.member_count), field_member_kind_picture, &field_member::kind));
+        const auto record = borrowed(static_cast<const std::byte*>(node.record), type.size);
+        const auto given = [&](const field_member& member) {
+            const void* const slot = record.subspan(member.offset).data();
+            return member.kind != field_member_kind_picture || static_cast<const field_picture_slot*>(slot)->texture != nullptr;
+        };
+        return type.pictured != nullptr || std::ranges::all_of(borrowed(type.members, type.member_count), given);
     };
     return valid({
                      {.holds = std::ranges::all_of(fields, known), .reason = "name kinds field_kind lists", .control = "follows.fields"},
@@ -72,13 +78,10 @@ auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shar
                          .reason = "name fields of the scene, counted from 1",
                          .control = "follows.controls"},
                  })
-        .transform([&] { return std::make_shared<const Kept_fields>(stated); })
-        .and_then([&](std::shared_ptr<const Kept_fields> made) {
-            const auto wanted = std::ranges::fold_left(fields | std::views::transform(pictures), 0UZ, std::plus{});
-            return valid({{.holds = made->textures().size() == wanted, .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}}).transform([&] {
-                return std::move(made);
-            });
-        });
+        .and_then([&] {
+            return valid({{.holds = std::ranges::all_of(fields, pictured), .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}});
+        })
+        .transform([&] { return std::make_shared<const Kept_fields>(stated); });
 }
 
 auto Kept_fields::controls(std::size_t list, std::size_t row) const -> std::vector<field_control> {
