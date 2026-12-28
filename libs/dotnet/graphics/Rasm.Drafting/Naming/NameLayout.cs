@@ -6,7 +6,7 @@ namespace Rasm.Drafting.Naming;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record NameRefusal(Option<NameField> Field, string Found, DraftingReason Reason) {
-    internal Fault<DraftingReason> In(string text) => Fault.Of(Reason, Field.Map(field => $"{field.Key} '{Found}' in {text}").IfNone($"'{Found}' in {text}"));
+    internal Fault<DraftingReason> In(string text) => Fault.Of(Reason, Field.Map(field => $"{field.Key} '{Found}' in {text}").IfNone(() => $"'{Found}' in {text}"));
 }
 
 public sealed record NameField(string Key, string Characters, int MinWidth = 1, Option<int> MaxWidth = default, bool Required = true) {
@@ -21,24 +21,23 @@ public sealed record NameField(string Key, string Characters, int MinWidth = 1, 
     public Option<int> Rank(ReadOnlySpan<char> value) => Rank(value, allowed: null);
 
     internal Option<int> Rank(ReadOnlySpan<char> value, SearchValues<char>? allowed)
-        => (Fits(value.Length) && !(allowed is null ? value.ContainsAnyExcept(Characters) : value.ContainsAnyExcept(allowed)), FirstNumber.IsSome, Codes.IsEmpty) switch {
-            (false, _, _) => None,
-            (true, true, _) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber.IfNone(0) ? Some(number) : None,
-            (true, false, true) => Some(0),
-            (true, false, false) => Listed(value, 0),
-        };
+        => Fits(value.Length) && !(allowed is null ? value.ContainsAnyExcept(Characters) : value.ContainsAnyExcept(allowed)) ? Listed(value) : None;
 
-    private Option<int> Listed(ReadOnlySpan<char> value, int at)
-        => at == Codes.Count ? None : value.StartsWith(Codes[at].Code, StringComparison.Ordinal) ? Some(at) : Listed(value, at + 1);
+    private Option<int> Listed(ReadOnlySpan<char> value) {
+        if (FirstNumber.IsSome)
+            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number >= FirstNumber.IfNone(0) ? Some(number) : None;
+        ReadOnlySpan<(string Code, string Meaning)> codes = Codes.AsSpan();
+        for (int index = 0; index < codes.Length; index++)
+            if (value.StartsWith(codes[index].Code, StringComparison.Ordinal))
+                return index;
+        return codes.IsEmpty ? Some(0) : None;
+    }
 
     internal Option<DraftingReason> Refusal(ReadOnlySpan<char> value)
-        => (Fits(value.Length), value.ContainsAnyExcept(Characters), FirstNumber.IsSome, Rank(value).IsSome) switch {
-            (false, _, _, _) => DraftingReason.Width,
-            (true, true, _, _) => DraftingReason.Characters,
-            (true, false, true, false) => DraftingReason.Range,
-            (true, false, false, false) => DraftingReason.Unlisted,
-            (true, false, _, true) => None,
-        };
+        => !Fits(value.Length) ? DraftingReason.Width
+            : value.ContainsAnyExcept(Characters) ? DraftingReason.Characters
+            : Listed(value).IsSome ? None
+            : FirstNumber.IsSome ? DraftingReason.Range : DraftingReason.Unlisted;
 }
 
 public closed record NameLayout {
@@ -69,9 +68,8 @@ public closed record NameLayout {
 
         internal override Seq<NameRefusal> Refusals(Seq<NameField> fields, string text) {
             string[] tokens = text.Split(Separator);
-            Seq<NameRefusal>[] surplus = [
-                .. Enumerable.Range(0, tokens.Length + 1).Select(at => toSeq(tokens[at..]).Map(static token => new NameRefusal(None, token, DraftingReason.Surplus)).Strict()),
-            ];
+            Seq<NameRefusal> unused = toSeq(tokens).Map(static token => new NameRefusal(None, token, DraftingReason.Surplus)).Strict();
+            Seq<NameRefusal>[] surplus = [.. Enumerable.Range(0, tokens.Length + 1).Select(unused.Skip)];
             return fields.Rev().Fold(surplus, (rest, field) => [
                 .. rest.Select((after, at) => {
                     Seq<NameRefusal> skipped = field.Required ? new NameRefusal(field, "", DraftingReason.Missing).Cons(after) : after;

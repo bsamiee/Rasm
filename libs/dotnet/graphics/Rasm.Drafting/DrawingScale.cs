@@ -54,14 +54,14 @@ public sealed partial class DrawingScale {
             : Validated(paperPerModel);
 
     public static Fin<DrawingScale> Parse(string text)
-        => (text.Split(':'), text.Split('=')) switch {
-            ([var paper, var model], _) => (Term(text, paper), Term(text, model)).Apply(static (drawn, actual) => FromTerms(drawn, actual)).As().Bind(static scale => scale),
-            (_, [var paper, var model]) => (FeetInches(text, paper), FeetInches(text, model)).Apply(static (drawn, actual) => Between(drawn, actual)).As().Bind(static scale => scale),
+        => text.AsSpan().IndexOfAny(':', '=') switch {
+            >= 0 and var at when text[at] is ':' => (Term(text, text.AsSpan(..at)), Term(text, text.AsSpan((at + 1)..))).Apply(FromTerms).As().Bind(identity),
+            >= 0 and var at => (FeetInches(text, text[..at]), FeetInches(text, text[(at + 1)..])).Apply(Between).As().Bind(identity),
             _ => Fault.Of(DraftingReason.Unreadable, text),
         };
 
-    private static Fin<BigInteger> Term(string text, string term)
-        => BigInteger.TryParse(term.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
+    private static Fin<BigInteger> Term(string text, ReadOnlySpan<char> term)
+        => BigInteger.TryParse(term.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && value.Sign > 0
             ? value
             : Fault.Of(DraftingReason.Unreadable, text);
 
@@ -75,7 +75,7 @@ public sealed partial class DrawingScale {
 
     private static BigInteger Whole(Group digits, int absent = 0) => digits.Success ? BigInteger.Parse(digits.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture) : absent;
 
-    [GeneratedRegex("""^\s*(?=.*\d)(?:(?<feet>\d+)\s*'\s*-?\s*)?(?:(?:(?<inches>\d+)(?:\s+(?<numerator>\d+)/(?<denominator>\d+))?|(?<numerator>\d+)/(?<denominator>\d+))\s*")?\s*$""",
+    [GeneratedRegex("""^\s*(?=.*[0-9])(?:(?<feet>[0-9]+)\s*'\s*-?\s*)?(?:(?:(?<inches>[0-9]+)(?:\s+(?<numerator>[0-9]+)/(?<denominator>[0-9]+))?|(?<numerator>[0-9]+)/(?<denominator>[0-9]+))\s*")?\s*$""",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Imperial { get; }
 

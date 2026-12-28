@@ -25,7 +25,7 @@ public sealed record SectionMaterial {
             .Apply((_, _) => new SectionMaterial(name.Trim(), fills.Strict())).As();
 
     public Option<HatchFill> At(DrawingScale scale, LineWidth pen)
-        => Fills.Filter(row => row.Above.ForAll(limit => scale > limit) && row.Fill.Legible(scale, pen)).Last.Map(row => row.Fill.At(scale, pen));
+        => Fills.Rev().Find(row => row.Above.ForAll(limit => scale > limit) && row.Fill.Legible(scale, pen)).Map(row => row.Fill.At(scale, pen));
 
     // --- [CUT_AREAS]
 

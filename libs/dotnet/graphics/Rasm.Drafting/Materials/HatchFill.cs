@@ -163,7 +163,7 @@ public closed record HatchFill {
             => TrueSize
                 ? Sized(scale.ToPaper, pen)
                 : Pen.Map(drawn => UnitMath.Max(Pitch * (pen.Width / drawn.Width), pen.MinimumGap) / Pitch)
-                    .Match(Some: ratio => Sized(length => length * ratio, pen), None: () => Sized(identity, pen));
+                    .Match(Some: ratio => Sized(length => length * ratio, pen), None: () => new Lined(Families, Pitch, pen: pen));
 
         private Lined Sized(Func<UnitsNet.Length, UnitsNet.Length> size, LineWidth pen) => new(Families.Map(family => family.Sized(size)).Strict(), size(Pitch), pen: pen);
     }
@@ -191,7 +191,8 @@ public closed record HatchFill {
     public bool Legible(DrawingScale scale, LineWidth pen)
         => this switch {
             Tinted or Spanning => true,
-            Lined lined => lined.Resolved(scale, pen).Pitch >= pen.MinimumGap,
+            Lined { TrueSize: true } lined => scale.ToPaper(lined.Pitch) >= pen.MinimumGap,
+            Lined lined => lined.Pen.IsSome || lined.Pitch >= pen.MinimumGap,
         };
 
     public HatchFill At(DrawingScale scale, LineWidth pen)
@@ -233,7 +234,7 @@ public closed record HatchFill {
     }
 
     private static Seq<Seq<Complex>> Stretched(Spanning fill, Seq<(Complex From, Complex To)> sides) {
-        (Complex from, Complex to) = sides.Fold(sides[0], static (longest, side) => Complex.Abs(side.To - side.From) > Complex.Abs(longest.To - longest.From) ? side : longest);
+        (Complex from, Complex to) = sides.MaxBy(static side => Complex.Abs(side.To - side.From));
         return Kept(sides, from, (to - from) / Complex.Abs(to - from), (least, most) => {
             (double run, double depth) = (most.Real - least.Real, most.Imaginary - least.Imaginary);
             (double advance, double unit) = fill.Repeat.Match(Some: repeat => (repeat * depth, depth), None: () => (run, run));

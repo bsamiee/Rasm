@@ -70,12 +70,15 @@ public sealed record StandardName : IComparable<StandardName> {
             .Bind(name => Fault.Unless(Keyed(name.Fields) == fields, DraftingReason.Ambiguous, name.Text).Map(_ => name));
 
     public static Fin<StandardName> From(NamingStandard standard, string text)
-        => standard.Layout.Parse(standard, text).Match<Fin<StandardName>>(
-            Some: parts => new StandardName(standard, text, parts),
+        => Parsed(standard, text).Match<Fin<StandardName>>(
+            Some: static name => name,
             None: () => Error.Many(standard.Layout.Refusals(standard.Fields, text).Map<Error>(refusal => refusal.In(text))));
 
+    private static Option<StandardName> Parsed(NamingStandard standard, string text)
+        => standard.Layout.Parse(standard, text).Map(parts => new StandardName(standard, text, parts));
+
     public static Option<StandardName> Detect(Seq<NamingStandard> standards, string text)
-        => standards.Choose(standard => From(standard, text).ToOption()).Head;
+        => standards.Choose(standard => Parsed(standard, text)).Head;
 
     // --- [SERIES]
 

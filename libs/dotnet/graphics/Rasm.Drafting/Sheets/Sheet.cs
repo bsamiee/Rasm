@@ -49,18 +49,21 @@ public sealed record Sheet {
     // --- [ZONES]
 
     public Seq<(string Reference, SheetBounds Bounds)> Zones
-        => (from grid in Convention.Frame.Zones.ToSeq()
-            from row in Spans(_rows, (DrawingSpace.Bottom, DrawingSpace.Top)).Map((span, index) => (Span: span, Name: grid.Row(index, _rows.Count + 1)))
-            from column in Spans(_columns, (DrawingSpace.Left, DrawingSpace.Right)).Map((span, index) => (Span: span, Name: Column(grid, index)))
-            select (row.Name + column.Name, new SheetBounds(column.Span.Near, row.Span.Near, column.Span.Far, row.Span.Far))).Strict();
+        => from grid in Convention.Frame.Zones.ToSeq()
+           let columns = Spans(_columns, (DrawingSpace.Left, DrawingSpace.Right)).Map((span, index) => (Span: span, Name: Column(grid, index))).Strict()
+           from row in Spans(_rows, (DrawingSpace.Bottom, DrawingSpace.Top)).Map((span, index) => (Span: span, Name: grid.Row(index, _rows.Count + 1)))
+           from column in columns
+           select (row.Name + column.Name, new SheetBounds(column.Span.Near, row.Span.Near, column.Span.Far, row.Span.Far));
 
     public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
         => from grid in Convention.Frame.Zones
            where DrawingSpace.Contains(x, y)
            select grid.Row(_rows.Count(at => at <= y), _rows.Count + 1) + Column(grid, _columns.Count(at => at <= x));
 
-    public Option<SheetBounds> ZoneBounds(string reference)
-        => Zones.Find(zone => string.Equals(zone.Reference, reference.Trim(), StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
+    public Option<SheetBounds> ZoneBounds(string reference) {
+        string name = reference.Trim();
+        return Zones.Find(zone => string.Equals(zone.Reference, name, StringComparison.OrdinalIgnoreCase)).Map(static zone => zone.Bounds);
+    }
 
     private string Column(ZoneGrid grid, int index) => (ZoneGrid.Ordered(grid.Columns, _columns.Count + 1, index) + 1).ToString(CultureInfo.InvariantCulture);
 
