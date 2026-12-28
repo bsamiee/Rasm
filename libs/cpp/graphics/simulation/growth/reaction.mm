@@ -130,11 +130,11 @@ auto Reaction::called(const Scene& scene, double time, double interval) const ->
 
 auto Reaction::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
     State next{.frames = before.frames, .raised = scene.pictures.front(), .height = scene.parameters.height};
-    return stood(step, domain_, scene.bodies, cells_, Skins::none, before.standing, next.leases).and_then([&](const Standing& standing) {
+    return stood(step, domain_, scene.bodies, cells_, before.standing, next.leases).and_then([&](const Standing& standing) {
         next.standing = standing;
         auto call = called(scene, step.moment.end(), interval);
         call.record.begins = next.raised != before.raised ? 1U : 0U;
-        call.resources[simulation_reaction_role_openness].resource = standing.enclosure.faces;
+        call.resources[simulation_reaction_role_openness].resource = standing.faces;
         return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
             next.leases.push_back(lease);
             return std::move(next);

@@ -438,7 +438,7 @@ auto source_bytes(const field_node& source) -> std::size_t { return kind_of(sour
 auto handles_of(scheduling::Plan& plan, const Rows& rows, std::size_t role) -> std::vector<scheduling::Handle> {
     return std::views::enumerate(rows.pictures) | std::views::transform([&](const auto& entry) {
         const auto& [index, picture] = entry;
-        return Handle{.record = 0U, .offset = picture.offset, .texture = plan.supplied(static_cast<std::uint32_t>(role + static_cast<std::size_t>(index)), {})};
+        return Handle{.record = 0U, .offset = picture.offset, .texture = plan.supplied(static_cast<std::uint32_t>(role + static_cast<std::size_t>(index)), content_of(picture.slot))};
     }) | std::ranges::to<std::vector>();
 }
 

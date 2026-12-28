@@ -15,7 +15,6 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::Cause;
 using scheduling::Failure;
-using scheduling::failure;
 using scheduling::valid;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -53,11 +52,11 @@ auto reason_of(field_refusal refusal) -> std::string_view {
 
 // --- [FIELDS]
 
-Kept_fields::Kept_fields(const simulation_fields& stated)
-    : nodes_{held_.fields(borrowed(stated.fields, stated.field_count))} {
+Kept_fields::Kept_fields(const simulation_fields& stated) {
+    const auto nodes = held_.fields(borrowed(stated.fields, stated.field_count));
     const std::array own{field_node{.type = field_kind_none, .control_count = static_cast<std::uint32_t>(stated.control_count), .record = nullptr, .controls = stated.controls}};
     const auto& node = held_.hold(own, [](const field_node&) static { return 0UZ; }).front();
-    controls_ = borrowed(node.controls, node.control_count);
+    stated_ = {.fields = nodes.data(), .field_count = nodes.size(), .controls = node.controls, .control_count = node.control_count};
 }
 
 auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, Failure> {
@@ -82,17 +81,23 @@ auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shar
         .transform([&] { return std::make_shared<const Kept_fields>(stated); });
 }
 
-auto Kept_fields::controls(std::size_t list, std::size_t row) const -> std::vector<field_control> {
-    return controls_ | std::views::filter([&](const field_control& control) { return control.rows == list && control.row == row; }) | std::views::transform([](field_control control) static {
+auto controls_of(const simulation_fields& follows, std::size_t list, std::size_t row) -> std::vector<field_control> {
+    const auto own = [&](const field_control& control) { return control.rows == list && control.row == row; };
+    return borrowed(follows.controls, follows.control_count) | std::views::filter(own) | std::views::transform([](field_control control) static {
         control.rows = 0U;
         control.row = 0U;
         return control;
     }) | std::ranges::to<std::vector>();
 }
 
-auto Kept_fields::graph(std::span<const field_control> controls, double time, double interval) const -> field_graph {
+auto graph_of(const simulation_fields& follows, std::span<const field_control> controls, Field_moment moment) -> field_graph {
     return {
-        .fields = nodes_.data(), .field_count = nodes_.size(), .controls = controls.data(), .control_count = controls.size(), .time = static_cast<float>(time), .shutter = static_cast<float>(interval)
+        .fields = follows.fields,
+        .field_count = follows.field_count,
+        .controls = controls.data(),
+        .control_count = controls.size(),
+        .time = static_cast<float>(moment.time),
+        .shutter = static_cast<float>(moment.interval)
     };
 }
 
@@ -127,6 +132,18 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
     return asked.refusal == field_refusal_none ? std::expected<std::size_t, field_lowered>{write()} : std::unexpected{asked};
 }
 
+auto content_of(const field_picture_slot& slot) -> scheduling_resource {
+    switch (slot.form) {
+    case field_picture_form_single:
+        return {.kind = scheduling_resource_kind_plane};
+    case field_picture_form_layers:
+        return {.kind = scheduling_resource_kind_planes};
+    case field_picture_form_volume:
+        return {.kind = scheduling_resource_kind_volume};
+    }
+    __builtin_verbose_trap("simulation", "a picture has a form no case names");
+}
+
 // --- [REFUSALS]
 
 auto refusal_of(const field_lowered& lowered) -> Failure {
@@ -134,14 +151,6 @@ auto refusal_of(const field_lowered& lowered) -> Failure {
         .cause = Cause::invalid,
         .message = lowered.field != 0U ? std::format("field {} of the scene {}", lowered.field, reason_of(lowered.refusal)) : "a shape names a field of the scene, counted from 1"
     };
-}
-
-auto settled(const field_graph& graph, std::span<std::byte> record) -> std::expected<void, Failure> {
-    const field_storage storage{.record = record.data()};
-    const auto lowered = field_graph_lower(&graph, &storage);
-    return lowered.refusal != field_refusal_none ? std::expected<void, Failure>{std::unexpected{refusal_of(lowered)}}
-           : lowered.bytes > 0U ? failure(Cause::invalid, "the air, the wind, the diffusivity, the sharpness and the weight of a fuel hold for the whole box, so they follow fields of time alone")
-                                : std::expected<void, Failure>{};
 }
 
 }

@@ -4,7 +4,7 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
-#include "poisson.h"
+#include "poisson.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -281,8 +281,8 @@ template <typename Space>
 
 template <typename Space>
 [[kernel]] void coarsened(decltype(Space::template Cells<metal::access::write>::held) coarse [[texture(0)]],
-    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(1)]],
-    decltype(Space::template Cells<metal::access::write>::held) pooled [[texture(2)]],
+    decltype(Space::template Cells<metal::access::write>::held) pooled [[texture(1)]],
+    const decltype(Space::template Cells<metal::access::read>::held) faces [[texture(2)]],
     const decltype(Space::template Cells<metal::access::read>::held) drains [[texture(3)]]) {
     const uint3 index = grid_index();
     const Blocks blocks = Blocks::between(layered(faces), layered(coarse));
@@ -327,54 +327,55 @@ template <typename Space>
     each_own([&](const uint index, const Bottom_cell) { layered(pressure).write(float4(values[index]), cell_of(index, size)); });
 }
 
-INSTANTIATE("pressure_relax", kernel, relax, Deep);
-INSTANTIATE("pressure_relax_flat", kernel, relax, Flat);
-INSTANTIATE("pressure_restrict", kernel, restricted, Deep);
-INSTANTIATE("pressure_restrict_flat", kernel, restricted, Flat);
-INSTANTIATE("pressure_faces", kernel, coarsened, Deep);
-INSTANTIATE("pressure_faces_flat", kernel, coarsened, Flat);
-INSTANTIATE("pressure_bottom", kernel, settled, Deep);
-INSTANTIATE("pressure_bottom_flat", kernel, settled, Flat);
+INSTANTIATE("simulation_pressure_relax", kernel, relax, Deep);
+INSTANTIATE("simulation_pressure_relax_flat", kernel, relax, Flat);
+INSTANTIATE("simulation_pressure_restrict", kernel, restricted, Deep);
+INSTANTIATE("simulation_pressure_restrict_flat", kernel, restricted, Flat);
+INSTANTIATE("simulation_pressure_faces", kernel, coarsened, Deep);
+INSTANTIATE("simulation_pressure_faces_flat", kernel, coarsened, Flat);
+INSTANTIATE("simulation_pressure_bottom", kernel, settled, Deep);
+INSTANTIATE("simulation_pressure_bottom_flat", kernel, settled, Flat);
 
 // --- [STEERING]
 
-static inline auto add_sum(device metal::atomic_float* const sums, const pressure_sum slot, const float share) -> void {
+static inline auto add_sum(device metal::atomic_float* const sum, const float share) -> void {
     const float total = metal::simd_sum(share);
-    metal::simd_is_first() ? void(metal::atomic_fetch_add_explicit(sums + slot, total, metal::memory_order_relaxed)) : void();
+    metal::simd_is_first() ? void(metal::atomic_fetch_add_explicit(sum, total, metal::memory_order_relaxed)) : void();
 }
 
-[[kernel]] void pressure_align(const metal::texture2d<float, metal::access::read> change [[texture(0)]],
+[[kernel]] void simulation_pressure_align(const metal::texture2d<float, metal::access::read> change [[texture(0)]],
     const metal::texture2d<float, metal::access::read> curved [[texture(1)]],
-    device metal::atomic_float* const sums [[buffer(0)]]) {
+    device metal::atomic_float* const aligned [[buffer(0)]]) {
     const uint2 at = grid_position();
-    add_sum(sums, pressure_sum_aligned, change.read(at).r * curved.read(at).r);
+    add_sum(aligned, change.read(at).r * curved.read(at).r);
 }
 
-[[kernel]] void pressure_search(
-    metal::texture2d<float, metal::access::read_write> way [[texture(0)]], const metal::texture2d<float, metal::access::read> change [[texture(1)]], const device float* const sums [[buffer(0)]]) {
+[[kernel]] void simulation_pressure_search(metal::texture2d<float, metal::access::read_write> way [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> change [[texture(1)]],
+    const device float& aligned [[buffer(0)]],
+    const device float* const sums [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const float kept = safe_div(sums[pressure_sum_aligned], sums[pressure_sum_curved]);
-    way.write(float4(change.read(at).r - (kept != 0.0F ? kept * way.read(at).r : 0.0F)), at);
+    way.write(float4(change.read(at).r - safe_div(aligned, sums[pressure_sum_curved]) * way.read(at).r), at);
 }
 
-[[kernel]] void pressure_measure(metal::texture2d<float, metal::access::write> curved [[texture(0)]],
+[[kernel]] void simulation_pressure_measure(metal::texture2d<float, metal::access::write> curved [[texture(0)]],
     const metal::texture2d<float, metal::access::read> way [[texture(1)]],
     const metal::texture2d<float, metal::access::read> remaining [[texture(2)]],
     const metal::texture2d<float, metal::access::read> faces [[texture(3)]],
     const metal::texture2d<float, metal::access::read> drains [[texture(4)]],
-    constant simulation_domain& domain [[buffer(0)]],
-    device metal::atomic_float* const sums [[buffer(1)]]) {
+    device metal::atomic_float* const sums [[buffer(0)]],
+    constant simulation_domain& domain [[buffer(1)]]) {
     const uint3 index = grid_index();
     const auto stored = [&](const int3 beside) { return way.read(uint2(beside.xy)).r; };
     const Conductance conductance = Conductance::of(Grid::of(domain, layered(way)), int3(index), faces, drains);
     const float own = stored(int3(index));
     const float bent = conductance.gathered(stored) - conductance.total() * own;
     curved.write(float4(bent), index.xy);
-    add_sum(sums, pressure_sum_curved, own * bent);
-    add_sum(sums, pressure_sum_gained, own * remaining.read(index.xy).r);
+    add_sum(sums + pressure_sum_curved, own * bent);
+    add_sum(sums + pressure_sum_gained, own * remaining.read(index.xy).r);
 }
 
-[[kernel]] void pressure_advance(metal::texture2d<float, metal::access::read_write> pressure [[texture(0)]],
+[[kernel]] void simulation_pressure_advance(metal::texture2d<float, metal::access::read_write> pressure [[texture(0)]],
     metal::texture2d<float, metal::access::read_write> remaining [[texture(1)]],
     const metal::texture2d<float, metal::access::read> way [[texture(2)]],
     const metal::texture2d<float, metal::access::read> curved [[texture(3)]],
@@ -387,7 +388,7 @@ static inline auto add_sum(device metal::atomic_float* const sums, const pressur
 
 // --- [TRANSFORMS]
 
-[[kernel]] void pressure_transform(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void simulation_pressure_transform(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     const metal::texture3d<float, metal::access::read> input [[texture(1)]],
     constant simulation_domain& domain [[buffer(0)]],
     threadgroup float4* const scratch [[threadgroup(0)]],

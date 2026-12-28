@@ -133,10 +133,10 @@ auto Waves::called(const Scene& scene, double interval) const -> Call {
 
 auto Waves::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
     State next{.frames = before.frames};
-    return stood(step, domain_, scene.bodies, cells_, Skins::none, before.standing, next.leases).and_then([&](const Standing& standing) {
+    return stood(step, domain_, scene.bodies, cells_, before.standing, next.leases).and_then([&](const Standing& standing) {
         next.standing = standing;
         auto call = called(scene, interval);
-        call.resources[simulation_wave_role_openness].resource = standing.enclosure.faces;
+        call.resources[simulation_wave_role_openness].resource = standing.faces;
         call.resources[simulation_wave_role_raised].resource = step.begins ? scene.stated.raised : nil;
         return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
             next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
@@ -162,7 +162,7 @@ auto Waves::field(const State& state, simulation_wave_quantity quantity, double 
             {.texture = motion, .unit = parameter_unit_meter, .first = 0U},
             {.texture = motion, .unit = parameter_unit_meter_per_second, .first = 1U},
             {.texture = state.surface, .unit = parameter_unit_one, .first = 1U, .lanes = 3U},
-            {.texture = state.standing.enclosure.faces, .unit = parameter_unit_one, .first = 3U},
+            {.texture = state.standing.faces, .unit = parameter_unit_one, .first = 3U},
         }};
         const auto& [texture, unit, first, lanes] = rows[quantity];
         return required(texture, nil, "nothing stands in these waves", Cause::missing).transform([&](id<MTLTexture> held) {
