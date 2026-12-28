@@ -26,6 +26,8 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
 
     internal Unit Lent(Seq<IMTLTexture> lent) => textures.Lent(lent.Map(static texture => texture.Handle).Filter(_own.Contains));
 
+    internal T Hold<T>() where T : IDisposable, new() => Hold(new T());
+
     internal T Hold<T>(T owner) where T : IDisposable {
         ignore(Keep(owner));
         return owner;

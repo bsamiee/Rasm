@@ -195,7 +195,7 @@ internal sealed class CommandScope {
 
     private Fin<Unit> Begun(int steps)
         => (_order.Bind(static held => held.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
-                || (steps > 0 ? Some((History: Stream.Resources.Hold(new TemporalHistory()), Lent: Option<IMTLCommandBuffer>.None)) : None))
+                || (steps > 0 ? Some((History: Stream.Resources.Hold<TemporalHistory>(), Lent: Option<IMTLCommandBuffer>.None)) : None))
             .Traverse(row => row.History.Begin(steps, _order.Exists(static held => held.Reset), row.Lent)).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
 
@@ -627,7 +627,7 @@ internal sealed class CommandScope {
            from given in IO.lift(source.Dimensions)
            let bound = steps.Bind(static step => step.Record.Handles).Map(static handle => handle.Source).Strict()
            from textures in bound.MapM(Texture)
-           let operation = ColorSteps.Stated(work with { drawn = destination.Texture.Drawn.Flag, extent = new[] { (uint)given.Width, (uint)given.Height, 0u } },
+           let operation = ColorSteps.Stated(work with { drawn = destination.Texture.Drawn.Flag, extent = [(uint)given.Width, (uint)given.Height, 0u] },
                new PlannedSource(source), steps, textures.Map(static texture => new PlannedSource(Some(texture))).Strict())
            from issued in issue(Record(operation, size, destination).Map(static _ => unit))
            from _ in IO.lift(() => source.Cons(bound.Choose(read => Found(read).ToOption().Bind(static found => found.Made is MPSImage image ? Some(image) : None)))
