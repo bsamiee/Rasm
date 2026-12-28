@@ -108,9 +108,9 @@ struct Crease_section {
         const Dual<2> left = max((half_pitch - apart) / reach, 0.0F);
         const float fallen = metal::exp(left.value - middle.value);
         const float returned = metal::exp(-2.0F * middle.value);
-        const float steady = shading::removed_share(2.0F * middle.value) / (1.0F + returned);
+        const float steady = -expm1(-2.0F * middle.value) / (1.0F + returned);
         const float whole = 1.0F / (1.0F + returned);
-        const float level = fallen * shading::removed_share(2.0F * left.value);
+        const float level = fallen * -expm1(-2.0F * left.value);
         const float rate = fallen * (1.0F + metal::exp(-2.0F * left.value));
         return {left.mapped(level, rate, level) * middle.mapped(whole, -whole * steady, whole * (2.0F * steady * steady - 1.0F)), rate * whole, steady};
     }
@@ -277,7 +277,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const float zone = metal::length(float2(crushing.width, stiffness.thickness));
                 const float blurred = metal::length(float2(zone, pixel));
                 const float away = metal::abs(from.value) / metal::max(steepness, FLT_MIN);
-                const float severity = share.value * (1.0F - metal::exp(-metal::pow(safe_div(steepness, crushing.slope), 2.0F)));
+                const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
                 const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
                 return {
                     held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,

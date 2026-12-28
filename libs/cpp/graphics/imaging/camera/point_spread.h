@@ -8,7 +8,7 @@
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/bessel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #endif

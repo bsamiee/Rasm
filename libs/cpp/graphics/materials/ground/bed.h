@@ -169,7 +169,7 @@ template <typename Finish>
 
 inline auto material_binder::aged(const material_matrix fines) const -> material_matrix {
     const auto bleached = [&] {
-        const float hardened = shading::removed_share(age * weathering / film);
+        const float hardened = -expm1(-age * weathering / film);
         return with<&material_matrix::body>(fines, with<&material_constituent::color>(fines.body, packed_float3(metal::mix(float3(fines.body.solved().color), float3(faded), hardened))));
     };
     return age * weathering * film > 0.0F ? bleached() : fines;
@@ -189,7 +189,7 @@ inline auto material_binder::aged(const material_matrix fines) const -> material
         return distinct && draw.y < stripping ? Dual<2>() : left;
     };
     const Dual<2> coat = film > 0.0F ? coated() : Dual<2>();
-    const float hidden_share = (1.0F - metal::exp(-coat.value / translucent)) * (distinct ? 1.0F : 1.0F - stripping);
+    const float hidden_share = -expm1(-coat.value / translucent) * (distinct ? 1.0F : 1.0F - stripping);
     return {phase_mixed(mineral.surface, bed.state.surface, hidden_share), worn + coat - max(cut - film, 0.0F) * mineral.abrasion, film > 0.0F ? 1.0F - hidden_share : 0.0F};
 }
 

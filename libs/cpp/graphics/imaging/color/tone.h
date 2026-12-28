@@ -229,7 +229,7 @@ static inline auto softplus(const T x) -> T {
 
 template <typename T>
 static inline auto inverse_softplus(const T y) -> T {
-    return y + metal::log(shading::removed_share(y));
+    return y + metal::log(-expm1(-y));
 }
 
 template <typename Curve>

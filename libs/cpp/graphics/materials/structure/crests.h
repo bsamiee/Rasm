@@ -314,7 +314,7 @@ inline auto material_crests::traveled(const Surface_location at, const Pattern_p
         const bool shown = hiding > 0.0F;
         const auto grains = shown ? with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(around.matter), 1.0F), 1.0F) : held.surface;
         const auto sorted = recolored(grains, grains.base.rgb * metal::exp(sorting * crest.level.value));
-        const float hidden = shown ? covered * shading::removed_share(safe_div(loose.value, covered) * hiding) : covered;
+        const float hidden = shown ? covered * -expm1(-safe_div(loose.value, covered) * hiding) : covered;
         return held.replaced(sorted, hidden, held.constituent + uint(shown)).with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose>(around, loose), under + laid);
     };
     return wavelength > 0.0F && around.loose.value > 0.0F ? drifted() : held;

@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
-#include "graphics/shading/numerics/bessel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "scene.h"

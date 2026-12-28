@@ -190,7 +190,7 @@ template <typename Side>
             const auto away = [&] {
                 const float share = metal::mix(parting.x, parting.y, draw.z);
                 const Dual<2> room = max(gap * radius * (math_tau * share), finest_relief);
-                return (1.0F - exp((radius - from) * -climb / room)) * gap * (share * hand);
+                return -expm1((radius - from) * -climb / room) * gap * (share * hand);
             };
             const float closing = blow.length > 0.0F ? 1.0F / (blow.length * lognormal(unevenness, normal_quantile(draw.w))) : 0.0F;
             return Forked_crack{{reached ? parent.turn + away() : parent.turn, parent.line, from, closing, words.w}, stands, reached};

@@ -183,7 +183,7 @@ inline auto material_traffic::pressed(const Surface_location at, const Pattern_p
         const Dual<2> seen = frequency_clamp(max(pixel / (stepping ? indenter.length : lanes.spacing), crowd));
         const Impression near = seen.value > 0.0F ? fold(Steps<material_track_crossings>(crossings), found, crossed) : found;
         const float area = lanes.share * print.area * (stepping || lanes.gauge == 0.0F ? 1.0F : 2.0F) / (lanes.spacing * (stepping ? step : 1.0F));
-        const float cover = shading::removed_share(float(crossings) * area);
+        const float cover = -expm1(-float(crossings) * area);
         const float2 mean = section(1.0F, found.pressed).mean(print);
         return with<&Impression::rise, &Impression::pressed>(
             near, mix(found.rise + mean.x * cover, near.rise, seen) + at.hidden(mean.y * cover, seen.value), mix(found.pressed + cover * (1.0F - found.pressed), near.pressed, seen));

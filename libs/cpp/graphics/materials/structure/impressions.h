@@ -13,6 +13,7 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 #include "roughness.h"
 
@@ -324,7 +325,7 @@ inline auto material_bearing::hardness(const Dual<2>& moisture, const Dual<2>& p
 
 inline auto material_bearing::closed(const Dual<2>& packed) const -> Dual<2> {
     constexpr float stiffer = 10.0F;
-    return 1.0F - packed * (1.0F - metal::exp(-packing / stiffer));
+    return 1.0F - packed * -expm1(-packing / stiffer);
 }
 
 inline auto material_bearing::settled(const Surface_state held, const Impression& left) const -> Surface_state {

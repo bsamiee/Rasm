@@ -1,6 +1,7 @@
 #include "drops.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -77,7 +78,7 @@ template <typename State, typename Step>
         const float net = water * grown * strength - frame.held * wide * (drop.speed > 0.0F ? moving_hold : 1.0F);
         const float fastest = 0.5F * frame.cell / metal::max(frame.elapsed, FLT_MIN);
         const float wanted = metal::min(safe_div(metal::max(net, 0.0F), frame.drag * wide), fastest);
-        const float speed = wanted > 0.0F ? metal::mix(drop.speed, wanted, 1.0F - metal::exp(-frame.elapsed / settling)) : 0.0F;
+        const float speed = wanted > 0.0F ? metal::mix(drop.speed, wanted, -expm1(-frame.elapsed / settling)) : 0.0F;
         const float turned = unit_draws(int4(int2(metal::floor(at / roughness)), 0, 0), branch(frame.seed, 2U)).x - 0.5F;
         const float2 step = rotation(turned) * safe_normalize(pushed) * (speed * frame.elapsed);
         const float2 next = at + step;
@@ -246,7 +247,7 @@ template <typename State, typename Step>
         const float4 passed = scene.sample(smooth, (at + here.shift) / size, metal::level(metal::log2(metal::min(footprint, widest))));
         const float4 room = scene.sample(smooth, at / size, metal::level(metal::log2(widest)));
         const float4 seen = float4(metal::mix(0.3F * room.rgb, passed.rgb, here.passed), passed.a);
-        const float fog = 1.0F - metal::exp(-form.read(position).w / hidden);
+        const float fog = -expm1(-form.read(position).w / hidden);
         const float4 veiled = scene.sample(smooth, at / size, metal::level(metal::log2(metal::max(scattered * frame.focal, 1.0F))));
         return fog > 0.0F ? metal::mix(seen, metal::mix(veiled, room, 0.25F), fog) : seen;
     };
