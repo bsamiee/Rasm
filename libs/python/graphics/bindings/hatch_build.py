@@ -1,5 +1,6 @@
 """Packs what CMake projects build into the distributions of a package, or the listing of a library alone. Packages that ship any of it link this file."""
 
+from collections.abc import Mapping, Sequence
 import os
 from pathlib import Path
 import platform
@@ -19,7 +20,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     """Adds the files of CMake projects where this checkout or source distribution holds them, `denoiser` for the project `<owner>-denoiser`.
 
     The manifest states:
-    - `projects`, `configuration`: Projects to pack, and the preset that builds them
+    - `projects`, `configuration`: Projects to pack, and the preset that builds them, or one for each system by its name in `sys.platform`
     - `platform`: The one platform their files are for, left out where they fit any
     - `folder`: Where the package looks for them, its root if left out
     - `files`: Files and folders each project has to write, `{}` for its name, a library and its listing if left out
@@ -30,11 +31,11 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
         """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build.
 
-        An editable install gets the listing in its environment, at the place a wheel holds it, and a warning where the declarations cannot be listed.
+        An editable install gets the listing in its environment, or the files where no library is packed, at the place a wheel holds them, and a warning where it goes without.
         A source distribution takes the file behind a link, as this one is to the packages that ship a library.
 
         Raises:
-            FileNotFoundError: A source distribution made on another platform lacks the files of this one.
+            FileNotFoundError: No build wrote a file, or a source distribution made on another platform lacks it.
         """
         match build_data:
             case {"force_include": dict() as included}:
@@ -45,29 +46,22 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         needed = self.config.get("files", ("lib{}.dylib", "{}.json"))
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
         if version != "standard":
-            if root is not None and "headers" in self.config:
+            if root is not None:
                 try:
-                    build_data["force_include_editable"] = self._listed(root / "libs/cpp", listing)
+                    build_data["force_include_editable"] = self._listed(root / "libs/cpp", listing) if "headers" in self.config else self._written(root, names, needed)
                 except (OSError, subprocess.CalledProcessError) as error:
                     self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
             return
         if built and "platform" in self.config and self.target_name == "wheel":
             build_data.update(pure_python=False, tag=f"py3-none-{next(mac_platforms(self._oldest_system()))}")
-        if root is None:
-            held = [form.format(name) for name in names.values() for form in needed] if built else [listing]
-            missing = [file for file in held if not Path(self.root, self._folder, file).exists()]
-            if missing:
-                raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config.get('platform', 'any platform')}, or build the wheel from a checkout")
-            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{name}.*" for name in names.values()), *held)]
+        if root is not None:
+            self.build_config.build_force_include.update(self._written(root, names, needed) if built else self._listed(root / "libs/cpp", listing))
             return
-        build = root / ".artifacts" / "cmake" / self.config["configuration"]
-        packed = {
-            str(source): self._placed(form.format(name))
-            for project, name in names.items()
-            for form in (*needed, "{}.metallib", "{}.mtl4archive")
-            if (source := build / project / form.format(project)).exists() or form in needed
-        }
-        self.build_config.build_force_include.update(packed if built else self._listed(root / "libs/cpp", listing))
+        held = [form.format(name) for name in names.values() for form in needed] if built else [listing]
+        missing = [file for file in held if not Path(self.root, self._folder, file).exists()]
+        if missing:
+            raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config.get('platform', 'any platform')}, or build the wheel from a checkout")
+        build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{name}.*" for name in names.values()), *held)]
 
     @property
     def _folder(self) -> Path:
@@ -85,6 +79,16 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
                 return int(major), int(rest[0]) if rest else 0
             case _:
                 return None
+
+    def _written(self, root: Path, names: Mapping[str, str], needed: Sequence[str], /) -> dict[str, str]:
+        """Places what the build of each project wrote, with the shaders and pipelines a library may have."""
+        preset = self.config["configuration"]
+        build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
+        missing = [(project, form.format(project)) for project in names for form in needed if not (build / project / form.format(project)).exists()]
+        if missing:
+            raise FileNotFoundError(f"No build wrote {', '.join(file for _, file in missing)}. Run {' and '.join(f'`nx build {project} -c {build.name}`' for project in dict(missing))}")
+        placed = {build / project / form.format(project): form.format(name) for project, name in names.items() for form in (*needed, "{}.metallib", "{}.mtl4archive")}
+        return {str(source): self._placed(place) for source, place in placed.items() if source.exists()}
 
     def _listed(self, include: Path, name: str, /) -> dict[str, str]:
         """Lists a library from its declarations, compiling no shader, and places the listing."""
