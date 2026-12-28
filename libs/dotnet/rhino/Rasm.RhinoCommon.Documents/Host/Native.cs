@@ -89,10 +89,6 @@ public static unsafe class Native {
         return ConstructPipeline(pointer);
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
-    internal static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>>? NamedCallbacks(
-        [UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
-
     // --- [AVAILABILITY]
 
     [SupportedOSPlatformGuard("macos")]
