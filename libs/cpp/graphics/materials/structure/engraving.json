@@ -1,0 +1,108 @@
+{
+    "material_engraving": {
+        "graver": {
+            "source": "A burin of 90 degrees pushed through brass. Its burr of some hundredths of a millimeter and its nose are estimates. The flourish is drawn here, and a design hands the lay a line of its own",
+            "tools": [{ "name": "burin", "cut": { "feed": 0.00015, "nose": 2e-5, "flank": 1.0, "burr": 2.5e-5, "burr_width": 8e-5, "chatter": 1e-6, "chatter_wavelength": 0.0006, "chatter_shift": 0.2 }, "share": 1.0, "removal": 0.0011 }],
+            "lay": {
+                "path": {
+                    "waypoints": [
+                        { "position": [0.0096, 0.0372, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 4294967295, "smoothness": 1.0 },
+                        { "position": [0.0144, 0.024, 0.0], "width": 0.00132, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 0, "smoothness": 1.0 },
+                        { "position": [0.024, 0.018, 0.0], "width": 0.0018, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 1, "smoothness": 1.0 },
+                        { "position": [0.0324, 0.0276, 0.0], "width": 0.00072, "facing": [0.0, 0.0, 1.0], "pressure": 0.6, "from": 2, "smoothness": 1.0 },
+                        { "position": [0.03, 0.0396, 0.0], "width": 0.00156, "facing": [0.0, 0.0, 1.0], "pressure": 0.9, "from": 3, "smoothness": 1.0 },
+                        { "position": [0.0216, 0.0396, 0.0], "width": 0.00108, "facing": [0.0, 0.0, 1.0], "pressure": 0.7, "from": 4, "smoothness": 1.0 },
+                        { "position": [0.0228, 0.0288, 0.0], "width": 0.0006, "facing": [0.0, 0.0, 1.0], "pressure": 0.5, "from": 5, "smoothness": 1.0 },
+                        { "position": [0.0372, 0.0216, 0.0], "width": 0.00168, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 6, "smoothness": 1.0 },
+                        { "position": [0.0504, 0.0264, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 7, "smoothness": 1.0 }
+                    ],
+                    "width": 0.5,
+                    "corner": 0.6,
+                    "period": [0.06, 0.06]
+                },
+                "easing": 0.4
+            },
+            "roughness": 0.09,
+            "seed": 1901
+        },
+        "v_cut": {
+            "source": "Letters cut with a chisel, both walls of a stroke meeting in its middle, so the wide strokes are the deep ones. Walls of 50 degrees, chips and bruising are estimates",
+            "tools": [{ "name": "chisel", "cut": { "feed": 0.002, "nose": 0.0003, "flank": 1.2, "runout": 0.0002, "stroke": 0.03, "lift": 0.0004, "stray": 0.08 }, "share": 1.0, "removal": 0.03 }],
+            "lay": {
+                "path": {
+                    "waypoints": [
+                        { "position": [0.064, 0.248, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 4294967295, "smoothness": 1.0 },
+                        { "position": [0.096, 0.16, 0.0], "width": 0.0088, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 0, "smoothness": 1.0 },
+                        { "position": [0.16, 0.12, 0.0], "width": 0.012, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 1, "smoothness": 1.0 },
+                        { "position": [0.216, 0.184, 0.0], "width": 0.0048, "facing": [0.0, 0.0, 1.0], "pressure": 0.6, "from": 2, "smoothness": 1.0 },
+                        { "position": [0.2, 0.264, 0.0], "width": 0.0104, "facing": [0.0, 0.0, 1.0], "pressure": 0.9, "from": 3, "smoothness": 1.0 },
+                        { "position": [0.144, 0.264, 0.0], "width": 0.0072, "facing": [0.0, 0.0, 1.0], "pressure": 0.7, "from": 4, "smoothness": 1.0 },
+                        { "position": [0.152, 0.192, 0.0], "width": 0.004, "facing": [0.0, 0.0, 1.0], "pressure": 0.5, "from": 5, "smoothness": 1.0 },
+                        { "position": [0.248, 0.144, 0.0], "width": 0.0112, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 6, "smoothness": 1.0 },
+                        { "position": [0.336, 0.176, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 7, "smoothness": 1.0 }
+                    ],
+                    "width": 1.0,
+                    "corner": 0.6,
+                    "period": [0.4, 0.4]
+                }
+            },
+            "chips": { "share": 0.3, "size": 0.006, "slope": 0.35, "jag": 0.3, "raggedness": 0.55, "halvings": 3 },
+            "breakout": 0.004,
+            "roughness": 0.62,
+            "bruising": 1.2,
+            "seed": 1911
+        },
+        "sunk": {
+            "source": "Letters cleared to one depth by a flat diamond cutter stepping inward from their edge. The step, the depth and the chips are estimates",
+            "tools": [{ "name": "disc", "cut": { "feed": 0.0035, "flat": 0.003, "flank": 8.0, "nose": 0.0004, "runout": 0.0002 }, "share": 1.0, "removal": 0.01 }],
+            "lay": {
+                "path": {
+                    "waypoints": [
+                        { "position": [0.096, 0.372, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 4294967295, "smoothness": 1.0 },
+                        { "position": [0.144, 0.24, 0.0], "width": 0.0132, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 0, "smoothness": 1.0 },
+                        { "position": [0.24, 0.18, 0.0], "width": 0.018, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 1, "smoothness": 1.0 },
+                        { "position": [0.324, 0.276, 0.0], "width": 0.0072, "facing": [0.0, 0.0, 1.0], "pressure": 0.6, "from": 2, "smoothness": 1.0 },
+                        { "position": [0.3, 0.396, 0.0], "width": 0.0156, "facing": [0.0, 0.0, 1.0], "pressure": 0.9, "from": 3, "smoothness": 1.0 },
+                        { "position": [0.216, 0.396, 0.0], "width": 0.0108, "facing": [0.0, 0.0, 1.0], "pressure": 0.7, "from": 4, "smoothness": 1.0 },
+                        { "position": [0.228, 0.288, 0.0], "width": 0.006, "facing": [0.0, 0.0, 1.0], "pressure": 0.5, "from": 5, "smoothness": 1.0 },
+                        { "position": [0.372, 0.216, 0.0], "width": 0.0168, "facing": [0.0, 0.0, 1.0], "pressure": 1.0, "from": 6, "smoothness": 1.0 },
+                        { "position": [0.504, 0.264, 0.0], "width": 0.0, "facing": [0.0, 0.0, 1.0], "pressure": 0.3, "from": 7, "smoothness": 1.0 }
+                    ],
+                    "width": 1.0,
+                    "corner": 0.6,
+                    "period": [0.6, 0.6]
+                }
+            },
+            "chips": { "share": 0.35, "size": 0.008, "slope": 0.4, "jag": 0.3, "raggedness": 0.55, "halvings": 3 },
+            "breakout": 0.006,
+            "roughness": 0.66,
+            "bruising": 0.6,
+            "seed": 1921
+        },
+        "scraped": {
+            "source": "mvm-ag.ch, Sgraffito: the upper coat is scratched away while both are soft. The medallion of a star, eight petals and two rings is drawn here, one to a square meter, and a design hands the figure a drawing of its own",
+            "tools": [{ "name": "scraper", "cut": { "feed": 0.006, "flat": 0.005, "flank": 1.6, "nose": 0.0006, "runout": 0.0001, "burr": 0.0002, "burr_width": 0.0009 }, "share": 1.0, "removal": 0.0024 }],
+            "figure": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
+                        { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
+                        { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
+                        { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0842, 0.2033, -0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.2033, 0.0842, -0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.2033, -0.0842, -0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0842, -0.2033, -0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0842, -0.2033, 0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.2033, -0.0842, 0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } }
+                    ],
+                    "place": { "origin": [0.5, 0.5, 0.0] }
+                }
+            },
+            "roughness": 0.7,
+            "seed": 1931
+        }
+    }
+}

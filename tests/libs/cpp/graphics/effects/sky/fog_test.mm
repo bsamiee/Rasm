@@ -37,7 +37,6 @@ auto level_view(std::uint32_t width, std::uint32_t height, float across) -> effe
                     {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {across, 0, 0, 1}}},
                         .lens = {.kind = shading_camera_projection_orthographic, .width = width, .height = height, .size = {static_cast<float>(width), static_cast<float>(height)}}},
                 .depth = {.scale = 1, .offset = 0, .empty = infinity, .reciprocal = 0}},
-        .pitch = {1, 1},
         .most = infinity
     };
 }

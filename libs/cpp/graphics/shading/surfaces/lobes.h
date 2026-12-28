@@ -556,9 +556,13 @@ static inline auto strayed_energy(const float index, const float alpha) -> float
     return index >= 1.0F ? rational(mean_strayed_entering, float3(0.0F, alpha, 1.0F / index)) : rational(mean_strayed_leaving, float3(0.0F, alpha, index));
 }
 
-static inline auto coat_trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float { return 1.0F - rational(coat_freed, float3(leaned, alpha_beneath, 1.0F / index)); }
+static inline auto coat_trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float {
+    return index < 1.0F ? dielectric_fresnel(leaned, index) : 1.0F - rational(coat_freed, float3(leaned, alpha_beneath, 1.0F / index));
+}
 
-static inline auto coat_trapped_energy(const float index, const float alpha_beneath) -> float { return rational(mean_coat_trapped, float3(0.0F, alpha_beneath, 1.0F / index)); }
+static inline auto coat_trapped_energy(const float index, const float alpha_beneath) -> float {
+    return index < 1.0F ? mean_dielectric_fresnel(index) : rational(mean_coat_trapped, float3(0.0F, alpha_beneath, 1.0F / index));
+}
 
 static inline auto crossing_spread(const float bend) -> float { return double_crossing * bend * bend; }
 

@@ -11,6 +11,7 @@
 
 #include "air.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 
 namespace graphics::effects {
 
@@ -18,35 +19,12 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Vector {
-    double x;
-    double y;
-    double z;
-
-    friend auto operator*(double scale, const Vector& given) -> Vector { return {.x = scale * given.x, .y = scale * given.y, .z = scale * given.z}; }
-
-    friend auto operator-(const Vector& first, const Vector& second) -> Vector { return {.x = first.x - second.x, .y = first.y - second.y, .z = first.z - second.z}; }
-
-    auto dot(const Vector& other) const -> double { return x * other.x + y * other.y + z * other.z; }
-
-    auto length() const -> double { return std::hypot(x, y, z); }
-
-    auto unit() const -> Vector { return (1.0 / length()) * *this; }
-
-    auto packed() const -> packed_float3 { return {.x = static_cast<float>(x), .y = static_cast<float>(y), .z = static_cast<float>(z)}; }
-};
-
 struct Orbit {
     double longitude;
     double latitude;
     double distance;
 
-    auto ecliptic() const -> Vector { return distance * Vector{.x = std::cos(latitude) * std::cos(longitude), .y = std::cos(latitude) * std::sin(longitude), .z = std::sin(latitude)}; }
-};
-
-struct Series {
-    double sine;
-    double cosine;
+    auto ecliptic() const -> simd_double3 { return distance * simd_make_double3(std::cos(latitude) * std::cos(longitude), std::cos(latitude) * std::sin(longitude), std::sin(latitude)); }
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -119,6 +97,20 @@ constexpr std::array<std::array<double, 6>, 20> lunar_latitude{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [VECTORS]
+
+auto packed(simd_double3 held) -> packed_float3 { return {.x = static_cast<float>(held.x), .y = static_cast<float>(held.y), .z = static_cast<float>(held.z)}; }
+
+auto unit(simd_double3 way) -> simd_double3 { return way / simd_length(way); }
+
+template <int From, int To>
+auto rotated(simd_double3 given, double angle) -> simd_double3 {
+    auto made = given;
+    made[From] = std::cos(angle) * given[From] - std::sin(angle) * given[To];
+    made[To] = std::sin(angle) * given[From] + std::cos(angle) * given[To];
+    return made;
+}
+
 // --- [ORBITS]
 
 auto powers(double at, std::initializer_list<double> factors) -> double {
@@ -149,31 +141,25 @@ auto moon_of(double centuries) -> Orbit {
     };
     const auto rounding = powers(centuries, {1.0, -0.002516});
     const auto summed = [&](std::span<const std::array<double, 6>> terms) {
-        return std::ranges::fold_left(terms, Series{}, [&](const Series& held, const std::array<double, 6>& term) {
+        return std::ranges::fold_left(terms, simd_double2{}, [&](simd_double2 held, const std::array<double, 6>& term) -> simd_double2 {
             const auto angle = std::inner_product(turns.begin(), turns.end(), term.begin(), 0.0);
-            const auto weight = std::pow(rounding, std::abs(term[1]));
-            return Series{.sine = held.sine + weight * term[4] * std::sin(angle), .cosine = held.cosine + weight * term[5] * std::cos(angle)};
+            return held + std::pow(rounding, std::abs(term[1])) * simd_make_double2(term[4] * std::sin(angle), term[5] * std::cos(angle));
         });
     };
     const auto along = summed(lunar_longitude);
     return {
-        .longitude = degree * (powers(centuries, {218.3164477, 481267.88123421, -0.0015786}) + 1.0e-6 * along.sine),
-        .latitude = degree * 1.0e-6 * summed(lunar_latitude).sine,
-        .distance = mean_distance + 1.0e-3 * along.cosine
+        .longitude = degree * (powers(centuries, {218.3164477, 481267.88123421, -0.0015786}) + 1.0e-6 * along.x),
+        .latitude = degree * 1.0e-6 * summed(lunar_latitude).x,
+        .distance = mean_distance + 1.0e-3 * along.y
     };
 }
 
 // --- [TURNS]
 
-auto precessed(const Vector& given, double centuries) -> Vector {
-    constexpr auto arcsecond = degree / 3600.0;
-    const auto turned = [](const Vector& held, double angle) static {
-        return Vector{.x = std::cos(angle) * held.x - std::sin(angle) * held.y, .y = std::sin(angle) * held.x + std::cos(angle) * held.y, .z = held.z};
-    };
-    const auto first = turned(given, arcsecond * powers(centuries, {0.0, 2306.2181, 0.30188, 0.017998}));
-    const auto tilt = arcsecond * powers(centuries, {0.0, 2004.3109, -0.42665, -0.041833});
-    const Vector tilted{.x = std::cos(tilt) * first.x - std::sin(tilt) * first.z, .y = first.y, .z = std::sin(tilt) * first.x + std::cos(tilt) * first.z};
-    return turned(tilted, arcsecond * powers(centuries, {0.0, 2306.2181, 1.09468, 0.018203}));
+auto precessed(simd_double3 given, double centuries) -> simd_double3 {
+    const auto by = [centuries](std::initializer_list<double> arcseconds) { return degree / 3600.0 * powers(centuries, arcseconds); };
+    const auto tilted = rotated<0, 2>(rotated<0, 1>(given, by({0.0, 2306.2181, 0.30188, 0.017998})), by({0.0, 2004.3109, -0.42665, -0.041833}));
+    return rotated<0, 1>(tilted, by({0.0, 2306.2181, 1.09468, 0.018203}));
 }
 
 struct Site {
@@ -193,35 +179,26 @@ struct Site {
         return {.place = place, .centuries = centuries, .nutation = nutation, .obliquity = obliquity, .sidereal = turned + nutation * std::cos(obliquity) + double{place.longitude}};
     }
 
-    auto equatorial(const Vector& ecliptic) const -> Vector {
-        const auto x = std::cos(nutation) * ecliptic.x - std::sin(nutation) * ecliptic.y;
-        const auto y = std::sin(nutation) * ecliptic.x + std::cos(nutation) * ecliptic.y;
-        return {.x = x, .y = std::cos(obliquity) * y - std::sin(obliquity) * ecliptic.z, .z = std::sin(obliquity) * y + std::cos(obliquity) * ecliptic.z};
-    }
+    auto equatorial(simd_double3 ecliptic) const -> simd_double3 { return rotated<1, 2>(rotated<0, 1>(ecliptic, nutation), obliquity); }
 
-    auto eye() const -> Vector {
+    auto eye() const -> simd_double3 {
         constexpr auto equator = 6378.137;
         constexpr auto flattened = 1.0 - 1.0 / 298.257223563;
         const auto latitude = double{place.latitude};
         const auto height = 1.0e-3 * double{place.elevation};
         const auto widened = equator / std::hypot(std::cos(latitude), flattened * std::sin(latitude));
-        const auto level = (widened + height) * std::cos(latitude);
-        return {.x = level * std::cos(sidereal), .y = level * std::sin(sidereal), .z = (flattened * flattened * widened + height) * std::sin(latitude)};
+        return rotated<0, 1>(simd_make_double3((widened + height) * std::cos(latitude), 0.0, (flattened * flattened * widened + height) * std::sin(latitude)), sidereal);
     }
 
-    auto placed(const Vector& equatorial) const -> Vector {
-        const auto latitude = double{place.latitude};
-        const auto heading = double{place.north};
-        const auto outward = std::cos(sidereal) * equatorial.x + std::sin(sidereal) * equatorial.y;
-        const auto east = std::cos(sidereal) * equatorial.y - std::sin(sidereal) * equatorial.x;
-        const auto north = std::cos(latitude) * equatorial.z - std::sin(latitude) * outward;
-        const auto up = std::cos(latitude) * outward + std::sin(latitude) * equatorial.z;
-        return {.x = east * std::cos(heading) + north * std::sin(heading), .y = up, .z = east * std::sin(heading) - north * std::cos(heading)};
+    auto placed(simd_double3 equatorial) const -> simd_double3 {
+        const auto risen = rotated<0, 2>(rotated<0, 1>(equatorial, -sidereal), -double{place.latitude});
+        const auto level = rotated<1, 2>(risen, -double{place.north});
+        return simd_make_double3(level.y, level.x, -level.z);
     }
 
-    auto seen(const Orbit& orbit) const -> Vector { return placed(equatorial(orbit.ecliptic()) - eye()); }
+    auto seen(const Orbit& orbit) const -> simd_double3 { return placed(equatorial(orbit.ecliptic()) - eye()); }
 
-    auto refracted(const Vector& direction) const -> Vector {
+    auto refracted(simd_double3 direction) const -> simd_double3 {
         constexpr auto lowest = -1.0;
         constexpr auto pressure = 101'000.0;
         constexpr auto temperature = 283.0;
@@ -232,7 +209,7 @@ struct Site {
         const auto bent = share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature});
         const auto raised = degree * (altitude + bent);
         const auto drawn = std::cos(raised) / std::max(level, std::numeric_limits<double>::min());
-        return place.pressure > 0.0F ? Vector{.x = drawn * direction.x, .y = std::sin(raised), .z = drawn * direction.z} : direction;
+        return place.pressure > 0.0F ? simd_make_double3(drawn * direction.x, std::sin(raised), drawn * direction.z) : direction;
     }
 };
 
@@ -240,30 +217,30 @@ struct Site {
 
 auto radius_seen(double radius, double distance) -> float { return static_cast<float>(std::asin(std::min(radius / distance, 1.0))); }
 
-auto sunlit(const Site& site, const Vector& sun) -> effect_sky_body {
+auto sunlit(const Site& site, simd_double3 sun) -> effect_sky_body {
     constexpr auto radius = 696'000.0;
-    const auto light = static_cast<float>(std::pow(astronomical_unit / sun.length(), 2.0));
+    const auto light = static_cast<float>(std::pow(astronomical_unit / simd_length(sun), 2.0));
     auto body = effect_sky_body_sun;
-    body.direction = site.refracted(sun.unit()).packed();
-    body.angular_radius = radius_seen(radius, sun.length());
+    body.direction = packed(site.refracted(unit(sun)));
+    body.angular_radius = radius_seen(radius, simd_length(sun));
     body.light = {.x = light, .y = light, .z = light};
     return body;
 }
 
-auto moonlit(const Site& site, const Vector& sun, const Vector& moon, double phase) -> effect_sky_body {
+auto moonlit(const Site& site, simd_double3 sun, simd_double3 moon, double phase) -> effect_sky_body {
     constexpr auto radius = 1737.4;
     constexpr auto mean_distance = 384'400.0;
     constexpr auto full = 14.01;
     constexpr packed_float3 hue{.x = 1.12F, .y = 1.0F, .z = 0.8F};
     const auto turned = phase / degree;
     const auto magnitude = full + 0.026 * turned + 4.0e-9 * std::pow(turned, 4.0);
-    const auto light = static_cast<float>(std::pow(10.0, -0.4 * magnitude) * std::pow(mean_distance / moon.length() * astronomical_unit / sun.length(), 2.0));
+    const auto light = static_cast<float>(std::pow(10.0, -0.4 * magnitude) * std::pow(mean_distance / simd_length(moon) * astronomical_unit / simd_length(sun), 2.0));
     return {
-        .direction = site.refracted(moon.unit()).packed(),
-        .angular_radius = radius_seen(radius, moon.length()),
+        .direction = packed(site.refracted(unit(moon))),
+        .angular_radius = radius_seen(radius, simd_length(moon)),
         .light = {.x = light * hue.x, .y = light * hue.y, .z = light * hue.z},
-        .lit = (sun - moon).unit().packed(),
-        .north = site.placed(site.equatorial({.x = 0.0, .y = 0.0, .z = 1.0})).packed()
+        .lit = packed(unit(sun - moon)),
+        .north = packed(site.placed(site.equatorial(simd_make_double3(0.0, 0.0, 1.0))))
     };
 }
 
@@ -271,13 +248,13 @@ auto bodies_of(const effect_sky_place& place) -> effect_sky_bodies {
     const auto site = Site::of(place);
     const auto sun = site.seen(sun_of(site.centuries));
     const auto moon = site.seen(moon_of(site.centuries));
-    const auto phase = std::acos(std::clamp((moon - sun).unit().dot(moon.unit()), -1.0, 1.0));
-    const auto turned = [&](const Vector& axis) { return site.placed(precessed(axis, site.centuries)).packed(); };
+    const auto phase = std::acos(std::clamp(simd_dot(unit(moon - sun), unit(moon)), -1.0, 1.0));
+    const auto fixed = [&](double x, double y, double z) { return packed(site.placed(precessed(simd_make_double3(x, y, z), site.centuries))); };
     return {
         .sun = sunlit(site, sun),
         .moon = moonlit(site, sun, moon, phase),
         .phase = static_cast<float>(phase),
-        .stars = {.c0 = turned({.x = 1.0, .y = 0.0, .z = 0.0}), .c1 = turned({.x = 0.0, .y = 1.0, .z = 0.0}), .c2 = turned({.x = 0.0, .y = 0.0, .z = 1.0})}
+        .stars = {.c0 = fixed(1.0, 0.0, 0.0), .c1 = fixed(0.0, 1.0, 0.0), .c2 = fixed(0.0, 0.0, 1.0)}
     };
 }
 

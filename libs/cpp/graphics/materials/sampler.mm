@@ -46,7 +46,6 @@ using graphics::materials::owner_of;
 using graphics::materials::Page;
 using graphics::materials::Page_levels;
 using graphics::materials::Page_map;
-using graphics::materials::Page_measure;
 using graphics::materials::Page_tables;
 using graphics::materials::Plane;
 using graphics::materials::plane_kernel;
@@ -238,7 +237,7 @@ struct material_sampler {
 
     auto edit(std::shared_ptr<const Program> stated, Host_object owner, std::optional<Environment> around) -> std::expected<void, Failure>;
 
-    auto write(const material_points& points, std::span<const material_plane> planes, Request wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
+    auto write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure>;
 
     auto outcome() const -> std::expected<void, Failure> { return recorder_.storing.outcome; }
 
@@ -280,7 +279,7 @@ private:
     auto raster_at(std::uint32_t level) const -> material_domain;
     auto spanned(void* _Nullable map, const material_domain& over, MTLPixelFormat format) -> id<MTLTexture> _Nullable;
     auto surround(std::uint32_t entry) -> void;
-    auto formed(const char* kernel, id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised = std::nullopt) -> id<MTLBuffer>;
+    auto formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised = std::nullopt) -> id<MTLBuffer>;
     auto pass_over(const Batch& batch, id<MTLBuffer> state, std::string kernel, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, std::uint64_t rows = 0U) -> void;
     auto deliver(const Batch& batch, id<MTLBuffer> state, std::size_t group) -> void;
 
@@ -493,7 +492,7 @@ auto material_sampler::begin(const Request& wanted) -> std::expected<void, Failu
                : recorder_.storing.outcome;
 }
 
-auto material_sampler::write(const material_points& points, std::span<const material_plane> planes, Request wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure> {
+auto material_sampler::write(const material_points& points, std::span<const material_plane> planes, const Request& wanted, Progress progress) -> std::expected<std::optional<Found_values>, Failure> {
     const bool continues = !queue_.empty() && wanted == request_;
     const auto begun = continues ? std::expected<void, Failure>{} : accepted(points, planes, wanted).and_then([&] { return contain([&] { return begin(wanted); }); });
     const auto refused = [this](const Failure& cause) -> std::expected<void, Failure> {
@@ -702,7 +701,7 @@ auto material_sampler::survey_tasks(std::size_t index) -> std::vector<Forming_ta
             return Forming_task{
                 .run =
                     [=, this] {
-                        const id<MTLBuffer> state = formed("material_pages_placed", records, batch, source, index);
+                        const id<MTLBuffer> state = formed(records, batch, source, index);
                         pass_over(batch, state, "material_pages_raised", {relief_.surveys[index].heights->texture}, {});
                     },
                 .work = work_of(batch.run.count, source)
@@ -754,20 +753,27 @@ auto material_sampler::surround(std::uint32_t entry) -> void {
     });
 }
 
-auto material_sampler::formed(const char* kernel, id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised) -> id<MTLBuffer> {
+auto material_sampler::formed(id<MTLBuffer> listed, const Batch& batch, std::size_t surface, std::optional<std::size_t> raised) -> id<MTLBuffer> {
     const auto& points = seen_.stated;
+    const auto kernel = [&](const char* step) { return std::string{raised ? "material_pages_" : "material_points_"} + step; };
     const id<MTLBuffer> made = stages_.scratch_buffer("points", sizeof(Material_point) * stages_.tile_texels());
     const Material_batch settings{.first = batch.run.first, .count = batch.run.count, .objects = static_cast<std::uint32_t>(points.objects.size()), .spacing = points.spacing};
     auto table = relief_.levels.table;
     table.bias = raised ? 0.0F : table.bias;
     auto around = tables_->arguments(table);
     around.push_back({.slot = material_points_buffer, .value = Range{.buffer = made}});
+    std::vector<Argument> arguments{{.slot = 0U, .value = bytes(settings)}, {.slot = 1U, .value = Range{.buffer = listed}}, {.slot = 3U, .value = Range{.buffer = objects_}}};
+    auto listing =
+        Recorder::pass({.name = kernel("listed")}, batch.tile, {points.textures[0], nil, points.textures[2]}, {{std::size_t{material_points_buffer}, made}}, domain_.region(batch.tile, stages_.side));
+    listing.arguments.append_range(arguments);
+    recorder_.enqueue(listing);
+    arguments.append_range(around);
     surround(batch.run.object);
     std::ranges::for_each(raised, [this](std::size_t index) { surveys_.held[index].forget(); });
     stages_.points = Stage_points{
-        .kernel = kernel,
-        .textures = {points.textures[0], points.textures[1], points.textures[2], borrowed(environment_.given.mesh), started_},
-        .arguments = {{.slot = 0U, .value = bytes(settings)}, {.slot = 1U, .value = Range{.buffer = listed}}, {.slot = 3U, .value = Range{.buffer = objects_}}},
+        .kernel = kernel("placed"),
+        .textures = {points.textures[0], points.textures[1], nil, borrowed(environment_.given.mesh), started_},
+        .arguments = std::move(arguments),
         .around = std::move(around),
     };
     return stages_.form(batch.tile, {}, surface);
@@ -830,7 +836,7 @@ auto material_sampler::point_tasks() -> std::vector<Forming_task> {
             .run =
                 [=, this] {
                     stages_.keeping = true;
-                    const id<MTLBuffer> state = formed("material_points_placed", seen_.targets, batch, count());
+                    const id<MTLBuffer> state = formed(seen_.targets, batch, count());
                     stages_.keeping = false;
                     deliver(batch, state, group);
                 },

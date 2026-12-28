@@ -227,6 +227,7 @@ TEST_CASE("Differences, clipping and slope come from straight light and leave ou
         };
     constexpr std::array gray{0.25F, 0.25F, 0.25F, 1.0F};
     measured({.reading = imaging_reading_difference}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.5F, 1.0F, 0.375F, 1.0F}, none, none});
+    measured({.reading = imaging_reading_errors}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.25F, 0.25F, 0.5F, 1.0F}, none, none});
     measured({.reading = imaging_reading_clipping, .limits = {-std::numeric_limits<float>::infinity(), 0.5F}},
         {{0.25F, 0.125F, 0.0F, 0.5F}, {0.75F, 0.25F, 0.5F, 1.0F}, none},
         {none, none, none},

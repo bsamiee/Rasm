@@ -50,13 +50,23 @@ internal enum Subject: Sendable {
     case photograph
     case cutout
     case gradient
+    case slope
 
     fileprivate func shows(_ color: SIMD3<Float>, over ramp: SIMD3<Float>, at point: SIMD2<Float>, in extent: SIMD2<Float>, frame: UInt32) -> SIMD4<Float> {
         switch self {
         case .photograph: SIMD4(color, 1)
         case .cutout: SIMD4(color, 1) * simd_clamp((frame.isMultiple(of: 2) ? 0.42 : 0.36) * extent.y - simd_distance(point, extent / 2) + 0.5, 0, 1)
         case .gradient: SIMD4((ramp * 200).rounded(.down) / 200, 1)
+        case .slope: SIMD4(SIMD3(repeating: (point.y + 0.5 < Self.slope(at: point.x + 0.5, height: extent.y)) == frame.isMultiple(of: 2) ? 1 : 0), 1)
         }
+    }
+
+    private static func slope(at across: Float, height: Float) -> Float { height / 3 + across / 10 }
+
+    internal static func shareAboveSlope(_ x: Int, _ y: Int, height: Int) -> Float {
+        let area = { (depth: Float) in depth < 1 ? 0.5 * max(depth, 0) * max(depth, 0) : depth - 0.5 }
+        let (left, right) = (slope(at: Float(x), height: Float(height)) - Float(y), slope(at: Float(x + 1), height: Float(height)) - Float(y))
+        return (area(right) - area(left)) / (right - left)
     }
 }
 

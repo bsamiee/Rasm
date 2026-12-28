@@ -106,7 +106,9 @@ extension EffectTextures {
     private func written(_ field: Field, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let share = try graph.effectTexture(like: destination, format: .r16Float, label: "Effects.Share")
         let content = try field.readsContent ? FieldPicture.texture(lightened(in: frame.context, into: &graph), holds: .color) : nil
-        let passes = try Pass.fields([FieldTarget(field, into: share)], over: FieldBox(frame.bounds.size.extent), time: frame.context.time, content: content).passes
+        let margin = frame.margin
+        let box = FieldBox(frame.bounds.size.extent + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
+        let passes = try Pass.fields([FieldTarget(field, into: share)], over: box, extent: frame.bounds.size.extent, time: frame.context.time, content: content).passes
         try EffectLibrary.encode(passes, into: &graph, label: "Effects.Share")
         return share
     }
@@ -171,8 +173,7 @@ extension Limited: SurfaceEffect where Base: DrawnEffect {
         }
         let steps = limit.coverage.needsLight ? 1 : base.count(context: context, budget: budget)
         let inline: [EffectPass] = (0..<(passes.count > surfaces.count ? steps : 0)).map { index in
-            .inline { bounds in
-                let frame = EffectFrame(bounds: bounds, context: context, budget: budget)
+            .inline { frame in
                 let draw = steps == 1 ? base.draw(in: frame) : base.draws(in: frame)[index]
                 return draw.limited(by: limit).inline(in: frame, passes: steps)
             }

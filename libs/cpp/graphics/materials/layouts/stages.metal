@@ -88,7 +88,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), period));
+    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joints, period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto spread = [&](const float2 held) {
@@ -292,7 +292,7 @@ MATERIAL_STAGE(material_shade_variation);
     const material_unit_object wall = laid.owner(site.object);
     const Pattern_period period(float2(site.tile), site.stretch);
     const bool3 ended = float3(wall.high) > float3(wall.low);
-    const float3 smallest = laid.bonded() ? laid.bond.smallest(laid.bond.module(laid.sides(), period)) : float3(laid.pitch(), laid.sides().z);
+    const float3 smallest = laid.module(period, wall).least;
     const auto longer = [&](const uint index, const float held) {
         return metal::max(held, metal::max3(laid.bond.sizes.first[index].size[0], laid.bond.sizes.first[index].size[1], laid.bond.sizes.first[index].size[2]));
     };

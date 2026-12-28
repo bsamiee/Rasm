@@ -25,7 +25,6 @@ typedef struct effect_sky_star {
 } effect_sky_star;
 
 typedef struct effect_sky_night {
-    metal_table_texture galaxy MEANING("Picture of the Milky Way over the whole sphere, its center in the middle and longitude growing to the left, as a factor on its light. None for a smooth band");
     metal_packed_float3x3 turn MEANING("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
     uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_stars, "Stars in the list given. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);
@@ -45,7 +44,7 @@ typedef struct effect_sky_night {
 } effect_sky_night;
 
 static_assert(sizeof(effect_sky_star) == 20U && alignof(effect_sky_star) == 4U);
-static_assert(sizeof(effect_sky_night) == 112U && alignof(effect_sky_night) == 8U && __builtin_offsetof(effect_sky_night, count) == 44U);
+static_assert(sizeof(effect_sky_night) == 104U && alignof(effect_sky_night) == 4U && __builtin_offsetof(effect_sky_night, count) == 36U);
 
 // --- [PRESETS]
 
@@ -73,9 +72,7 @@ typedef struct effect_sky_star_counts {
 
 PRESET effect_sky_star_counts effect_sky_counted_stars = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
 
-MEANING("Logarithm to base 10 of the stars over the whole sky that are brighter than a magnitude")
-
-static inline float effect_sky_star_count_log(const float magnitude) {
+MEANING("Logarithm to base 10 of the stars over the whole sky that are brighter than a magnitude") static inline float effect_sky_star_count_log(const float magnitude) {
     const float past = magnitude - 0.5F;
     return effect_sky_counted_stars.first + past * (effect_sky_counted_stars.rise - effect_sky_counted_stars.bend * past);
 }
@@ -145,7 +142,7 @@ static inline auto brightest_body(const constant effect_sky_sight& sight) -> flo
     }).xyz;
 }
 
-static inline auto night_light(const float3 ray, const float3 sun, const constant effect_sky_night& night) -> float4 {
+static inline auto night_light(const float3 ray, const float3 sun, const constant effect_sky_night& night, const metal::texture2d<float> galaxy) -> float4 {
     constexpr float shell = 6371.0F / 6461.0F;
     constexpr float4 lines(0.4F, 0.5F, 1.0F, 0.7F);
     constexpr float mean_temperature = 5000.0F;
@@ -159,11 +156,11 @@ static inline auto night_light(const float3 ray, const float3 sun, const constan
     const auto banded = [&] { return float3((0.65F + 0.35F * galactic.x) * metal::exp(-metal::abs(metal::asin(metal::clamp(galactic.z, -1.0F, 1.0F))) / 0.2F) + 0.1F); };
     const auto pictured = [&] {
         const float2 turned(metal::precise::atan2(galactic.y, galactic.x) / math_tau, metal::asin(metal::clamp(galactic.z, -1.0F, 1.0F)) * M_1_PI_F);
-        return bilinear(night.galaxy, (0.5F - turned) * float2(texture_extent(night.galaxy))).rgb;
+        return bilinear(galaxy, (0.5F - turned) * float2(texture_extent(galaxy))).rgb;
     };
-    const float3 galaxy = metal::is_null_texture(night.galaxy) ? banded() : pictured();
-    const float hue = luminance(galaxy);
-    const float4 stars = with_luminance(glowing(mean_temperature), night.starlight) * (metal::is_null_texture(night.galaxy) ? float4(hue) : float4(shading_air_shares(packed_float3(galaxy))));
+    const bool smooth = metal::is_null_texture(galaxy);
+    const float3 band = smooth ? banded() : pictured();
+    const float4 stars = with_luminance(glowing(mean_temperature), night.starlight) * (smooth ? float4(luminance(band)) : float4(shading_air_shares(packed_float3(band))));
     return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(daylit_air.irradiance), night.zodiacal) * zodiacal() + stars;
 }
 

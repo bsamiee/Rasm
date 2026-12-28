@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -14,6 +15,8 @@
 
 enum { simulation_most_side = 2048, simulation_most_bodies = 1024 };
 
+typedef enum __attribute__((enum_extensibility(closed))) simulation_constant : uint32_t { simulation_constant_followed MEANING("1 where a record of the pass follows a field") } simulation_constant;
+
 #ifdef __METAL_VERSION__
 constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
 #endif
@@ -22,25 +25,23 @@ constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::r
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
 
-typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_kind : uint32_t {
-    simulation_shape_kind_solid,
-    simulation_shape_kind_distance,
-    simulation_shape_kind_coverage,
-    simulation_shape_kind_picture
-} simulation_shape_kind;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measure : uint32_t {
+    simulation_shape_measure_coverage MEANING("The field gives the share of each place that is there, from 0 to 1"),
+    simulation_shape_measure_distance MEANING("The field gives the meters to a surface, below 0 inside it")
+} simulation_shape_measure;
 
 typedef struct simulation_shape {
-    metal_table_texture_3d field MEANING(
-        "Signed meters to a surface, coverage from 0 to 1, or a picture over the box of this shape. A picture holds coverage in its fourth value, and color premultiplied "
-        "by it in the others");
-    simulation_shape_kind kind MEANING("Rounded box, distance field, coverage or picture");
-    float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of a solid. Half the extent on every axis gives a sphere");
-    packed_float3 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the shape in the domain");
-    packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Half the size of its box");
-    metal_packed_quaternion turn MEANING("Rotation of the shape about its center. All zeros leave it upright");
+    uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
+    field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
+    simulation_shape_measure measure;
+    float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
+    packed_float3 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the box in the scene");
+    packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Half the size of the box");
+    metal_packed_quaternion turn MEANING("Rotation of the box about its center. All zeros leave it upright");
 } simulation_shape;
 
 typedef struct simulation_domain {
+    packed_float3 origin PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "First corner of the box in the scene, in which shapes, forces and results are placed");
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Extent of the box. Cells divide it evenly, and a grid one cell deep is flat");
     simulation_side lower MEANING("What holds matter in at the start of each axis")[3];
     simulation_side upper MEANING("What holds matter in at the end of each axis")[3];
@@ -53,23 +54,23 @@ typedef struct simulation_body {
     float openness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its speed a flow keeps on the way through the thinnest side, as through a screen or a tree. 0 for a wall") USUAL(0.0F, 0.9F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature of its skin");
     float warming PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly matter beside it takes that temperature. 0 for a body that gives no heat") USUAL(0.0F, 50.0F);
-    uint32_t reserved;
 } simulation_body;
 
 typedef struct simulation_standing {
     simulation_domain domain;
     uint32_t bodies PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies bound beside the record");
-    float rest PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature the heat of a skin is counted from");
+    float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time fields are read at");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time over which they are averaged");
 } simulation_standing;
 
-static_assert(sizeof(simulation_domain) == 36U && alignof(simulation_domain) == 4U);
-static_assert(__builtin_offsetof(simulation_domain, lower) == 12U && __builtin_offsetof(simulation_domain, upper) == 24U);
+static_assert(sizeof(simulation_domain) == 48U && alignof(simulation_domain) == 4U);
+static_assert(__builtin_offsetof(simulation_domain, size) == 12U && __builtin_offsetof(simulation_domain, lower) == 24U && __builtin_offsetof(simulation_domain, upper) == 36U);
 
-static_assert(sizeof(simulation_shape) == 56U && alignof(simulation_shape) == 8U);
+static_assert(sizeof(simulation_shape) == 56U && alignof(simulation_shape) == 4U);
 static_assert(__builtin_offsetof(simulation_shape, center) == 16U && __builtin_offsetof(simulation_shape, turn) == 40U);
 
-static_assert(sizeof(simulation_body) == 96U && alignof(simulation_body) == 8U && __builtin_offsetof(simulation_body, openness) == 80U);
-static_assert(sizeof(simulation_standing) == 44U && alignof(simulation_standing) == 4U);
+static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U && __builtin_offsetof(simulation_body, openness) == 80U);
+static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
 
 #ifdef __METAL_VERSION__
 
@@ -79,6 +80,7 @@ typedef metal::texture3d<float, metal::access::write> Grid_output;
 
 struct Grid {
     int3 cells;
+    float3 origin;
     float3 spacing;
     bool3 open_below;
     bool3 open_above;
@@ -101,6 +103,7 @@ struct Grid {
         const auto kept = [&](const uint3 sides, const simulation_side side) { return deep & (sides == uint(side)); };
         return {
             count,
+            float3(domain.origin),
             float3(domain.size) / float3(count),
             kept(below, simulation_side_open),
             kept(above, simulation_side_open),
@@ -123,7 +126,11 @@ struct Grid {
 
     auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
 
-    auto center(const int3 cell) const -> float3 { return (float3(cell) + 0.5F) * spacing; }
+    auto point(const float3 place) const -> float3 { return metal::fma(place, spacing, origin); }
+
+    auto place(const float3 point) const -> float3 { return (point - origin) / spacing; }
+
+    auto center(const int3 cell) const -> float3 { return point(float3(cell) + 0.5F); }
 
     auto coordinate(const float3 place) const -> float3 {
         const float3 size = float3(cells);
@@ -199,35 +206,18 @@ static inline auto laplacian(const Grid grid, const Read read) {
 
 // --- [SHAPES]
 
-static inline auto shape_local(const simulation_shape shape, const float3 point) -> float3 { return rotated(float4(shape.turn) * float4(-1.0F, -1.0F, -1.0F, 1.0F), point - float3(shape.center)); }
-
-static inline auto shape_texel(const simulation_shape shape, const float3 local) -> float4 {
-    constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    return shape.field.sample(bounded, 0.5F + 0.5F * safe_div(local, float3(shape.extent)), metal::level(0.0F));
-}
-
-static inline auto tinted(const simulation_shape shape, const float3 point) -> float3 {
-    const auto pictured = [&] {
-        const float4 texel = shape_texel(shape, shape_local(shape, point));
-        return safe_div(texel.rgb, float3(texel.a));
-    };
-    return shape.kind == simulation_shape_kind_picture ? pictured() : float3(1.0F);
-}
-
-static inline auto occupied(const simulation_shape shape, const float3 point, const float width) -> float {
-    const float3 extent(shape.extent);
-    const float3 local = shape_local(shape, point);
-    const auto stored = [&] {
-        const float4 texel = shape_texel(shape, local);
-        return shape.kind == simulation_shape_kind_picture ? texel.a : texel.r;
-    };
-    const auto rounded = [&](const float radius) {
-        const float3 beyond = metal::abs(local) - (extent - radius);
-        return metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - radius;
-    };
+static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
+    const float3 local = inverse_rotated(float4(shape.turn), point - float3(shape.center));
+    const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
+    const float box = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
+    const float given = shape.field != 0U ? Field_sample(followed).lane(shape.lane).value : 1.0F;
     const auto covered = [&](const float distance) { return metal::saturate(0.5F - distance / width); };
-    const auto pictured = [&] { return shape.kind == simulation_shape_kind_distance ? covered(metal::max(stored(), rounded(0.0F))) : metal::all(metal::abs(local) <= extent) ? stored() : 0.0F; };
-    return shape.kind == simulation_shape_kind_solid ? covered(rounded(shape.radius)) : pictured();
+    return shape.field != 0U && shape.measure == simulation_shape_measure_distance ? covered(metal::max(box, given)) : covered(box) * metal::saturate(given);
+}
+
+static inline auto domain_shape(const simulation_domain domain) -> simulation_shape {
+    const float3 half_size = 0.5F * float3(domain.size);
+    return {.center = packed_float3(float3(domain.origin) + half_size), .extent = packed_float3(half_size)};
 }
 
 static inline auto resolved_shape(const simulation_shape shape, const Grid grid) -> simulation_shape {
@@ -235,7 +225,7 @@ static inline auto resolved_shape(const simulation_shape shape, const Grid grid)
     const float3 grown = metal::max(grid.narrowest() - extent, 0.0F);
     const float3 rounder = metal::select(float3(INFINITY), grown, grid.cells > 1);
     const float added = metal::any(grid.cells > 1) ? metal::min3(rounder.x, rounder.y, rounder.z) : 0.0F;
-    return shape.kind == simulation_shape_kind_solid ? with<&simulation_shape::extent, &simulation_shape::radius>(shape, packed_float3(extent + grown), shape.radius + added) : shape;
+    return shape.field == 0U ? with<&simulation_shape::extent, &simulation_shape::radius>(shape, packed_float3(extent + grown), shape.radius + added) : shape;
 }
 
 static inline auto shape_content(const simulation_shape shape, const Grid grid, const float blur) -> float {

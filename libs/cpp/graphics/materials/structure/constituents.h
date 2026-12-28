@@ -52,6 +52,7 @@ typedef struct material_constituent {
     auto solved() const -> material_constituent;
     auto attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent;
     auto toned(const float3 tint) const -> material_constituent;
+    auto pigmented(const metal_colorant_rows pigments) const -> material_constituent;
 
     auto matter() const -> shading::Medium<> {
         return shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(float3(color), asymmetry)).reduced(asymmetry);
@@ -230,6 +231,28 @@ inline auto material_constituent::toned(const float3 tint) const -> material_con
     const float3 absorbed = float3(body.absorption) * dyeing(float3(body.color), tint);
     return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption>(
         body, tinted(float3(body.color), tint), 1.0F / metal::max(absorbed + float3(body.scattering), clearest_extinction), absorbed);
+}
+
+inline auto material_constituent::pigmented(const metal_colorant_rows pigments) const -> material_constituent {
+    const Steps<field_rows_limit> kinds(pigments.count);
+    const float solids = fold(kinds, 0.0F, [&](const uint index, const float held) { return held + pigments.first[index].share; });
+    const auto stirred = [&] {
+        const material_constituent clean = solved();
+        const auto body = shading::Medium{float3(clean.absorption), float3(clean.scattering)}.reduced(clean.asymmetry);
+        const float3 deep = body.color();
+        const float3 hidden = 1.0F - saunderson_internal(deep, clean.ior);
+        const float3 lost = 0.5F * body.attenuation() * metal::mix(float3(1.0F), deep, mean_dielectric_fresnel(1.0F / clean.ior)) * hidden * hidden;
+        const auto banded = [](const float3 rate) { return Band_spectrum::reflecting(shading::two_stream_scattering * rate).mapped([](const float4 band) { return metal::max(band, 0.0F); }); };
+        const Pigment plain{banded(lost), banded(body.scattering)};
+        const Pigment whole =
+            fold(kinds, plain * metal::max(1.0F - solids, 0.0F), [&](const uint index, const Pigment held) { return held + Pigment::from(pigments.first[index], clean.ior, solids); });
+        const float3 color = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
+        const float3 turned = metal::max(whole.scattering.color(), 0.0F) / shading::two_stream_scattering;
+        const float3 absorbed = metal::any(turned > 0.0F) ? float3(0.0F) : (1.0F - solids) * float3(clean.absorption);
+        return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(
+            clean, metal::saturate(color), float3(0.0F), absorbed, turned, 0.0F);
+    };
+    return solids > 0.0F ? stirred() : *this;
 }
 
 inline auto material_constituent::matching(const shading::Sheet light, const float thickness, const float3 path) const -> material_constituent {

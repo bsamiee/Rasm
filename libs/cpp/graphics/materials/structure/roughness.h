@@ -50,6 +50,8 @@ typedef struct ROLE(field, 1.0F) material_patches {
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const Dual<2> lean = 0.0F) const -> Dual<2>;
+    auto level(const Surface_location at) const -> Dual<2>;
+    auto covered(const Dual<2> level) const -> Dual<2>;
 
     template <typename Read>
     auto operator()(const Field_site at, const Read) const -> Field_sample {
@@ -105,12 +107,10 @@ static inline auto local_relief(const Surface_state held, const float radius) ->
 
 // --- [PATCHES]
 
-inline auto material_patches::operator()(const Surface_location at, const Dual<2> lean) const -> Dual<2> {
-    const auto covered = [&] {
-        const Dual<2> field = rough(lay_axes(direction, stretch) * at, size, hurst, seed, metal::max(finest, finest_relief));
-        return patches(field + lean, share, change_across(border, size, hurst));
-    };
-    return share > 0.0F && size > 0.0F ? covered() : Dual<2>();
-}
+inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, metal::max(finest, finest_relief)); }
+
+inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size, hurst)); }
+
+inline auto material_patches::operator()(const Surface_location at, const Dual<2> lean) const -> Dual<2> { return share > 0.0F && size > 0.0F ? covered(level(at) + lean) : Dual<2>(); }
 
 #endif

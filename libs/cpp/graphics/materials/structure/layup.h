@@ -69,16 +69,15 @@ typedef struct material_layup {
     auto missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting = 0.0F) const -> Dual<2>;
 
     template <typename Form>
-    auto cut(const Surface_state held, const uint joint, const Form form) const -> Surface_state;
-
-    template <typename Form>
     auto cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting = 0.0F) const -> Surface_state;
 
 private:
     template <typename Beyond>
     auto run(const Beyond beyond) const -> struct Ply_run;
 
-    auto met(const float below, const struct Ply_stack stack) const -> uint;
+    auto seated(const struct Ply_run held, const float steps, const uint lap, const bool turned, const struct Ply_stack stack) const -> struct Laid_ply;
+
+    auto met(const float below, const struct Ply_stack stack) const -> struct Laid_ply;
 #endif
 } material_layup;
 
@@ -142,25 +141,27 @@ inline auto material_layup::holds(const material_ply_body body) const -> bool {
     return fold(Steps<field_rows_limit>(plies.count), false, [&](const uint index, const bool held) { return held || plies.first[index].body == body; });
 }
 
+inline auto material_layup::seated(const Ply_run held, const float steps, const uint lap, const bool turned, const Ply_stack stack) const -> Laid_ply {
+    const uint place = lap * stack.order + held.first + uint(steps);
+    const float above = float(lap) * stack.period + held.top + steps * held.ply.thickness;
+    return {held.ply, turned ? stack.count - 1U - place : place, turned ? stack.depth - above - held.ply.thickness : above, held.ply.turn + steps * held.ply.crossing};
+}
+
 inline auto material_layup::laid(const uint index, const Ply_stack stack) const -> Laid_ply {
     const bool turned = index >= stack.order * stack.laps;
     const uint place = turned ? stack.count - 1U - index : index;
     const uint within = place % stack.order;
     const Ply_run held = run([&](const Ply_run at) { return within >= at.first + at.ply.plies(); });
-    const float steps = float(within - held.first);
-    const float above = float(place / stack.order) * stack.period + held.top + steps * held.ply.thickness;
-    return {held.ply, index, turned ? stack.depth - above - held.ply.thickness : above, held.ply.turn + steps * held.ply.crossing};
+    return seated(held, float(within - held.first), place / stack.order, turned, stack);
 }
 
-inline auto material_layup::met(const float below, const Ply_stack stack) const -> uint {
+inline auto material_layup::met(const float below, const Ply_stack stack) const -> Laid_ply {
     const bool turned = below > float(stack.laps) * stack.period;
     const float within = turned ? stack.depth - below : below;
     const float lap = metal::clamp(metal::floor(safe_div(within, stack.period)), 0.0F, float(stack.laps - 1U));
     const float rest = within - lap * stack.period;
     const Ply_run held = run([&](const Ply_run at) { return rest >= at.top + at.ply.depth(); });
-    const float steps = metal::clamp(metal::floor(safe_div(rest - held.top, held.ply.thickness)), 0.0F, float(held.ply.plies() - 1U));
-    const uint place = uint(lap) * stack.order + held.first + uint(steps);
-    return turned ? stack.count - 1U - place : place;
+    return seated(held, metal::clamp(metal::floor(safe_div(rest - held.top, held.ply.thickness)), 0.0F, float(held.ply.plies() - 1U)), uint(lap), turned, stack);
 }
 
 inline auto material_layup::missed(const Surface_location at, const uint element, const uint line, const Dual<2> parting) const -> Dual<2> {
@@ -182,11 +183,6 @@ inline auto Laid_ply::piece(const Surface_location seat, const uint key) const -
 }
 
 template <typename Form>
-[[gnu::always_inline]] inline auto material_layup::cut(const Surface_state held, const uint joint, const Form form) const -> Surface_state {
-    return cut(held, joint, form, -held.stock.along(float3(0.0F, 0.0F, 1.0F)));
-}
-
-template <typename Form>
 [[gnu::always_inline]] inline auto material_layup::cut(const Surface_state held, const uint joint, const Form form, const Dual<2> depth, const Dual<2> parting) const -> Surface_state {
     constexpr float easing = 8.0F;
     const Surface_location at = held.stock;
@@ -201,7 +197,7 @@ template <typename Form>
     const float3 through(0.0F, 0.0F, 1.0F);
     const Surface_location flat = at.moved(through, -level - at.along(through));
 
-    const Laid_ply own = laid(met(level.value, stack), stack);
+    const Laid_ply own = met(level.value, stack);
     const Dual<2> upper = own.index > 0U ? level - own.top : Dual<2>(INFINITY);
     const Dual<2> lower = own.index + 1U < stack.count ? own.top + own.ply.thickness - level : Dual<2>(INFINITY);
     const bool raised = upper.value < lower.value;

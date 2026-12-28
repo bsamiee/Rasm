@@ -584,4 +584,22 @@ extern "C" void vector_outline_tree_write(const vector_arc* _Nullable const arcs
     field_outline_tree_write(leaves.data(), static_cast<std::uint32_t>(leaves.size()), seam, tree);
 }
 
+extern "C" auto vector_marks_widths(const Stroke_marks marks, vector_width* widths) noexcept -> void {
+    constexpr auto rows = std::size_t{vector_marks_width_count} / 2U;
+    const auto pressed = [](float pressure, float taper, float from) static {
+        const float share = taper > 0.0F ? std::min(from / taper, 1.0F) : 1.0F;
+        return std::lerp(pressure, 1.0F, share * share * (3.0F - 2.0F * share));
+    };
+    std::array<float, 2U * rows> places{};
+    std::ranges::transform(std::views::indices(places.size()), places.begin(), [&](std::size_t row) {
+        const float share = static_cast<float>(row % rows) / static_cast<float>(rows - 1U);
+        return row < rows ? marks.taper.x * share : 1.0F - marks.taper.y * share;
+    });
+    std::ranges::sort(places);
+    std::ranges::transform(places, std::views::counted(widths, std::ssize(places)).begin(), [&](float place) {
+        const float width = pressed(marks.pressure.x, marks.taper.x, place) * pressed(marks.pressure.y, marks.taper.y, 1.0F - place);
+        return vector_width{.position = place, .left = width, .right = width};
+    });
+}
+
 #pragma clang assume_nonnull end

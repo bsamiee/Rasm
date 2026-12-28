@@ -38,8 +38,8 @@ typedef struct viewport_mark {
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
-    int32_t lines[2] MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame");
-    int32_t repeats[2] MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides");
+    int32_t lines MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame")[2];
+    int32_t repeats MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides")[2];
 } viewport_mark;
 
 typedef struct viewport_marks {

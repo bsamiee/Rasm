@@ -232,8 +232,15 @@ static inline auto table_size(const metal_table_texture table) -> uint { return 
 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
-template <typename Read>
-static inline auto ramp_value(const uint count, const float offset, const float position, const Read read) -> float4 {
+template <typename Table>
+static inline auto ramp_sample(const Table table, const uint first, const uint count, const float offset, const float position) -> float4 {
+    const auto read = [&](const uint at) -> float4 {
+        if constexpr (metal::is_pointer_v<Table>) {
+            return float4(table[first + at]);
+        } else {
+            return float4(table.read(uint2(first + at, 0U)));
+        }
+    };
     const auto interpolated = [&] {
         const float last = float(count - 1U);
         const float span = last + 2.0F * offset;
@@ -243,21 +250,6 @@ static inline auto ramp_value(const uint count, const float offset, const float 
         return nearest == index || position == (nearest + offset) / span ? read(uint(nearest)) : metal::mix(read(low), read(low + 1U), index - float(low));
     };
     return count == 0U ? float4(0.0F) : count == 1U ? read(0U) : interpolated();
-}
-
-template <typename Texture>
-static inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
-    return ramp_value(count, offset, position, [&](const uint at) { return table.read(uint2(first + at, 0U)); });
-}
-
-template <typename Color>
-static inline auto ramp_sample(const device Color* const colors, const uint first, const uint count, const float offset, const float position) -> float4 {
-    return ramp_value(count, offset, position, [&](const uint at) { return float4(colors[first + at]); });
-}
-
-template <typename Color>
-static inline auto ramp_sample(constant Color* const colors, const uint first, const uint count, const float offset, const float position) -> float4 {
-    return ramp_value(count, offset, position, [&](const uint at) { return float4(colors[first + at]); });
 }
 
 template <typename Read>

@@ -15,6 +15,7 @@
 #include <numbers>
 #include <numeric>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "../library.hpp"
@@ -54,7 +55,7 @@ TEST_CASE_METHOD(Library, "a sealed box of mixed fuel burns to the heat it holds
     constexpr auto preheat = 800.0F;
     constexpr auto share = 0.05F;
     simulation_fluid_source filled{};
-    filled.shape = {.kind = simulation_shape_kind_solid, .center = {.x = 0.1F, .y = 0.1F, .z = 0.1F}, .extent = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
+    filled.shape = {.center = {.x = 0.1F, .y = 0.1F, .z = 0.1F}, .extent = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
     filled.matter = {.temperature = air.temperature + preheat, .fuel = share};
     filled.rates = {.temperature = 1e4F, .fuel = 1e4F};
     filled.active = {0.0F, 1.0F / 120.0F};
@@ -98,7 +99,7 @@ struct Chamber {
 
     auto middle() const -> packed_float3 { return {.x = 0.5F * side, .y = 0.5F * side, .z = 0.5F * side}; }
 
-    auto whole() const -> simulation_shape { return {.kind = simulation_shape_kind_solid, .center = middle(), .extent = {.x = side, .y = side, .z = side}}; }
+    auto whole() const -> simulation_shape { return {.center = middle(), .extent = {.x = side, .y = side, .z = side}}; }
 
     auto central() const -> std::size_t { return cells / 2U * (1U + cells * (1U + cells)); }
 
@@ -248,8 +249,8 @@ TEST_CASE_METHOD(Library, "a wall thinner than a cell keeps what is on one side 
     const auto shift = GENERATE(0.0F, 0.005F, 0.01F);
     Chamber chamber{16U, 0.02F, simulation_side_closed, Chamber::frame};
     const auto [x, y, z] = chamber.middle();
-    const std::array walls{simulation_body{.shape = {.kind = simulation_shape_kind_solid, .center = {.x = x + shift, .y = y, .z = z}, .extent = {.x = 0.002F, .y = chamber.side, .z = chamber.side}}}};
-    chamber.sources[0].shape = {.kind = simulation_shape_kind_solid, .center = {.x = 0.25F * x, .y = y, .z = z}, .extent = {.x = 0.25F * x, .y = chamber.side, .z = chamber.side}};
+    const std::array walls{simulation_body{.shape = {.center = {.x = x + shift, .y = y, .z = z}, .extent = {.x = 0.002F, .y = chamber.side, .z = chamber.side}}}};
+    chamber.sources[0].shape = {.center = {.x = 0.25F * x, .y = y, .z = z}, .extent = {.x = 0.25F * x, .y = chamber.side, .z = chamber.side}};
     chamber.sources[0].matter = {.smoke = 1e-3F, .color = {1.0F, 1.0F, 1.0F}};
     chamber.sources[0].rates = {.smoke = 1e6F};
     chamber.sources[0].active = {0.0F, Chamber::frame};
@@ -348,6 +349,83 @@ TEST_CASE_METHOD(Library, "a burner gives the heat of its fuel on coarse and fin
     CHECK_THAT(coarse_heat, WithinRel(stated, 0.15));
     CHECK_THAT(fine_heat, WithinRel(stated, 0.15));
     CHECK_THAT(coarse_height, WithinRel(fine_height, 0.3));
+}
+
+TEST_CASE_METHOD(Library, "a result fed back as a source lands on the cells it came from", "[native][gpu][simulation]") {
+    constexpr packed_float3 corner{.x = 3.0F, .y = -1.0F, .z = 0.5F};
+    Chamber chamber{16U, 0.02F, simulation_side_closed, Chamber::frame};
+    chamber.domain.origin = corner;
+    const packed_float3 place{.x = corner.x + 0.11F, .y = corner.y + 0.19F, .z = corner.z + 0.15F};
+    chamber.sources[0].shape = ball(place, 0.05F);
+    chamber.sources[0].matter = {.smoke = 1e-3F, .color = {1.0F, 1.0F, 1.0F}};
+    chamber.sources[0].rates = {.smoke = 1e6F};
+    chamber.sources[0].active = {0.0F, Chamber::frame};
+    chamber.scene.source_count = 1U;
+    const Fluid first{*this, chamber.clock, chamber.domain, chamber.resolution, chamber.scene};
+    first.world.reach(static_cast<double>(Chamber::frame));
+    const auto frame = first.world.frame();
+    const field_picture smoke = first.volume(frame.get(), simulation_quantity_smoke);
+    const field_node field{.type = field_kind_picture, .record = &smoke};
+    const std::array follows{field_control{
+        .field = 1U,
+        .lane = field_lane_x,
+        .offset = offsetof(simulation_fluid_source, matter.smoke),
+        .lanes = 1U,
+        .scalar = parameter_scalar_float32,
+        .rows = offsetof(simulation_fluid_scene, sources) + 1U
+    }};
+    chamber.sources[0].shape = {
+        .center = {.x = corner.x + 0.5F * chamber.side, .y = corner.y + 0.5F * chamber.side, .z = corner.z + 0.5F * chamber.side}, .extent = {.x = chamber.side, .y = chamber.side, .z = chamber.side}
+    };
+    chamber.sources[0].matter.smoke = 0.0F;
+    chamber.scene.follows = {.fields = &field, .field_count = 1U, .controls = follows.data(), .control_count = follows.size()};
+    const Fluid second{*this, chamber.clock, chamber.domain, chamber.resolution, chamber.scene};
+    second.world.reach(static_cast<double>(Chamber::frame));
+    const auto stated = first.values(simulation_quantity_smoke);
+    const auto found = second.values(simulation_quantity_smoke);
+    REQUIRE(std::ranges::max(stated) > 5e-4F);
+    CHECK(std::ranges::max(std::views::zip_transform([](float one, float other) static { return std::abs(one - other); }, stated, found)) < 5e-6F);
+}
+
+TEST_CASE_METHOD(Library, "a picture lies on the box of a source as it is seen, and gives its shape and its color", "[native][gpu][simulation]") {
+    constexpr auto cells = 32UZ;
+    constexpr auto side = 0.32F;
+    std::vector<std::array<float, 4>> texels(4UZ);
+    texels[0] = {1.0F, 0.0F, 0.0F, 1.0F};
+    const auto picture = texture(2U, 2U, MTLPixelFormatRGBA32Float, std::as_bytes(std::span{texels}));
+    const field_picture drawn{
+        .picture = {.texture = (__bridge void*)picture, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U}, .sampling = field_sampling_nearest
+    };
+    const field_node field{.type = field_kind_picture, .record = &drawn};
+    const std::array follows{field_control{
+        .field = 1U,
+        .lane = field_lane_each,
+        .offset = offsetof(simulation_fluid_source, matter.color),
+        .lanes = 3U,
+        .scalar = parameter_scalar_float32,
+        .rows = offsetof(simulation_fluid_scene, sources) + 1U
+    }};
+    simulation_fluid_source ink{};
+    ink.shape = {.field = 1U, .lane = field_lane_w, .center = {.x = 0.5F * side, .y = 0.5F * side, .z = 0.005F}, .extent = {.x = 0.5F * side, .y = 0.5F * side, .z = 0.01F}};
+    ink.matter = {.smoke = 1.0F, .color = {1.0F, 1.0F, 1.0F}};
+    ink.rates = {.smoke = 1e6F};
+    ink.active = {0.0F, 1.0F};
+    simulation_fluid_scene scene{};
+    scene.air = {.temperature = 293.0F, .density = 1000.0F, .oxygen = 0.0F, .expansion = 2e-4F};
+    scene.sources = &ink;
+    scene.source_count = 1U;
+    scene.follows = {.fields = &field, .field_count = 1U, .controls = follows.data(), .control_count = follows.size()};
+    const simulation_domain page{.size = {.x = side, .y = side, .z = 0.01F}, .lower = {}, .upper = {}};
+    const simulation_resolution resolution{.cell = side / float{cells}, .refinement = 1U, .courant = 2.0F, .steps = 4U, .cycles = 1U, .solver = simulation_solver_transform};
+    const Fluid fluid{*this, {.frame = 1.0 / 60.0, .history = 0U}, page, resolution, scene};
+    fluid.world.reach(1.0 / 60.0);
+    const auto smoke = fluid.values(simulation_quantity_smoke);
+    const auto color = fluid.stored(simulation_quantity_color);
+    const auto at = [&](std::size_t x, std::size_t y) { return x + cells * y; };
+    CHECK_THAT(smoke[at(8U, 24U)], WithinRel(1.0F, 0.01F));
+    CHECK_THAT(smoke[at(24U, 24U)] + smoke[at(8U, 8U)] + smoke[at(24U, 8U)], WithinAbs(0.0, 1e-3));
+    CHECK_THAT(color[at(8U, 24U)][0], WithinRel(color[at(8U, 24U)][3], 0.01F));
+    CHECK_THAT(color[at(8U, 24U)][1], WithinAbs(0.0, 1e-3));
 }
 
 }

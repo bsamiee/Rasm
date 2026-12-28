@@ -1,3 +1,4 @@
+#include "camera.h"
 #include "film.h"
 #include "graphics/effects/effect.h"
 #include "pictures.h"
@@ -13,6 +14,12 @@ INSTANTIATE_EFFECT(effect_display);
 INSTANTIATE_NAMED_EFFECT("effect_gain_decode", Gain_decode);
 INSTANTIATE_NAMED_EFFECT("effect_deband", Deband);
 INSTANTIATE_NAMED_EFFECT("effect_antialias", Antialias);
+INSTANTIATE_NAMED_EFFECT("effect_hatching", Hatching);
+
+// --- [CAMERA]
+
+INSTANTIATE_EFFECT(effect_shafts);
+INSTANTIATE_EFFECT(effect_flare);
 
 // --- [FILM]
 

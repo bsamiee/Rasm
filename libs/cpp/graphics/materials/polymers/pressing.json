@@ -6,54 +6,80 @@
         "blind_tooled": { "share": 1.0, "impression": 0.0006, "bite": 0.0002, "flattening": 0.9, "darkening": 0.7, "glazing": 0.4 }
     },
     "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
-    "material_granules": {
+    "material_particle_shape": {
+        "crumb": { "source": "Rubber ground from sheet, assumed", "flatness": 0.75, "flatness_spread": 0.15, "elongation": 0.75, "elongation_spread": 0.15, "roundness": 0.35, "roundness_spread": 0.15, "facets": 0.2, "facets_spread": 0.1, "breakage": 0.6 },
+        "fused_bead": { "source": "Beads flattened where they press on each other, assumed", "flatness": 0.92, "flatness_spread": 0.05, "elongation": 0.92, "elongation_spread": 0.05, "roundness": 0.7, "roundness_spread": 0.1, "facets": 0.3, "facets_spread": 0.1, "breakage": 0.8 },
+        "shred": { "source": "Flakes a shredder cut from bottle walls, assumed", "flatness": 0.1, "flatness_spread": 0.04, "elongation": 0.7, "elongation_spread": 0.2, "roundness": 0.3, "roundness_spread": 0.15, "facets": 0.1, "breakage": 0.4 }
+    },
+    "material_mix": {
         "sports_floor": {
-            "source": "Granules of 1 to 3.5 mm, US 11946206",
-            "bed": {
-                "lines": { "walls": "grain", "spacing": 0.034, "length": 0.048, "turn": 0.8, "spread": 0.8, "share": 1.0, "aperture": 0.0014, "aperture_spread": 0.5, "scaling": 0.1, "finest": 0.0036, "division": 0.95, "maturity": 1.0, "shortest": 0.7, "fraying": 0.4, "seed": 1 },
-                "steepness": 1.1,
-                "fullness": 1.6,
-                "ending": 1.0
+            "source": "Granules of 1 to 3.5 mm in 20 percent of binder by weight, US 11946206",
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0035, "passing": 1.0 },
+                            { "opening": 0.001, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "crumb",
+                    "volume": 0.74,
+                    "film": 0.0001,
+                    "patch": 0.25,
+                    "segregation": 0.2,
+                    "seed": 1
+                },
+                "parts": [
+                    { "name": "body", "kind": { "body": "epdm_red", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.15 }, "share": 0.58 },
+                    { "name": "red", "kind": { "body": { "base": "epdm_red", "color": [0.2, 0.06, 0.038] }, "variety": 0.15 }, "share": 0.2 },
+                    { "name": "brown", "kind": { "body": { "base": "epdm_red", "color": [0.085, 0.028, 0.019] }, "variety": 0.15 }, "share": 0.15 },
+                    { "name": "black", "kind": { "body": { "base": "epdm_red", "color": [0.016, 0.015, 0.015] }, "variety": 0.15 }, "share": 0.07 }
+                ]
             },
-            "kinds": [
-                { "color": [0.2, 0.06, 0.038], "share": 0.2 },
-                { "color": [0.085, 0.028, 0.019], "share": 0.15 },
-                { "color": [0.016, 0.015, 0.015], "share": 0.07 }
-            ],
-            "shade": 0.15,
-            "standing": 0.0003,
-            "shoulder": 0.0008,
-            "mottling": 0.12,
-            "patch": 0.25,
-            "seed": 1
+            "exposure": { "recess": 0.0009, "proud": 0.6 }
         },
         "expanded_beads": {
-            "source": "Beads of 3.4 mm, Materials 12(12) 1944",
-            "bed": { "lines": { "spacing": 0.033, "length": 0.045, "turn": 0.8, "spread": 0.6, "share": 0.97, "aperture": 0.0008, "aperture_spread": 0.6, "scaling": 0.1, "finest": 0.0034, "division": 1.0, "maturity": 1.0, "shortest": 0.7, "fraying": 0.4, "seed": 2 }, "steepness": 0.35, "fullness": 1.1, "ending": 0.5 },
-            "shade": 0.02,
-            "standing": 4e-5,
-            "shoulder": 0.001,
-            "mottling": 0.02,
-            "patch": 0.3,
-            "seed": 2
+            "source": "Beads of 3.4 mm, their gaps 11.6 percent of the volume once pressed, Materials 12(12) 1944",
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.0042, "passing": 1.0 },
+                            { "opening": 0.0028, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "fused_bead",
+                    "volume": 0.884,
+                    "film": 1e-5,
+                    "seed": 2
+                },
+                "parts": [{ "name": "bead", "kind": { "body": "polystyrene", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.02 }, "share": 1.0 }]
+            },
+            "exposure": { "recess": 0.0004, "proud": 0.1 }
         },
         "shredded_bottles": {
             "source": "Assumed",
-            "bed": {
-                "lines": { "walls": "fold", "spacing": 0.075, "length": 0.12, "turn": 1.2, "spread": 1.0, "bend": 0.6, "share": 1.0, "aperture": 0.0002, "aperture_spread": 0.6, "scaling": 0.2, "finest": 0.0084, "division": 0.85, "shortest": 0.5, "fraying": 0.4, "seed": 3 },
-                "steepness": 0.03,
-                "fullness": 1.0,
-                "ending": 0.5
-            },
-            "kinds": [
-                { "color": [0.02, 0.16, 0.42], "share": 0.16 },
-                { "color": [0.62, 0.09, 0.035], "share": 0.08 },
-                { "color": [0.018, 0.018, 0.02], "share": 0.12 }
-            ],
-            "shade": 0.18,
-            "mottling": 0.05,
-            "patch": 0.3,
-            "seed": 3
+            "aggregate": {
+                "packing": {
+                    "grading": {
+                        "sieves": [
+                            { "opening": 0.012, "passing": 1.0 },
+                            { "opening": 0.004, "passing": 0.0 }
+                        ]
+                    },
+                    "shape": "shred",
+                    "volume": 0.88,
+                    "film": 1e-5,
+                    "alignment": 0.95,
+                    "seed": 3
+                },
+                "parts": [
+                    { "name": "body", "kind": { "body": "polyethylene", "coloring": "host", "pale": [1.12, 1.12, 1.12], "dark": [0.88, 0.88, 0.88], "variety": 0.18 }, "share": 0.64 },
+                    { "name": "blue", "kind": { "body": { "base": "polyethylene", "color": [0.02, 0.16, 0.42] }, "variety": 0.18 }, "share": 0.16 },
+                    { "name": "orange", "kind": { "body": { "base": "polyethylene", "color": [0.62, 0.09, 0.035] }, "variety": 0.18 }, "share": 0.08 },
+                    { "name": "black", "kind": { "body": { "base": "polyethylene", "color": [0.018, 0.018, 0.02] }, "variety": 0.18 }, "share": 0.12 }
+                ]
+            }
         }
     }
 }

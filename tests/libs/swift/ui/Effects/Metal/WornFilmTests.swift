@@ -1,8 +1,10 @@
 internal import CoreGraphics
+internal import EffectsLayout
 internal import Fixtures
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import TestSupport
 internal import Testing
 internal import simd
@@ -44,13 +46,24 @@ struct WornFilmTests {
         #expect(abs(shifted / held - 1) < 0.05)
     }
 
-    @Test(.gpu) func aScratchRunsOnThroughTheLineBetweenTwoFrames() async throws {
+    private static func scratched(_ width: Float, _ move: (inout Film_gate) -> Void) -> WornFilm {
         var scratch = Film_marks.runningScratch
-        (scratch.span.first, scratch.span.count, scratch.width, scratch.depth) = (-2, 10, 1_000, 1e4)
+        (scratch.span.first, scratch.span.count, scratch.width, scratch.depth) = (-2, 10, width, 1e4)
         (scratch.across, scratch.wander, scratch.variation, scratch.opacity) = (0, 0, 0, 0)
-        let film = WornFilm(
-            gauge: Film_gauge(picture: SIMD2(24_000, 18_000), pitch: 24_000, travel: 0, rate: 24), camera: nil, print: .init(stock: .vision_2383, grain: .zero, marks: [scratch]),
-            gate: Self.gate { motion in motion.slip = Film_slip(frame: 0, distance: 0.5, settling: 0) })
+        return WornFilm(
+            gauge: Film_gauge(picture: SIMD2(24_000, 18_000), pitch: 24_000, travel: 0, rate: 24), camera: nil, print: .init(stock: .vision_2383, grain: .zero, marks: [scratch]), gate: Self.gate(move))
+    }
+
+    @Test(.gpu) func aFaceStaysCleanOfScratchesWhereverTheGateCarriesIt() async throws {
+        let beside = Following(.ramp(from: .zero, to: SIMD3(1, 0, 0)), at: [.init(0.5, 0), .init(0.5, 1)], blend: .linear, lane: .y)
+        let film = Self.scratched(50_000) { motion in motion.shift = SIMD2(2_000, 0) }.varying(\.print.marked, following: beside)
+        let seen = try await Self.drawn(film, width: 120, height: 90) { _, _ in SIMD4(0.18, 0.18, 0.18, 1) }
+        #expect(abs(seen[65, 45].y - 0.18) < 0.01)
+        #expect(seen[75, 45].y > 0.9)
+    }
+
+    @Test(.gpu) func aScratchRunsOnThroughTheLineBetweenTwoFrames() async throws {
+        let film = Self.scratched(1_000) { motion in motion.slip = Film_slip(frame: 0, distance: 0.5, settling: 0) }
         let seen = try await Self.drawn(film, width: 120, height: 90) { _, _ in SIMD4(0.18, 0.18, 0.18, 1) }
         #expect(seen[60, 45].y > 0.9)
         #expect(seen[20, 45].y < 0.01)

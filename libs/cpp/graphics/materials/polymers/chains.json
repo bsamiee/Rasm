@@ -308,7 +308,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "epdm_red" },
-                { "stage": "material_granules", "base": "sports_floor" },
+                { "stage": "material_mix", "base": "sports_floor" },
                 { "stage": "material_marks", "base": "vdi_36" }
             ]
         },
@@ -317,8 +317,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polystyrene" },
-                { "stage": "material_granules", "base": "expanded_beads" },
-                { "stage": "material_foaming", "base": "bead_voids" },
+                { "stage": "material_mix", "base": "expanded_beads" },
                 { "stage": "material_marks", "base": "vdi_24" },
                 { "stage": "material_stress_whitening", "base": "handling" }
             ]
@@ -328,7 +327,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.66, 0.65, 0.6] } },
-                { "stage": "material_granules", "base": "shredded_bottles" },
+                { "stage": "material_mix", "base": "shredded_bottles" },
                 { "stage": "material_marks", "base": "vdi_18" },
                 { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
                 { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" }

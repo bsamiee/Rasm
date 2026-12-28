@@ -19,6 +19,7 @@
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"
+#include "graphics/simulation/rows.hpp"
 #include "graphics/simulation/world.hpp"
 
 #pragma clang assume_nonnull begin
@@ -35,19 +36,25 @@ public:
         float uneven;
     };
 
-    struct Scene {
-        simulation_fluid_parameters fluid;
+    struct Whole {
+        simulation_fluid_numbers numbers;
         simulation_air air;
-        simulation_fuel fuel;
-        id<MTLTexture> _Nullable force;
-        Shapes sources;
-        Shapes bodies;
+    };
+
+    struct Scene {
+        Whole stated;
+        std::vector<simulation_fluid_source> sources;
+        Bodies bodies;
+        std::shared_ptr<const Kept_fields> follows;
+        std::uint32_t tracked;
         bool fenced;
         bool warming;
         bool colored;
-        bool aged;
+        bool curled;
         std::vector<Drive> drives;
         Needs needs;
+
+        auto tracks(simulation_quantity quantity) const -> bool { return (tracked >> static_cast<unsigned>(quantity) & 1U) != 0U; }
     };
 
     struct State {
@@ -57,6 +64,9 @@ public:
         id<MTLTexture> burning;
         id<MTLTexture> _Nullable color;
         id<MTLTexture> _Nullable age;
+        id<MTLTexture> _Nullable vorticity;
+        id<MTLTexture> _Nullable motion;
+        id<MTLTexture> _Nullable picture;
         id<MTLBuffer> measures;
         simulation_air air;
         simulation_fuel fuel;
@@ -70,8 +80,10 @@ public:
 
     auto domain() const -> const simulation_domain& { return domain_; }
 
-    auto scene(const simulation_fluid_scene& stated, float frame) const -> std::expected<Scene, scheduling::Failure>;
+    auto scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
     auto field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, scheduling::Failure>;
+
+    auto motion(const State& state) const -> std::expected<motion_field, scheduling::Failure>;
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;
@@ -92,9 +104,15 @@ private:
         id<MTLTexture> _Nullable age;
     };
 
+    struct Lowered {
+        Whole whole;
+        Bound_rows matter;
+        Bound_rows forces;
+    };
+
     struct Span {
         double start;
-        float interval;
+        double interval;
         bool even;
         std::uint32_t parts{1U};
         std::uint32_t turn{};
@@ -106,14 +124,19 @@ private:
 
     auto cells() const -> MTLSize { return levels_.front().cells; }
 
+    auto spacing() const -> std::array<float, 3>;
+
     auto sealed() const -> bool;
     auto lines() const -> std::vector<Line>;
     auto direct(bool fenced) const -> bool;
     auto transformed(const Level& finest) const -> std::vector<scheduling::Pass>;
     auto furnished(Fresh& fresh, const Scene& scene) const -> State;
     auto enclosed(Step& step, const Scene& scene, State state) const -> std::expected<State, scheduling::Failure>;
-    auto divided(const Scene& scene, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Step>;
-    auto measured(const Scene& scene, const State& state, Span span) const -> scheduling::Pass;
+    auto lowered(const Scene& scene, Field_moment moment) const -> std::expected<Lowered, scheduling::Failure>;
+    auto stated(const Lowered& lowered, Span span, float rebased = 0.0F, std::uint32_t part = 0U) const -> simulation_fluid_step;
+    auto divided(const Scene& scene, const Lowered& lowered, const Drafts& drafts, const State& from, const State& into, Span span) const -> std::vector<scheduling::Step>;
+    auto traced(const Lowered& lowered, const State& state, Span span) const -> std::vector<scheduling::Pass>;
+    auto measured(const Lowered& lowered, const State& state, Span span) const -> scheduling::Pass;
 
     simulation_domain domain_;
     simulation_resolution resolution_;

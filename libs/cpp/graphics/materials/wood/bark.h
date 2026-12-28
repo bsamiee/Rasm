@@ -145,7 +145,7 @@ typedef struct material_bark_peeling {
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height the border of the bark that is left stands off the wood") USUAL(0.0F, 0.03F);
     float lift_reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from that border over which it lifts") USUAL(0.01F, 0.1F);
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return loss.age + loss.share > 0.0F; }
+    auto active() const -> bool { return loss.active(); }
 
     auto off(const Surface_state held, const Dual<2> thick) const -> struct Peeled_bark;
 #endif
@@ -360,13 +360,12 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
 [[gnu::always_inline]] inline auto material_bark_peeling::off(const Surface_state held, const Dual<2> thick) const -> Peeled_bark {
     const Layer_loss gone = loss.lost(held);
     const Dual<2> whole = thick + inner;
-    const bool sheeted = metal::isfinite(gone.removed.value);
-    const Dual<2> taken = sheeted ? min(gone.removed, whole) : whole * gone.share;
+    const Dual<2> taken = loss.removed(gone, whole);
     const float beyond = metal::max(-gone.inside.value, 0.0F);
     const float wall = taken.value + lift;
     return {
         .ledge = gone.share,
-        .wood = sheeted ? positive_share(gone.removed - whole) : gone.share,
+        .wood = loss.bared(gone, whole),
         .rise = gone.beside(lift_reach) * (1.0F - gone.share) * lift - taken,
         .seen = 1.0F - 0.5F * gone.share.value * (1.0F - beyond * metal::rsqrt(beyond * beyond + wall * wall + FLT_MIN)),
         .years = gone.since
@@ -554,8 +553,8 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const auto bared = [&] {
         constexpr float sharpness = 3.0F;
         constexpr float beside = 2.0F;
-        const material_detachment loss{.share = 0.5F, .size = packed_float2(0.5F * float2(furrows.length, furrows.spacing)), .hurst = 0.74F, .seed = branch(seed, lost)};
-        return loss.torn(grown, (since * (1.0F / lasting) - 1.0F) * sharpness + (split ? crack.influence(0.25F * furrows.spacing) * beside : Dual<2>())).share;
+        const material_patches shed{.share = 0.5F, .size = 0.5F * furrows.spacing, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(seed, lost)};
+        return shed(grown, (since * (1.0F / lasting) - 1.0F) * sharpness + (split ? crack.influence(0.25F * furrows.spacing) * beside : Dual<2>()));
     };
     const Dual<2> old = harvest.bare || since.value <= 0.0F ? Dual<2>() : lasting > 0.0F ? bared() * sound : sound;
 

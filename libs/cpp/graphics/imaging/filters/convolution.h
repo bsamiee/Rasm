@@ -25,7 +25,7 @@ enum { convolution_direct_taps = 1U << 6U, convolution_block_limit = 1U << 12U, 
 
 enum { convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"), residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back") };
 
-enum { fourier_tile_side = 256, fourier_samples_per_lane = 16, fourier_lines_per_group = 512 / fourier_tile_side };
+enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_most_rounds = 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,6 +50,34 @@ typedef struct imaging_convolution {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that light that leaves its pixel");
     convolution_lanes lanes;
 } imaging_convolution;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_role : uint32_t {
+    imaging_deconvolution_role_picture MEANING("The blurred picture in linear light, premultiplied"),
+    imaging_deconvolution_role_spread
+    MEANING("Where the light of one pixel landed, in red, green and blue: the blur of a lens at that focus, or the path of a shake. Each lane counts by its share of its own sum"),
+    imaging_deconvolution_role_filter MEANING("Transform of the filter that restores, for every picture of one size with this spread"),
+    imaging_deconvolution_role_spectrum MEANING("Transform of the spread, read where light was clipped"),
+    imaging_deconvolution_role_restored
+} imaging_deconvolution_role;
+
+typedef struct imaging_restoring_filter {
+    uint32_t width PARAMETER("px", 1, imaging_deconvolution_most_taps, "Columns of the spread. The pixel itself stands on column width / 2");
+    uint32_t height PARAMETER("px", 1, imaging_deconvolution_most_taps, "Rows of the spread. The pixel itself stands on row height / 2");
+    float noise PARAMETER(parameter_unit_one, 0.000001F, 1.0F, "Power of the noise against that of the picture. Detail the spread passed more weakly than this stays blurred") USUAL(0.001F, 0.01F);
+    float smoothness PARAMETER(
+        parameter_unit_one, 0.0F, 1000.0F, "Times the noise counts more at one cycle for each pixel, by the square of the frequency, as pictures hold less fine detail than coarse") USUAL(0.0F, 60.0F);
+} imaging_restoring_filter;
+
+typedef struct imaging_deconvolution {
+    imaging_restoring_filter filter;
+    float overshoot PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times the range of light within the spread by which a restored pixel may pass it. 0 leaves no ringing and keeps points of light dim")
+        USUAL(0.1F, 1.0F);
+    float clipping MEANING("Light at which a channel stopped recording, infinite where none did. From there up a pixel states only the least it may have been");
+    uint32_t rounds PARAMETER(parameter_unit_one, 1, imaging_deconvolution_most_rounds, "Rounds in which clipped light is estimated from what it spread over its surroundings. 1 takes it as recorded")
+        USUAL(3, 5);
+    metal_wrap_mode_code across MEANING("What lies beyond the sides of the picture");
+    metal_wrap_mode_code down;
+} imaging_deconvolution;
 
 typedef struct imaging_convolution_tiles {
     uint32_t hop_across MEANING("Pixels one tile adds to the picture. The rest of its samples overlap the tile before");
@@ -76,33 +104,22 @@ typedef struct Convolution {
     metal_wrap_mode_code down;
 } Convolution;
 
-typedef struct Fourier_tiles {
-    uint32_t first MEANING(
-        "First tile of the pass, counted along the rows of the picture. Each transform holds two tiles, one as its real and one as its imaginary part, so the spread has to be real light");
-    uint32_t support PARAMETER("px", 0, fourier_tile_side / 2 - 1, "Reach of the spread from its middle");
-    float threshold MEANING("Light at which a highlight starts to spread");
-    float intensity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlights that spreads");
-} Fourier_tiles;
-
-typedef struct Spectral_gain {
-    int32_t width MEANING("Columns of the picture whose half spectrum this is");
-    float exponent MEANING("Power of frequency by which energy falls");
-    float knee MEANING("Cycles per pixel below which energy stays level");
-    float coverage;
-} Spectral_gain;
-
 static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
 static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
-static_assert(sizeof(Fourier_tiles) == 16U && sizeof(Spectral_gain) == 16U && alignof(Spectral_gain) == 4U);
 static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
+static_assert(sizeof(imaging_restoring_filter) == 16U && alignof(imaging_restoring_filter) == 4U);
+static_assert(sizeof(imaging_deconvolution) == 36U && alignof(imaging_deconvolution) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]] size_t imaging_convolution_plan(
     const imaging_convolution* _Nonnull convolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] size_t imaging_deconvolution_plan(
+    const imaging_deconvolution* _Nonnull deconvolution, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

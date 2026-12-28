@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <string>
 
@@ -40,6 +41,7 @@ struct Flare_stage {
     std::array<imaging_flare_element, 2> elements;
     imaging_ghost_copies ghosts;
     imaging_shafts shafts;
+    Lens_prescription glass;
     imaging_flare_scene scene;
 };
 
@@ -55,24 +57,40 @@ auto element_of(imaging_flare_shape shape, std::uint32_t copies, float size) -> 
     };
 }
 
+auto glass_of(std::uint32_t faces) -> Lens_prescription {
+    const auto stop = faces / 4U * 2U;
+    const auto face = [faces, stop](std::uint32_t row) -> Lens_face {
+        const bool enters = (row < stop ? row : row - 1U) % 2U == 0U;
+        const float thickness = row + 1U < faces ? 0.002F : 0.06F;
+        return row == stop ? Lens_face{.thickness = thickness, .index = 1.0F, .extent = 0.01F, .coating = {.index = 1.0F}, .blades = 1U}
+                           : Lens_face{.curvature = enters ? 2.0F : -2.0F, .thickness = thickness, .index = enters ? 1.6F : 1.0F, .extent = 0.02F, .coating = {.thickness = 0.1F, .index = 1.38F}};
+    };
+    Lens_prescription glass{.count = faces};
+    std::ranges::copy(std::views::indices(faces) | std::views::transform(face), std::ranges::begin(glass.faces));
+    return glass;
+}
+
 auto stage_of(Extent extent, Flare_part part, std::uint32_t copies) -> std::shared_ptr<const Flare_stage> {
     const imaging_lamp lamp{.anchor = {.position = {0.4F * static_cast<float>(extent.width), 0.3F * static_cast<float>(extent.height)}}, .light = {40.0F, 36.0F, 30.0F}, .radius = 0.01F};
     const auto staged = std::make_shared<Flare_stage>(Flare_stage{
         .lamp = lamp,
         .elements = {element_of(imaging_flare_shape_star, 1U, 0.5F), element_of(imaging_flare_shape_opening, copies, 0.08F)},
         .ghosts = {.count = copies, .sizes = {-1.0F, 0.5F}, .softness = {0.002F, 0.02F}, .modulation = 0.35F, .shift = 0.01F},
-        .shafts = {.lamp = lamp, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = default_seed(0U)}
+        .shafts = {.lamp = lamp, .reach = 0.65F, .density = 1.0F, .falloff = 1.0F, .jitter = 0.5F, .samples = 32U, .shade = 0.2F, .seed = default_seed(0U)},
+        .glass = glass_of(11U)
     });
     staged->scene = {
         .flare =
-            {.lens = {.focus = lens_focus_double_gauss, .pupil = {.iris = {.blades = 7, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.35F}},
+            {.lens =
+                    {.focus = {.focal_length = 0.1F, .f_number = 5.0F, .sensor_height = 0.05F, .distance = 100.0F},
+                        .pupil = {.iris = {.blades = 7, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = 1.0F}, .barrel = 0.35F}},
                 .dust = default_noise(),
                 .reflected = 1.0F,
                 .elements = part == Flare_part::elements ? 2U : 0U},
         .lamps = &staged->lamp,
         .lamp_count = part == Flare_part::elements || part == Flare_part::reflections ? 1U : 0U,
         .elements = staged->elements.data(),
-        .glass = part == Flare_part::reflections ? &lens_double_gauss : nullptr,
+        .glass = part == Flare_part::reflections ? &staged->glass : nullptr,
         .ghosts = part == Flare_part::ghosts ? &staged->ghosts : nullptr,
         .shafts = part == Flare_part::shafts ? &staged->shafts : nullptr
     };

@@ -41,12 +41,12 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
     imaging_measurement_role_quantities MEANING("The first three lanes of the first reading at each pixel, and its weight in alpha. Ranks in lanes and palettes are taken from it"),
     imaging_measurement_role_readings MEANING("A row for each reading, with the columns of Measured_column"),
     imaging_measurement_role_followed MEANING("The same table, held steady over time"),
-    imaging_measurement_role_ranks MEANING(
-        "A texel for each share: the value or the lanes found there, and the number of pixels ranked in alpha. A band takes its limits from it, found in the picture where the caller holds none"),
+    imaging_measurement_role_ranks
+    MEANING("A texel for each share: the value or the lanes found there, and the number of pixels ranked in alpha. A band takes its limits from it, found in the picture where the caller holds none"),
     imaging_measurement_role_scores MEANING("For each pixel, the value of a normal distribution at the place it holds among all of them, for each lane of the first reading"),
-    imaging_measurement_role_palette MEANING(
-        "Two rows with a texel for each color. The first holds the color and its share of the picture, the second the middle of its pixels across and down, in shares of the "
-        "picture, and their weight in alpha"),
+    imaging_measurement_role_palette
+    MEANING("Two rows with a texel for each color. The first holds the color and its share of the picture, the second the middle of its pixels across and down, in shares of the "
+            "picture, and their weight in alpha"),
     imaging_measurement_role_entries MEANING("The colors alone, opaque, to paint a picture in. One that no pixel took is the color most of them took"),
     imaging_measurement_role_labels MEANING("For each pixel the place of its color in the palette and its own place in shares of the picture, below 0 in red where it does not count"),
     imaging_measurement_role_tallies MEANING("Buffer of the whole counts of a scope, plane by plane, row by row"),
@@ -61,13 +61,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_rol
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_reading : uint32_t {
     imaging_reading_measures MEANING("The four measures, one to a lane. A pixel that lacks one of them, as a gray lacks a hue, is left out"),
-    imaging_reading_turns MEANING(
-        "Cosine and sine of the first measure, which goes around once from 0 to 1 as a hue does, then the third and the fourth. The direction of the mean is the mean hue, and "
-        "its length says how far the hues agree"),
+    imaging_reading_turns
+    MEANING("Cosine and sine of the first measure, which goes around once from 0 to 1 as a hue does, then the third and the fourth. The direction of the mean is the mean hue, and "
+            "its length says how far the hues agree"),
     imaging_reading_clipping MEANING("1 for each channel outside the limits, then 1 where any is"),
     imaging_reading_difference MEANING("Greatest error of a channel against the second picture, sum of the three errors, sum of their squares, sum of the squares of the second picture"),
     imaging_reading_slope MEANING("Rise of the first measure to the right and up, each times the length of the slope, that length squared, and the steeper of the two rises. The first two over the "
-                                  "third are the slope weighed by its own length")
+                                  "third are the slope weighed by its own length"),
+    imaging_reading_errors MEANING("Error of each channel against the second picture, then the greatest amount of a channel in either")
 } imaging_reading;
 
 typedef enum __attribute__((enum_extensibility(closed))) Measured_band : uint32_t {
@@ -258,10 +259,10 @@ static_assert(sizeof(imaging_scope_mark) == 60U && sizeof(imaging_scope_drawing)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] MEANING(
-    "Passes that answer what a picture holds: readings and their course over time, ranks, scores, a palette, a scope, the tones of tiles, the patches of a chart and a digest. Only the "
-    "roles asked for are worked out") size_t
-    imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that answer what a picture holds: readings and their course over time, ranks, scores, a palette, a scope, the tones of tiles, the patches of a chart and a digest. Only the "
+        "roles asked for are worked out") size_t
+imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [SIZES]
 

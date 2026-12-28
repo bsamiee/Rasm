@@ -202,6 +202,11 @@ struct Crossed_sample {
 
 // --- [COMPOSITING]
 
+static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> {
+    const metal::float3x3 axes = surface_axes(at);
+    return {field.value, metal::float2x2(axes[0].xy, axes[1].xy) * metric_relief(at, field).slope};
+}
+
 static inline auto laid_in(const Surface_state ground, const Surface_state fibers, const Dual<2> amount) -> Surface_state {
     const float share = amount.value;
     const auto surface = phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(fibers.surface, 1.0F), share);
