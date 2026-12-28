@@ -57,10 +57,7 @@ public struct MaterialInspector: View {
     private func change(_ edit: MaterialDesign.Edit, at place: String) {
         let stated = variant.map(edit.within(variant:)) ?? edit
         apply(stated) { next in
-            switch joined == place {
-            case true: history.amend(next)
-            case false: history.commit(next)
-            }
+            joined == place ? history.amend(next) : history.commit(next)
             joined = place
         }
     }
@@ -147,7 +144,6 @@ private struct MaterialControlRows: View {
 }
 
 private struct MaterialControlRow: View {
-    @Environment(\.self) private var environment
     @State private var isChoosing = false
     let control: MaterialDesign.Control
     let step: MaterialDesign.Step
@@ -196,11 +192,11 @@ private struct MaterialControlRow: View {
             } label: { Text(verbatim: title) }
         case .rows(let rows):
             DisclosureGroup {
-                ForEach(rows.indices, id: \.self) { index in
+                ForEach(rows.enumerated(), id: \.offset) { index, controls in
                     let place = "\(control.place)[\(index)]"
                     DisclosureGroup {
                         PresetRow(place: place, presets: presets, preset: preset(at: place), editing: editing)
-                        MaterialControlRows(controls: rows[index], step: step, editing: editing)
+                        MaterialControlRows(controls: controls, step: step, editing: editing)
                         Button(LocalizedStringResource("Remove", bundle: .module), role: .destructive) { editing.remove(place) }
                     } label: { Text(verbatim: "\(title) \(index + 1)") }
                 }
@@ -224,7 +220,7 @@ private struct MaterialControlRow: View {
         let color = Binding(
             get: { SwiftUI.Color(SwiftUI.Color.Resolved(colorSpace: .sRGBLinear, red: Float(numbers[0]), green: Float(numbers[1]), blue: Float(numbers[2]))) },
             set: { color in
-                let picked = color.resolve(in: environment)
+                let picked = color.resolve(in: EnvironmentValues())
                 editing.change(.set(control.place, [picked.linearRed, picked.linearGreen, picked.linearBlue].map(Double.init) + numbers.dropFirst(3)), control.place)
             })
         let held = control.following.first { held in !held.isHeld }

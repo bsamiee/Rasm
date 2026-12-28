@@ -158,7 +158,10 @@ public final class MaterialViewport: Sendable {
             let gathered = try canvas(.rgba32Float, on: scene.library.device, width: drawing.live.texture.width, height: drawing.live.texture.height)
             try await stride(from: 0, to: samples, by: 8).async.prefix { _ in scene.samples(in: gathered.texture) < samples }.forEach { _ async throws(RenderingError) in
                 try await drawing.render(scene, (.traced, 8), into: gathered, pace: scheduling_pace_shared)
-                await drawing.settling > 0 ? () : show(shown(gathered, of: drawing))
+                switch drawing.settling {
+                case 0: await show(shown(gathered, of: drawing))
+                case _: ()
+                }
             }
             await show(shown(gathered, of: drawing, isFinished: true))
         }

@@ -90,10 +90,7 @@ public struct MaterialEditor: View {
     private func restate(_ text: String, isContinuing: Bool) {
         do throws(RenderingError) {
             let design = try history.current.restated(as: text)
-            switch isContinuing {
-            case true: history.amend(design)
-            case false: history.commit(design)
-            }
+            isContinuing ? history.amend(design) : history.commit(design)
             typed = (text, history.current, nil)
         } catch { typed = (text, history.current, error) }
     }
