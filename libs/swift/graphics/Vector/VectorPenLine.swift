@@ -48,7 +48,7 @@ extension VectorPenLine {
         func rows<Row: BitwiseCopyable>(_ first: UnsafePointer<Row>?, _ count: Int) -> [Row] {
             unsafe Array(unsafeUninitializedCapacity: count) { room, filled in
                 filled = unsafe first == nil ? 0 : count
-                unsafe room.baseAddress.map { room in unsafe UnsafeMutableRawPointer(room).copyMemory(from: UnsafeRawPointer(first.unsafelyUnwrapped), byteCount: filled * MemoryLayout<Row>.stride) }
+                unsafe first.map { first in unsafe UnsafeMutableRawBufferPointer(room).copyMemory(from: UnsafeRawBufferPointer(start: first, count: filled * MemoryLayout<Row>.stride)) }
             }
         }
         let paths = unsafe rows(made.paths, made.path_count)
