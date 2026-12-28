@@ -57,9 +57,9 @@ public import SimulationLayout
                 return unsafe simulation_liquid_plan(&moving, request, storage, bytes, refusal)
             }
         }
-        let session = try textures.session.solver(Self.self, as: id, of: (count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, clock), in: graph)
+        let session = try textures.session.solver(Self.self, as: id, of: .init(count, liquid.version, spawn, length, cell, pixel, container, seed, substeps, clock), in: graph)
         let poured = try session.evolve(
-            Self.self, for: (count, seed, spawn), clock: clock, to: frame.context.time, into: &graph,
+            Self.self, for: .init(count, seed, spawn), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in
                 let walls = try (step.index == 0 ? nil : container).map { field throws(RenderingError) in

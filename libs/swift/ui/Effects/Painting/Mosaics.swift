@@ -63,7 +63,7 @@ internal import Synchronization
         }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
+            try guides.passes(Self.self, for: .init(input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
                 var placed = placed
                 placed.course = guides.course(work.course, at: step)
                 return placed.plan(of: input, led: led, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
@@ -161,7 +161,7 @@ internal import Synchronization
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (source, sheet) = try (textures.content(), sheet(over: frame))
         let working = frame.context.working(for: source)
-        let (characters, text) = try textures.session.resources(of: Self.self, for: sheet, in: graph) { allocator throws(RenderingError) -> (any MTLTexture, (any MTLTexture)?) in
+        let (characters, text) = try textures.session.resources(of: Self.self, for: .init(sheet), in: graph) { allocator throws(RenderingError) -> (any MTLTexture, (any MTLTexture)?) in
             switch sheet.drawn {
             case let drawn?:
                 let texture = try RenderingError.bridging(as: RenderingError.renderFailed) {
@@ -187,7 +187,7 @@ internal import Synchronization
         let laid = text.map { text in held.merging([.text: text]) { _, text in text } } ?? held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
+            try guides.passes(Self.self, for: .init(input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
                 var page = set
                 page.course = guides.course(set.course, at: step)
                 return page.plan(of: input, from: characters, led: led, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })

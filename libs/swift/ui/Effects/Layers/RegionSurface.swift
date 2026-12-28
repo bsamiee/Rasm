@@ -58,7 +58,7 @@ public struct RegionSurface: View {
             switch effects {
             case nil: try sheet.encode(drawing.textures, in: frame, into: &graph)
             case let effects?:
-                let page = try drawing.session.resources(of: RegionSheet.self, for: (target.width, target.height), in: graph) { allocator throws(RenderingError) in
+                let page = try drawing.session.resources(of: RegionSheet.self, for: .init(target.width, target.height), in: graph) { allocator throws(RenderingError) in
                     try allocator.texture(width: target.width, height: target.height, pixelFormat: .rgba16Float, label: "Effects.RegionSheet", usage: [.shaderRead, .renderTarget])
                 }
                 try sheet.encode(EffectTextures(destination: page, session: drawing.session), in: frame, into: &graph)

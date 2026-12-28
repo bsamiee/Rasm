@@ -32,8 +32,8 @@ internal import SimulationLayout
     public func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try space.grid(in: frame)
         let content = try textures.content(for: followed, in: frame, into: &graph)
-        let run = try textures.session.solver(Self.self, as: id, of: self, in: graph).evolve(
-            Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
+        let run = try textures.session.solver(Self.self, as: id, of: .init(self), in: graph).evolve(
+            Self.self, for: .init(space.sides), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
                 let surfaces = try (0..<2).map { _ throws(RenderingError) in
                     try allocator.texture(width: grid.cells.x, height: grid.cells.y, pixelFormat: .rgba16Float, label: "Effects.Waves.Surface", depth: grid.cells.z)

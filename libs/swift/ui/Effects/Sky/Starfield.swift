@@ -52,7 +52,7 @@ internal import simd
             var star = look
             (star.scale, star.gamut) = (Float(side), frame.context.destination.stored(in: textures.destination.pixelFormat).linear.displayEncoding.gamut)
             star.iris.circumradius = imaging_iris_circumradius(star.iris.blades, star.iris.roundness)
-            return try textures.session.prepared(of: Self.self, for: (star.held.version, side), into: &graph) { allocator throws(RenderingError) in
+            return try textures.session.prepared(of: Self.self, for: .init(star.held.version, side), into: &graph) { allocator throws(RenderingError) in
                 [
                     try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Starfield.Instrument"),
                     try allocator.texture(width: side / 2 + 1, height: 1, pixelFormat: .r32Float, label: "Starfield.Reach")

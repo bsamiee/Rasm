@@ -75,7 +75,7 @@ internal import Synchronization
             asked.map { past in answered.withLock { answered in answered = (settings, past) } }
             return asked.map { past in Pass.Plan.Past(pictures: past.pictures, carried: isChanging ? past.carried : 0) }
         }
-        let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
+        let shown = try textures.streamed(Self.self, for: .init(light.pixelFormat), like: light, by: frames, reading: read(in:_:), decidedBy: past, in: frame, into: &graph) {
             step, picture, stream, read, _ in stated(read, step, picture, stream)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)

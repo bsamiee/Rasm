@@ -144,7 +144,7 @@ internal import simd
         let spacing = (Double(box.size.x) * Double(box.size.y) / Double(count)).squareRoot() / Double(box.side)
         let placed = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
         return try textures.session.evolve(
-            Self.self, for: (count, stations, seed, box.corner, box.size), clock: clock, to: frame.context.time, into: &graph,
+            Self.self, for: .init(count, stations, seed, box.corner, box.size), clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.buffer(of: effect_ribbon_station.self, count: count * stations, label: "Effects.Ribbons") },
             step: { history, step, graph throws(RenderingError) in
                 switch step.index {

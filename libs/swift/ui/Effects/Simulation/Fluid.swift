@@ -289,8 +289,9 @@ public import SimulationLayout
         }
         let steady = try design()
         let played = playback.at(frame.context.time)
-        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked, fluid.playback) = (look.lift, [], .daylit, quantities, Playback()) }, in: graph).evolve(
-            Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: played.time,
+        let settings = with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked, fluid.playback) = (look.lift, [], .daylit, quantities, Playback()) }
+        let run = try textures.session.solver(Self.self, as: id, of: .init(settings), in: graph).evolve(
+            Self.self, for: .init(space.sides), over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: played.time,
             into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = try sleep > 0 ? Pass.Plan.Stream() : allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }

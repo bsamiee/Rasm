@@ -30,7 +30,7 @@ internal import ShadingLayout
 
     private func parts(_ textures: EffectTextures, in survey: EffectSurvey, into graph: borrowing PassGraph) throws(RenderingError) -> ForegroundWindows {
         let keeps = look.half_life > 0
-        return try textures.session.resources(of: ForegroundWindows.self, for: (survey.size, survey.halvings, keeps), in: graph) { allocator throws(RenderingError) in
+        return try textures.session.resources(of: ForegroundWindows.self, for: .init(survey.size, survey.halvings, keeps), in: graph) { allocator throws(RenderingError) in
             try ForegroundWindows(size: survey.size, halved: survey.halvings, keepingCoverage: keeps) { size, format throws(RenderingError) in
                 try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Cutout")
             }
@@ -47,7 +47,7 @@ internal import ShadingLayout
             let windows = try parts(textures, in: survey, into: graph)
             try windows.draw(look.held, of: picture, matte: mask, before: scene, from: frame.part?.origin ?? .init(), at: frame.context.time, to: output, into: &graph)
         case nil:
-            let stream = try textures.session.resources(of: Self.self, for: (picture.width, picture.height), in: graph) { _ in TimedStream() }
+            let stream = try textures.session.resources(of: Self.self, for: .init(picture.width, picture.height), in: graph) { _ in TimedStream() }
             let interval = stream.interval(to: frame.context.time, in: &graph)
             let moved = try movement(textures, in: frame, into: &graph)
             let role: imaging_foreground_role = scene == nil ? .cutout : .composed

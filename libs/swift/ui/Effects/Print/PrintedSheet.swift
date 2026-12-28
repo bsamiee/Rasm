@@ -99,7 +99,7 @@ internal import ShadingLayout
         let run = Run(
             texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(sheetsPerSecond),
             interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
-        let streams = try textures.session.resources(of: Self.self, for: steps.count, in: graph) { _ in steps.map { _ in Pass.Plan.Stream() } }
+        let streams = try textures.session.resources(of: Self.self, for: .init(steps.count), in: graph) { _ in steps.map { _ in Pass.Plan.Stream() } }
         let pages = try steps.indices.map { index throws(RenderingError) in
             let planes = try reads(after: index).keys.map { role throws(RenderingError) in (role, try graph.effectTexture(like: picture, format: .rgba32Float, label: "Effects.Page.Plane")) }
             return try Page(picture: graph.effectTexture(like: picture, format: .rgba16Float, label: "Effects.Page"), planes: Dictionary(uniqueKeysWithValues: planes))

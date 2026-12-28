@@ -77,7 +77,7 @@ public enum EffectLibrary: Sendable {
         let needsEncoding = target != color.linear || !isEncoded && StorageIdentity.overlaps(source, destination)
         let isWide = source.pixelFormat.working == .rgba32Float || destination.pixelFormat.working == .rgba32Float
         let format: MTLPixelFormat = isWide && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
-        let linear = try session.resources(of: Filter<Owner>.self, for: (width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
+        let linear = try session.resources(of: Filter<Owner>.self, for: .init(width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
             (
                 input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,
                 output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Filtered") : nil

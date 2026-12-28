@@ -101,7 +101,7 @@ extension SeriesLayer {
         }
         let pieces: UInt32 = vector_ribbon_group_limit * vector_ribbon_group_pieces / layers
         let plan = chart_buckets(over: page.geometry, page: Float(page.pixel), most: min(chart_most_buckets, pieces / chart_joints_per_bucket - 1), from: page.frame.across.origin)
-        let stream = try page.session.resources(of: Self.self, for: lines.count, in: graph) { _ in Pass.Plan.Stream() }
+        let stream = try page.session.resources(of: Self.self, for: .init(lines.count), in: graph) { _ in Pass.Plan.Stream() }
         let made = try page.reduced(lines, over: plan, making: [.buckets, .joints, .distances, .counts, .runs], ribbons: ribbons, following: stream, graph: &graph)
         let paths = lines.indices.map { index in plan.path(of: UInt32(index)) }
         let pens: [VectorRibbons.Stroke] = lines.map { line in line.stroke(widened: 0) }

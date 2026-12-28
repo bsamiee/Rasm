@@ -190,7 +190,7 @@ extension ParticleSystem {
         }
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Particles", into: &graph) { light, picture, graph throws(RenderingError) in
             let moved = try textures.session.evolve(
-                Self.self, for: (steady.capacity, seed), clock: clock, to: context.time, into: &graph,
+                Self.self, for: .init(steady.capacity, seed), clock: clock, to: context.time, into: &graph,
                 make: { allocator throws(RenderingError) in
                     try (0..<2).map { _ throws(RenderingError) in
                         try ParticleState(of: steady.capacity) { bytes, label throws(RenderingError) in try allocator.buffer(of: UInt8.self, count: bytes, label: label) }
@@ -278,7 +278,7 @@ extension ParticleSystem {
         switch (pictures.isEmpty, stills.count == pictures.count) {
         case (true, _): return nil
         case (false, true):
-            return try textures.session.prepared(of: ParticleLook.self, for: (stills, space), into: &graph) { allocator throws(RenderingError) in
+            return try textures.session.prepared(of: ParticleLook.self, for: .init(stills, space), into: &graph) { allocator throws(RenderingError) in
                 try Self.sheet(for: stills.map { still in max(still.width, still.height) }, by: allocator)
             } filling: { sheet, graph throws(RenderingError) in
                 try Self.fitted(opened(on: &graph), holding: pixels, into: sheet)
@@ -286,7 +286,7 @@ extension ParticleSystem {
         case (false, false):
             let held = try opened(on: &graph)
             let sides = held.map { picture in max(picture.width, picture.height) }
-            let sheet = try textures.session.resources(of: ParticleLook.self, for: sides, in: graph) { allocator throws(RenderingError) in try Self.sheet(for: sides, by: allocator) }
+            let sheet = try textures.session.resources(of: ParticleLook.self, for: .init(sides), in: graph) { allocator throws(RenderingError) in try Self.sheet(for: sides, by: allocator) }
             try graph.encode(Self.fitted(held, holding: pixels, into: sheet))
             return sheet
         }

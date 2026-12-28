@@ -61,7 +61,7 @@ internal import ShadingLayout
         var star = star(over: frame.context.size(of: source), in: frame).held
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version
-        let spread = try textures.session.prepared(of: Self.self, for: (version, side), into: &graph) { allocator throws(RenderingError) in
+        let spread = try textures.session.prepared(of: Self.self, for: .init(version, side), into: &graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")
         } filling: { [star] spread, _ throws(RenderingError) in
             [.plan(star.plan(into: spread))]

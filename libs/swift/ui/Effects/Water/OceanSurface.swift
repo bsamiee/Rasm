@@ -119,7 +119,7 @@ public import SimulationLayout
         let past = try plan(of: clock.step(reaching: 1 / clock.stepsPerSecond), after: window(at: 0), on: Pass.Plan.Stream()).past
         clock.mostLag = max(clock.mostLag, Double(past.pictures ?? 0) / clock.stepsPerSecond)
         let run = try session.evolve(
-            Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph,
+            Self.self, for: .init(bands.tile), over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph,
             make: { allocator throws(RenderingError) in
                 (stream: try allocator.stream { stream in plan(of: .first, after: window(at: 0), on: stream) }, windows: [StepNote<effect_water_window>(), StepNote<effect_water_window>()])
             },

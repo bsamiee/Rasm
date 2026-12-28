@@ -35,7 +35,7 @@ internal import ShadingLayout
             poses.plan(of: picture, objects: given[.objects] ?? picture, camera: given[.camera], field: field, plate: given[.plate], into: shown, on: stream, step: step.index, interval: Float(step.seconds))
         }
         let drawn = try textures.streamed(
-            Self.self, for: (picture.pixelFormat, poses.map { [$0.object, $0.frames] }), like: picture, by: clock, reading: read(in:_:),
+            Self.self, for: .init(picture.pixelFormat, poses.map { [$0.object, $0.frames] }), like: picture, by: clock, reading: read(in:_:),
             decidedBy: { step in try? stated(step, picture, Pass.Plan.Stream(), standing).past }, in: frame, into: &graph
         ) { step, shown, stream, given, _ in stated(step, shown, stream, given ?? standing) }
         try textures.present(drawn.picture, as: encoding, in: frame, into: &graph)

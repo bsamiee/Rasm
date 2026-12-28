@@ -65,8 +65,8 @@ internal import ShadingLayout
                 }
             }
         }
-        let grown = try textures.session.solver(Self.self, as: id, of: with { agents in agents.color = .theme(\.accent) }, in: graph).evolve(
-            Self.self, for: (count, seed, starts), over: [size.x, size.y], clock: clock, to: frame.context.time, into: &graph,
+        let grown = try textures.session.solver(Self.self, as: id, of: .init(with { agents in agents.color = .theme(\.accent) }), in: graph).evolve(
+            Self.self, for: .init(count, seed, starts), over: [size.x, size.y], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
             step: { stream, step, graph throws(RenderingError) in
                 switch step.index {

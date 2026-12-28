@@ -23,7 +23,7 @@ extension FrameRing {
 
 extension ComputeEffectSession {
     fileprivate func texture(for owner: Any.Type, side: Int, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
-        try resources(of: owner, for: side, in: graph) { allocator throws(RenderingError) in try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.Texture") }
+        try resources(of: owner, for: .init(side), in: graph) { allocator throws(RenderingError) in try allocator.texture(width: side, height: side, pixelFormat: .r16Float, label: "Tests.Texture") }
     }
 }
 
@@ -70,8 +70,8 @@ extension ComputeEffectSession {
         let shared = try device.texture(.rgba16Float, 32, 32)
         let view = try #require(shared.makeTextureView(pixelFormat: shared.pixelFormat))
         try await ring.encodingWithoutCommit { graph throws(RenderingError) in
-            try session.instance(1).resources(of: First.self, for: 0, in: graph) { $0.track(shared) }
-            try session.instance(2).resources(of: Second.self, for: 0, in: graph) { $0.track(view) }
+            try session.instance(1).resources(of: First.self, for: .init(0), in: graph) { $0.track(shared) }
+            try session.instance(2).resources(of: Second.self, for: .init(0), in: graph) { $0.track(view) }
         }
         #expect(ring.residency.persistentUsage.allocations == start + 1)
         session.instance(1).reset()
@@ -94,7 +94,7 @@ extension ComputeEffectSession {
                     let ring = try FrameRing(device: gpu.device, depth: .double)
                     let session = ComputeEffectSession(ring: ring)
                     let sides = try await ring.encodingWithoutCommit { graph throws(RenderingError) in
-                        try session.resources(of: First.self, for: 16, in: graph) { allocator throws(RenderingError) in
+                        try session.resources(of: First.self, for: .init(16), in: graph) { allocator throws(RenderingError) in
                             let inner = try session.texture(for: Second.self, side: 8, in: graph)
                             return try (inner.width, allocator.texture(width: 16, height: 16, pixelFormat: .r16Float, label: "Tests.Outer").width)
                         }

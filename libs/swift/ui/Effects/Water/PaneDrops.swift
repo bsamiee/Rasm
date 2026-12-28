@@ -38,7 +38,7 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.PaneDrops", into: &graph) { light, target, graph throws(RenderingError) in
             let size = SIMD2(target.width, target.height)
-            let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: target, by: clock, reading: { _, _ in }, in: frame, into: &graph) { step, form, stream, _, _ in
+            let (form, last) = try textures.streamed(Self.self, for: .init(drops.capacity), like: target, by: clock, reading: { _, _ in }, in: frame, into: &graph) { step, form, stream, _, _ in
                 plan(of: frame.context.looped(step), size: size, writing: [.form: .texture(form)], stream: stream)
             }
             let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame), into: &graph), .form: form]

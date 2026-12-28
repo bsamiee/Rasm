@@ -103,8 +103,8 @@ internal import SwiftUI
         let begun = raised ?? scattered(over: grid)
         let content = try textures.content(for: [begun] + followed, in: frame, into: &graph)
         let solver = with { solver in (solver.opacity, solver.primaryColor, solver.secondaryColor) = (1, .theme(\.accent), .theme(\.accent)) }
-        let run = try textures.session.solver(Self.self, as: id, of: solver, in: graph).evolve(
-            Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
+        let run = try textures.session.solver(Self.self, as: id, of: .init(solver), in: graph).evolve(
+            Self.self, for: .init(space.sides), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(of: .first, on: stream, over: grid) } },
             step: { stream, step, graph throws(RenderingError) in
                 let begins = begins(at: frame.context.looped(step), every: frame.context.loop ?? 0)

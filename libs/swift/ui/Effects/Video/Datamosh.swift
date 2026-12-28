@@ -48,7 +48,7 @@ internal import ShadingLayout
             return try mosh.plan(of: picture, holding: encoding, reading: read ?? standing, moving: ways, at: time, step, in: frame.context, on: stream, made: made)
         }
         let shown = try textures.streamed(
-            Self.self, for: picture.pixelFormat, like: picture, by: clock, showing: imaging_codec_role_shown, reading: read(in:_:),
+            Self.self, for: .init(picture.pixelFormat), like: picture, by: clock, showing: imaging_codec_role_shown, reading: read(in:_:),
             decidedBy: { step in try? stated(nil, step, Pass.Plan.Stream()) { _ throws(RenderingError) in picture }.past }, in: frame, into: &graph
         ) { step, _, stream, read, made throws(RenderingError) in try stated(read, step, stream, made) }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)

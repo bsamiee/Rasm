@@ -58,9 +58,9 @@ internal import simd
         return course
     }
 
-    func passes<each Key: Hashable & Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), of input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph,
-        _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
+    func passes(
+        _ owner: Any.Type, for key: ComputeEffectSession.Identity, of input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in frame: EffectFrame,
+        into graph: inout PassGraph, _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> [Pass] {
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_guide: any MTLTexture] {
             try graph.textures(of: pictures, over: textures, in: frame) { guide in .map(atAnySize: guide == .motion) }
@@ -131,7 +131,7 @@ internal import simd
                 let grounds = try grounds.map { ground throws(RenderingError) in
                     (form: try graph.texture(laying: ground.form?.holding(.data), over: textures, in: frame), area: try graph.texture(laying: ground.area?.holding(.data), over: textures, in: frame))
                 }
-                return try guides.passes(Self.self, for: (input.pixelFormat, layers.map(\.spacing)), of: input, into: output, by: textures, in: frame, into: &graph) {
+                return try guides.passes(Self.self, for: .init(input.pixelFormat, layers.map(\.spacing)), of: input, into: output, by: textures, in: frame, into: &graph) {
                     step, led, drawing, stream throws(RenderingError) in
                     var record = record
                     record.course = guides.course(course, at: step)

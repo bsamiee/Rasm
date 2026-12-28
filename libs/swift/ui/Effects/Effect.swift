@@ -332,7 +332,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
                 switch count {
                 case 0: []
                 default:
-                    try textures.session.resources(of: Self.self, for: (width, height, format, count), in: graph) { allocator throws(RenderingError) in
+                    try textures.session.resources(of: Self.self, for: .init(width, height, format, count), in: graph) { allocator throws(RenderingError) in
                         try (0..<count).map { index throws(RenderingError) in
                             try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
                         }

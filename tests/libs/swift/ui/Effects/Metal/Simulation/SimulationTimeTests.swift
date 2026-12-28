@@ -95,12 +95,12 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let film = try Film()
         let read = Mutex<[Double]>([])
         func lead(to time: Double, into graph: inout PassGraph) throws(RenderingError) -> Double {
-            let run = try film.session.evolve(Leader.self, for: 0, clock: SimulationClock(), to: time, into: &graph, make: { _ in }, step: { _, _, _ in [] })
+            let run = try film.session.evolve(Leader.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in }, step: { _, _, _ in [] })
             return Double(run.last.index) - 1 + run.share
         }
         func follow(to time: Double, into graph: inout PassGraph) throws(RenderingError) {
             _ = try film.session.evolve(
-                Follower.self, for: 0, clock: SimulationClock(), to: time, into: &graph, make: { _ in },
+                Follower.self, for: .init(0), clock: SimulationClock(), to: time, into: &graph, make: { _ in },
                 step: { _, step, graph throws(RenderingError) in
                     let moment = try lead(to: step.time, into: &graph)
                     read.withLock { moments in moments.append(moment - Double(step.index)) }

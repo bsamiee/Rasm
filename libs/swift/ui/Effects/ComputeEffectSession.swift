@@ -64,14 +64,14 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    struct Identity: Hashable, Sendable {
+    public struct Identity: Hashable, Sendable {
         static let root = Self(parts: [])
 
         private var parts: [ConcurrencyExtras.AnyHashableSendable]
 
         private init(parts: [ConcurrencyExtras.AnyHashableSendable]) { self.parts = parts }
 
-        init<each Key: Hashable & Sendable>(_ key: repeat each Key) {
+        public init<each Key: Hashable & Sendable>(_ key: repeat each Key) {
             parts = [ConcurrencyExtras.AnyHashableSendable(ObjectIdentifier((repeat each Key).self))]
             repeat parts.append(ConcurrencyExtras.AnyHashableSendable(each key))
         }
@@ -202,10 +202,10 @@ public final class ComputeEffectSession: Sendable {
 
     // --- [RESOURCES]
 
-    public func resources<each Key: Hashable & Sendable, Value: Sendable>(
-        of owner: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value
+    public func resources<Value: Sendable>(
+        of owner: Any.Type, for key: Identity, in graph: borrowing PassGraph, make: (Allocator) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
-        let (slot, key) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), Identity(repeat each key))
+        let slot = Slot(scope: scope, owner: ObjectIdentifier(owner))
         let (queue, revision) = (graph.commandQueue, graph.historyRevision)
         let (entry, isStale) = try storage.held.withLock { state throws(RenderingError) -> (Entry?, Bool) in
             try RenderingError.require((state.queue ?? queue) === queue && queue.device === device, .sameRing)
@@ -230,11 +230,11 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
-    func prepared<each Key: Hashable & Sendable, Held: Sendable>(
-        of owner: Any.Type, for key: (repeat each Key), into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held,
+    func prepared<Held: Sendable>(
+        of owner: Any.Type, for key: Identity, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> Held,
         filling passes: (Held, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Held {
-        let made = try resources(of: owner, for: (repeat each key), in: graph) { allocator throws(RenderingError) in Prepared(try make(allocator)) }
+        let made = try resources(of: owner, for: key, in: graph) { allocator throws(RenderingError) in Prepared(try make(allocator)) }
         switch made.isFilled.load(ordering: .acquiring) {
         case true: ()
         case false:
@@ -246,7 +246,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     public func pyramid(of owner: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, in graph: borrowing PassGraph) throws(RenderingError) -> MipPyramid {
-        try resources(of: owner, for: (width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
+        try resources(of: owner, for: .init(width, height, pixelFormat, min(max(levels, 1), MipPyramid.levelCount(width: width, height: height))), in: graph) { allocator throws(RenderingError) in
             try allocator.pyramid(width: width, height: height, pixelFormat: pixelFormat, levels: levels)
         }
     }

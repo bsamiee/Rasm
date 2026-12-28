@@ -28,7 +28,7 @@ public import ShadingLayout
         case let submission?:
             return try edit.source(of: asked, at: time).map { source throws(RenderingError) in try submission.value(for: source) { () async throws(RenderingError) in try await source.shot() } }
         case nil:
-            let played = try session.resources(of: ClipPlayer.self, for: edit, in: graph) { _ in ClipPlayer(edit) }.shot(asked, at: time)
+            let played = try session.resources(of: ClipPlayer.self, for: .init(edit), in: graph) { _ in ClipPlayer(edit) }.shot(asked, at: time)
             switch played?.isExact {
             case false?: session.requestFrame()
             case true?, nil: ()

@@ -63,23 +63,21 @@ final class StepNote<Value: Sendable>: Sendable {
 extension ComputeEffectSession {
     private static let mostKept = 64
 
-    func solver<each Setting: Hashable & Sendable>(
-        _ owner: Any.Type, as id: Int, of settings: (repeat each Setting), in graph: borrowing PassGraph
-    ) throws(RenderingError) -> ComputeEffectSession {
-        let (own, stated, isOpen) = (shared.instance(id), Identity(repeat each settings), graph.isPrepared(storage))
+    func solver(_ owner: Any.Type, as id: Int, of settings: Identity, in graph: borrowing PassGraph) throws(RenderingError) -> ComputeEffectSession {
+        let (own, isOpen) = (shared.instance(id), graph.isPrepared(storage))
         let slot = Slot(scope: own.scope, owner: ObjectIdentifier(owner))
         let known = storage.held.withLock { held in
             held.solvers = isOpen ? held.solvers : [:]
-            return exchange(&held.solvers[slot], with: stated)
+            return exchange(&held.solvers[slot], with: settings)
         }
         try RenderingError.require(
-            known.map { known in known == stated } ?? true, .repeated, at: "id",
+            known.map { known in known == settings } ?? true, .repeated, at: "id",
             stating: "Two solvers of the type \(owner) differ and would share the state of id \(id). Give one of them an id of its own")
         return own
     }
 
-    public func evolve<each Key: Hashable & Sendable, State: Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
+    public func evolve<State: Sendable>(
+        _ owner: Any.Type, for key: Identity, over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
         decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
@@ -90,7 +88,7 @@ extension ComputeEffectSession {
         let (shown, aim) = (reader?.time ?? time, sought.map { screen in stage.time(at: screen) })
         let lane = taken?.lane ?? 0
         let own = sought == nil || lane == 0 ? self : instance(SolverLane(index: lane))
-        let (state, run) = try own.running(owner, for: Identity(repeat each key), over: extent, keeping: parts, in: graph, make: make)
+        let (state, run) = try own.running(owner, for: key, over: extent, keeping: parts, in: graph, make: make)
         let (isOpen, again) = (graph.isPrepared(storage), graph.isPrepared(run))
         var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
         let (goal, moment) = (aim ?? shown, aim ?? time)
@@ -177,7 +175,7 @@ extension ComputeEffectSession {
         let (slot, revision) = (Slot(scope: scope, owner: ObjectIdentifier(owner)), graph.historyRevision)
         let (prior, history) = storage.held.withLock { held in (held.revision == revision ? held.resources[slot]?.value : nil, held.history) }
         let earlier = (prior as? (state: State, run: SolverRun)).flatMap { prior in prior.run.identity == identity && !prior.run.memory.isEmpty ? prior.run : nil }
-        return try resources(of: owner, for: (identity, extent, parts, history), in: graph) { allocator throws(RenderingError) in
+        return try resources(of: owner, for: .init(identity, extent, parts, history), in: graph) { allocator throws(RenderingError) in
             let running = Allocator(on: device, continuing: earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? [])
             let state = try make(running)
             let memory = running.memory

@@ -96,8 +96,8 @@ extension EffectTextures {
         try graph.encode(ImagePresentation.copy(picture, into: destination, color: .init(from: encoding, to: shading_color_pixel(space: frame.context.destination))))
     }
 
-    func streamed<each Key: Hashable & Sendable, Read>(
-        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil,
+    func streamed<Read>(
+        _ owner: Any.Type, for key: ComputeEffectSession.Identity, like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil,
         reading read: (EffectFrame, inout PassGraph) throws(RenderingError) -> Read, decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame,
         into graph: inout PassGraph, _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, Read?, (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {

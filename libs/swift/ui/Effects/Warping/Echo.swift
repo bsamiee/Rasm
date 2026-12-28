@@ -69,7 +69,7 @@ internal import ShadingLayout
             }
             let room = (back.last ?? 0) + 2
             let run = try textures.session.evolve(
-                Self.self, for: (room, clock, encoding.encoding.primaries.rawValue), over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true,
+                Self.self, for: .init(room, clock, encoding.encoding.primaries.rawValue), over: [picture.width, picture.height], clock: clock, to: frame.context.time, retakes: true,
                 decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) }, into: &graph,
                 make: { allocator throws(RenderingError) in
                     try (0..<room).map { _ throws(RenderingError) in
@@ -86,7 +86,7 @@ internal import ShadingLayout
         _ placed: imaging_echo, of picture: any MTLTexture, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let run = try textures.session.evolve(
-            Self.self, for: (clock, placed.delay, placed.halvings, placed.format.rawValue, frame.context.destination), over: [picture.width, picture.height], clock: clock,
+            Self.self, for: .init(clock, placed.delay, placed.halvings, placed.format.rawValue, frame.context.destination), over: [picture.width, picture.height], clock: clock,
             to: frame.context.time, retakes: true, into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = Pass.Plan.Stream()

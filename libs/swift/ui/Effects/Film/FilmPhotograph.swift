@@ -71,7 +71,7 @@ extension FilmPhotograph: ComputeEffect {
         }
         let photograph = exposed(in: frame, working: encoding.encoding.gamut)
         let returned = try frame.survey.map { survey throws(RenderingError) in
-            try textures.session.resources(of: ReturnedLight.self, for: (survey.size.x, survey.size.y), in: graph) { _ throws(RenderingError) in ReturnedLight() }
+            try textures.session.resources(of: ReturnedLight.self, for: .init(survey.size.x, survey.size.y), in: graph) { _ throws(RenderingError) in ReturnedLight() }
         }
         switch (returned, frame.held) {
         case (let returned?, .some):
@@ -94,7 +94,7 @@ extension FilmPhotograph: ComputeEffect {
         _ photograph: Self, over light: any MTLTexture, reading given: [imaging_film_role: Pass.Plan.Resource?], into picture: any MTLTexture, making made: Set<imaging_film_role>,
         in textures: EffectTextures, at time: Double, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan.Results {
-        let film = try textures.session.resources(of: Self.self, for: (light.width, light.height), in: graph) { allocator throws(RenderingError) in
+        let film = try textures.session.resources(of: Self.self, for: .init(light.width, light.height), in: graph) { allocator throws(RenderingError) in
             RunningFilm(scene: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene"))
         }
         let reading = given.merging([.scene: .texture(film.scene)]) { _, scene in scene }

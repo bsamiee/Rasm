@@ -157,7 +157,7 @@ internal import simd
             let cover = try graph.texture(laying: cover?.holding(.data), over: textures, in: frame)
             let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
             let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
-            let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
+            let stream = try textures.session.resources(of: Self.self, for: .init(target.width, target.height), in: graph) { _ in TimedStream() }
             let interval = stream.interval(to: frame.context.time, in: &graph)
             let plan = try drawn.plan(seen: view, at: frame.context.time, after: interval, reading: given, writing: [.picture: .texture(target)], following: frame.held == nil ? stream.stream : nil) {
                 picture, _ throws(RenderingError) in .texture(try graph.opened(picture, over: textures, in: frame))

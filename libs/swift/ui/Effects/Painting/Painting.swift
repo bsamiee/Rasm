@@ -67,7 +67,7 @@ internal import ShadingLayout
             switch motion {
             case nil: return [.plan(try painting.plan(of: input, reading: read(in: frame, &graph), along: drawings, wet: depth, left: medium, into: [.shown: output]))]
             case let motion?:
-                let drawn = try textures.streamed(Self.self, for: input.pixelFormat, like: input, by: clock, reading: read(in:_:), in: frame, into: &graph) {
+                let drawn = try textures.streamed(Self.self, for: .init(input.pixelFormat), like: input, by: clock, reading: read(in:_:), in: frame, into: &graph) {
                     step, picture, stream, read, _ throws(RenderingError) in
                     let led: [imaging_paint_role: any MTLTexture] = read ?? pictures.mapValues { _ in input }.merging([.motion: input]) { _, input in input }
                     return try painting.plan(

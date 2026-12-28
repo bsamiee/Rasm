@@ -52,7 +52,7 @@ extension EffectTextures {
     func standing<Owner, Role: Hashable & Sendable>(
         _: Owner.Type, _ formats: [Role: MTLPixelFormat], size: SIMD2<Int>, in graph: borrowing PassGraph
     ) throws(RenderingError) -> [Role: any MTLTexture] {
-        try session.resources(of: Standing<Owner>.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in
+        try session.resources(of: Standing<Owner>.self, for: .init(size.x, size.y), in: graph) { allocator throws(RenderingError) in
             try formats.mapKeyedValues { _, format throws(RenderingError) in try allocator.texture(width: size.x, height: size.y, pixelFormat: format, label: "Effects.Standing") }
         }
     }

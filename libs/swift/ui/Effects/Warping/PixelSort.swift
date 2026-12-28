@@ -146,7 +146,7 @@ internal import simd
         case .motion(.grid(let texels, let columns), let field):
             try graph.motion(
                 laying: .texture(
-                    textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: (texels, columns), in: graph) { allocator throws(RenderingError) in
+                    textures.session.instance(ObjectIdentifier(Path.self)).resources(of: Self.self, for: .init(texels, columns), in: graph) { allocator throws(RenderingError) in
                         let table = try ImageGPU.table(texels, on: allocator.device, rowWidth: columns)
                         allocator.track(table)
                         return table
@@ -159,7 +159,7 @@ internal import simd
         in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
         let origin = frame.part?.origin ?? .init()
-        let runs = try textures.session.resources(of: Self.self, for: (scene.width, scene.height, origin.x, origin.y), in: graph) { _ in TimedStream() }
+        let runs = try textures.session.resources(of: Self.self, for: .init(scene.width, scene.height, origin.x, origin.y), in: graph) { _ in TimedStream() }
         let interval = runs.interval(to: frame.context.time, in: &graph)
         let motion = try motion(over: textures, in: frame, into: &graph)
         return record.plan(

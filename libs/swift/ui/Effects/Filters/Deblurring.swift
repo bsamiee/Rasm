@@ -84,7 +84,7 @@ public import SwiftUI
         let version = lens.version
         let radius = lens.radius * Float(source.height)
         let shapes = imaging_defocus_shapes(radii: .init(x: radius, y: radius), first: .init(), last: .init(), columns: 1, rows: 1)
-        let sheet = try session.prepared(of: Self.self, for: (version, side, opening.map { opening in ObjectIdentifier(opening) }), into: &graph) { allocator throws(RenderingError) in
+        let sheet = try session.prepared(of: Self.self, for: .init(version, side, opening.map { opening in ObjectIdentifier(opening) }), into: &graph) { allocator throws(RenderingError) in
             opening.map { opening in allocator.track(opening) }
             return try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Deblurring.Spread")
         } filling: { sheet, _ throws(RenderingError) in

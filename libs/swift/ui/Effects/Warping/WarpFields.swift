@@ -68,7 +68,7 @@ extension Warp {
                 let shape = SIMD2<Float>(picture)
                 let detail = min(shape.min(), exp2(log2(strokes.detail(over: picture)).rounded(.up)))
                 let size = SIMD2<Int>((shape * detail / shape.min()).rounded(.up))
-                let planes = try textures.session.resources(of: Self.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
+                let planes = try textures.session.resources(of: Self.self, for: .init(size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
                 let offsets = FieldPicture.texture(try planes.laid(strokes, over: picture, into: &graph))
                 return Laid(map: WarpMap(.picture(offsets), reading: .offsets, farthest: strokes.farthest(over: picture), sampling: .cubic, in: frame), share: share)
             }
