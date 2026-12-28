@@ -46,7 +46,7 @@ from rasm.review.readings import cycle_loupe, PICTURE
 from rasm.review.viewer import hold_original, IMAGE_SPACE
 
 from .catalog import effect_chain
-from .looks.commands import apply_film_stock, open_look, save_look
+from .looks.commands import apply_film_stock, look_files
 from .quick_grade import quick_grade
 from .render import queue
 from .render.export import delivery, single, slots
@@ -198,7 +198,9 @@ declarations: Final[tuple[Declaration, ...]] = (
         items=(
             quick_grade,
             effect_chain.stack_editor.look,
-            Layout.row(Button(open_look, text="Open Look..."), Button(save_look, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True),
+            Layout.row(
+                Button(look_files.opening, text="Open Look..."), Button(look_files.saving, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True
+            ),
             Layout(Button(copy_grade, text="Copy to Other Views"), visible=HAS_VIEWS),
         ),
         subpanels=(
