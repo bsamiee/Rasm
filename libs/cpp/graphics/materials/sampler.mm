@@ -85,7 +85,7 @@ constexpr auto page_texels = std::uint32_t{material_page_slot} * material_page_s
 
 struct Points {
     std::array<id<MTLTexture> _Nullable, 3U> textures{};
-    std::vector<Material_object> objects{};
+    std::vector<material_sampled_object> objects{};
     float spacing{};
     std::uint64_t contents{};
 
@@ -144,12 +144,10 @@ struct Found_values {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto points_of(const material_points& stated, Host_object owner) -> Points {
-    auto objects = viewed(stated.objects, stated.object_count) | std::views::transform([](const material_sampled_object& row) static {
-        return Material_object{.slot = row.slot, .object = row.object, .instance = row.instance, .face = row.face};
-    }) | std::ranges::to<std::vector>();
+    auto objects = viewed(stated.objects, stated.object_count) | std::ranges::to<std::vector>();
     const bool named = !objects.empty() && stated.slots != nullptr;
-    objects.resize(named ? objects.size() : 1U, Material_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
-    std::ranges::sort(objects, {}, &Material_object::slot);
+    objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
+    std::ranges::sort(objects, {}, &material_sampled_object::slot);
     return {
         .textures = {borrowed(stated.places), borrowed(stated.steps), named ? borrowed(stated.slots) : nil},
         .objects = std::move(objects),
@@ -416,7 +414,7 @@ auto material_sampler::accepted(const material_points& points, std::span<const m
     const auto read = [&](id<MTLTexture> _Nullable texture, MTLDataType kind) {
         return library().accepts(texture, MTLTextureUsageShaderRead, kind) && texture.width == places.width && texture.height == places.height;
     };
-    const auto numbers = wanted.points.objects | std::views::transform(&Material_object::slot);
+    const auto numbers = wanted.points.objects | std::views::transform(&material_sampled_object::slot);
     const auto pages = std::uint64_t{relief_.levels.table.count} * wanted.points.objects.size();
     std::vector<id<MTLTexture> _Nullable> outputs{output.rows};
     outputs.append_range(output.planes | std::views::transform(&Plane::texture));
@@ -454,7 +452,7 @@ auto material_sampler::fitting_slots(std::size_t objects) const -> std::size_t {
 auto material_sampler::begin(const Request& wanted) -> std::expected<void, Failure> {
     const auto& points = wanted.points;
     const auto extent = points.extent();
-    const auto identity = [this](const Material_object& row) {
+    const auto identity = [this](const material_sampled_object& row) {
         const Host_object object{.object = row.object, .instance = row.instance, .face = row.face};
         const auto held = static_cast<std::uint32_t>(std::ranges::find(known_, object) - known_.begin());
         known_.insert(known_.end(), held == known_.size() ? 1U : 0U, object);

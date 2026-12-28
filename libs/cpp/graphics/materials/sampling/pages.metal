@@ -41,7 +41,7 @@ struct Seen_point {
     static auto of(const metal::texture2d<float, metal::access::read> places,
         const metal::texture2d<uint, metal::access::read> slots,
         const constant Material_batch& batch,
-        const device Material_object* const objects,
+        const device material_sampled_object* const objects,
         constant Material_pages& table,
         const uint2 pixel) -> Seen_point {
         const float4 place = places.read(pixel);
@@ -106,7 +106,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_batch& batch [[buffer(0)]],
-    const device Material_object* objects [[buffer(1)]],
+    const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* counts [[buffer(2)]],
     device metal::atomic_uint* keys [[buffer(3)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
@@ -121,7 +121,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_points_gathered(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_batch& batch [[buffer(0)]],
-    const device Material_object* objects [[buffer(1)]],
+    const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* starts [[buffer(2)]],
     device uint* targets [[buffer(3)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
@@ -140,7 +140,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     constant Material_batch& batch [[buffer(0)]],
     const device uint* targets [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
-    const device Material_object* objects [[buffer(3)]],
+    const device material_sampled_object* objects [[buffer(3)]],
     device Material_point* points [[buffer(material_points_buffer)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
@@ -172,7 +172,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_pages_listed(constant Material_batch& batch [[buffer(0)]],
     const device Material_page* pages [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
-    const device Material_object* objects [[buffer(3)]],
+    const device material_sampled_object* objects [[buffer(3)]],
     device Material_point* points [[buffer(material_points_buffer)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
