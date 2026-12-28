@@ -99,6 +99,11 @@ public:
 
     auto read() const -> Cost {
         const std::unique_lock held{lock_};
+        return cost_.known() ? cost_ : guessed_;
+    }
+
+    auto measured() const -> Cost {
+        const std::unique_lock held{lock_};
         return cost_;
     }
 
@@ -109,6 +114,7 @@ public:
 
 private:
     Cost cost_{};
+    Cost guessed_{};
     mutable std::mutex lock_{};
 };
 
@@ -121,6 +127,7 @@ public:
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
     auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
+    auto cost(std::uint64_t workload = 0U) const -> Cost;
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 

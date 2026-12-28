@@ -174,8 +174,8 @@ auto Cost::scaled(double change, double size) const -> Cost {
 }
 
 Timing::Timing(const Cost& neighbor)
-    : cost_{neighbor} {
-    cost_.proven = cost_.largest * unproven_share;
+    : guessed_{neighbor} {
+    guessed_.proven = neighbor.largest * unproven_share;
 }
 
 auto Pipeline::timing(std::uint64_t workload) const -> std::shared_ptr<Timing> {
@@ -183,7 +183,7 @@ auto Pipeline::timing(std::uint64_t workload) const -> std::shared_ptr<Timing> {
     auto& recent = workloads_->recent;
     const auto found = std::ranges::find(recent, workload, &Workload::key);
     const auto begin = [&] {
-        const auto costs = recent | std::views::transform([](const Workload& prior) static { return prior.timing->read(); }) | std::views::filter(&Cost::known) | std::ranges::to<std::vector>();
+        const auto costs = recent | std::views::transform([](const Workload& prior) static { return prior.timing->measured(); }) | std::views::filter(&Cost::known) | std::ranges::to<std::vector>();
         const auto dearest = std::ranges::max_element(costs, {}, [](const Cost& cost) static { return cost.seconds / cost.work; });
         recent.resize(std::min(recent.size(), workload_limit - 1U));
         return recent.insert(recent.begin(), Workload{.key = workload, .timing = dearest != costs.end() ? std::make_shared<Timing>(*dearest) : std::make_shared<Timing>()});
@@ -193,6 +193,12 @@ auto Pipeline::timing(std::uint64_t workload) const -> std::shared_ptr<Timing> {
         return recent.begin();
     };
     return (found != recent.end() ? renew() : begin())->timing;
+}
+
+auto Pipeline::cost(std::uint64_t workload) const -> Cost {
+    const std::unique_lock held{workloads_->lock};
+    const auto found = std::ranges::find(workloads_->recent, workload, &Workload::key);
+    return found != workloads_->recent.end() ? found->timing->measured() : Cost{};
 }
 
 // --- [BINDING_REFLECTION]
