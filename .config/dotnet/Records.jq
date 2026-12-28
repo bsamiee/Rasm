@@ -6,6 +6,7 @@ def pairs: split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (
 | (.enumerations | INDEX(.name)) as $enumerations
 | ($types | split("\n") | map(select(. != "") | split(" "))) as $named
 | ($named | map(select(.[2] != "name") | {key: .[0], value: .[1]}) | from_entries) as $types
+| ($named | map(select(.[3] == "true") | {key: .[0], value: true}) | from_entries) as $fallible
 | ($named | map(select(.[2] == "name") | {key: .[0], value: (.[1] | split(".") | last)}) | from_entries) as $renamed
 | ($headers | pairs | map({key: .value, value: .key}) | from_entries) as $spaces
 | ($homes | split("\n") | map(capture("^(?<path>.*):\\} (?<key>\\w+);$") | {key, value: $spaces[.path]}) | from_entries) as $spaces
@@ -138,7 +139,8 @@ def texts($firsts; $look; $prefix): def changed($look; $prefix): $firsts[.name] 
         | first($union.cases[] | select(.when.case == $case)) // null
         | if . == null then "None" else {member: ., shape: shape} | "\($prefix)\(.member.path)" as $body | .shape.type as $type | part($look; "\($body)."; $body) | (if startswith("new()") then "new \($type)()\(.[5:])" else . end)
             | if $union.bodiless != null then "Some<\($union.type)>(\(.))" else . end end;
-    def stated($at): .shape.type as $type | if any($look.values | keys[]; startswith("\($at).")) then $records[.member.part] | "\($type).Of(\(native($look; "\($at).")))" else "\($type).Default" end;
+    def stated($at): .shape.type as $type | if any($look.values | keys[]; startswith("\($at).")) then $records[.member.part]
+        | "\($type).Of(\(native($look; "\($at).")))" + (if $fallible[.name] then ".ThrowIfFail()" else "" end) else "\($type).Default" end;
     def one($at): if .shape.form == "part" then part($look; "\($at)."; $at) elif .shape.form == "union" then chosen elif .shape.form == "stated" then stated($at) else literal($look.values; $at) end;
     properties | . as $property | "\($prefix)\(.member.path)" as $at | {name, text: (if .member | optional then first(($look.rows[$at]?[]? as $entry | part($entry; ""; "") | if startswith("new()") then "new \($property.shape.type)()\(.[5:])" else . end | "Some(\(.))"), "None")
         elif .shape.form == "rows" then "[\([$look.rows[$at]?[]? | unrolled($records[$property.member.part]) as $entry | $property | part($entry; ""; "")] | join(", "))]"

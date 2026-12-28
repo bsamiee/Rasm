@@ -50,7 +50,7 @@
         <RecordType Include="Rasm.Metal.Pipelines.imaging_tone_curve_rational" Declaration="imaging_tone_curve_rational" Looks="true" />
         <RecordType Include="Wacton.Unicolour.DynamicRange" Declaration="shading_dynamic_range" />
         <RecordType Include="Rasm.Imaging.Patterns.FieldPlacement" Declaration="field_placement" />
-        <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" />
+        <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="field_noise" Fallible="true" />
         <RecordType Include="Rasm.Imaging.Skies.Aurora" Declaration="effect_aurora" />
         <RecordName Include="Rasm.Imaging.Analysis.LampShape" Declaration="shading_light_shape" />
         <RecordName Include="Rasm.Imaging.Analysis.LightingSetup" Declaration="shading_light_rig" />

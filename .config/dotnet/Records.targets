@@ -34,7 +34,7 @@
     <Target Name="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'">
         <Error Condition="'%(RecordHeader.Namespace)' == ''" Text="$(MSBuildProjectName) states no Namespace for %(RecordHeader.Identity)" />
         <WriteLinesToFile File="$(_RecordOutputDir)headers" Lines="@(RecordHeader->'%(Namespace) %(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks)');@(RecordEnumeration->'%(Declaration) %(Identity)');@(RecordName->'%(Declaration) %(Identity) name')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(_RecordOutputDir)types" Lines="@(RecordType->'%(Declaration) %(Identity) %(Looks) %(Fallible)');@(RecordEnumeration->'%(Declaration) %(Identity)');@(RecordName->'%(Declaration) %(Identity) name')" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
