@@ -160,7 +160,7 @@ public closed record PageSource {
                     SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true,
                 })).Head
                 : None)
-            .Map(owner => new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner)));
+            .Map(owner => new PrintedPage(settings, text => FieldText.Format(doc, text, obj: owner, topParent: owner)));
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
         => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
@@ -170,7 +170,7 @@ public closed record PageSource {
             select settings).Bracket().OnMainThread;
 }
 
-internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<Seq<FieldRun>, IO<string>> Format) {
+internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<string, IO<string>> Format) {
     internal IO<ViewCaptureSettings> Decorated(PageText text)
         => from settings in use(Settings)
            from header in Format(text.Header)

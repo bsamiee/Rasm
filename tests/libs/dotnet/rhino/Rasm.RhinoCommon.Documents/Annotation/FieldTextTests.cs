@@ -12,24 +12,20 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(PythonEngine))]
-public sealed class TextFieldsTests(Fixtures fixtures) {
+public sealed class FieldTextTests(Fixtures fixtures) {
     [Fact]
-    public Task LiteralRunsKeepTheirPositionsAmongPresentAndMissingFields() {
-        const string Revision = "rév \"A\"";
+    public Task EachFieldAnswersInItsPlaceAmongLiteralTextAndMissingFields() {
+        const string Revision = "rév \"A\" import";
         const string Number = "sheet-Number";
-        string literal = $"%<{nameof(TextFields.DocumentText)}(\"{Number}\")>%";
-        (FieldRun Run, Option<string> Value)[] fields = [
-            (literal, literal),
-            (FieldFormulas.Field(nameof(TextFields.DocumentText), Revision), "Issued"),
-            (" / ", " / "),
-            (FieldFormulas.Field(nameof(TextFields.DocumentText), Number), "A2"),
-            (FieldFormulas.Field(nameof(TextFields.DocumentText), "unassigned"), None),
-        ];
+        string literal = $"100% %<{nameof(TextFields.DocumentText)}(\"{Number}\")>%";
+        (string Key, Option<string> Value)[] fields = [(Revision, "Issued"), (Number, "A2"), ("unassigned", None)];
 
         return Gen.Shuffle(fields).SampleAsync(async order => {
+            string text = FieldText.Of(() =>
+                $"{literal}{TextFields.DocumentText(order[0].Key)} / {TextFields.DocumentText(order[1].Key)}{TextFields.DocumentText(order[2].Key)}{literal}").ThrowIfFail();
             Seq<Option<string>> values = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
-                    .Bind(_ => FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run)))));
+                    .Bind(_ => FieldText.Parse(doc, text))));
 
             Assert.Equal(toSeq(order).Map(static row => row.Value), values);
         });
@@ -38,13 +34,17 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
     [Fact]
     public async Task RenderingALiteralFieldExpressionNeverSubstitutesDocumentText() {
         string expression = $"%<{nameof(TextFields.DocumentText)}(\"client\")>%";
-        string text = FieldFormulas.Text([expression, " ", FieldFormulas.Field(nameof(TextFields.DocumentText), "client")]);
+        string text = FieldText.Of(() => $"{expression} {TextFields.DocumentText("client")}").ThrowIfFail();
 
         string formatted = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(_ => FieldFormulas.Format(doc, text))));
+            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(_ => FieldText.Format(doc, text))));
 
         Assert.Equal($"{expression} Studio", formatted);
     }
+
+    [Fact]
+    public void AFieldInsideACallRhinoCannotEvaluateIsRefusedBeforeItReadsAnything()
+        => Expect.FailedReason(FieldText.Of(static () => $"{TextFields.DocumentText("client").Trim()}"), RhinoReason.Unsupported);
 
     [Fact]
     public async Task ABlockFieldReadsItsSavedInstanceOverrideAfterReopening() {
@@ -52,7 +52,7 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
         const string Key = "Tag";
         const string Value = "D-27";
         const string Name = "Door tag";
-        string formula = FieldFormulas.Text([FieldFormulas.Field(nameof(TextFields.BlockAttributeText), Key, Name, "Unset")]);
+        string formula = FieldText.Of(static () => $"{TextFields.BlockAttributeText(Key, Name, "Unset")}").ThrowIfFail();
 
         (Guid id, Guid definition) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from style in use(() => doc.DimStyles.Current)
@@ -69,7 +69,7 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
                  Assert.Equal(Value, instance.Attributes.GetUserString(Key));
                  return Assert.IsType<TextObject>(Assert.Single(instance.InstanceDefinition.GetObjects()));
              })
-             from rendered in FieldFormulas.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, instance, instance)
+             from rendered in FieldText.Format(doc, member.AnnotationGeometry.PlainTextWithFields, member, instance, instance)
              select rendered).OnMainThread));
 
         Assert.Equal(Value, formatted);
