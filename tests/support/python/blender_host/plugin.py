@@ -78,6 +78,14 @@ class BlendFile:
         return self.open()
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def takes(item: pytest.Item, /) -> Collection[str]:
+    """Return the names of the fixtures an item takes, itself or through others."""
+    return item.fixturenames if isinstance(item, pytest.Function) else ()
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 # --- [FILES]
@@ -175,14 +183,6 @@ def gpu_backend() -> str:
     """Start the GPU and return the backend drawing on it, as `VULKAN`."""
     gpu.init()
     return gpu.platform.backend_type_get()
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def takes(item: pytest.Item, /) -> Collection[str]:
-    """Return the names of the fixtures an item takes, itself or through others."""
-    return item.fixturenames if isinstance(item, pytest.Function) else ()
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
