@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/materials/paper/crumpling.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/folding.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -62,7 +62,7 @@ typedef struct ROLE(finish, 0.1F) material_sheeting {
     material_scrim scrim MEANING("Woven ribbons between its skins");
     material_strands pulls MEANING("Fine ripples along the tension, or the crepe across a paper tape, none at a density of 0");
     material_lapping laps;
-    material_crumpling crumpling;
+    material_folding folding;
     packed_float3 metal REFLECTANCE("Color of the metal evaporated behind the sheet, linear Rec.709");
     float metallizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet that metal covers");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the sheet, 0 for none") USUAL(0.00001F, 0.0005F);
@@ -214,7 +214,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Dual<2> rise = pulls.relief(straight_guide(own, 0.0F)) + threads + left * wound.layers + wound.ridge + pillow;
         const Dual<2> bed = loose > 0U ? rise : held.height * (1.0F - flattening);
         const Dual<2> face = loose > 0U ? rise : max(held.coat * ((1.0F - flattening) * following), bed) + rise;
-        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(sheet, bed, face, max(held.edge, edge)) >> crumpling;
+        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(sheet, bed, face, max(held.edge, edge)) >> folding;
 
         const Dual<2> border = strip.width > 0.0F ? min(abs(edge), wound.edge) : wound.edge;
         const auto dusty = [&](const metal_surface_properties faced) {

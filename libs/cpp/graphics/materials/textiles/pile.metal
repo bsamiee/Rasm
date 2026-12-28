@@ -4,6 +4,5 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_folds);
 MATERIAL_STAGE(material_pile);
 MATERIAL_STAGE(material_pilling);

@@ -39,7 +39,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_weave", "base": "linen", "warp": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 } },
-            { "stage": "material_folds", "base": "crumpled", "lines": { "length": 0.09, "width": 0.006, "depth": 0.0009 }, "wear": 0.0 }
+            { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.09, "wear": 0.0 } }
         ]
     },
     { "name": "polyhaven-rough-linen", "title": "Rough Linen_Poly Haven", "formed": [{ "stage": "material_weave", "base": "linen" }] },

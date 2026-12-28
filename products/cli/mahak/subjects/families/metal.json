@@ -102,7 +102,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
             { "stage": "material_finish", "base": "mirror" },
-            { "stage": "material_crumpling", "base": "foil" }
+            { "stage": "material_folding", "base": "foil" }
         ]
     },
     {

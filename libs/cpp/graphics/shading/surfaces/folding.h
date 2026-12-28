@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -49,6 +50,8 @@ typedef struct Sheet_crease {
     Sheet_crossing crossing;
 } Sheet_crease;
 
+ROWS(Sheet_crease);
+
 typedef struct Sheet_crushing {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of the ridges the first crushing left") USUAL(0.02F, 0.15F);
     float ratio PARAMETER(parameter_unit_one, 0.2F, 0.95F, "Length of the ridges of one crushing over that of the one before") USUAL(0.5F, 0.8F);
@@ -72,8 +75,8 @@ struct Creased_sheet {
     Dual<2> height = 0.0F;
     float2 drawn MEANING("Step from here, in the frame of the slopes, to the matter that lay here before the sheet drew in") = 0.0F;
     float strain MEANING("Share of the face broken here") = 0.0F;
-    float beside MEANING("Wear of the nearest crease, fading over the reach of a crossing") = 0.0F;
-    float crossing MEANING("Wear two creases share where they cross") = 0.0F;
+    float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
+    float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
     Dual<2> away MEANING("Distance to the nearest crease, below 0 to its left") = INFINITY;
     Dual<2> run MEANING("Distance along it from its start") = 0.0F;
     uint nearest MEANING("That crease, counted from 1 in the order they were folded, each repeat drawn apart") = 0U;
@@ -167,7 +170,7 @@ struct Crease_section {
     const float spread = metal::length(float2(zone, pixel));
     const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
     const float wear = crease.wear * kept.value;
-    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, wear * fading(metal::length(float2(stiffness.crossing, pixel))));
+    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, kept.value * fading(metal::length(float2(stiffness.crossing, pixel))));
     const uint own = sheet.count + 1U;
     const bool closer = kept.value > 0.0F && distance < metal::abs(sheet.away.value);
 
@@ -274,11 +277,11 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const float zone = metal::length(float2(crushing.width, stiffness.thickness));
                 const float blurred = metal::length(float2(zone, pixel));
                 const float away = metal::abs(from.value) / metal::max(steepness, FLT_MIN);
-                const float severity = crushing.wear * share.value * (1.0F - metal::exp(-metal::pow(safe_div(steepness, crushing.slope), 2.0F)));
+                const float severity = share.value * (1.0F - metal::exp(-metal::pow(safe_div(steepness, crushing.slope), 2.0F)));
                 const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
                 return {
                     held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,
-                    held.whole * (1.0F - severity * fading(blurred) * zone / blurred),
+                    held.whole * (1.0F - crushing.wear * severity * fading(blurred) * zone / blurred),
                     metal::max(held.beside, severity * fading(metal::length(float2(stiffness.crossing, pixel))))
                 };
             };
