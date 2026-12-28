@@ -79,7 +79,7 @@ public sealed class ExrSource {
             from view in Flat(resolved.Plane, layout)
             select view).As()).Bind(views => Decoded(views, region, level, _partial));
 
-    public Fin<PixelStream> Stream(ExrPlane plane, Option<string> channel = default, int level = 0)
+    public Fin<PixelReader> Stream(ExrPlane plane, Option<string> channel = default, int level = 0)
         => Resolved(plane, level).Bind(resolved => Flat(resolved.Plane, channel.Match(
             Some: name => resolved.Channels.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal)).Map(ExrLayout.Scalar),
             None: () => Whole(resolved.Channels, resolved.Layout)))).Bind(view => Streamed(view, level, _partial));
@@ -99,8 +99,8 @@ public sealed class ExrSource {
                return (ImmutableArray<long>)[.. blocks.SelectMany(block => Enumerable.Range(0, (int)block.Region.Height).Select(at => block.FileOffset + block.ChunkHeaderByteCount + (at * width) + lane))];
            }).Strict();
 
-    private Fin<PixelStream> Streamed((int Part, ExrLayout Layout) view, int level, bool partial)
-        => Canvas(Parts[view.Part], level).Map(canvas => new PixelStream(canvas.Extent, canvas.Window, ExrHeader.Content(Parts[view.Part], view.Layout.Alpha),
+    private Fin<PixelReader> Streamed((int Part, ExrLayout Layout) view, int level, bool partial)
+        => Canvas(Parts[view.Part], level).Map(canvas => new PixelReader(canvas.Extent, canvas.Window, ExrHeader.Content(Parts[view.Part], view.Layout.Alpha),
             region => Decoded(Seq(view), region, level, partial).Map(static frames => frames[0])) { Integers = view.Layout.Integers.IsSome });
 
     // --- [SELECTION]

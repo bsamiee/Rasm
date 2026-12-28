@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -77,40 +78,28 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
 
     private Option<Curve> Mask => Clip || Model.Bind(static model => model.Clip);
 
-    public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme)
-        => Place(viewport, theme).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
+    public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme) => Place(viewport, theme).Map(Shown);
 
-    public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
-        => Place(widget, viewport).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
+    public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull => Place(widget, viewport).Map(Shown);
 
-    public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme)
-        => Place([this], viewport, theme).Map(static placed => placed.Head.Flatten());
+    private static Widget Shown(Option<CalloutPlacement> placed) => placed.Map(static held => held.Widget).IfNone(Widget.Empty);
+
+    public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme) => Arrange([this], viewport, theme).Bind(static rows => rows[0]);
 
     public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
-        => Place([this], widget, viewport).Map(static placed => placed.Head.Flatten());
+        => Arrange([this], widget, viewport).Bind(static rows => rows[0]);
 
-    public static Fin<Seq<Option<CalloutPlacement>>> Place(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme)
-        => Arrange(callouts, viewport, theme).Bind(static rows => rows.TraverseM(static row => row).As());
-
-    public static Fin<Seq<Option<CalloutPlacement>>> Place<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
-        => Arrange(callouts, widget, viewport).Bind(static rows => rows.TraverseM(static row => row).As());
-
+    [Description("Places callouts in turn, each clear of those before it. One that fails leaves the others where they are")]
     public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme)
         => viewport is { } view ? Arrange(callouts, view, CalloutViewport.Of(view), None, theme, WidgetPresence.Shown, Recall.Still, [])
             : Absent(callouts);
 
-    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
-        => viewport is { } view ? Arrange(callouts, widget, view, CalloutViewport.Of(view), []) : Absent(callouts);
-
-    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
-        CalloutViewport screen, Seq<SKRect> occupied = default) where TState : notnull
-        => Arrange(callouts, widget, viewport, Some(screen), occupied);
-
-    private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
-        Option<CalloutViewport> screen, Seq<SKRect> occupied) where TState : notnull
-        => callouts.IsEmpty || !widget.Presence.Visible ? Absent(callouts)
+    [Description("The same for a widget, whose callouts glide to a new place. Whoever has read the view already, or drawn in it, states both")]
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
+        CalloutViewport? screen = null, Seq<SKRect> occupied = default) where TState : notnull
+        => viewport is not { } view || callouts.IsEmpty || !widget.Presence.Visible ? Absent(callouts)
             : widget.Theme.ToFin(Fault.Of(RhinoReason.Missing, typeof(SolvedTheme)))
-            .Bind(theme => Arrange(callouts, viewport, screen, Some(widget.Document), theme, widget.Presence,
+            .Bind(theme => Arrange(callouts, view, Optional(screen) || CalloutViewport.Of(view), Some(widget.Document), theme, widget.Presence,
                 new Recall(key => widget.Destination<CalloutSite>(key).Map(static site => site.Offset),
                     (key, site, timing, admits) => widget.Sample(key, new CalloutSite(site), timing, accepts: sample => admits(sample.Offset)).Value.Offset), occupied));
 
@@ -154,13 +143,14 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
            let key = CalloutSiting.MotionKey(layout.Viewport.Id, Slot)
            let prior = recall.Prior(key)
            let field = Siting.Field(layout.Screen, layout.Theme, origin, footprint, accepted, leaders, LeaderRadius(layout, paint))
+           let hold = (double)layout.Theme.Points(Siting.Hold)
            let sites = (CaptionPlacements.IsEmpty ? Seq(CaptionPlacement) : CaptionPlacements).Distinct().Map(static (side, index) => (Side: side, Order: index))
                .Bind(choice => {
                    (Box2d box, Widget caption) = captioned(choice.Side);
                    CalloutField measured = field with { Footprint = field.Footprint with { Caption = box } };
-                   return measured.Fits(Siting.Seats, prior, Leader.IsSome).Map(seat => (Field: measured, Seat: seat, Caption: caption, choice.Order));
+                   return measured.Fits(Siting.Seats, prior, Leader.IsSome, hold).Map(seat => (Field: measured, Seat: seat, Caption: caption, choice.Order));
                })
-           let site = CalloutField.Best(sites, static row => row.Seat, layout.Theme.Points(Siting.Hold), static row => row.Order)
+           let site = CalloutField.Best(sites, static row => row.Seat, hold, static row => row.Order)
            from placed in site.Traverse(row => Present(layout, recall, key, row.Field, origin, row.Seat, row.Caption, paint)).As()
            select placed;
 

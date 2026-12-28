@@ -198,7 +198,7 @@ internal sealed record Laying {
             && state.Session.Shows(StudioTools.Edit);
         Seq<Widget> parts = [
             .. open && !state.Held && (laying.Picks || studio.Laid.Exists(static wall => !wall.Overrides.Units.IsEmpty))
-                ? studio.Held.Finish.Map(finish => studio.Brought((finish, studio.Laid),
+                ? studio.Held.Finish.Map(finish => studio.Brought(SelectedWalls.Of(studio, finish),
                     studio.Laid.Filter(held => IsFormed(studio, held)).Map<K<IO, LaidWall>>(held => LaidWall.Read(studio, finish, held.Placed, held.Overrides)).PartitionFallible().As(),
                     static (bench, read) => bench with {
                         Laying = bench.Laying with {

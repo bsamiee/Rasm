@@ -185,7 +185,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
            let folder = file.Folder.To()
            let whole = Whole()
            from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
-               .IterM(row => ((PixelStream)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
+               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
            from moved in IO.lift(() => whole.Relocated(folder))
            from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
            select moved with { Pictures = HashMap<string, PixelFrame>() };
@@ -259,7 +259,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     internal Option<string> Word(string place) => Stated(place).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
 
     [Description("A name like the one wanted that no stage or field has yet")]
-    public string Unused(string wanted) => MaterialLinks.Unused(wanted, name => Step(name).IsSome);
+    public string Unused(string wanted) => Unused(wanted, name => Step(name).IsSome);
+
+    [Description("A name like the one wanted that is free, with a number after it where the name itself is taken, and one an edit can state as a place")]
+    public static string Unused(string wanted, Func<string, bool> taken) {
+        string name = wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim();
+        return Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{name} {number}")).Prepend(name).First(free => !taken(free));
+    }
 
     [Description("What each stage and field takes from another: the surface it lies on, joins or reads, and the field behind each control")]
     public Seq<MaterialLink> Links => MaterialLinks.Of(this);

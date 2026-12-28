@@ -103,7 +103,7 @@ public sealed class FrameArchive : IRenderedFrame {
     private Picture Deferred(string plane, PixelContent content, Option<Rectangle> region, IO<PixelFrame> read)
         => new Picture.Image(new PixelSource.Deferred(new XxHash128().Integer(Key).Text(plane)
             .Optional(region, static (digest, area) => digest.Integer(area.X).Integer(area.Y).Integer(area.Width).Integer(area.Height)).GetCurrentHashAsUInt128(),
-            content, read.Map(static frame => (PixelStream)frame)));
+            content, read.Map(static frame => (PixelReader)frame)));
 
     [Description("The shot as effects read it. A frame comes from the smallest file that holds the size asked for, so a preview and the full picture read one file where they ask for one size")]
     internal static IO<Shot> Shot(FrameSequence frames, PixelExtent drawn, Func<FrameArchive, Option<PixelExtent>, Fin<(Picture Input, EffectContext Context)>> build)
@@ -137,13 +137,13 @@ public sealed class FrameArchive : IRenderedFrame {
                from target in IO.lift(file.LongSide.Match(Some: side => Fitted(extent, side), None: () => extent))
                from picture in IO.lift(light.Reduced(target))
                from layers in IO.lift(planes.Traverse(row => row.Plane.Reduced(target, averaged: StackRun.Sampled(row.Role.Plane) == Resampling.Linear)
-                   .Map(plane => new ExrLayer<PixelStream>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
+                   .Map(plane => new ExrLayer<PixelReader>(row.Role.Channel.Channel.ToString(), plane, ChannelNaming.Layout(row.Role.Plane)))).As())
                let fields = toMap(Seq(
                    Encoded(nameof(CameraView), Some(view.Camera with { Pixels = new Size(target.Width, target.Height) })), Encoded(nameof(RenderGuide), Some(guides)),
                    Encoded(nameof(RenderSession.DataWindow), Some(Placed(view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size)), extent, target))),
                    Encoded(nameof(RenderOwnerId), Some(owners)), Encoded(nameof(DocumentStamp), view.Stamp),
                    Encoded(nameof(PreviousCamera), view.PreviousCamera), Encoded(nameof(Time), view.Time)).Somes())
-               let layered = new PictureFile.Exr(new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
+               let layered = new PictureFile.Exr(new ExrLayer<PixelReader>(RenderChannel.Rgba.Channel.ToString(), picture, ExrChannels.Rgba).Cons(layers),
                    OutputDepth.Float32, ExrCompression.Zip, Multipart: !layers.IsEmpty)
                from written in FilePublication.Write(file.Layers, stream => layered.Write(new FileMetadata(software, clock.GetUtcNow(), density, fields), stream))
                select unit)

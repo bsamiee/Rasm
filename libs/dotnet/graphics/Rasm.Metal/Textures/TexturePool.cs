@@ -114,7 +114,7 @@ public sealed class TexturePool : IDisposable {
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
     [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
-    public IO<TextureLease> Leased(PixelStream pixels, Option<UInt128> digest = default)
+    public IO<TextureLease> Leased(PixelReader pixels, Option<UInt128> digest = default)
         => IO.lift(() => Leased(new TextureShape(pixels.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: digest)).Transferring(
             lease => pixels.ReadRows(AlphaConvention.Associated, (top, rows) => Replaced(lease.Texture, top, rows)).Map(_ => lease),
             static lease => IO.lift(lease.Dispose));

@@ -70,8 +70,11 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 
     private Field<MaterialDesign, double> Sized(string name, double least, MaterialControl<float> control) {
         Option<Field<MaterialDesign>> listed = control.Field(Design);
-        return Row.Of(control.Property.Mapped(static held => (double)held, static meters => (float)meters,
-            Some<Func<MaterialDesign, Domain<double>>>(design => new Domain<double>.Measured(listed.Bind(field => field.Property.Measure(design)).IfNone(Scale.Length).Above(least))))) with {
+        Property<MaterialDesign, double> size = control.Property.Mapped(static held => (double)held, static meters => (float)meters,
+            Some<Func<MaterialDesign, Domain<double>>>(design => new Domain<double>.Measured(listed.Bind(field => field.Property.Measure(design)).IfNone(Scale.Length).Above(least))));
+        return Row.Of(size with {
+            Write = size.Write.Map<Func<MaterialDesign, double, Fin<MaterialDesign>>>(static write => (design, length) => write(design, length).Bind(resized => Blend.Refilled(design, resized))),
+        }) with {
             Name = name,
             Key = new Key.Named(name).Under(Units.Property.Key),
             Help = listed.Bind(static field => field.Help),
@@ -130,14 +133,14 @@ internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<materia
 internal sealed record DrawnBond(CellGrid<string> Squares, CellPen<string> Pen);
 
 internal sealed record PickedUnit(FaceHit Hit) {
-    public Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)> Seen { get; init; }
+    public Option<(SelectedWalls On, LaidWall Wall, MaterialPiece Unit)> Seen { get; init; }
 
-    internal IO<Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, MaterialFinish finish)
-        => state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Overrides)).As()
+    internal IO<Option<(SelectedWalls On, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, SelectedWalls walls)
+        => state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, walls.Finish, held.Placed, held.Overrides)).As()
                 .Map(read => from wall in read
                              from landed in wall.Lands(Hit)
-                             select (finish, wall, landed.Piece))
-            | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(Option<(MaterialFinish, LaidWall, MaterialPiece)>.None));
+                             select (On: walls, Wall: wall, Unit: landed.Piece))
+            | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(Option<(SelectedWalls On, LaidWall Wall, MaterialPiece Unit)>.None));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -209,9 +212,10 @@ internal static class BondEditor {
         }, static bench => bench with { Picked = None })
             + (from picked in studio.Bench.Picked.Filter(picked => walls.Exists(wall => Covers(wall, picked.Hit)))
                from finish in studio.Held.Finish
-               select picked.Seen.Bind(seen => UnitLayout.Of(seen.Finish.Design).Last.Map(layout => Sided(state, layout, seen.Wall, seen.Unit))).IfNone(Widget.Empty)
-                   + (state.Held || picked.Seen.Exists(seen => seen.Finish == finish) ? Widget.Empty
-                       : studio.Brought((finish, picked.Hit), picked.Read(studio, finish), (bench, seen) => bench with {
+               let stands = SelectedWalls.Of(studio, finish)
+               select picked.Seen.Bind(seen => UnitLayout.Of(seen.On.Finish.Design).Last.Map(layout => Sided(state, layout, seen.Wall, seen.Unit))).IfNone(Widget.Empty)
+                   + (state.Held || picked.Seen.Exists(seen => seen.On == stands) ? Widget.Empty
+                       : studio.Brought((stands, picked.Hit), picked.Read(studio, stands), (bench, seen) => bench with {
                            Picked = bench.Picked.Map(held => held.Hit == picked.Hit ? held with { Seen = seen } : held),
                        }))).IfNone(Widget.Empty);
 

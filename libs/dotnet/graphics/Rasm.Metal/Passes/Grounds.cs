@@ -14,7 +14,7 @@ namespace Rasm.Metal.Passes;
 internal static class Grounds {
     internal static PlannedOperation Stated(ProceduralField.GroundWeather weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_ground_weather_plan), Settled(weather), effect_ground_weather_role.picture, [
-            (effect_ground_weather_role.scene, weather.Scene), (effect_ground_weather_role.depth, weather.Depth), (effect_ground_weather_role.cover, weather.Cover), (effect_ground_weather_role.sunlight, weather.Sunlight),
+            (effect_ground_weather_role.scene, weather.Scene), (effect_ground_weather_role.depth, weather.Depth), (effect_ground_weather_role.cover, weather.Cover), (effect_ground_weather_role.sunlight, weather.Sunlight), (effect_ground_weather_role.shelter, weather.Shelter.Map(static above => above.Depth)),
             (effect_ground_weather_role.whole, PictureCopies.WithMipmaps(weather.Whole)), (effect_ground_weather_role.whole_depth, weather.WholeDepth),
             .. weather.Surroundings.Map(static around => (effect_ground_weather_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
@@ -24,7 +24,7 @@ internal static class Grounds {
         return new() {
             time = weather.Time, surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), storm = stated.Storm.Parameters(), ground = stated.Ground.Parameters(working: Gamut.StandardRgb),
             view = Atmospheres.Upright(weather.Camera), whole = Atmospheres.Whole(weather.Camera, weather.Window), level = (float)stated.Level.Meters, steps = (uint)stated.Steps,
-            light = Lit(stated.Sun, stated.Sky),
+            light = Lit(stated.Sun, stated.Sky), shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
         };
     }
 

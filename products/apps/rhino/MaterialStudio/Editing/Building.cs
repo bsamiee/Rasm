@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
@@ -135,7 +136,7 @@ internal sealed class Building {
 
     internal static IO<Unit> Write(StudioState state, string label, Seq<(PlacedObject Placed, MaterialOverrides Overrides)> walls, IO<Unit> design) {
         FrozenDictionary<Seq<Guid>, MaterialOverrides> stated = walls.ToFrozenDictionary(static wall => wall.Placed.Path, static wall => wall.Overrides);
-        IO<Unit> edit = design >> MaterialOverrides.Edit(state.Document, walls.Map(static wall => wall.Placed).Strict(), (placed, _) => stated[placed.Path]).Map(static _ => unit);
+        IO<Unit> edit = design >> MaterialOverrides.Edit(state.Document, walls.Map(static wall => wall.Placed).Strict(), (placed, _) => stated[placed.Path], Some(ObjectModes.Ignored)).Map(static _ => unit);
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone

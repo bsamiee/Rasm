@@ -6,6 +6,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Media;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -18,7 +19,8 @@ namespace Rasm.Skia.Panels;
 public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TState : notnull {
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
-    public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
+    [Description("Takes what is dropped or pasted anywhere on the panes and no control took. SkiaReason.Unfit refuses a kind it does not take")]
+    public Option<Func<TState, DataTransfer, Fin<IO<Unit>>>> Dropped { get; init; }
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public PanelArrangement Docked { get; init; } = new(new Place.Panel());

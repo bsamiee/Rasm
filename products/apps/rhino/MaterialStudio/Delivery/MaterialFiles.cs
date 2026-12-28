@@ -57,15 +57,12 @@ internal static class MaterialFiles {
             => (name, appearance.Create(doc, Some(name)).Map(static material => (RenderContent)material), Some(appearance));
     }
 
-    internal static Fin<IO<Unit>> Dropped(StudioState state, Seq<FileSystemInfo> files)
-        => files.Traverse(static file => FilePath.From(file.FullName)).As().Map(paths => Import(state, paths));
-
     private static IO<Unit> Browse(StudioState state)
         => StockDialog.Files("Open Materials", new FileRules(FileChoice.Open) {
             Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), WeavingExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
         }, state.Document).Bind(paths => Import(state, paths));
 
-    private static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
+    internal static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
         (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
             Matches(file, DesignExtension) || Matches(file, LibraryExtension) || Matches(file, WeavingExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
         return (materials.Strict(), Weave(state)) switch {

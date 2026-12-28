@@ -83,6 +83,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
 
+    [Description("Depths of the scene in meters from beside its camera, as a host drew them for EffectChain.Sights, each with the cameras that saw it. A place among the things of a scene takes several, as no camera takes in every side")]
+    public HashMap<SceneSight, Seq<(Camera Camera, Picture Depth)>> Sights { get; init; }
+
     [Description("Sky drawn before, whose clouds shade the water and the ground of this effect")]
     internal Option<ProceduralField.SkyView> Above { get; init; }
 
@@ -210,6 +213,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             Electrons = None,
             Energy = None,
         }, level));
+
+    [Description("Depths of the scene for these looks at it, without those no host drew")]
+    internal Seq<(Camera Camera, Picture Depth)> Seen(Seq<SceneSight> sights) => sights.Choose(sight => Sights.Find(sight)).Flatten();
 
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));

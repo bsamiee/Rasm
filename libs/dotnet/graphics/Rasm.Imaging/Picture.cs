@@ -152,7 +152,7 @@ public closed class Picture : KernelResource {
     public static Picture Of(IGpuResource texture, PixelContent content) => new Image(new PixelSource.Held(texture, content));
 
     [Description("A picture larger than it should stand in memory, read a band at a time once it is drawn. Equal keys hold equal pixels. PictureFile.Deferred makes one of a file")]
-    public static Picture Of(PixelStream pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
+    public static Picture Of(PixelReader pixels, UInt128 key) => new Image(new PixelSource.Deferred(key, pixels.Content, IO.pure(pixels)));
 
     public static Picture Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));

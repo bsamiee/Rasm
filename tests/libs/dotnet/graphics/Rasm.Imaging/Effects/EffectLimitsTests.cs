@@ -49,7 +49,7 @@ public sealed class EffectLimitsTests {
     public static TheoryData<IEffect, IEffect> Limits => new() {
         { Coded(1), Coded(0) },
         { Coded(100), Coded(101) },
-        { new CodecStream { Saves = 0 }, new CodecStream { Saves = -1 } },
+        { new CodedVideo { Saves = 0 }, new CodedVideo { Saves = -1 } },
         { Bladed(3), Bladed(2) },
         { Flashed(1f), Flashed(2f) },
         { Posterize.Default with { Levels = 2 }, Posterize.Default with { Levels = 1 } },
@@ -69,7 +69,7 @@ public sealed class EffectLimitsTests {
         _ = Expect.FailedReason(Drawn(beyond).RunSafe(), ImagingReason.Range);
     }
 
-    private static CodecStream Coded(int quality) => CodecStream.Default with { Correction = CodecStream.Default.Correction with { Quality = quality } };
+    private static CodedVideo Coded(int quality) => CodedVideo.Default with { Correction = CodedVideo.Default.Correction with { Quality = quality } };
 
     private static Defocus.Uniform Bladed(int blades) => new() { Pupil = LensPupil.Round with { Iris = Iris.Round with { Blades = blades } } };
 

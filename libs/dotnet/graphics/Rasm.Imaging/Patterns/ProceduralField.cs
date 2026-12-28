@@ -169,6 +169,7 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there. Rain then falls alike on both sides of a border")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it drops show this part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
     }
 
     [Description("A picture in the light its own bright parts shed. Linear Rec.709")]
@@ -201,6 +202,7 @@ public closed record ProceduralField {
         [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
+        [Description("Meters to the first thing that stands in the way of the fall, with the camera that looks along it")] public Option<(Camera Camera, Picture Depth)> Shelter { get; init; }
         public Option<Picture> WholeDepth { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
     }
@@ -215,31 +217,11 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, ShortSideLength Band, ShortSideLength Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
-        public Option<float> Divided { get; init; }
-        public Vector2 Shift { get; init; }
-        public Vector2 Freeze { get; init; }
-        public Vector2 Heading { get; init; } = Vector2.UnitX;
-        public Vector2 Split { get; init; }
-        public Vector3 Lean { get; init; }
-        public Vector3 Follow { get; init; } = Vector3.One;
-        public float Snap { get; init; }
-        public float Tear { get; init; }
-        public float Drift { get; init; }
-        public float Torn { get; init; }
-        public float Ragged { get; init; }
-        public float Evenness { get; init; }
-        public float Joint { get; init; }
-        public float Jitter { get; init; }
-        public float Smear { get; init; }
-        public float Luma { get; init; }
-        public float Chroma { get; init; }
-        public float Stops { get; init; }
-        public float Wraps { get; init; }
-        public float Fall { get; init; }
-        public float Grain { get; init; }
-        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
-        public Vector2 Speeds { get; init; }
+    [Description("Code values of a picture damaged by the settings of a glitch, its blocks where their scatter lies at this moment")]
+    public sealed record DamagedSignal(Glitch Settings, Picture Codes, PointScatter Blocks) : ProceduralField {
+        [Description("Motion that carries blocks and strips along, with the seconds of its clip that pass in a second")]
+        public Option<(Picture Vectors, motion_field Field, float Pace)> Motion { get; init; }
+
         [Description("Gives the way from each pixel to the one it takes, in pixels right and down with 1 in the third lane, in place of the damaged picture")]
         public bool Moves { get; init; }
     }

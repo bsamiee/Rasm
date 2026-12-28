@@ -68,8 +68,9 @@ public closed record Flattening : IOperation<(GeometryBase Source, Seq<GeometryB
     private static IO<FlatShapes> Perform(Tolerances tolerances, GeometryBase source, Seq<GeometryBase> inputs, Option<double> explode, Seq<GeometryBase> markers)
         => (from token in cancelToken
             from unroller in IO.lift(() => source switch {
-                Brep brep => Fin.Succ(new Unroller(brep)),
-                Surface surface => new Unroller(surface),
+                Brep brep when brep.IsValidTopology(out _) && brep.IsValidGeometry(out _) => Fin.Succ(new Unroller(brep)),
+                Surface { IsValid: true } surface => new Unroller(surface),
+                Brep or Surface => Fault.Of(RhinoReason.Invalid, source.ObjectType),
                 var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
             })
             let curvesAt = Indexed<Curve>(markers)

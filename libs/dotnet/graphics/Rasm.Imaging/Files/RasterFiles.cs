@@ -161,7 +161,7 @@ internal static class RasterFiles {
                Standard = Some(Pixels(source, new ImageReading())).Filter(_ => expands),
            };
 
-    private static IO<PixelStream> Pixels(Source source, ImageReading reading)
+    private static IO<PixelReader> Pixels(Source source, ImageReading reading)
         => from stated in IO.lift(reading.Values ? Fin.Succ(Option<ColorEncoding>.None) : EncodingOf(source.Metadata))
            from extent in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
            let converts = !reading.Values && stated.IsNone
@@ -173,20 +173,20 @@ internal static class RasterFiles {
                : Colored(source.Declared.IfNone(source.Info.Layout.HasAlpha ? AlphaConvention.Straight : AlphaConvention.Opaque), stated.IfNone(ColorEncoding.Srgb), source.Metadata)
            let limited = !reading.Values && source.Metadata.CodePoints is { FullRange: false, MatrixCoefficients: 0 } ? Some(Expanding.Of(source.Info.Layout.BitsPerChannel)) : None
            from rows in use(() => new Rows(() => RasterDecoder.Open(PictureFile.Reader(source.Bytes), s_context, options)))
-           select PixelStream.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {
+           select PixelReader.Decoded(extent, content, source.Path, reading.Partial, (region, canvas, token) => {
                ImmutableArray<PixelDamage> damage = rows.Read(region, canvas, token);
                limited.Iter(kernel => Range(0, canvas.Height).Iter(y => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel)));
                return damage;
            }).Turned((int)source.Info.Orientation);
 
-    private static IO<PixelStream> Expanded(Source source, ImageReading reading)
+    private static IO<PixelReader> Expanded(Source source, ImageReading reading)
         => (from raster in use(() => Raster.Load<RgbaF32>(PictureFile.Reader(source.Bytes), s_context, new ReaderOptions { Hdr = new HdrDecode() }))
             from encoding in IO.lift(EncodingOf(raster.Metadata))
             from extent in IO.lift(PixelExtent.Validated(raster.Width, raster.Height))
             from frame in PixelFrame.Filled(extent, Colored(AlphaConvention.Opaque, encoding.IfNone(ColorEncoding.LinearSrgb), raster.Metadata), canvas => IO.lift(() =>
                 Range(0, canvas.Height).Iter(y => MemoryMarshal.Cast<RgbaF32, Vector4>(raster.Row(y)).CopyTo(canvas.Span.GetRowSpan(y)))))
             from judged in IO.lift(frame.Checked(source.Path, reading.Partial, Noted(raster.Metadata, source.Metadata.Warnings.Count, frame.Window)))
-            select (PixelStream)judged.Turned((int)source.Info.Orientation)).Bracket();
+            select (PixelReader)judged.Turned((int)source.Info.Orientation)).Bracket();
 
     [Description("Colors of a file, with the peak it states as their headroom where its encoding reaches past white")]
     private static PixelContent Colored(AlphaConvention alpha, ColorEncoding encoding, RasterMetadata metadata)
@@ -267,7 +267,7 @@ internal static class RasterFiles {
     private static Fin<Coder> Coding(ImageFormat format) => s_coders.TryGetValue(format, out Coder? coder) ? coder : Fault.Of(ImagingReason.Unsupported, format);
 
     internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream) {
-        PixelStream pixels = file.Format.Lossy ? Curved(file.Pixels, file.Depth) : file.Pixels;
+        PixelReader pixels = file.Format.Lossy ? Curved(file.Pixels, file.Depth) : file.Pixels;
         return file.Format == ImageFormat.Jpeg ? Sampled(file with { Pixels = pixels }, metadata, stream)
             : IO.lift(Coding(file.Format)).Bind(coder => (file.Depth.Levels.IsNone, file.Depth == OutputDepth.UInt8, file.Alpha && file.Format.Holds.HasFlag(ImageFacts.Alpha)) switch {
                 (true, _, _) => Typed<RgbF32>(coder, OutputDepth.Float32, alpha: false),
@@ -289,12 +289,12 @@ internal static class RasterFiles {
     }
 
     [Description("Light as a lossy file stores it, as even steps of light band: by the sRGB curve in 8 bits, and by PQ in more, where 1 shows at the white BT.2408 states")]
-    private static PixelStream Curved(PixelStream pixels, OutputDepth depth) {
+    private static PixelReader Curved(PixelReader pixels, OutputDepth depth) {
         return pixels.Content.Encoding.Filter(static encoding => encoding.Transfer is Transfer.Linear).Map(static encoding => encoding.Gamut).Match(
             Some: gamut => depth == OutputDepth.UInt8 ? pixels.Converted(new ColorEncoding(gamut, Transfer.Gamma.Srgb)) : Bright(gamut, gamut.Cicp.IsSome ? gamut : Gamut.Rec2020),
             None: () => pixels);
 
-        PixelStream Bright(Gamut working, Gamut stored) {
+        PixelReader Bright(Gamut working, Gamut stored) {
             (Matrix4x4 primaries, Func<Vector3, Vector3> signal) = (working.MatrixTo(stored), Transfer.Pq.High.Response(stored).Signal);
             PixelContent content = new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(stored, Transfer.Pq.High));
             return pixels with {
@@ -305,12 +305,12 @@ internal static class RasterFiles {
     }
 
     [Description("A file its format writes only from every pixel at once")]
-    private static IO<Unit> Whole<TPixel>(PixelStream pixels, OutputDepth depth, FormatInfo format, WriterOptions options, Func<RasterMetadata, Fin<RasterMetadata>> tag,
+    private static IO<Unit> Whole<TPixel>(PixelReader pixels, OutputDepth depth, FormatInfo format, WriterOptions options, Func<RasterMetadata, Fin<RasterMetadata>> tag,
         FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixelType<TPixel> {
-        (PixelStream metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
+        (PixelReader metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
         return (from raster in use(() => Raster.Create<TPixel>(pixels.Extent.Width, pixels.Extent.Height, s_context))
                 from described in IO.lift(tag(raster.Metadata))
-                from filled in PixelStream.Bands(Seq(metered), 1, (_, band, frame) => Filled(raster, frame, band, 0, depth))
+                from filled in PixelReader.Bands(Seq(metered), 1, (_, band, frame) => Filled(raster, frame, band, 0, depth))
                 from levels in levelled
                 from saved in IO.lift(environment => {
                     described.Hdr = Levels(levels).ValueUnsafe();
@@ -321,9 +321,9 @@ internal static class RasterFiles {
     }
 
     [Description("A file written as its rows are read. Light levels stand before the rows in a PNG, so they are put there at the end, or from a first reading where the stream cannot go back")]
-    private static IO<Unit> Streamed<TPixel>(PixelStream pixels, OutputDepth depth, FormatInfo format, WriterOptions options, RasterMetadata described,
+    private static IO<Unit> Streamed<TPixel>(PixelReader pixels, OutputDepth depth, FormatInfo format, WriterOptions options, RasterMetadata described,
         FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixelType<TPixel> {
-        (PixelStream metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
+        (PixelReader metered, IO<FileMetadata> levelled) = pixels.Metered(metadata);
         return (ReferenceEquals(metered, pixels), stream is { CanRead: true, CanSeek: true }) switch {
             (true, _) => Encoded(pixels, metadata),
             (_, true) => from start in IO.lift(() => stream.Position)
@@ -331,16 +331,16 @@ internal static class RasterFiles {
                          from levels in levelled
                          from restated in IO.lift(() => Levels(levels).Iter(held => Restated(stream, start, held)))
                          select restated,
-            (_, false) => from read in PixelStream.Bands(Seq(metered), 1, static (_, _, _) => unitIO)
+            (_, false) => from read in PixelReader.Bands(Seq(metered), 1, static (_, _, _) => unitIO)
                           from levels in levelled
                           from encoded in Encoded(pixels, levels)
                           select encoded,
         };
 
-        IO<Unit> Encoded(PixelStream source, FileMetadata levels)
+        IO<Unit> Encoded(PixelReader source, FileMetadata levels)
             => (from stated in IO.lift(() => { described.Hdr = Levels(levels).ValueUnsafe(); })
                 from encoder in use(() => RasterEncoder.Create<TPixel>(stream, format, source.Extent.Width, source.Extent.Height, options, described, s_context))
-                from rows in PixelStream.Bands(Seq(source), 1, (_, band, frame) =>
+                from rows in PixelReader.Bands(Seq(source), 1, (_, band, frame) =>
                     (from raster in use(() => Raster.Create<TPixel>(source.Extent.Width, band.Bottom - band.Top, s_context))
                      from filled in Filled(raster, frame, band, band.Top, depth)
                      from sent in IO.liftVAsync(environment => encoder.WriteRowsAsync(raster, raster.Height, environment.Token).ToUnit())
@@ -392,7 +392,7 @@ internal static class RasterFiles {
                 image.Metadata.IccProfile = described.IccProfile.IsEmpty ? null : new IccProfile(described.IccProfile.ToArray());
                 metadata.Density.Iter(density => (image.Metadata.HorizontalResolution, image.Metadata.VerticalResolution) = (density, density));
             })
-            from filled in PixelStream.Bands(Seq(file.Pixels), 1, (_, band, frame) => IO.lift(environment => ignore(Parallel.For(band.Top, band.Bottom,
+            from filled in PixelReader.Bands(Seq(file.Pixels), 1, (_, band, frame) => IO.lift(environment => ignore(Parallel.For(band.Top, band.Bottom,
                 new ParallelOptions { CancellationToken = environment.Token }, y => Stored(frame, y, OutputDepth.UInt8, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span))))))
             from saved in IO.liftAsync(environment => image.SaveAsync(stream, new SixLabors.ImageSharp.Formats.Jpeg.JpegEncoder { Quality = file.Quality, ColorType = file.Color.Type }, environment.Token).ToUnit())
             select saved).Bracket();
@@ -413,11 +413,11 @@ internal static class RasterFiles {
             })
             select written).Bracket();
 
-    private static IO<Raster<RgbaF32>> Held(PixelStream pixels, ColorEncoding encoding, FileMetadata metadata)
+    private static IO<Raster<RgbaF32>> Held(PixelReader pixels, ColorEncoding encoding, FileMetadata metadata)
         => from raster in use(() => Raster.Create<RgbaF32>(pixels.Extent.Width, pixels.Extent.Height, s_context))
            from described in IO.lift(Described(raster.Metadata, metadata, pixels.Content.Encoded(encoding),
                static (held, created) => held.Transfer is Transfer.Linear ? Option<IccProfile>.None : Profiled(held, created)))
-           from filled in PixelStream.Bands(Seq(pixels), 1, (_, band, frame) => IO.lift(frame.Converted(encoding)).Bind(converted => Filled(raster, converted, band, 0, OutputDepth.Float32)))
+           from filled in PixelReader.Bands(Seq(pixels), 1, (_, band, frame) => IO.lift(frame.Converted(encoding)).Bind(converted => Filled(raster, converted, band, 0, OutputDepth.Float32)))
            from tagged in IO.lift(() => {
                described.ColorSpace = encoding.Transfer is Transfer.Linear ? ColorSpaceHint.Linear : ColorSpaceHint.Unknown;
                described.Primaries = Primaries(encoding.Gamut);

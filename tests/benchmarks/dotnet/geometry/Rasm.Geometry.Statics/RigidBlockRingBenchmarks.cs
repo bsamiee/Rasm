@@ -54,7 +54,7 @@ public class RigidBlockRingBenchmarks {
     }
 
     [Benchmark]
-    public (Option<ThrustLine> Least, Option<ThrustLine> Greatest) Solve() => DigestValidator.Required(_ring).Range().ThrowIfFail();
+    public (Option<ThrustLine> Least, Option<ThrustLine> Greatest) Solve() => DigestValidator.Required(_ring).Range(token: CancellationToken.None).ThrowIfFail();
 
     private static double Moment(Complex at, Complex force) => (Complex.Conjugate(at) * force).Imaginary;
 }

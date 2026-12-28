@@ -20,7 +20,7 @@ public class ShotBenchmarks {
 
     private static readonly EffectContext s_print = new(PixelExtent.Validated(1280, 720).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb);
 
-    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodecStream.PacketLoss with { Clip = new Clip("dancer.mov") }).ThrowIfFail();
+    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.PacketLoss with { Clip = new Clip("dancer.mov") }).ThrowIfFail();
     private readonly EffectFiles _files = EffectFiles.Create();
     private MetalRenderer? _renderer;
     private Seq<Picture> _street;

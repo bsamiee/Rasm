@@ -376,7 +376,7 @@ public sealed class PixelFrame {
 
     // --- [COPIES]
 
-    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelStream)this).Save(path, depth, metadata);
+    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelReader)this).Save(path, depth, metadata);
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyRows(0, canvas[..(Extent.Width * Extent.Height)], alpha);
 
@@ -491,7 +491,7 @@ public closed record PixelSource {
     public sealed record Held(IGpuResource Resource, PixelContent Content) : PixelSource;
 
     [Description("Pixels known by a key, opened once a picture of them is drawn and read a band at a time. Equal keys hold equal pixels. What they are read from closes with the scope they are opened in")]
-    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelStream> Opened) : PixelSource;
+    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelReader> Opened) : PixelSource;
 }
 
 public sealed record LevelRange(float Low, float High);

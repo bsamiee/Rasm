@@ -15,7 +15,7 @@ namespace Rasm.Metal.Passes;
 internal static class Storms {
     internal static PlannedOperation Stated(ProceduralField.Weather weather)
         => PlannedOperation.Of(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), effect_precipitation_role.picture, [
-            (effect_precipitation_role.scene, weather.Scene), (effect_precipitation_role.depth, weather.Depth), (effect_precipitation_role.whole, PictureCopies.WithMipmaps(weather.Whole)),
+            (effect_precipitation_role.scene, weather.Scene), (effect_precipitation_role.depth, weather.Depth), (effect_precipitation_role.shelter, weather.Shelter.Map(static above => above.Depth)), (effect_precipitation_role.whole, PictureCopies.WithMipmaps(weather.Whole)),
             .. weather.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
 
@@ -30,6 +30,7 @@ internal static class Storms {
             time = weather.Time, storm = weather.Settings.Storm.Parameters(), look = weather.Settings.Look.Parameters(working: Gamut.StandardRgb),
             lamps = pins.Of<metal_light>(weather.Settings.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)weather.Settings.Lamps.Count,
             surroundings = Atmospheres.Around(weather.Surroundings.Map(static around => around.Environment)), travel = Atmospheres.Upright(weather.Settings.Travel), view = Atmospheres.Upright(weather.Camera), whole = Atmospheres.Whole(weather.Camera, weather.Window),
+            shelter = weather.Shelter.Map(static above => Atmospheres.Upright(above.Camera)).IfNone(default(shading_camera_view)),
         };
     }
 

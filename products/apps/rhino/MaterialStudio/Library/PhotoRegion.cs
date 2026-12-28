@@ -90,7 +90,7 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
             from picture in IO.lift(MaterialSampling.Shown(pixels))
             select new Photo(file, pixels, new ImageSource.Still(picture))).OffMainThread;
 
-    private static Fin<PixelStream> Small(PixelStream whole) {
+    private static Fin<PixelReader> Small(PixelReader whole) {
         double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));
         return PixelExtent.Validated(int.Max(1, (int)(share * whole.Extent.Width)), int.Max(1, (int)(share * whole.Extent.Height)))
             .Bind(size => whole.Converted(ColorEncoding.Linear(Gamut.StandardRgb)).Reduced(size));

@@ -11,10 +11,10 @@ namespace Rasm.Imaging.Benchmarks.Files;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
-public class PixelStreamBenchmarks {
+public class PixelReaderBenchmarks {
     private const int LongSide = 480;
 
-    private PixelStream? _reduced;
+    private PixelReader? _reduced;
     private ulong _expected;
 
     [ParamsAllValues]
@@ -27,7 +27,7 @@ public class PixelStreamBenchmarks {
     public void Prepare() {
         PixelFrame full = Plates.Hdr(Plates.Extent(Size), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb)));
         PixelExtent size = full.Extent.Fitted(PixelExtent.Validated(LongSide, LongSide).ThrowIfFail());
-        _reduced = ((PixelStream)full).Reduced(size, Averaged).ThrowIfFail();
+        _reduced = ((PixelReader)full).Reduced(size, Averaged).ThrowIfFail();
         PixelFrame read = Reduced();
         DigestValidator.RequireEqual(nameof(Reduced), size, read.Extent);
         DigestValidator.Require(nameof(Averaged), !Averaged || Vector4.Distance(full.Mean, read.Mean) <= 1e-3f * full.Mean.Length());
@@ -36,7 +36,7 @@ public class PixelStreamBenchmarks {
 
     [Benchmark]
     public PixelFrame Reduced() {
-        PixelStream stream = DigestValidator.Required(_reduced);
+        PixelReader stream = DigestValidator.Required(_reduced);
         return stream.Read(stream.Window).Run();
     }
 

@@ -32,7 +32,7 @@ public closed record LitRelief {
     internal Option<Picture> Normals(Picture light, float pixel, EffectContext context)
         => this switch {
             Raised(var height) { Softness: var softness } => Turned(new Picture.Filtered(
-                Even(Coverage.ProjectedLevel(light, Gamut.StandardRgb.Luminance, [new ColorTransform.Affine(Matrix4x4.CreateScale(pixel * height))]), pixel * softness),
+                Even(CoverageSource.ProjectedLevel(light, Gamut.StandardRgb.Luminance, [new ColorTransform.Affine(Matrix4x4.CreateScale(pixel * height))]), pixel * softness),
                 new ImageFilter.ReliefMap(s_texels, new ReliefMeasure.Normals())), Matrix4x4.Identity),
             Scene => from normals in context.Guide(PlaneRole.Normal)
                      from camera in context.Camera

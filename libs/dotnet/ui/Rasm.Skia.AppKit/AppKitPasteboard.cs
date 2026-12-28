@@ -103,7 +103,10 @@ public static class AppKitPasteboard {
     private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
     private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
 
-    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType];
+    private static string PngType => Named(NSPasteboardType.Png.GetConstant());
+    private static string TiffType => Named(NSPasteboardType.Tiff.GetConstant());
+
+    internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType, PngType, TiffType];
 
     internal static bool IsText(string kind) => string.Equals(kind, TextType, StringComparison.Ordinal);
 
@@ -115,7 +118,7 @@ public static class AppKitPasteboard {
         => DataTransfer.Read(Optional(board.GetStringForType(DataTransfer.Format)))
             || ReadFiles(board)
             || ReadColor(board)
-            || Text(board).Map(static DataTransfer (text) => text);
+            || DataTransfer.Read(Text(board), () => ReadPicture(board));
 
     internal static Option<string> Text(NSPasteboard board) => Optional(board.GetStringForType(TextType));
 
@@ -135,6 +138,14 @@ public static class AppKitPasteboard {
         if (board.GetAvailableTypeFromArray([ColorType]) is null) return None;
         using NSColor? color = NSColor.FromPasteboard(board);
         return Optional(color).Bind(AppKitAppearance.Tone).Map(static DataTransfer (tone) => tone);
+    }
+
+    private static Option<SKData> ReadPicture(NSPasteboard board) {
+        if (board.GetAvailableTypeFromArray([PngType, TiffType]) is not { } type) return None;
+        using NSData? data = board.GetDataForType(type);
+        using NSBitmapImageRep? bitmap = data is null || string.Equals(type, PngType, StringComparison.Ordinal) ? null : new(data);
+        using NSData? encoded = bitmap?.RepresentationUsingTypeProperties(NSBitmapImageFileType.Png);
+        return Optional(encoded ?? data).Map(static held => SKData.CreateCopy(held.Bytes, (ulong)held.Length));
     }
 
     // --- [WRITING]
@@ -159,6 +170,7 @@ public static class AppKitPasteboard {
             Seq<Seq<Key>> => Item(static _ => true),
             string text => Item(item => item.SetStringForType(text, TextType)),
             Unicolour color => Item(item => Colored(item, color)),
+            SKData picture => Item(item => Pictured(item, picture)),
         }).Run();
 
         Fin<Unit> Item(Func<NSPasteboardItem, bool> fill) {
@@ -172,6 +184,11 @@ public static class AppKitPasteboard {
             } finally {
                 urls.Iter(static url => url.Dispose());
             }
+        }
+
+        static bool Pictured(NSPasteboardItem item, SKData picture) {
+            using NSData data = NSData.FromArray(picture.ToArray());
+            return item.SetDataForType(data, PngType);
         }
 
         static bool Colored(NSPasteboardItem item, Unicolour color) {

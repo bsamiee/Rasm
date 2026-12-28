@@ -59,20 +59,20 @@ public sealed record MaterialExr : MaterialFormat {
         => from planes in toSeq(maps.Planes) switch {
             [] => from property in maps.Values.Properties.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(maps)))
                   from texel in PixelFrame.Row([maps.Values.Texel.Values(property)], new PixelContent.Values())
-                  select Seq((Property: property, Pixels: (PixelStream)texel, Range: Option<LaneRange>.None)),
+                  select Seq((Property: property, Pixels: (PixelReader)texel, Range: Option<LaneRange>.None)),
             var held => Fin.Succ(held.Map(static plane => (plane.Property, Pixels: plane.Stream, Range: Some(plane.Range))).Strict()),
         }
            select Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin };
 
     [Description("Writes planes as a caller forms them, holding one band of rows at a time. A range that is known is stated, so whoever opens the file need not find it")]
-    public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(MaterialProperty Property, PixelStream Pixels, Option<LaneRange> Range)> planes)
+    public IO<Unit> Write(Stream stream, MapPlacement placement, MaterialValues constants, Seq<(MaterialProperty Property, PixelReader Pixels, Option<LaneRange> Range)> planes)
         => from extent in IO.lift(planes.Head.Map(static plane => plane.Pixels.Extent).ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes))))
            let fields = Stated(Map<string, string>(), placement, placement.Pitched(extent), constants.Omitted(planes.Map(static plane => plane.Property)))
            from written in Image(planes, fields).Write(FileMetadata.Empty, stream)
            select written;
 
-    private PictureFile.Exr Image(Seq<(MaterialProperty Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
-        => new(planes.Map(static plane => new ExrLayer<PixelStream>(plane.Property.Exchange, plane.Pixels, Layout(plane.Property.Channel))).Strict(),
+    private PictureFile.Exr Image(Seq<(MaterialProperty Property, PixelReader Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
+        => new(planes.Map(static plane => new ExrLayer<PixelReader>(plane.Property.Exchange, plane.Pixels, Layout(plane.Property.Channel))).Strict(),
             OutputDepth.Float32, Compression, Multipart) {
             Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value).AddOrUpdate(RangesAttribute, Ranges(planes.Choose(static plane => plane.Range.Map(range => (plane.Property.Channel, range))))),
         };
@@ -194,7 +194,7 @@ public sealed record MaterialExr : MaterialFormat {
             file.Read(toSeq(part).Map(static layer => (layer.Plane, Layout(layer.Channel)))).Map(frames =>
                 toSeq(part.Zip(frames, static (layer, pixels) => PropertyPlane.Of(layer.Channel.Property, pixels))).Strict())).Map(static planes => planes.Flatten().Strict());
 
-    private static Seq<PropertyPlane> Mapped(MappedLanes lanes, Seq<MaterialChannel> channels, PixelStream shape, Map<string, string> fields) {
+    private static Seq<PropertyPlane> Mapped(MappedLanes lanes, Seq<MaterialChannel> channels, PixelReader shape, Map<string, string> fields) {
         FrozenDictionary<string, ImmutableArray<float>> ranges = fields.Find(RangesAttribute).Bind(static text => Decoded<ImmutableArray<float>>(text).ToOption())
             .IfNone([]).ToFrozenDictionary(StringComparer.Ordinal);
         return [.. channels.AsParallel().Select(channel => lanes.Plane(channel, shape.Extent, shape.Window,

@@ -155,11 +155,11 @@ internal static class TiffFiles {
             Pages = IO.lift(() => (int)tiff.NumberOfDirectories()),
         };
 
-        IO<PixelStream> Streamed(ImageReading reading)
+        IO<PixelReader> Streamed(ImageReading reading)
             => IO.lift(Pixels(tiff, path, reading)).Bind(held => held.Match(Some: IO.pure, None: () => Converted(reading)))
                 | @catch(static error => error.HasReason(ImagingReason.Unsupported) || error.HasReason(ImagingReason.Refused), _ => Converted(reading));
 
-        IO<PixelStream> Converted(ImageReading reading)
+        IO<PixelReader> Converted(ImageReading reading)
             => RasterFiles.Image(bytes, path, Some(AlphaSample(tiff, tiff.Field(TiffTag.SAMPLESPERPIXEL)).IsSome ? AlphaConvention.Straight : AlphaConvention.Opaque), new Egami.Formats.Tiff.TiffReaderOptions { Page = page })
                 .Bind(converted => converted.Pixels(reading));
     }
@@ -198,14 +198,14 @@ internal static class TiffFiles {
                 .Map(held => (samples - extras.Length + held.Index, held.Kind is ExtraSample.ASSOCALPHA ? AlphaConvention.Associated : AlphaConvention.Straight))
             : None;
 
-    private static Fin<Option<PixelStream>> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
+    private static Fin<Option<PixelReader>> Pixels(Tiff tiff, string path, ImageReading reading, Option<int> plate = default)
         => from layout in TiffLayout.Of(tiff, path, reading.Values || plate.IsSome, plate)
            let format = (SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT)
            let bits = tiff.Field(TiffTag.BITSPERSAMPLE)
            from decode in Optional(Decoder(format, bits)).ToFin(Fault.Of(ImagingReason.Unsupported, (path, format, bits)))
            let content = reading.Values || plate.IsSome ? Some<PixelContent>(new PixelContent.Values())
                : EncodingOf(tiff).Map<PixelContent>(held => new PixelContent.Colors(layout.Alpha, Some(held)))
-           select content.Map(held => PixelStream.Decoded(layout.Extent, held, path, reading.Partial, (region, canvas, token) => layout.Read(tiff, region, canvas, decode, token))
+           select content.Map(held => PixelReader.Decoded(layout.Extent, held, path, reading.Partial, (region, canvas, token) => layout.Read(tiff, region, canvas, decode, token))
                .Turned(tiff.Field(TiffTag.ORIENTATION)));
 
     private static Action<ReadOnlySpan<byte>, Span<float>>? Decoder(SampleFormat format, int bits)
@@ -250,7 +250,7 @@ internal static class TiffFiles {
         string names = Latin1(string.Concat(file.Plates.Map(static plate => $"{plate.Ink}\0")));
         return from stated in IO.lift(file.Plates.Traverse(static plate => Fault.Unless(plate.Ink.Length > 0 && !plate.Ink.Contains('\0', StringComparison.Ordinal),
                    ImagingReason.Malformed, plate.Ink)).As())
-               from canvas in IO.lift(PixelStream.Canvas(file.Plates.Map(static plate => plate.Coverage)))
+               from canvas in IO.lift(PixelReader.Canvas(file.Plates.Map(static plate => plate.Coverage)))
                from written in Strips(stream, file.Plates.Map(static plate => plate.Coverage).Strict(), file.Depth, file.Plates.Count, metadata, [
                    (TiffTag.PHOTOMETRIC, [Photometric.SEPARATED]),
                    (TiffTag.INKSET, [file.Plates.Map(static plate => plate.Ink).AsEnumerable().SequenceEqual(s_process, StringComparer.OrdinalIgnoreCase) ? InkSet.CMYK : InkSet.MULTIINK]),
@@ -294,7 +294,7 @@ internal static class TiffFiles {
     private static string Latin1(string text) => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text));
 
     internal static IO<Unit> Strips(
-        Stream stream, Seq<PixelStream> pixels, OutputDepth depth, int channels, FileMetadata metadata,
+        Stream stream, Seq<PixelReader> pixels, OutputDepth depth, int channels, FileMetadata metadata,
         Seq<(TiffTag Tag, object[] Values)> fields, BitMiracle.LibTiff.Classic.Compression compression = ADOBE_DEFLATE, long beside = 0L) {
         PixelExtent extent = pixels[0].Extent;
         bool plates = pixels.Count > 1;
@@ -330,7 +330,7 @@ internal static class TiffFiles {
                 let rows = (int)long.Clamp((1 << 18) / line, 1, extent.Height)
                 let strips = (int)(((long)extent.Height + rows - 1) / rows)
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
-                from written in PixelStream.Strips(pixels, rows,
+                from written in PixelReader.Strips(pixels, rows,
                     (_, strip, frame, destination) => {
                         using Stream coded = stated is ADOBE_DEFLATE ? new ZLibStream(destination.AsStream(), CompressionLevel.Optimal) : destination.AsStream();
                         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(extent.Width * lanes));

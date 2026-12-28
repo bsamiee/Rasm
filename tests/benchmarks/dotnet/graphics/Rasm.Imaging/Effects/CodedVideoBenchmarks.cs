@@ -11,12 +11,12 @@ namespace Rasm.Imaging.Benchmarks.Effects;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Effects")]
-public class CodecStreamBenchmarks {
+public class CodedVideoBenchmarks {
     private const double Rate = 24d;
 
     private static readonly EffectContext s_print = new(PixelExtent.Reference, Gamut.StandardRgb, DisplayDevice.Srgb);
     private readonly EffectFiles _files = EffectFiles.Create();
-    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodecStream.Datamosh).ThrowIfFail();
+    private readonly EffectChain _chain = EffectCatalog.Standard.Chain(CodedVideo.Datamosh).ThrowIfFail();
     private readonly Picture _input = new Picture.Frame();
 
     [Params(240, 960, 3_840, 15_360)]

@@ -66,7 +66,7 @@ public closed record StreamFrame(Picture Picture) : ProceduralField {
 }
 
 [Description("Picture of a coded stream, given to its encoder in display code values")]
-public sealed record CodedFrame(CodecStream Settings, Picture Picture) : StreamFrame(Picture) {
+public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFrame(Picture) {
     [Description("Motion of the picture, which the encoder codes it by")]
     public Option<(Picture Vectors, motion_field Field)> Motion { get; init; }
 
@@ -79,9 +79,9 @@ public sealed record CodedFrame(CodecStream Settings, Picture Picture) : StreamF
     public HashSeed Seed { get; init; }
 }
 
-public sealed partial record CodecStream : IEffect<CodecStream> {
+public sealed partial record CodedVideo : IEffect<CodedVideo> {
     [Description("A still saved as a JPEG file once, with every line it has")]
-    internal static CodecStream SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ratio420 } };
+    internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ratio420 } };
 
     [Description("Clip whose motion carries what was shown, in place of the picture's own")]
     public Option<Clip> Clip { get; init; }
@@ -154,9 +154,9 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
 
         NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
 
-        Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
+        Fin<(CodedVideo State, Picture Picture, EffectContext Context)> Signal(int at)
             => context.Ahead(first + at, Some(size)).Map(held => (
-                (CodecStream)held.State,
+                (CodedVideo)held.State,
                 Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, held.Context.Codes.Encode), held.Context.Extent, size),
                 held.Context));
     }

@@ -31,9 +31,9 @@ public enum FrameLayerKind {
 }
 
 [Description("One layer made of a channel of a frame, read a part at a time")]
-public sealed record FrameLayer(RenderChannel.Standard Source, FrameLayerKind Kind, ExrLayer<PixelStream> Layer) {
+public sealed record FrameLayer(RenderChannel.Standard Source, FrameLayerKind Kind, ExrLayer<PixelReader> Layer) {
     [Description("Its colors in another encoding. Numbers stay as they are")]
-    public PixelStream Converted(ColorEncoding encoding) => Layer.Pixels.Content is PixelContent.Colors ? Layer.Pixels.Converted(encoding) : Layer.Pixels;
+    public PixelReader Converted(ColorEncoding encoding) => Layer.Pixels.Content is PixelContent.Colors ? Layer.Pixels.Converted(encoding) : Layer.Pixels;
 }
 
 [Description("Which channels of a frame become layers beside its picture, and how a file names and states them")]
@@ -93,7 +93,7 @@ public sealed record FrameLayers {
         Option<RenderGuide> role = toSeq(RenderGuide.Items).Find(guide => guide.Channel == channel);
         float meters = (float)LengthUnit.Scale(full.Unit, in LengthUnit.Meters);
         return from stream in frame.Stream(channel, content)
-               let plane = PixelStream.Together(stream.Extent, window, [content], region => stream.Read(region).Map(static part => Seq(part)))[0]
+               let plane = PixelReader.Together(stream.Extent, window, [content], region => stream.Read(region).Map(static part => Seq(part)))[0]
                from identities in owners.IsEmpty
                    ? IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>())
                    : Present(plane).Bind(present => IO.lift(() => Identified(doc, working, owners, present)).OnMainThread)
@@ -117,9 +117,9 @@ public sealed record FrameLayers {
         }
     }
 
-    private static Fin<ExrLayer<PixelStream>> Streamed(PixelStream plane, Gamut working, ExrLayer<Picture> layer, Func<PixelFrame, Fin<Picture>> picture) {
+    private static Fin<ExrLayer<PixelReader>> Streamed(PixelReader plane, Gamut working, ExrLayer<Picture> layer, Func<PixelFrame, Fin<Picture>> picture) {
         PixelContent content = layer.Pixels is Picture.Image ? plane.Content : layer.Pixels.Content.Encoded(ColorEncoding.Linear(working));
-        PixelStream drawn = layer.Pixels is Picture.Image ? plane : plane with {
+        PixelReader drawn = layer.Pixels is Picture.Image ? plane : plane with {
             Content = content,
             Read = region => from part in plane.Read(region)
                              from pass in IO.lift(picture(part))
@@ -154,7 +154,7 @@ public sealed record FrameLayers {
         }
     }
 
-    private static IO<bool[]> Present(PixelStream ids) {
+    private static IO<bool[]> Present(PixelReader ids) {
         int rows = int.Max(1, (1 << 24) / ids.Window.Width);
         return IO.lift(static () => new bool[ushort.MaxValue + 1]).Bind(present =>
             Enumerable.Sequence(ids.Window.Top, ids.Window.Bottom - 1, rows).IterM(top =>

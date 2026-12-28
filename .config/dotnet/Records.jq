@@ -5,7 +5,8 @@ def pairs: split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (
 (.records | INDEX(.name)) as $records
 | (.enumerations | INDEX(.name)) as $enumerations
 | ($types | split("\n") | map(select(. != "") | split(" "))) as $named
-| ($named | map(select(.[2] != "none") | {key: .[0], value: .[1]}) | from_entries) as $types
+| ($named | map(select(.[2] != "name") | {key: .[0], value: .[1]}) | from_entries) as $types
+| ($named | map(select(.[2] == "name") | {key: .[0], value: (.[1] | split(".") | last)}) | from_entries) as $renamed
 | ($headers | pairs | map({key: .value, value: .key}) | from_entries) as $spaces
 | ($homes | split("\n") | map(capture("^(?<path>.*):\\} (?<key>\\w+);$") | {key, value: $spaces[.path]}) | from_entries) as $spaces
 
@@ -19,7 +20,7 @@ def spoken: gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:];
 
 def plain: sub("^(imaging|effect|shading|metal|simulation)_"; ""; "i") | sub("_parameters$"; "");
 
-def bare: plain as $name | ($name | sub("_code$"; "") | pascal) as $short | if ($name | endswith("_code")) and any($records[]; .name | plain | pascal == $short) then $name | pascal else $short end;
+def bare: $renamed[.] // (plain as $name | ($name | sub("_code$"; "") | pascal) as $short | if ($name | endswith("_code")) and any($records[]; .name | plain | pascal == $short) then $name | pascal else $short end);
 
 def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan("[A-Z][^A-Z]*")][-1]) + . else . end;
 
@@ -262,7 +263,7 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
 (def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
-    reduce ($records[] | select((.presets // []) != [] or (.name | IN($named[] | select(.[2] == "none") | .[0]))) | .name) as $name ({}; authored($name))) as $authored
+    reduce ($records[] | select((.presets // []) != [] or (.name | in($renamed))) | .name) as $name ({}; authored($name))) as $authored
 | [$records[] | select($space != $namespace and $authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | def settled($name): if has($name) or $types[$name] != null then . else reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; settled($part)) | . as $firsts
       | .[$name] = ($records[$name] | . as $record | [texts($firsts; .presets[0] // {values: {}} | unrolled($record); "")] | map({key: .name, value: .text}) | from_entries) end;

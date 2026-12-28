@@ -1,9 +1,10 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Xunit;
 
 namespace Rasm.Materials.Tests;
+
+using UnitsNet;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -12,6 +12,7 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Controls.Forms;
@@ -190,7 +191,7 @@ internal sealed record FieldControls {
             Seq<Seq<Key>> paths => Held(paths.Head.Bind(static path => path.Last).Bind(key => offered.Find(item => identity(item) == key) || Own(key).Filter(_ => offered.IsEmpty))),
             string text => Read(text.Trim()),
             Unicolour color => Held(Own(color)),
-            null or Seq<FileSystemInfo> => Fault.Of(SkiaReason.Unfit, transfer),
+            null or Seq<FileSystemInfo> or SKData => Fault.Of(SkiaReason.Unfit, transfer),
         };
 
         static Option<T> Own<TValue>(TValue value) where TValue : notnull => value is T held ? Some(held) : None;

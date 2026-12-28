@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Rasm.Editing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -7,10 +8,13 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
 using Rhino;
+using Rhino.Render;
 using SkiaSharp;
 
 namespace MaterialStudio.Library;
@@ -18,7 +22,9 @@ namespace MaterialStudio.Library;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record SavedDesign(string Text) {
+    public bool IsPhysical { get; init; }
     public Option<string> Folder { get; init; }
+    public HashMap<string, string> Pictures { get; init; }
     public Option<PictureAppearance> Look { get; init; }
     public Option<string> Picture { get; init; }
 }
@@ -67,17 +73,49 @@ internal static class SavedDesigns {
     internal static Fin<MaterialDesign> Read(PresetEntry<SavedDesign> preset)
         => from saved in preset.Value
            from design in MaterialDesign.From(saved.Text)
-           select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)
-               .Map(design.At).IfNone(design);
+           select (Shared(preset).Map(static folder => folder.To()) || saved.Folder).Map(design.At).IfNone(design);
 
-    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<PictureAppearance> Look, Option<string> Picture) seen, PresetLocation to)
-        => from saved in to is PresetLocation.Shared { Folder: var folder } ? Gathered(design, name, folder)
-               : IO.pure(new SavedDesign(design.To()) { Folder = design.Origin })
+    private static Option<FolderPath> Shared(PresetEntry<SavedDesign> preset) => preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder) : None);
+
+    internal static IO<(PhysicalMaterial Surface, uint Hash)> Opened(RhinoDoc doc, PresetEntry<SavedDesign> preset, SavedDesign saved)
+        => (from content in Contents.Pending(Contents.Create(doc, new ContentSource.Xml(Shared(preset).Map(folder => Placed(saved, folder)).IfNone(saved.Text))))
+            from material in IO.lift(() => Conversions.Cast<RenderMaterial>(content, preset.Name))
+            from surface in PhysicalMaterial.Read(material)
+            select (Surface: surface, Hash: material.RenderHash)).Bracket().OnMainThread;
+
+    internal static IO<Unit> Keep(RhinoDoc doc, MaterialAppearance appearance, string name, (Option<PictureAppearance> Look, Option<string> Picture) seen, PresetLocation to)
+        => from saved in (appearance, to) switch {
+            (MaterialFinish { Design: var design }, PresetLocation.Shared { Folder: var folder }) =>
+                from moved in Gathered(design.Images.Map(static image => image.Path), name, folder)
+                from placed in IO.lift(design.Relocated(folder.To(), path => moved.Find(path).Map(static file => file.To()).IfNone(path)))
+                select new SavedDesign(placed.To()),
+            (MaterialFinish { Design: var design }, _) => IO.pure(new SavedDesign(design.To()) { Folder = design.Origin }),
+            (PhysicalMaterial surface, PresetLocation.Shared { Folder: var folder }) =>
+                from stated in Stated(doc, surface)
+                from moved in Gathered(surface.Textures.Choose(static map => map.File).Map(static file => file.To()), name, folder)
+                select stated with {
+                    Pictures = toHashMap(Words(XDocument.Parse(stated.Text)).Map(static word => word.Value).Distinct().Choose(path =>
+                        FilePath.From(path).ToOption().Bind(file => moved.Find(file.To())).Bind(file => folder.RelativeKey(file).ToOption()).Map(key => (path, key)))),
+                },
+            (PhysicalMaterial surface, _) => Stated(doc, surface),
+            _ => IO.fail<SavedDesign>(Fault.Of(RhinoReason.Unsupported, name)),
+        }
            from added in Library.Add(Some(doc), name, to, saved with { Look = seen.Look, Picture = seen.Picture }, Some($"Keep {name}"))
            select unit;
 
-    private static IO<SavedDesign> Gathered(MaterialDesign design, string name, FolderPath folder)
-        => from pictures in IO.lift(design.Images.Map(static image => image.Path).Filter(static path => path.Length > 0).Distinct().Map(static (path, index) => (Path: path, Index: index)).Traverse(row =>
+    private static IO<SavedDesign> Stated(RhinoDoc doc, PhysicalMaterial surface)
+        => Contents.Pending(surface.Create(doc)).Map(static content => new SavedDesign(content.Xml) { IsPhysical = true }).Bracket().OnMainThread;
+
+    private static Seq<XText> Words(XDocument content) => toSeq(content.DescendantNodes().OfType<XText>()).Strict();
+
+    private static string Placed(SavedDesign saved, FolderPath folder) {
+        XDocument content = XDocument.Parse(saved.Text);
+        _ = Words(content).Iter(word => saved.Pictures.Find(word.Value).Bind(key => FolderPath.RelativeSegments(key).Bind(folder.File).ToOption()).Iter(file => word.Value = file.To()));
+        return content.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static IO<HashMap<string, FilePath>> Gathered(Seq<string> images, string name, FolderPath folder)
+        => from pictures in IO.lift(images.Filter(static path => path.Length > 0).Distinct().Map(static (path, index) => (Path: path, Index: index)).Traverse(row =>
                from source in FilePath.From(row.Path)
                from owner in NamePart.From(name.Trim())
                from file in NamePart.From(Path.GetFileName(row.Path))
@@ -85,9 +123,7 @@ internal static class SavedDesigns {
                select (Target: target, Source: source)).As())
            from copied in when(!pictures.IsEmpty, FilePublication.Together(
                pictures.Map(static row => (row.Target, (BlobSource)new BlobSource.File(row.Source))), FileWriteMode.Overwrite)).As()
-           from moved in IO.lift(design.Relocated(folder.To(), path => pictures.Find(row => string.Equals(row.Source.To(), path, StringComparison.Ordinal))
-               .Map(static row => row.Target.To()).IfNone(path)))
-           select new SavedDesign(moved.To());
+           select toHashMap(pictures.Map(static row => (row.Source.To(), row.Target)));
 
     // --- [PICTURES]
 
