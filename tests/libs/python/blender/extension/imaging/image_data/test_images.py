@@ -23,7 +23,7 @@ from rasm.testing.outcomes import refused, settled
 def test_rows_run_top_first_on_the_way_in_and_out() -> None:
     """Fill an image from one gray and one alpha channel, which Blender holds as RGBA with the bottom row first, and read it into storage of the caller's."""
     image = bpy.data.images.new("Plate", width=3, height=2, alpha=True, float_buffer=True)
-    gray = numpy.arange(1, 13, dtype=numpy.float32).reshape(2, 3, 2) / 16
+    gray = numpy.linspace(1 / 16, 12 / 16, 12, dtype=numpy.float32).reshape(2, 3, 2)
 
     settled(write_pixels(image, gray, alpha_channel=1))
 

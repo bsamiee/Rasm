@@ -60,9 +60,10 @@ def test_shader_passes_reach_the_layers_that_show_their_material_and_go_again(sc
     foreground = bpy.data.collections.new("Foreground")
     scene.collection.children.link(foreground)
     group = bpy.data.node_groups.new("Print passes", "ShaderNodeTree")
-    assert group is not None
+    assert isinstance(group, bpy.types.ShaderNodeTree)
     color, output = (group.nodes.new(kind.__name__) for kind in (bpy.types.ShaderNodeRGB, bpy.types.ShaderNodeOutputAOV))
     assert isinstance(output, bpy.types.ShaderNodeOutputAOV)
+    assert output.inputs is not None
     output.aov_name = "Ink"
     group.links.new(color.outputs[0], output.inputs["Color"])
     group.nodes.new(bpy.types.ShaderNodeOutputAOV.__name__)
