@@ -60,83 +60,127 @@ internal static class ProofRows {
                 Some: proof => proof switch {
                     OutputProof.Reading reading => Seq(Header(workspace, reading.Path, Located(workspace, reading), culture, Wording.Write(culture, "Files.Reading"))),
                     OutputProof.Read actual => Opened(workspace, actual, culture),
-                    OutputProof.Beside beside => SideBySide(workspace, beside, snapshot),
+                    OutputProof.Comparison comparison => Compared(workspace, comparison, snapshot),
                     OutputProof.Planned => Planned(),
                 },
                 None: Planned);
         }).IfNone([]),
     };
 
-    private static Seq<Row<Workspace>> SideBySide(Workspace workspace, OutputProof.Beside proof, Snapshot<Workspace> snapshot) {
+    private static Seq<Row<Workspace>> Compared(Workspace workspace, OutputProof.Comparison proof, Snapshot<Workspace> snapshot) {
         CultureInfo culture = snapshot.Format.Culture;
         RhinoDoc doc = workspace.Document;
         string Word(string key) => Wording.Write(culture, key);
-        IO<Unit> Change(Func<OutputProof.Beside, Option<OutputProof.Beside>> change) => OutputProof.Beside.Change(doc, change);
-        Bound<UnitPoint> place = Bound.OnCommit(new Key.Named(nameof(OutputProof.Beside.At)), Word("Files.Proof.Place"), proof.At,
+        IO<Unit> Change(Func<OutputProof.Comparison, Option<OutputProof.Comparison>> change) => OutputProof.Comparison.Change(doc, change);
+        Bound<UnitPoint> place = Bound.OnCommit(new Key.Named(nameof(OutputProof.Comparison.At)), Word("Files.Proof.Place"), proof.At,
             at => Change(held => held with { At = at }));
+        Seq<ImageOverlay> marks = proof.Enlarged ? [] : [new ImageMark.Point(place)];
 
         return workspace.Delivery.Plan.Map(plan => (Plan: plan, Prints: proof.Shown(plan))).Filter(static shown => !shown.Prints.IsEmpty).Match(
             Some: shown => {
+                bool joined = shown.Prints.Count > 1 && proof.Layout != ComparisonLayout.SideBySide;
                 double finest = shown.Prints.Map(static row => row.Print.Resolution.PerInch).Max(0d);
+                Seq<Fin<(string Title, LivePicture Whole, LivePicture Shown)>> pictures = shown.Prints.Map(row => row.Version.Grade(workspace, shown.Plan, row.Print).Map(grade => {
+                    LivePicture whole = Picture(row.Print, grade, None);
+                    string title = Titled(row.Version, row.Print);
+                    return (Title: shown.Prints.Count(other => string.Equals(Titled(other.Version, other.Print), title, StringComparison.Ordinal)) > 1 ? Rendered(row.Print) : title,
+                        Whole: whole, Shown: proof.Enlarged
+                        ? Picture(row.Print, grade, Some((proof.At, row.Print.Resolution.PerInch is > 0d and var own ? finest / own : 1d)))
+                        : whole);
+                })).Strict();
+                Seq<View> described = shown.Prints.Map(row => Described(row.Version, row.Current, row.Print)).Strict();
                 return Seq<Row<Workspace>>(
-                    Row.Show<Workspace>(nameof(OutputProof.Beside), _ => new View.Flex(PhysicalAxis.Vertical, [
+                    Row.Show<Workspace>(nameof(OutputProof.Comparison), _ => new View.Flex(PhysicalAxis.Vertical, [
                         new View.Text(Wording.Write(culture, "Files.Proof.Compared", ("count", shown.Prints.Count))) {
                             Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
                         },
-                        PanelLayout.Note(Word((shown.Prints.Count, proof.Enlarged) switch {
-                            (1, _) => "Files.Proof.CompareHint",
-                            (_, true) => "Files.Proof.EnlargedHint",
-                            (_, false) => "Files.Proof.PlaceHint",
-                        })),
+                        PanelLayout.Note(Word(shown.Prints.Count is 1 ? "Files.Proof.CompareHint"
+                            : proof.Layout.Hint.IfNone(proof.Enlarged ? "Files.Proof.EnlargedHint" : "Files.Proof.PlaceHint"))),
+                        .. Conversions.Present(shown.Prints.Count > 1, PanelLayout.Setting(Word("Files.Proof.Layout"), proof.Layout, toSeq(ComparisonLayout.Items),
+                            layout => Word(layout.Caption), layout => Change(held => held with { Layout = layout }))).ToSeq(),
+                        .. Conversions.Present(joined && proof.Layout == ComparisonLayout.Difference, PanelLayout.Setting(Word("Files.Proof.Gain"), proof.Gain, [1f, 4f, 16f],
+                            gain => Wording.Write(culture, "Files.Proof.GainOf", ("gain", gain)), gain => Change(held => held with { Gain = gain }))).ToSeq(),
                         new View.Flex(PhysicalAxis.Horizontal,
                             PanelLayout.Button(Word(proof.Enlarged ? "Files.Proof.WholePrints" : "Files.Proof.PrintPixels"),
                                 Some(Change(static held => held with { Enlarged = !held.Enlarged }))),
                             PanelLayout.Button(Word("Pill.Done"), Some(OutputProof.Close(doc)))) { Gap = Gap.Inner },
                     ]) { Gap = Gap.Inner }),
-                    Row.Show<Workspace>(nameof(OutputProof.Beside.Prints), _ => new View.Flex(PhysicalAxis.Horizontal,
-                        shown.Prints.Map(row => Compared(shown.Plan, row.Version, row.Print, row.Print.Resolution.PerInch is > 0d and var own ? finest / own : 1d))) {
-                        Gap = Gap.Group,
-                    }.Grown()));
+                    Row.Show<Workspace>(nameof(OutputProof.Comparison.Prints), _ => joined
+                        ? new View.Flex(PhysicalAxis.Vertical, pictures.Traverse(identity).As().Match<View>(Succ: Joined, Fail: static error => PanelLayout.Note(error.Message)).Grown(),
+                            new View.Flex(PhysicalAxis.Horizontal, described.Map(static view => view.Stretched(PhysicalAxis.Horizontal))) { Gap = Gap.Group }) { Gap = Gap.Inner }.Grown()
+                        : new View.Flex(PhysicalAxis.Horizontal, pictures.Zip(described).Map(View (row) => new View.Flex(PhysicalAxis.Vertical,
+                            row.First.Match<View>(Succ: Single, Fail: static error => PanelLayout.Note(error.Message)).Grown(), row.Second) { Gap = Gap.Inner }.Grown())) {
+                            Gap = Gap.Group,
+                        }.Grown()));
             },
             None: () => Seq(Header(workspace, proof.Path, None, culture, Word("Files.Unavailable"))));
 
-        View Compared(DeliveryPlan plan, OutputProof.ComparedPrint version, PlannedFile.Print print, double scale) {
-            Option<Looks.Look.Stack> look = version.Look.Bind(workspace.Looks.FindStack);
-            return new View.Flex(PhysicalAxis.Vertical, [
-                version.Grade(workspace, plan, print).Match<View>(Succ: grade => Pictured(print, grade, scale), Fail: static error => PanelLayout.Note(error.Message)).Grown(),
-                new View.Text(look.Map(held => held.DisplayName(culture)).IfNone(print.DisplayName)) { Role = TypeRole.Label, MaxLines = 1 },
-                PanelLayout.Note(Wording.Write(culture, "Files.Proof.Rendered", ("when",
-                    Instant.FromDateTimeUtc(print.Source.Written).InZone(DarkroomPlugIn.Zone).LocalDateTime.ToString("g", culture)))),
+        string Titled(OutputProof.ComparedPrint version, PlannedFile.Print print)
+            => version.Look.Bind(workspace.Looks.FindStack).Map(look => look.DisplayName(culture)).IfNone(print.DisplayName);
+
+        string Rendered(PlannedFile.Print print)
+            => Wording.Write(culture, "Files.Proof.Rendered", ("when", Instant.FromDateTimeUtc(print.Source.Written).InZone(DarkroomPlugIn.Zone).LocalDateTime.ToString("g", culture)));
+
+        LivePicture Picture(PlannedFile.Print print, EffectChain grade, Option<(UnitPoint At, double Scale)> detail) {
+            LayerKey layer = print.Output.Cover(grade, print.Output.IncludedLayers(grade, Some(print.Channels.IfNone([])))).IfNone(static () => new LayerKey.Beauty());
+            return ProofImages.Displayed(ProofImages.Print(doc, print, grade, layer, detail: detail), string.Join(" · ", print.DisplayName, Rendered(print)),
+                ProofImages.Mapping(print.Output, layer), detail.IsSome);
+        }
+
+        View Placed(LivePicture whole, View shown)
+            => proof.Enlarged
+                ? new View.Layers(shown.Grown(), new ImageView(whole.Picture) {
+                    Rules = whole.Rules, Spoken = whole.Spoken, Overlays = [new ImageMark.Point(place)],
+                    BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)),
+                }) { Align = UnitPoint.Start }
+                : shown;
+
+        View Single((string Title, LivePicture Whole, LivePicture Shown) picture)
+            => Placed(picture.Whole, new ImageView(picture.Shown.Picture) { Rules = picture.Shown.Rules, Spoken = picture.Shown.Spoken, Overlays = marks });
+
+        View Joined(Seq<(string Title, LivePicture Whole, LivePicture Shown)> pictures) {
+            (string title, LivePicture whole, LivePicture last) = pictures[^1];
+            return Placed(whole, new ImageView(last.Picture) {
+                Rules = last.Rules,
+                Caption = title,
+                Overlays = marks,
+                Compared = new ImageComparison(pictures.Init.Map(static row => new ComparedPicture(row.Shown.Picture) { Name = row.Title, Rules = row.Shown.Rules })) {
+                    Shown = proof.Layout == ComparisonLayout.Difference
+                        ? new ComparisonMode.Difference { Gain = Factor.Clamped(proof.Gain) }
+                        : new ComparisonMode.Wipe(Dividers(proof.Divided(pictures.Count))),
+                },
+            });
+        }
+
+        Seq<Bound<Fraction>> Dividers(Seq<Fraction> dividers)
+            => dividers.Map((at, index) => new Bound<Fraction>(new Key.Ordinal((uint)index).Under(new Key.Named(nameof(OutputProof.Comparison.Dividers))), Word("Files.Proof.Divider"), Some(at),
+                edit => IO.lift(() => edit.Change(at)).Bind(next => Change(held => held with { Dividers = dividers.Map((kept, other) => other == index ? next : kept).Strict() }))) {
+                Settable = true,
+            }).Strict();
+
+        View Described(OutputProof.ComparedPrint version, PlannedFile.Print current, PlannedFile.Print print)
+            => new View.Flex(PhysicalAxis.Vertical, [
+                new View.Text(Titled(version, print)) { Role = TypeRole.Label, MaxLines = 1 },
+                PanelLayout.Note(Rendered(print)),
                 .. PrintDescription(print, culture).Map<View>(PanelLayout.Note).ToSeq(),
                 new View.Opening(new View.Layers(new View.Text(Word("Files.Proof.With")) { Role = TypeRole.Body, MaxLines = 1 }) {
                     Align = UnitPoint.Center, Style = StyleRole.Button,
                     Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = Word("Files.Proof.With") },
                 }, new Lazy<View>(() => new Menu<Workspace>([
-                    Row.Run<Workspace>(Word("Files.Proof.Earlier"), state => OutputProof.Beside.AddEarlier(state.Document, version, print)),
+                    Row.Run<Workspace>(Word("Files.Proof.Earlier"), state => OutputProof.Comparison.AddEarlier(state.Document, version, print)),
                     .. workspace.Looks.Stacks.Map<Row<Workspace>>(other => Row.Run<Workspace>(other.DisplayName(culture), _ =>
                         Change(held => held.Toggled(version with { Look = Some(other.Id) })))),
                 ], snapshot))),
-                .. look.Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Some(Used(print, held)))).ToSeq(),
+                .. version.Render.Map<View>(render => PanelLayout.Button(Word("Files.Proof.UseRender"), Some(OutputProof.Comparison.Use(doc, current, render)))).ToSeq(),
+                .. version.Look.Bind(workspace.Looks.FindStack).Map<View>(held => PanelLayout.Button(Word("Files.Proof.UseLook"), Some(Used(print, held)))).ToSeq(),
                 PanelLayout.Button(Word("Files.Proof.TakeOut"), Some(Change(held => held.Toggled(version)))),
-            ]) { Gap = Gap.Inner }.Grown();
-        }
+            ]) { Gap = Gap.Inner };
 
         IO<Unit> Used(PlannedFile.Print print, Looks.Look.Stack look)
             => IO.lift(workspace.Queue.Entries.Find(entry => entry.Id == print.View).ToFin(Fault.Of(FinishingReason.Missing, print.View)))
                 .Bind(view => ViewRows.Edited(doc, Wording.Write(culture, "Undo.View.Look", ("view", view.Label), ("look", look.DisplayName(culture))),
                     queue => queue.Entries.Find(entry => entry.Id == view.Id).ToFin(Fault.Of(FinishingReason.Missing, view.Id))
                         .Map(entry => queue.Replaced(entry with { Look = Some(look.Id) }))));
-
-        View Pictured(PlannedFile.Print print, EffectChain grade, double scale) {
-            LayerKey layer = print.Output.Cover(grade, print.Output.IncludedLayers(grade, Some(print.Channels.IfNone([])))).IfNone(static () => new LayerKey.Beauty());
-            LivePicture Picture(Option<(UnitPoint At, double Scale)> detail) => ProofImages.Displayed(
-                ProofImages.Print(doc, print, grade, layer, detail: detail), print.DisplayName, ProofImages.Mapping(print.Output, layer), detail.IsSome);
-            LivePicture whole = Picture(None);
-            View placed = new ImageView(whole.Picture) { Rules = whole.Rules, Spoken = whole.Spoken, Overlays = [new ImageMark.Point(place)] };
-            return proof.Enlarged
-                ? new View.Layers(Picture(Some((proof.At, scale))).Grown(), placed with { BoxSizing = new BoxSizing(PanelInterface.Fixed(120f), PanelInterface.Fixed(90f)) }) { Align = UnitPoint.Start }
-                : placed;
-        }
     }
 
     private static Seq<Row<Workspace>> PlannedPrint(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print,

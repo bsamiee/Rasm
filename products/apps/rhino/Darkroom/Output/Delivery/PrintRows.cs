@@ -50,7 +50,7 @@ internal static class PrintRows {
             .Map(error => (Path: file.Destination, Error: error));
         Option<Error> error = failure.Map(static held => held.Error);
         Seq<LayerKey> layers = preview.Map(stack => target.IncludedLayers(stack, Some(file.Channels.IfNone([])))).IfNone([]);
-        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Prints.Exists(version => version == new OutputProof.ComparedPrint(file.Identity)));
+        bool compared = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Comparison held && held.Prints.Exists(version => version == OutputProof.ComparedPrint.Of(file)));
         return new Item<Seq<PlannedFile.Print>>(file.DisplayName) {
             Note = Some(string.Join(" · ", [
                 .. status.Reading.ToSeq(), FileRows.SizeText(status.Size),
@@ -63,7 +63,7 @@ internal static class PrintRows {
             ])),
             Progress = status.Indicator(error),
             Actions = status.Actions<Seq<PlannedFile.Print>>(workspace, plan, error, Some(file)).Add(Row.Run<Seq<PlannedFile.Print>>(
-                Wording.Write(LocalText.Culture, beside ? "Files.Proof.TakeOut" : "Files.Proof.Compare"), _ => OutputProof.Beside.Toggle(workspace, plan, file))),
+                Wording.Write(LocalText.Culture, compared ? "Files.Proof.TakeOut" : "Files.Proof.Compare"), _ => OutputProof.Comparison.Toggle(workspace, plan, file))),
         }.Styled(picture: from stack in preview
                           from cover in target.Cover(stack, layers)
                           select (ItemPicture)new ItemPicture.Drawn(ProofImages.Displayed(

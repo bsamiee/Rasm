@@ -52,7 +52,7 @@ internal sealed class PictureCache : IDisposable {
         new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(Pictures).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept = Frames(24);
-    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _prints = Frames(OutputProof.Beside.Most);
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _prints = Frames(OutputProof.Comparison.Most);
 
     private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
