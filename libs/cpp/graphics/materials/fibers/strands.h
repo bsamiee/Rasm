@@ -367,6 +367,11 @@ inline auto material_strands::extent() const -> float2 { return float2(length * 
     return with<&Strand_sample::height>(lower + upper, rested_on(upper.height, lower.height, upper.clear, stiffness));
 }
 
+MEANING("Whether a strand stands, asked by the way to its middle. A finish that roots its strands somewhere states its own") template <typename Finish>
+static inline auto strand_rooted(const thread Finish&, const Dual<2>, const Dual<2>, const uint) -> bool {
+    return true;
+}
+
 template <typename Finish>
 [[gnu::always_inline]] inline auto material_strands::met(const Chord chord, const Shape shape, const Weight weight, const Strand_sample sum, const Finish finish) const -> Strand_sample {
     constexpr float finest = Strand_section::finest_side;
@@ -427,7 +432,7 @@ template <typename Finish>
         const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
         return alike ? with<&Strand_sample::height>(piled, piled.height - lesser * effaced) : piled;
     };
-    return fullness.value > 0.0F && touches ? cut() : sum;
+    return fullness.value > 0.0F && touches && strand_rooted(finish, chord.along, chord.across, chord.key) ? cut() : sum;
 }
 
 template <typename Finish>

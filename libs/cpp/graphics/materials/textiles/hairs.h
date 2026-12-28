@@ -40,8 +40,9 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
     float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground under hairs too fine to see one by one") USUAL(0.0F, 0.4F);
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those hairs lie, upright at 0") USUAL(0.3F, 0.8F);
 #ifdef __METAL_VERSION__
-    template <uint Visits = material_strand_visits>
-    auto brushed(const Surface_state held, const Dual<2> opacity) const -> struct Cloth_layer;
+    MEANING("Rooted gives the chance of a hair whose middle lies at a place of the stock, and chance the mean of it") template <uint Visits = material_strand_visits,
+        typename Rooted = struct Rooted_anywhere>
+    auto brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted = {}, const float chance = 1.0F) const -> struct Cloth_layer;
 
     MEANING("Hairs that stand out from the edge of a piece, a pitch apart, their density the share of places along it that hold one. The air past the edge shows them alone") auto fringed(
         const Surface_state held) const -> Surface_state;
@@ -72,7 +73,28 @@ typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
+struct Rooted_anywhere {
+    auto operator()(const float2) const -> float { return 1.0F; }
+};
+
+template <typename Rooted>
+struct Rooted_fiber {
+    material_fiber fiber;
+    Rooted rooted;
+    float2 place MEANING("Of the sample on the stock, in meters");
+    metal::float2x2 inverse MEANING("Takes a slope to the right and down of the raster to one over a meter of that stock");
+
+    auto operator()(const Dual<2> across, const Dual<2> along, const Dual<2> breadth, const uint key) const -> Strand_texture { return fiber(across, along, breadth, key); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ROOTS]
+
+template <typename Rooted>
+static inline auto strand_rooted(const thread Rooted_fiber<Rooted>& finish, const Dual<2> along, const Dual<2> across, const uint key) -> bool {
+    return unit_draws(key, 15U).x < finish.rooted(finish.place - finish.inverse * (along.value * along.slope + across.value * across.slope));
+}
 
 // --- [COLOR]
 
@@ -101,13 +123,21 @@ inline auto material_hair_color::operator()(const float place, const float stret
 
 // --- [HAIRS]
 
-template <uint Visits>
-[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
+template <uint Visits, typename Rooted>
+[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted, const float chance) const -> Cloth_layer {
     const float kept = 1.0F - shorn;
     const float3 ground = held.surface.base.rgb;
     const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
-        const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
-        const Strand_sample sample = cut.sampled<Visits>(straight_guide(held.stock, 0.0F, held.period), fiber);
+        const material_strands cut = with<&material_strands::length, &material_strands::density>(strands, strands.length * kept, strands.density * chance);
+        const metal::float2x2 inverse = metal::transpose(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)));
+        const Dual<2> leaned = held.fold.leaned(lift * (1.0F - lie));
+        const Dual<2> away = held.fold.away.field();
+        const float2 outward = metal::copysign(1.0F, away.value) * safe_normalize(inverse * away.slope);
+        const Surface_location at = leaned.value != 0.0F ? held.stock.moved(float3(-outward, 0.0F), leaned) : held.stock;
+        const Dual<2> bare = leaned.value > 0.0F ? shape_coverage(leaned - abs(away)) : Dual<2>();
+        const Strand_sample strewn = cut.sampled<Visits>(straight_guide(at, 0.0F, held.period), Rooted_fiber<Rooted>{fiber, rooted, at.point.xy, inverse});
+        const Strand_sample sample =
+            bare.value > 0.0F ? with<&Strand_sample::clear, &Strand_sample::edge>(strewn, metal::mix(strewn.clear, 1.0F, bare.value), strewn.edge * (1.0F - bare.value)) : strewn;
         const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
         const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.run.value) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
         const Dual<2> rise = lift * (1.0F - lie) * sample.loft;

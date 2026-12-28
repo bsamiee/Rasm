@@ -11,6 +11,7 @@
             "corner": 0.4,
             "period": [0.03, 0.05196]
         },
+        "twisted_wefts": { "waypoints": "M.106 .128C.122 .139 .138 .131 .152 .141S.17 .157 .163 .163M.118 .168C.134 .158 .15 .166 .168 .16S.19 .148 .196 .152M.13 .112C.137 .126 .131 .14 .14 .151", "corner": 0.4, "period": [0.3, 0.3] },
         "scroll": {
             "waypoints": "M0 0C.0086 .0072 .0142 .012 .0225 .012S.0364 .0072 .045 0 .0586-.012 .0675-.012 .0814-.0072 .09 0M.0225 .012A.011 .011 0 0 0 .0225-.01 .008 .008 0 0 0 .0225 .006 .0055 .0055 0 0 0 .0225-.005 .004 .004 0 0 0 .0225 .003 .0026 .0026 0 0 0 .0225-.0022M.0675-.012A.011 .011 0 0 0 .0675 .01 .008 .008 0 0 0 .0675-.006 .0055 .0055 0 0 0 .0675 .005 .004 .004 0 0 0 .0675-.003 .0026 .0026 0 0 0 .0675 .0022",
             "corner": 0.4,
@@ -157,6 +158,12 @@
         "paracord": { "lines": { "pitch": [0.0041, 0.0] }, "cords": [{ "name": "cord", "base": "paracord" }], "layers": 2, "sinking": 0.1, "seed": 6 },
         "tracer_paracord": { "base": "paracord", "cords": { "cord": { "base": "tracer_paracord" } } },
         "danish_cord": { "lines": { "pitch": [0.00305, 0.0] }, "cords": [{ "name": "cord", "base": "danish_cord" }], "layers": 2, "seed": 2 },
+        "twisted_wefts": {
+            "source": "Broken wefts of a knee worn open, twisted into cords 1.5 to 3 mm thick and 30 to 65 mm long, on commons.wikimedia.org/wiki/File:Imani-bahati-woman-wearing-distressed-blue-denim-jeans-sitting-on-floor.jpg, sizes within 20%. Their course is drawn here",
+            "lines": { "path": "twisted_wefts" },
+            "cords": [{ "name": "twist", "strand": { "fiber": "cotton", "color": [0.42, 0.46, 0.48], "diameter": 0.0009, "twist": 60.0, "unevenness": 0.28, "reach": 0.008, "drift": 4.0, "looseness": 0.6, "shade": 0.08, "wander": 0.2 }, "strands": 4, "turn": 0.014, "compression": 0.15 }],
+            "seed": 17
+        },
         "rush_seat": { "source": "Cords side by side over the front rail, 26 in 100 mm on the chair Rijksmuseum BK-1982-39-A, public domain", "lines": { "pitch": [0.0039, 0.0], "direction": [1.5708, 0.0] }, "cords": [{ "name": "rush", "base": "rush_cord" }], "layers": 2, "sinking": 0.15, "seed": 9 },
         "worn_rush_seat": {
             "source": "The same seat rubbed through where the front rail carries it, one cord mended with a paler one. The wear is an estimate",

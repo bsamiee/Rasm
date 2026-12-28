@@ -257,6 +257,11 @@ struct Surface_fold {
 
     auto stated() const -> bool { return metal::isfinite(away.value); }
 
+    MEANING("Meters what stands so high over the sheet leans out from a ridge, or in over a valley where below 0") auto leaned(const float height) const -> Dual<2> {
+        constexpr float steepest = 1.2F;
+        return reach > 0.0F && stated() ? exp(squared(away.field() * (1.0F / reach)) * -0.5F) * (height * metal::tan(metal::clamp(tilt, -steepest, steepest))) : Dual<2>();
+    }
+
     auto nearer(const Surface_fold other) const -> Surface_fold { return metal::abs(other.away.value) < metal::abs(away.value) ? other : *this; }
 };
 

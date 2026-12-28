@@ -473,6 +473,33 @@
             "distortion_reach": [0.012, 0.0028],
             "seed": 1
         },
+        "ribbed_silk": {
+            "source": "Silk ribbon with a rib every 0.38 mm, Rijksmuseum BK-1973-680-C, public domain, within 2%. Yarns, their number and their colors are estimates",
+            "synonyms": ["faille", "grosgrain", "ribbon silk"],
+            "warp": { "yarn": { "base": "filament_silk", "color": [0.42, 0.3, 0.16], "diameter": 9e-5, "breaking": { "strength": 0.6, "recoil": 0.0003, "fray": 0.0012, "spring": 0.0002 } }, "pitch": 9e-5, "crimp": 0.95, "compression": 0.35 },
+            "weft": { "yarn": { "base": "filament_silk", "color": [0.55, 0.36, 0.09], "diameter": 0.00026, "plies": 3, "ply_press": 0.4, "ply_twist": 90.0 }, "pitch": 0.00038, "crimp": 0.05, "compression": 0.15 },
+            "ground": "plain",
+            "seed": 1
+        },
+        "smooth_and_looped": {
+            "source": "Groups of four smooth pale ends across black yarn covered in hairs curled to a radius of 0.3 to 0.6 mm, as on Wool Boucle of Poly Haven, CC0, in the houndstooth above. Length and number of the hairs are estimates",
+            "synonyms": ["boucle houndstooth", "fancy tweed"],
+            "base": "houndstooth",
+            "creel": [{ "name": "smooth", "base": "tweed", "yarn": { "base": "worsted", "color": [0.62, 0.59, 0.52], "diameter": 0.00074, "looseness": 0.12 }, "singed": 1.0 }],
+            "ends": {
+                "runs": [
+                    { "yarn": "smooth", "count": 4 },
+                    { "dye": "black", "count": 4 }
+                ]
+            },
+            "picks": {
+                "runs": [
+                    { "yarn": "smooth", "count": 4 },
+                    { "dye": "black", "count": 4 }
+                ]
+            },
+            "hairs": { "base": "wool", "strands": { "length": 0.0035, "curvature": 1700.0, "curvature_spread": 1100.0, "density": 0.3 }, "color": { "sections": [{ "color": [0.02, 0.018, 0.018] }] }, "paling": 0.9, "lift": 0.0012 }
+        },
         "darning": {
             "source": "Plain weave run in by needle over a hole, warp first, one new thread for each lost one as on Rijksmuseum BK-1975-137-B-3, in wool finer than the cloth's own and barely twisted. Its thickness and unevenness are estimates",
             "synonyms": ["stocking darn", "web darn"],

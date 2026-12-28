@@ -224,13 +224,14 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const auto caught = [&]() __attribute__((always_inline)) {
             return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value);
         };
-        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent>(
+        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent, &Surface_state::fold>(
             soiling * soiled > 0.0F ? dusted(seen, caught()) : seen,
             mix(held.height, flat.height, cover),
             mix(held.coat, flat.coat, cover),
             flat.edge,
             metal::max(held.wear, 1.0F - unworn.value),
-            held.constituent + uint(cover.value > 0.5F));
+            held.constituent + uint(cover.value > 0.5F),
+            cover.value > 0.5F ? flat.fold : held.fold);
     };
     return thickness > 0.0F ? laid_on() : held;
 }
