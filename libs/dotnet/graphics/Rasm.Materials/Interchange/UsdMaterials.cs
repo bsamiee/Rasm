@@ -30,6 +30,8 @@ public sealed record UsdMaterials : MaterialFormat {
 
     public override Seq<string> Extensions => [Package, Text, Either, Binary];
 
+    public override Seq<string> Written => [Package, Text, Either];
+
     public override Seq<material_property> Properties => (FidelityTable.PreviewSurface.Stated + (OpenPbr ? FidelityTable.OpenPbr.Stated : [])).Distinct().Strict();
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
@@ -154,7 +156,7 @@ internal sealed class UsdAsset {
     }
 
     private string Attributes
-        => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([])).ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal));
+        => JsonSerializer.Serialize(MaterialExr.Fields(_maps, MaterialExr.Constants(_maps)).ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal));
 
     // --- [PREVIEW_SURFACE]
 
@@ -324,10 +326,13 @@ internal sealed class UsdNetwork {
     private const string Outputs = "outputs:";
     private const string TransformId = "UsdTransform2d";
 
-    private static readonly Seq<material_property> s_read = [
-        material_property.@base, material_property.conductor, material_property.specular, material_property.specular_roughness, material_property.specular_ior, material_property.geometry_opacity,
-        material_property.transmission, material_property.coat, material_property.coat_roughness, material_property.coat_ior, material_property.coat_darkening, material_property.emission,
-        material_property.slope, material_property.height, material_property.coat_height, material_property.visibility,
+    private static readonly Seq<(Option<string> Input, Seq<material_property> Properties)> s_read = [
+        (None, [
+            material_property.@base, material_property.conductor, material_property.specular, material_property.specular_roughness, material_property.specular_ior, material_property.geometry_opacity,
+            material_property.transmission, material_property.slope, material_property.visibility,
+        ]),
+        ("clearcoat", [material_property.coat, material_property.coat_roughness, material_property.coat_ior, material_property.coat_darkening, material_property.coat_slope]),
+        ("displacement", [material_property.height, material_property.coat_height]), ("emissiveColor", [material_property.emission]),
     ];
     private static readonly Seq<(string Input, bool Color, Vector4 Absent)> s_inputs = [
         ("diffuseColor", true, new(0.18f, 0.18f, 0.18f, 1f)), ("specularColor", true, new(0f, 0f, 0f, 1f)), ("emissiveColor", true, new(0f, 0f, 0f, 1f)), ("useSpecularWorkflow", false, Vector4.Zero),
@@ -403,7 +408,18 @@ internal sealed class UsdNetwork {
            let missing = description.Values.Properties.Filter(property => !held.Maps.States(property)).Strict()
            from restored in IO.lift(missing.IsEmpty ? held.Maps
                : MaterialMaps.Of(held.Maps.Values.With(missing, description.Values.Texel), toSeq(held.Maps.Planes)))
-           select held with { Name = _material.Name, Maps = Stated.IsEmpty ? restored with { Placement = held.Maps.Placement } : description.Applied(restored), Unread = held.Unread + Unread };
+           from shaded in Shaded(restored)
+           select held with { Name = _material.Name, Maps = Stated.IsEmpty ? shaded with { Placement = held.Maps.Planes.IsEmpty ? shaded.Placement : held.Maps.Placement } : description.Applied(shaded), Unread = held.Unread + Unread };
+
+    private IO<MaterialMaps> Shaded(MaterialMaps maps)
+        => Terminal("outputs:surface").Filter(static node => Identifier(node) is UsdAsset.PreviewId).Bind(preview => Linked(preview, "inputs:occlusion"))
+            .Filter(static found => Identifier(found.Prim) is UsdAsset.TextureId).Bind(found => Opened("occlusion", color: false, found.Prim, found.Port)).Match(
+                Some: texture => from data in _asset(texture.File)
+                                 from pixels in ImageFile.Read(data, texture.File, values: true)
+                                 let shade = PropertyPlane.Of(material_property.visibility, pixels.Map(new PixelContent.Values(), texture.Decoded))
+                                 from shaded in IO.lift(maps.Planes.IsEmpty || (shade.Extent, shade.Window) == (maps.Extent, maps.Window) ? MaterialMaps.Of(maps.Values, toSeq(maps.Planes).Add(shade)) : maps)
+                                 select shaded,
+                None: () => IO.pure(maps));
 
     private XDocument Document(UsdPrim surface)
         => new(new XElement("materialx", new XAttribute("version", UsdAsset.MaterialXVersion), new XAttribute("colorspace", "lin_rec709"),
@@ -455,15 +471,14 @@ internal sealed class UsdNetwork {
         FrozenDictionary<string, Vector4> constants = s_inputs.ToFrozenDictionary(static row => row.Input, row => Value(surface, $"{Inputs}{row.Input}")
             .Map(static value => Vector(value.Amounts, 0f)).IfNone(row.Absent), StringComparer.Ordinal);
         Seq<material_property> stated = description.Values.Properties.Filter(static property => !FidelityTable.PreviewSurface.States(property)).Strict();
+        Seq<material_property> read = s_read.Filter(row => row.Input.ForAll(name => surface.Attribute($"{Inputs}{name}").IsSome)).Bind(static row => row.Properties).Strict();
         bool clear = Value(surface, "inputs:opacityMode").Bind(static value => value.Word) != Some("presence");
-        Option<CoatFinish> coat = Some(CoatFinish.Of(description.Values.Texel)).Filter(held => description.Values.Includes(material_property.coat) && !bound.ContainsKey("clearcoat")
-            && float.Abs(held.Cover(constants["ior"].X) - constants["clearcoat"].X) < 1e-3f);
         return from pictures in textures.DistinctBy(static texture => (texture.File, texture.Color)).MapM(texture => _asset(texture.File).Bind(data => ImageFile.Read(data, texture.File, values: !texture.Color))
                    .Map(pixels => (Key: (texture.File, texture.Color), Pixels: MaterialMaps.Measured(pixels, texture.Color, ColorEncoding.Srgb))))
                let decoded = pictures.ToFrozenDictionary(static row => row.Key, static row => row.Pixels)
                let edges = textures.Head.Map(static texture => texture.Edges).IfNone((WrapMode.Periodic, WrapMode.Periodic))
-               from maps in IO.lift(SurfaceSamples.Maps(textures.ToFrozenDictionary(static texture => texture.Key, texture => decoded[(texture.File, texture.Color)], StringComparer.Ordinal), edges, s_read, (stated, description.Values.Texel),
-                   sampled => Texel(input => bound.TryGetValue(input, out Texture? texture) ? Decoded(texture, sampled(input, Vector4.One)) : _ => constants[input], split: constants["useSpecularWorkflow"].X > 0f, clear, coat)))
+               from maps in IO.lift(SurfaceSamples.Maps(textures.ToFrozenDictionary(static texture => texture.Key, texture => decoded[(texture.File, texture.Color)], StringComparer.Ordinal), edges, read, (stated, description.Values.Texel),
+                   sampled => Texel(input => bound.TryGetValue(input, out Texture? texture) ? Decoded(texture, sampled(input, Vector4.One)) : _ => constants[input], split: constants["useSpecularWorkflow"].X > 0f, clear, CoatFinish.Stated(description.Values))))
                let applied = description.Applied(maps)
                select new MaterialImport(_material.Name, applied with { Placement = SurfaceSamples.Placed(applied.Placement, textures.Head.Map(static texture => (texture.Edges, texture.Chart))) }, Unread);
 
@@ -480,6 +495,7 @@ internal sealed class UsdNetwork {
             SheenRoughness = surface_fuzz_sheen(material_texel.Unformed.surface.fuzz_roughness),
             FilmIndex = material_texel.Unformed.surface.film_ior,
         };
+        (bool known, CoatFinish finish) = (coat.IsSome, coat.IfNone(CoatFinish.Plain(0f)));
         return at => {
             (float refraction, float least, float held) = (float.Max(index(at).X, 1f), threshold(at).X, presence(at).X);
             (Vector3 seen, Vector3 reflected) = (body(at).AsVector3(), facing(at).AsVector3());
@@ -497,12 +513,12 @@ internal sealed class UsdNetwork {
                 Slope = slope,
                 CoatSlope = slope,
                 Visibility = shade(at).X,
-                Coat = coat.IfNone(CoatFinish.Plain(cover(at).X) with { Index = refraction }),
+                Coat = known ? finish.Covering(cover(at).X, refraction) : finish with { Weight = cover(at).X, Index = refraction },
                 CoatRoughness = coatRoughness(at).X,
                 Transmission = clear ? 1f - opacity : 0f,
                 Emission = light(at).AsVector3(),
                 Height = height(at).X * _meters,
-            }).Texel(known: coat.IsSome);
+            }).Texel(known);
         };
     }
 
@@ -510,7 +526,7 @@ internal sealed class UsdNetwork {
         => Value(texture, "inputs:file").Bind(static file => file.Word).Map(file => new Texture(input, file,
             Value(texture, "inputs:scale").Map(static scale => Vector(scale.Amounts, 1f)).IfNone(Vector4.One),
             Value(texture, "inputs:bias").Map(static bias => Vector(bias.Amounts, 0f)).IfNone(Vector4.Zero),
-            "rgba".IndexOf(port[Outputs.Length..], StringComparison.Ordinal),
+            port[Outputs.Length..] is [var lane] ? "rgba".IndexOf(lane, StringComparison.Ordinal) : -1,
             color && Value(texture, "inputs:sourceColorSpace").Bind(static space => space.Word) != Some("raw")) {
             Edges = (Edge(texture, "inputs:wrapS"), Edge(texture, "inputs:wrapT")),
             Chart = Linked(texture, "inputs:st").Bind(found => Identifier(found.Prim) is TransformId ? Linked(found.Prim, "inputs:in") : Some(found))
