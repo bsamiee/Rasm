@@ -127,6 +127,7 @@ internal static class PictureOperations {
                 ink = lines.Ink, paper = lines.Paper, light = lines.Working.Weights, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness,
                 coherence = lines.Coherence, fill = lines.Fill, structure = new imaging_structure { deviation = (float)lines.Smoothing, faint = MediaTypes.imaging_structure_faint },
             }, imaging_coherent_lines_role.drawing, [(imaging_coherent_lines_role.picture, input), (imaging_coherent_lines_role.form, lines.Form)]),
+            NetworkGrade grade => ImageNetworks.Stated(grade, input),
             ImageFilter.Guided guided => PlannedOperation.Of(nameof(Planners.imaging_guided_filter_plan), new imaging_guided_filter {
                 guide = new imaging_guide_measure { light = guided.Working.Weights, color = guided.Color, black = guided.Black },
                 tolerance = guided.Tolerance, radius = (uint)guided.Radius, reduction = (uint)guided.Downsample.IfNone(0), scalar = guided.Scalar.Flag,
