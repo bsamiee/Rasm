@@ -6,6 +6,7 @@ using System.Reflection;
 using Grasshopper2;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Parameters;
 using Grasshopper2.Types;
 using Grasshopper2.Types.Conversion;
 using Grasshopper2.Types.ConversionMethods;
