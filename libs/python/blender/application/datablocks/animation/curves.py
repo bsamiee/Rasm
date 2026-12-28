@@ -314,4 +314,4 @@ def sample(owner: BpyStruct, path: RnaPath, frames: Iterable[float], proposed: O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Animation", "Driver", "Keyframes", "FModifier", "clear_keyframes", "animate", "numeric_value", "sample"]
+__all__ = ["Animation", "Driver", "FModifier", "Keyframes", "animate", "clear_keyframes", "numeric_value", "sample"]

@@ -54,4 +54,4 @@ def surface_hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SurfaceHit", "surface_hit", "evaluated_mesh"]
+__all__ = ["SurfaceHit", "evaluated_mesh", "surface_hit"]
