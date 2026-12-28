@@ -54,11 +54,6 @@ public sealed record OverlayHatch(SignalLight Color, float Pitch, float Opacity)
     public float FilterWidth { get; init; }
 }
 
-public sealed record HotPixelResponse(
-    [property: Description("Relative frequencies of red, green, blue, and neutral defects")] Vector4 Weights,
-    [property: Description("Share of response in the other channels of a colored defect")] Fraction Crosstalk,
-    [property: Description("Share of the defect radius that fades")] Fraction Softness);
-
 public closed record PositionalOperation {
     public sealed record Difference(Picture Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
     public sealed record Contours(
@@ -93,10 +88,6 @@ public closed record PositionalOperation {
     public sealed record ThresholdMatte(Vector4 Foreground, Vector4 Background, float Threshold, float Softness, Gamut Working) : PositionalOperation;
     public sealed record ColorFill(Vector4 Color, BlendingMode Mode, BlendingSpace Space, uint Seed = 0u) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
-    public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation {
-        public Option<HotPixelResponse> Response { get; init; }
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
-    }
     public sealed record PictureGrain(FilmStock Stock, UnitsNet.Length Pixel, Vector3 Amount, float Chroma, HashSeed Seed) : PositionalOperation {
         public Option<Picture> Scan { get; init; }
         public Point Origin { get; init; }

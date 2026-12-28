@@ -83,6 +83,14 @@ public closed record ImageFilter {
     public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
+    public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
+        [Description("Size of the whole picture and the first pixel of this part in it")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Infrared light on the sensor, in red")]
+        public Option<Picture> Infrared { get; init; }
+        [Description("Part of the light a flickering lamp gives")]
+        public Option<Picture> Lamp { get; init; }
+    }
     public sealed record LocalTone(
         [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]
         Seq<(float Width, float Gain)> Gains, Gamut Working) : ImageFilter {

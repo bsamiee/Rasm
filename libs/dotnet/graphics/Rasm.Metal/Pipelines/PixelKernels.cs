@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging;
@@ -84,21 +83,6 @@ internal static class PixelKernels {
             }),
             PositionalOperation.ColorFill fill => KernelRecord.Of(new Color_fill { color = fill.Color, blending = fill.Space.Parameters(fill.Mode), seed = fill.Seed }),
             PositionalOperation.WorldPosition world => KernelRecord.Of(new World_position_parameters { camera = world.Camera.Parameters(), axes = world.Axes }),
-            PositionalOperation.PhotonNoise noise =>
-                from response in Fault.Unless(noise.Response.ForAll(static profile =>
-                    Vector4.GreaterThanOrEqualAll(profile.Weights, Vector4.Zero) && Vector4.LessThanOrEqualAll(profile.Weights, Vector4.One) && profile.Weights != Vector4.Zero),
-                    ImagingReason.Range, noise.Response)
-                select KernelRecord.Of(bind => noise.Response.Fold(
-                    new Photon_noise_parameters {
-                        hot = Scattering(noise.Hot, plane => bind(plane)), size = noise.Size, row = noise.Row,
-                        shot = noise.Shot, read = noise.Read, mix = noise.Mix, luminance = noise.Working.Luminance, seed = noise.Seed.Parameters(),
-                        window = NoiseWindow(noise.Window),
-                    },
-                    static (parameters, profile) => parameters with {
-                        defect_weights = profile.Weights,
-                        defect_crosstalk = (float)profile.Crosstalk,
-                        defect_softness = (float)profile.Softness,
-                    })),
             PositionalOperation.PictureGrain grain => Films.Grained(grain),
             PositionalOperation.BrightPass bright => KernelRecord.Of(bright.Parameters()),
             PositionalOperation.PictureDamage damage => Films.Damaged(damage),
@@ -151,12 +135,6 @@ internal static class PixelKernels {
             hue: Selection_measure.hue, saturation: Selection_measure.saturation, colorfulness: Selection_measure.colorfulness,
             relativeColorfulness: Selection_measure.relative_colorfulness, perceivedHue: Selection_measure.perceived_hue, perceivedChroma: Selection_measure.perceived_chroma,
             perceivedLightness: Selection_measure.perceived_lightness, distance: Selection_measure.distance, height: Selection_measure.height, facing: Selection_measure.facing);
-
-    private static metal_noise_window NoiseWindow(Option<(PixelExtent Extent, Point Origin)> window)
-        => window.Map(static region => new metal_noise_window {
-            start = new Vector2(region.Origin.X - region.Extent.Width * 0.5f, region.Origin.Y - region.Extent.Height * 0.5f),
-            short_side = region.Extent.ShortSide,
-        }).IfNone(default(metal_noise_window));
 
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);

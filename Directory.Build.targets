@@ -55,6 +55,7 @@
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project=".config/dotnet/RhinoHost.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" />
+    <Import Project=".config/dotnet/Records.targets" Condition="'$(RecordForm)' != ''" />
     <Import Project=".config/dotnet/ConsumerItems.targets" Condition="'$(IsPackable)' == 'true'" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
