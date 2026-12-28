@@ -119,8 +119,8 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let fresh = matched.Pairs.Filter(static pair => pair.Held.ForAll(static held => held.Fate is BakeFate.Detached)).Map(static pair => pair.Entry).Strict()
             let written = Fated(matched.Pairs, BakeFate.Written)
             let kept = Fated(matched.Pairs, BakeFate.Kept)
-            from grouped in Grouped(target, unique, fresh, written + kept, staging)
-            from added in fresh.IsEmpty ? IO.pure(Seq<Guid>()) : target.Added(fresh.Map(static entry => entry.Piece).Strict(), staging)
+            from added in fresh.IsEmpty ? IO.pure(Seq<Guid>()) : Grouped(target, unique, fresh, written + kept, staging)
+                .Bind(_ => target.Added(fresh.Map(static entry => entry.Piece).Strict(), staging))
             from changed in written.MapM(pair => target.Changed(pair.Held, pair.Entry.Piece, staging))
             let live = (fresh.Zip(added, static (entry, id) => (Entry: entry, Id: id)) + written.Zip(changed, static (pair, id) => (pair.Entry, Id: id))).Strict()
             let beside = kept.Filter(static pair => pair.Held.Content.Exists(held => held.Sheet != pair.Entry.Piece.Sheet)).Map(static pair => (pair.Entry, pair.Held.Id)).Strict()
@@ -155,7 +155,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     private static IO<Unit> Grouped(BakeTarget target, Seq<BakeEntry> entries, Seq<BakeEntry> fresh, Seq<(BakeEntry Entry, BakedObject Held)> earlier, EditTransaction staging) {
         ILookup<(int, int), Guid> siblings = earlier.ToLookup(static pair => Value(pair.Entry), static pair => pair.Held.Id);
-        FrozenSet<(int, int)> several = entries.GroupBy(Value).Where(static parts => parts.Skip(1).Any()).Select(static parts => parts.Key).ToFrozenSet();
+        FrozenSet<(int, int)> several = entries.CountBy(Value).Where(static parts => parts.Value > 1).Select(static parts => parts.Key).ToFrozenSet();
         return fresh.Filter(entry => several.Contains(Value(entry))).GroupBy(Value).IterM(parts =>
             toSeq(siblings[parts.Key]).Head.Match(Some: target.Groups, None: () => target.NewGroup(staging).Map(static index => Seq(index)))
                 .Map(groups => toSeq(parts).Iter(entry => groups.Iter(entry.Piece.Attributes.AddToGroup))));
@@ -176,7 +176,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             static (slot, _, _, _) => Some((Some(slot), Option<(Guid, Guid)>.None)),
             static (_, ordinal, _, _) => Some((Some(ordinal), Option<(Guid, Guid)>.None)),
         ];
-        (Seq<BakeEntry> _, Seq<BakedObject> free, HashMap<BakeKey, BakedObject> found) = passes.Fold(
+        (Seq<BakeEntry> _, Seq<BakedObject> free, HashMap<BakeKey, BakedObject> found) = passes.FoldWhile(
             (Open: entries, Free: toSeq(earlier.OrderBy(row => row.State != first)).Strict(), Found: HashMap<BakeKey, BakedObject>()), (state, pass) => {
                 HashMap<((Option<Slot>, Option<(Guid, Guid)>), int), BakedObject> rows = toHashMap(
                     toSeq(state.Free.Choose(row => {
@@ -190,7 +190,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                 HashMap<BakeKey, BakedObject> held = state.Found.AddRange(pairs);
                 HashSet<Guid> claimed = toHashSet(pairs.Map(static pair => pair.Row.Id));
                 return (state.Open.Filter(entry => !held.ContainsKey(entry.Key)).Strict(), state.Free.Filter(row => !claimed.Contains(row.Id)).Strict(), held);
-            });
+            }, static step => !step.State.Open.IsEmpty && !step.State.Free.IsEmpty);
         return (entries.Map(entry => (entry, found.Find(entry.Key).Map(row => (row, Fate: BakeResources.Fate(Edited, edited: row.State is BakeDataState.Expired,
             same: row.Content.Exists(held => held.Shape == entry.Piece.Shape && held.Dress == entry.Piece.Dress)))))).Strict(), free);
     }

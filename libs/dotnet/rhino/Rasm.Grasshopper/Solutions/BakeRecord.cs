@@ -376,11 +376,11 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
     // --- [SHAPES]
 
     internal static Guid Of(GeometryBase shape)
-        => ContentKeys.Of(shape.GetType().Name, hash => ((shape.DataCRC(0u), shape.DataCRC(1u)) switch {
-            (0u, 1u) when shape.ToJSON(options: null) is var json => hash.Text(JsonNode.Parse(json)?["data"]?.ToString() ?? json),
-            (var crc, _) => hash.Integer(crc).Rows(Conversions.Rows(shape.GetBoundingBox(accurate: false).GetCorners()),
+        => ContentKeys.Of(shape.GetType().Name, hash => (shape.DataCRC(0u) switch {
+            0u when shape.DataCRC(1u) is 1u && shape.ToJSON(options: null) is var json => hash.Text(JsonNode.Parse(json)?["data"]?.ToString() ?? json),
+            var crc => hash.Integer(crc).Rows(Conversions.Rows(shape.GetBoundingBox(accurate: false).GetCorners()),
                 static (held, corner) => held.Number(corner.X).Number(corner.Y).Number(corner.Z)),
-        }).Rows(Texts(shape.UserStringCount, shape.GetUserStrings), static (held, row) => held.Text(row.Key).Text(row.Value))).Id;
+        }).Rows(Texts(shape.UserStringCount is 0 ? null : shape.GetUserStrings()), static (held, row) => held.Text(row.Key).Text(row.Value))).Id;
 
     // --- [ATTRIBUTES]
 
@@ -397,17 +397,15 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
                     .Filter(_ => attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject).Map(static row => Conversions.Present(row.RenderMaterialInstanceId).IfNone(row.Id))))
                 .Integer((int)attributes.SectionAttributesSource).Id(Row<SectionStyle>(rows, attributes.SectionStyleIndex))
                 .Rows(Optional(section).ToSeq(), (held, style) => held.Id(Row<HatchPattern>(rows, style.HatchIndex)).Number(style.HatchRotationRadians).Number(style.HatchScale))
-                .Rows(Texts(attributes.UserStringCount, attributes.GetUserStrings), static (held, row) => held.Text(row.Key).Text(row.Value));
+                .Rows(Texts(attributes.UserStringCount is 0 ? null : attributes.GetUserStrings()), static (held, row) => held.Text(row.Key).Text(row.Value));
         }).Id;
 
     private static Option<T> Found<T>(ManifestTable rows, int index) where T : ModelComponent => Conversions.Present(index).Bind(at => Optional(rows.FindIndex<T>(at)));
 
     private static Guid Row<T>(ManifestTable rows, int index) where T : ModelComponent => Conversions.Unset(Found<T>(rows, index).Map(static row => row.Id));
 
-    private static Seq<(string Key, string Value)> Texts(int count, Func<NameValueCollection> read) {
-        NameValueCollection held = count is 0 ? [] : read();
-        return toSeq(Conversions.Rows(held.AllKeys).Order(StringComparer.Ordinal)).Map(key => (key, Conversions.Unset(Optional(held[key])))).Strict();
-    }
+    private static Seq<(string Key, string Value)> Texts(NameValueCollection? held)
+        => held is null ? [] : toSeq(held.AllKeys.OfType<string>().Order(StringComparer.Ordinal).Select(key => (key, held[key] ?? ""))).Strict();
 
     // --- [MATERIALS]
 

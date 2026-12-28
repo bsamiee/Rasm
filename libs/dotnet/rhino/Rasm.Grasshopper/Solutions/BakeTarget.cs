@@ -178,7 +178,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                    shapes, pieces.Map(static piece => piece.Attributes)), blocks.FindIndex)
                from members in staging.Apply(IO.lift(made.GetObjectIds), ids => IO.lift(() => ignore(file.Objects.Delete(ids))))
                let id = made.Id
-               from pointed in held.ToSeq().Bind(old => Instances(file, old)).Strict().IterM(row =>
+               from pointed in held.ToSeq().Bind(old => Instances(file).Filter(row => row.Placement.ParentIdefId == old)
+                   .Map(static row => (row.Instance, Motion: row.Placement.Xform))).Strict().IterM(row =>
                    from attributes in Scopes.Acquired(Calls.Of(row.Instance.Attributes.Duplicate))
                    from shape in Scopes.Acquired(IO.lift(() => new InstanceReferenceGeometry(id, row.Motion)))
                    from deleted in ((BakeTarget)file).Deleted([row.Instance.Id], staging)
@@ -187,13 +188,14 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                select id;
     }
 
-    private static Seq<(File3dmObject Instance, Transform Motion)> Instances(File3dm file, Guid block)
-        => Conversions.Rows(file.Objects).Choose(held => held is { IsDeleted: false, Geometry: InstanceReferenceGeometry placed } && placed.ParentIdefId == block ? Some((held, placed.Xform)) : None);
+    private static Seq<(File3dmObject Instance, InstanceReferenceGeometry Placement)> Instances(File3dm file)
+        => Conversions.Rows(file.Objects).Choose(static held => held is { IsDeleted: false, Geometry: InstanceReferenceGeometry placed } ? Some((held, placed)) : None);
 
     internal static (Seq<BakeRecord.Resource> Blocks, Seq<BakeRecord.Resource> Materials, IO<Unit> Cleared) Clearing(
         File3dm file, Seq<BakeRecord.Resource> blocks, Seq<BakeRecord.Resource> materials, Seq<BakeRecord.Resource> named) {
+        ILookup<Guid, Guid> uses = (blocks.IsEmpty ? [] : Instances(file)).ToLookup(static row => row.Placement.ParentIdefId, static row => row.Instance.Id);
         (Seq<BakeRecord.Resource> freed, HashSet<Guid> members) = blocks.Rev().Fold((Freed: Seq<BakeRecord.Resource>(), Members: HashSet<Guid>()), (held, row) =>
-            Instances(file, row.Id).ForAll(placed => held.Members.Contains(placed.Instance.Id))
+            uses[row.Id].All(held.Members.Contains)
                 ? (held.Freed.Add(row), held.Members.AddOrUpdateRange(file.AllInstanceDefinitions.FindId(row.Id)?.GetObjectIds() ?? [])) : held);
         HashSet<Guid> worn = materials.IsEmpty ? [] : toHashSet((Conversions.Rows(file.Objects).Filter(held => !held.IsDeleted && !members.Contains(held.Id)).Bind(Worn)
             + Conversions.Rows(file.AllLayers).Choose(layer => Optional(file.AllMaterials.FindIndex(layer.RenderMaterialIndex))).Map(static row => row.Id)).Distinct());
