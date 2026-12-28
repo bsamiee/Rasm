@@ -28,7 +28,9 @@ struct Chain {
 
 struct Variant {
     glz::generic::object_t edits{};
-    bool approved{};
+    double approved{};
+
+    auto is_approved() const -> bool { return approved > 0.0; }
 };
 
 struct Document {

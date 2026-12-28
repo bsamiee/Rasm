@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -170,16 +171,17 @@ auto laid_parts(const glz::generic& listed) -> glz::generic {
 auto write_variant(Variant& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
     const auto* const object = value.get_if<glz::generic::object_t>();
     const auto approve = [&](const glz::generic& item) -> std::expected<void, Refusal> {
-        const auto* const on = item.get_if<bool>();
-        held.approved = on != nullptr && *on;
-        return on != nullptr ? accepted() : refused(material_refusal_unfit, joined(place, "approved"), "is neither true nor false");
+        const auto* const stated = item.get_if<double>();
+        const bool moment = stated != nullptr && std::isfinite(*stated) && *stated >= 0.0;
+        held.approved = moment ? *stated : 0.0;
+        return moment ? accepted() : refused(material_refusal_unfit, joined(place, "approved"), "is no moment. It states seconds since 1970 in UTC, and 0 clears it");
     };
     const auto edit = [&](const glz::generic& item) -> std::expected<void, Refusal> {
         const auto rows = borrowed(item.get_if<glz::generic::object_t>());
         const auto replace = [&] { return accepted().transform([&] { held.edits = *rows; }); };
-        return held.approved ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
-               : rows        ? replace()
-                             : refused(material_refusal_unfit, joined(place, "edits"), "is no object of places and values");
+        return held.is_approved() ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
+               : rows             ? replace()
+                                  : refused(material_refusal_unfit, joined(place, "edits"), "is no object of places and values");
     };
     const auto key = [&](const auto& row) -> std::expected<void, Refusal> {
         const std::array openings{std::format("{}.", row.first), std::format("{}[", row.first)};
@@ -195,7 +197,7 @@ auto write_variant(Variant& held, const glz::generic& value, const std::string& 
         };
         return row.first == "approved" ? accepted()
                : row.first == "edits"  ? edit(row.second)
-               : held.approved         ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
+               : held.is_approved()    ? refused(material_refusal_approved, place, "is approved. Clear its approved to change it")
                                        : write();
     };
     return object == nullptr ? refused(material_refusal_unfit, place, "is no variant. A variant is an object with edits") : each(*object, key).and_then([&] {
@@ -253,7 +255,7 @@ auto rows_json(const std::vector<Step>& held) -> glz::generic {
 
 auto chain_json(const Chain& held) -> glz::generic { return json_object({{"fields", named_json(held.fields, step_json)}, {"stages", steps_json(held.stages)}}); }
 
-auto variant_json(const Variant& held) -> glz::generic { return json_object({{"edits", held.edits}, {"approved", held.approved ? std::optional{glz::generic(true)} : std::nullopt}}); }
+auto variant_json(const Variant& held) -> glz::generic { return json_object({{"edits", held.edits}, {"approved", held.is_approved() ? std::optional{glz::generic(held.approved)} : std::nullopt}}); }
 
 auto document_json(const Document& held) -> glz::generic {
     return json_object(
@@ -844,10 +846,10 @@ struct Editor {
             auto& edits = held->second.edits;
             const auto known = edits.find(steps[2]);
             const bool stands = known != edits.end();
-            edits.erase(known, stands && !held->second.approved ? std::next(known) : known);
-            return held->second.approved ? refused(material_refusal_approved, joined("variants", steps[1]), "is approved. Clear its approved to change it")
-                   : stands              ? accepted()
-                                         : refused(material_refusal_absent, place, "does not stand in the variant");
+            edits.erase(known, stands && !held->second.is_approved() ? std::next(known) : known);
+            return held->second.is_approved() ? refused(material_refusal_approved, joined("variants", steps[1]), "is approved. Clear its approved to change it")
+                   : stands                   ? accepted()
+                                              : refused(material_refusal_absent, place, "does not stand in the variant");
         };
         return held != document.variants.end() ? erase() : change({.place = place});
     }
@@ -1290,7 +1292,7 @@ material_design::material_design(
       host{std::move(compiler)},
       document{std::move(stated)},
       variants{document.variants | std::views::transform([](const auto& row) static {
-          return material_variant{.name = row.first.c_str(), .approved = row.second.approved ? 1U : 0U, .reserved = 0U};
+          return material_variant{.name = row.first.c_str(), .approved = row.second.approved};
       }) | std::ranges::to<std::vector>()},
       graph{std::move(made.nodes), std::move(made.fields), made.formed} {
     graph.graph.variants = variants.data();

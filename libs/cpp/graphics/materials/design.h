@@ -50,8 +50,7 @@ typedef struct material_image {
 
 typedef struct material_variant {
     const char* name;
-    uint32_t approved MEANING("1 where edits to it are refused");
-    uint32_t reserved;
+    double approved MEANING("When it was approved, in seconds since 1970 UTC, from where on edits to it are refused. 0 while it takes them");
 } material_variant;
 
 typedef struct material_graph {
