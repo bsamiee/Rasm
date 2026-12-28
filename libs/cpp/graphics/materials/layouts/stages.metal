@@ -134,8 +134,7 @@ struct Unit_rows {
             const auto seated = [&] {
                 const material_tolerance by = layout.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
                 const float wander = by.wander > 0.0F && layout.tolerance.reach > 0.0F && unit.address.z != material_leaf_line ? layout.tolerance.reach : INFINITY;
-                const float course = layout.tolerance.drift * layout.tolerance.span > 0.0F ? layout.tolerance.span : INFINITY;
-                const float step = metal::max(finest_relief, 0.125F * metal::min(wander, course));
+                const float step = metal::max(finest_relief, 0.125F * wander);
                 const auto measured = [&](const uint index, const uint held) {
                     return held
                            + side_steps(corners[first + index],
@@ -356,7 +355,7 @@ static inline auto outlines_listed(const material_units& laid,
     const Unit_module grid = laid.module(period);
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
-    const Unit_layout<Unit_distortion> layout{seen, seen, seen, grid, laid, int2(0, 1), start, {}, {}, wall, 0.0F, object, rows.instance};
+    const Unit_layout<Unit_distortion> layout{seen, seen, grid, laid, int2(0, 1), start, {}, {}, wall, 0.0F, object, rows.instance};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto visited = [&](const uint held, const auto& unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
@@ -639,10 +638,12 @@ MATERIAL_LOSS(material_lost_units);
     const metal::float2x2 local = inverted(wall);
     const float2 middle(unit.middle);
     const float2 origin(seat.origin);
-    const float2 first = laid.start(laid.owner(site.object));
+    const float2 relative = middle - origin;
     const Unit_frame frame{middle, 0.5F * float2(seat.size), float2(seat.axis), float2(seat.joint), unit.kind};
     const material_tolerance by = laid.worked<&material_unit_work::tolerance, &material_units::tolerance>(unit.kind);
-    const auto pose = Unit_layout<Unit_distortion>::Unit_pose::of(by, cell_words(unit.element), 0.5F * frame.joint);
+    const float2 period(seat.period);
+    const float2 home = local * (relative - period * metal::floor(safe_div(relative, period) + 0x1p-14F));
+    const auto pose = Unit_layout<Unit_distortion>::Unit_pose::of(by, cell_words(unit.element), 0.5F * frame.joint, laid.course_offset(home, period.x, frame.joint.y));
     const auto fired = [&] {
         const material_kiln kiln = firing->kiln;
         const material_clay_rows clays = firing->clays;
@@ -651,10 +652,6 @@ MATERIAL_LOSS(material_lost_units);
     const Unit_distortion change = site.fired != 0U && !line ? fired() : Unit_distortion{};
     const float2 drawing = pose.departure(by.wander);
     const auto at = [&](const float2 point) { return Surface_location{float3(point, 0.0F), float3(0.0F), float3(0.0F), 1.0F, {{float3(site.tile.x, 0.0F, 0.0F), float3(0.0F, site.tile.y, 0.0F)}}}; };
-    const auto drift = [&](const float2 point) {
-        const auto closer = [&](const uint, const float2 guess) { return guess + (point - first - laid.drifted(at(guess - first)).point.xy); };
-        return laid.tolerance.drift * laid.tolerance.span > 0.0F ? fold(Steps<5U>(), point, closer) : point;
-    };
     const auto corner = [&](const uint index) -> material_set_corner { return corners[unit.first_corner + index]; };
     const auto way = [&](const float2 point) { return middle + wall * (pose.shift + pose.turned * point); };
     const auto drawn = [&](const float2 point) {
@@ -696,7 +693,7 @@ MATERIAL_LOSS(material_lost_units);
             };
             const float2 found = fixed ? point : way(part != 0U && by.wander > 0.0F && from.sawn == 0U ? wandering() : point);
             points[seat.first + written + part] =
-                material_set_corner{drift(found), count == 1U ? start.z : metal::tan(0.25F * curve_side_turn(start.z) / float(count)), from.ring, from.sawn, from.joint};
+                material_set_corner{found, count == 1U ? start.z : metal::tan(0.25F * curve_side_turn(start.z) / float(count)), from.ring, from.sawn, from.joint};
         };
         each(Steps<field_rows_limit>(count), sample);
         return written + count;
@@ -704,6 +701,6 @@ MATERIAL_LOSS(material_lost_units);
     const uint count = fold(Steps<field_rows_limit>(unit.corner_count), 0U, side);
     const float2 size = 2.0F * pose.extent(frame, change) * safe_div(float2(unit.size), float2(seat.size));
     const material_set_unit moved = with<&material_set_unit::middle, &material_set_unit::along, &material_set_unit::size, &material_set_unit::projection>(
-        unit, packed_float2(drift(way(0.0F))), packed_float2(safe_normalize(wall * pose.turned * frame.axis)), packed_float2(size), unit.projection + pose.proud);
+        unit, packed_float2(way(0.0F)), packed_float2(safe_normalize(wall * pose.turned * frame.axis)), packed_float2(size), unit.projection + pose.proud);
     placed[number] = with<&material_set_unit::first_corner, &material_set_unit::corner_count>(line ? unit : moved, seat.first, count);
 }

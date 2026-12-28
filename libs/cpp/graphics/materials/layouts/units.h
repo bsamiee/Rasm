@@ -37,7 +37,7 @@ typedef struct SUBJECT(variation) material_tolerance {
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of an outline from its straight line") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Longest distance between departures of an outline") USUAL(0.01F, 0.1F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") USUAL(0.3F, 0.7F);
-    float drift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of a whole course from its line") USUAL(0.0F, 0.01F);
+    float drift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Maximum departure of a course across its bed joint, limited to a quarter of the joint") USUAL(0.0F, 0.0016F);
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between departures of a course, 0 for straight ones") USUAL(0.5F, 3.0F);
 } material_tolerance;
 
@@ -143,7 +143,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     MEANING("Meters an outline strays from its place at most, that of the kind which strays farthest") auto straying() const -> float {
         const auto strayed = [](const material_tolerance by) { return farthest_deviation * (metal::length(by.shift) + metal::length(by.size) + by.wander); };
-        return fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
+        return tolerance.drift + fold(Steps<field_rows_limit>(works.count), strayed(tolerance), [&](const uint index, const float held) { return metal::max(held, strayed(works.first[index].tolerance)); });
     }
 
     auto wanders() const -> bool {
@@ -202,12 +202,16 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto module(const Pattern_period period) const -> struct Unit_module;
 
-    auto drifted(const Surface_location& still) const -> Surface_location {
-        const auto moved = [&] {
-            const auto drift = [&](const uint lane) { return undulation(still, float3(tolerance.span), branch(seed, 5U + lane)) * tolerance.drift; };
-            return still.moved(float3(1.0F, 0.0F, 0.0F), drift(0U)).moved(float3(0.0F, 1.0F, 0.0F), drift(1U));
+    auto course_offset(const float2 middle, const float period, const float joint_width) const -> float {
+        const auto offset = [&] {
+            const int count = period > 0.0F ? int(metal::max(1.0F, metal::rint(period / tolerance.span))) : 0;
+            const float along = middle.x / (count > 0 ? period / float(count) : tolerance.span);
+            const int row = int(metal::rint(middle.y / finest_relief));
+            const auto mark = [&](const int index) { return 2.0F * unit_draws(int4(wrapped_index(index, count), row, 0, 5), seed).x - 1.0F; };
+            const int left = int(metal::floor(along));
+            return metal::min(tolerance.drift, 0.25F * joint_width) * metal::mix(mark(left), mark(left + 1), metal::fract(along));
         };
-        return tolerance.drift * tolerance.span > 0.0F ? moved() : still;
+        return tolerance.drift * tolerance.span > 0.0F && joint_width > 0.0F ? offset() : 0.0F;
     }
 
     MEANING("Brick of a ring, standing as proud as its kind and out of the lots of that") auto voussoir(
@@ -392,12 +396,12 @@ struct Unit_layout {
         float proud;
         metal::float2x2 turned;
 
-        static auto of(const material_tolerance by, const uint4 key, const float2 slack) -> Unit_pose {
+        static auto of(const material_tolerance by, const uint4 key, const float2 slack, const float offset = 0.0F) -> Unit_pose {
             const uint4 further = pcg(key);
             const float4 set = normal_quantile(unit_draws(key));
             const float4 leant = normal_quantile(unit_draws(further));
             const float4 taken = unit_draws(pcg(further));
-            return {key, taken.xyz, taken.w, metal::clamp(set.xy * by.shift, -slack, slack), 0.5F * set.zw * by.size, leant.yz * by.tilt, leant.w * by.thickness, rotation(leant.x * by.turn)};
+            return {key, taken.xyz, taken.w, metal::clamp(set.xy * by.shift + float2(0.0F, offset), -slack, slack), 0.5F * set.zw * by.size, leant.yz * by.tilt, leant.w * by.thickness, rotation(leant.x * by.turn)};
         }
 
         auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal) const -> Dual<2> {
@@ -462,7 +466,6 @@ private:
 
 public:
     Surface_location solid MEANING("Place in the frame the pattern is stated in, with its depth");
-    Surface_location ruled MEANING("The same place before its courses strayed");
     Surface_location at MEANING("Place on that face");
     Unit_module grid;
     const material_units& units;
@@ -539,7 +542,8 @@ public:
     static auto parted(const float2 axis, const float2 joint) -> float2 { return float2(metal::length(axis * joint), metal::length(float2(-axis.y, axis.x) * joint)); }
 
     [[gnu::always_inline]] auto projected(const uint element, const Unit_frame frame, const Surface_location& place) const -> Projection {
-        const Unit_pose pose = Unit_pose::of(units.worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind), cell_words(element), 0.5F * frame.joint);
+        const float offset = lanes.y == 1 ? units.course_offset(grid.tile.homed(frame.middle), grid.tile.period.x, frame.joint.y) : 0.0F;
+        const Unit_pose pose = Unit_pose::of(units.worked<&material_unit_work::tolerance, &material_units::tolerance>(frame.kind), cell_words(element), 0.5F * frame.joint, offset);
         return by_reference([&]() __attribute__((always_inline)) -> Projection {
             return {pose, turned_by(metal::transpose(pose.turned), place.shifted(float3(-frame.middle, 0.0F)).shifted(float3(-pose.shift, 0.0F)))};
         });
@@ -670,7 +674,7 @@ public:
             const bool lying = metal::abs(unseated[0].x) >= metal::abs(unseated[0].y);
             const auto set_out = [&] {
                 const auto past = [&](const int lane) {
-                    const Dual<2> place = ruled.along(float3(int3(0, 1, 2) == lanes[lane]));
+                    const Dual<2> place = solid.along(float3(int3(0, 1, 2) == lanes[lane]));
                     return max(found.set_out[lane] - place, place - found.set_out[lane + 2]);
                 };
                 return max(past(0), past(1));
@@ -1364,15 +1368,14 @@ template <typename Distort>
             const Surface_location face = site_in_view(held) * wall_axes;
             const float2 first = start(belongings);
             const Surface_location still = face.shifted(float3(-first, 0.0F));
-            const Surface_location upright = drifted(still);
             const auto panelled = [&](const uint index, const uint before) {
-                const material_zone found = zone(index, belongings, first, upright.point.xy, whole).zone();
-                return found.lots.count == 0U && found.panel != 0U && found.sides() > 0U && found.limit(upright).value <= 0.0F && found.placed(upright).outward.value < 0.0F ? index + 1U : before;
+                const material_zone found = zone(index, belongings, first, still.point.xy, whole).zone();
+                return found.lots.count == 0U && found.panel != 0U && found.sides() > 0U && found.limit(still).value <= 0.0F && found.placed(still).outward.value < 0.0F ? index + 1U : before;
             };
             const uint number = fold(Steps<field_rows_limit>(coursed() ? zones.count + belongings.zones.count : 0U), 0U, panelled);
-            const Laid_panel part = panel(number, belongings, upright.point.xy, whole);
+            const Laid_panel part = panel(number, belongings, still.point.xy, whole);
             const Unit_module grid = part.grid;
-            const Surface_location wall = upright.shifted(float3(-part.place, 0.0F));
+            const Surface_location wall = still.shifted(float3(-part.place, 0.0F));
             const Surface_location solid = part.unrolled(turned_by(grid.tile.stated, wall));
             const bool deep = coursed() && angle == 0.0F && number == 0U && belongings.high.z > belongings.low.z;
             const uint facing = deep ? side_in_view(metal::abs(solid.normal())) : 0U;
@@ -1382,7 +1385,6 @@ template <typename Distort>
             const float reach = widest() + straying() + metal::min(metal::max(at.span().x, at.span().y), coursed() ? metal::min(grid.pitch.x, grid.pitch.y) : metal::max(grid.pitch.x, grid.pitch.y));
             const Unit_layout<Distort> base{
                 solid,
-                part.unrolled(turned_by(grid.tile.stated, still.shifted(float3(-part.place, 0.0F)))),
                 at,
                 grid,
                 *this,
@@ -1435,9 +1437,9 @@ template <typename Distort>
             const Laid_panel laid_in = filled ? base.panel(tiles.inside) : part;
             const auto inside = [&]() __attribute__((always_inline)) -> Unit_layout<Distort> {
                 const auto local = [&](const Surface_location& place) { return turned_by(laid_in.grid.tile.stated, place.shifted(float3(-laid_in.place, 0.0F))); };
-                const Surface_location site = local(upright);
-                const auto stray = Unit_layout<Distort>::outline_variation(*this, 0.0F, upright.shifted(float3(-laid_in.place, 0.0F)), branch(seed, 3U));
-                return {site, local(still), site, laid_in.grid, *this, lanes, first + laid_in.place, distorted, stray, belongings, reach, base.object, base.instance};
+                const Surface_location site = local(still);
+                const auto stray = Unit_layout<Distort>::outline_variation(*this, 0.0F, still.shifted(float3(-laid_in.place, 0.0F)), branch(seed, 3U));
+                return {site, site, laid_in.grid, *this, lanes, first + laid_in.place, distorted, stray, belongings, reach, base.object, base.instance};
             };
             const Unit_layout<Distort> layout = filled ? inside() : base;
             const auto searched = [&]() __attribute__((always_inline)) { return coursed() || filled ? layout.courses(set_out(laid_in), max(trim, tiles.rim)) : tiles.tiles; };
