@@ -150,7 +150,7 @@ Folders are packages of one subject, each with an `__init__.py`.
 
 Modules hold one concept whole: a record with its methods, a tagged union with its cases and the functions matching them, or an enum with its facts. Functions that all take the same first argument are methods missing from its type.
 
-- Name the module for its concept, in the singular for one concept and the plural for a concept's kinds (`shapes.py` with a `Shape` union and its cases)
+- Name the module for its concept, singular for one concept and plural for its kinds (`shapes.py` with a `Shape` union and its cases)
 - Group independent functions in a module, never in a class of static methods or a `SimpleNamespace`
 
 ## [07]-[EXPORTS]
@@ -168,7 +168,7 @@ In a product, only the module its host or script loads declares `__all__`, namin
 
 Imports name the defining module by its full path (`from <namespace>.<package>.<subject>.<module> import <Name>`), inside the importing package too:
 - Read a name through its module when imports clash (`from <namespace>.<package> import <module>`, then `<module>.<name>`)
-- Build a string a framework resolves from `__name__`, as packing an extension moves its packages and rewrites `import` statements alone
+- Build a string a framework resolves from `__name__`, as packing an extension renames packages in `import` statements alone
 
 | [INDEX] | [SMELL]                                              | [REBUILD]                                            |
 | :-----: | :--------------------------------------------------- | :--------------------------------------------------- |
@@ -215,7 +215,5 @@ Use [Naming](../Naming.md) for casing and word choice. Python projects also take
 |  [02]   | Distribution                             | `rasm-<package>` in kebab case     |
 |  [03]   | Distribution importing Blender's modules | `rasm-blender-<package>`           |
 |  [04]   | Stub distribution                        | `<binding>-stubs`, `<field>-stubs` |
-|  [05]   | Suite                                    | `<subject>-tests`                  |
-|  [06]   | Failure reasons                          | `<Concept>Reason` in `errors.py`   |
 
 Folders and import paths carry no host word, so `rasm-blender-materials` in `authoring/materials` imports as `rasm.materials`. `import-names` in the manifest states the path for each distribution.
