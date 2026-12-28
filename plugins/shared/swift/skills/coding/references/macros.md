@@ -86,7 +86,7 @@ struct CaseLabelMacro: MemberMacro {
     static func expansion(
         of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [DeclSyntax] {
+    ) -> [DeclSyntax] {
         context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum).map { target -> [DeclSyntax] in
             let arms = target.elements.map { element in
                 let label = element.name.identifier?.name ?? element.name.text
@@ -104,44 +104,6 @@ struct CaseLabelMacro: MemberMacro {
 
 ## [04]-[TAGGED_ENUM_ENCODING]
 
-`@attached(extension)` writes an enum as one flat object (`{"_tag": "named", "title": "Plan"}`), each labeled value under its label, and an unlabeled value encoding its own fields beside `_tag`. `TagKey` is a `CodingKey` over any string, with an unlabeled `init`, that a runtime library beside its macro declares:
-
-```swift
-struct TaggedEncodableMacro: ExtensionMacro {
-    static func expansion(
-        of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol,
-        conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
-        try context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum).map { target in
-            try protocols.map { conformance in
-                try ExtensionDeclSyntax("""
-                    extension \(type.trimmed): \(conformance.trimmed) {
-                        \(target.access)func encode(to encoder: any Encoder) throws {
-                            var container = encoder.container(keyedBy: TagKey.self)
-                            switch self { \(raw: target.elements.map(arm).joined(separator: "\n")) }
-                        }
-                    }
-                    """)
-            }
-        } ?? []
-    }
-
-    private static func arm(_ element: EnumCaseElementSyntax) -> String {
-        let fields = (element.parameterClause?.parameters).map(Array.init) ?? []
-        let bindings = fields.indices.map { "let field\($0)" }.joined(separator: ", ")
-        let writes = zip(fields.indices, fields).map { index, field in
-            switch field.firstName?.identifier {
-            case .some(let key):
-                "try container.encode\(field.type.is(OptionalTypeSyntax.self) ? "IfPresent" : "")(field\(index), forKey: TagKey(\"\(key.name)\"))"
-            case .none: "try field\(index).encode(to: encoder)"
-            }
-        }
-        let tag = "try container.encode(\"\(element.name.identifier?.name ?? element.name.text)\", forKey: TagKey(\"_tag\"))"
-        return (["case .\(element.name.text)\(fields.isEmpty ? "" : "(\(bindings))"):", tag] + writes).joined(separator: "\n")
-    }
-}
-```
-
 - Flatten a payload through a keyed encoding contract. Place scalar and unkeyed payloads under a payload key
 - Reserve the tag key in both the enclosing case and flattened payload. Encode and decode through the same key plan
 - Use a typed runtime field operation to select optional handling. Syntax alone cannot resolve aliases of `Optional`
@@ -155,7 +117,7 @@ struct StoredFieldsMacro: MemberMacro {
     static func expansion(
         of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [DeclSyntax] {
+    ) -> [DeclSyntax] {
         context.require(StructDeclSyntax.self, declaration, at: node, or: .expectedStruct).map { target -> [DeclSyntax] in
             let names = target.memberBlock.members.compactMap { $0.decl.as(VariableDeclSyntax.self) }.filter {
                 !$0.modifiers.contains { $0.name.tokenKind == .keyword(.static) }

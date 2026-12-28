@@ -32,16 +32,7 @@ extension NSColor {
     }
 }
 
-extension Contrast.Preference {
-    public init(_ contrast: ColorSchemeContrast) {
-        self =
-            switch contrast {
-            case .increased: .increased
-            case .standard: .standard
-            @unknown default: .standard
-            }
-    }
-}
+extension Contrast.Preference { public init(_ contrast: ColorSchemeContrast) { self = contrast == .increased ? .increased : .standard } }
 
 extension SwiftUI.Color {
     public func resolvedHDR(in environment: EnvironmentValues) -> ResolvedHDR {
@@ -53,14 +44,13 @@ extension SwiftUI.Color {
 
 extension PerceptualColor {
     public init(resolved: SwiftUI.Color.ResolvedHDR) {
-        self.init(
-            gamut: .sRGB, linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)), alpha: Double(resolved.opacity),
-            headroom: resolved.headroom.map(Double.init))
+        let rgb = SIMD3(resolved.linearRed, resolved.linearGreen, resolved.linearBlue)
+        self.init(gamut: .sRGB, linear: SIMD3(rgb), alpha: Double(resolved.opacity), headroom: resolved.headroom.map(Double.init))
     }
 
     public var resolved: SwiftUI.Color.ResolvedHDR {
-        let rgb = linear(.sRGB)
-        return SwiftUI.Color.ResolvedHDR(.init(colorSpace: .sRGBLinear, red: Float(rgb.x), green: Float(rgb.y), blue: Float(rgb.z), opacity: Float(alpha)), headroom: headroom.map(Float.init))
+        let rgba = linearRGBA(.sRGB)
+        return SwiftUI.Color.ResolvedHDR(.init(colorSpace: .sRGBLinear, red: rgba.x, green: rgba.y, blue: rgba.z, opacity: rgba.w), headroom: headroom.map(Float.init))
     }
 
     public var swiftUIColor: SwiftUI.Color { SwiftUI.Color(resolved) }

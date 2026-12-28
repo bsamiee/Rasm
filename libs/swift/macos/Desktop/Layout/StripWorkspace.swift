@@ -70,7 +70,8 @@ public struct StripColumn<WindowID: Hashable & Sendable>: Hashable, Identifiable
 
     fileprivate func retaining(_ includes: (WindowID) -> Bool) -> Self? {
         let kept = heights.filter { entry in includes(entry.key) }
-        return kept.isEmpty ? nil : Self(id: id, style: style, width: width, heights: kept, activeMemberIndex: kept.keys.clampedIndex(members.prefix(max(0, activeMemberIndex)).count(where: includes)))
+        let active = activeMember.flatMap(kept.index(forKey:)) ?? kept.keys.clampedIndex(members.prefix(max(0, activeMemberIndex)).count(where: kept.keys.contains))
+        return kept.isEmpty ? nil : Self(id: id, style: style, width: width, heights: kept, activeMemberIndex: active)
     }
 
     fileprivate mutating func activate(_ member: WindowID, height: ProportionalSize, at index: Int) { activeMemberIndex = heights.updateValue(height, forKey: member, insertingAt: index).index }
@@ -273,8 +274,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func retaining(_ includes: (WindowID) -> Bool) -> Self {
         let kept = IdentifiedArray(uniqueElements: columns.compactMap { column in column.retaining(includes) })
-        let active =
-            activeColumn.flatMap { column in kept.index(id: column.id) } ?? kept.clampedIndex(columns.prefix(viewport.activeColumnIndex).count { column in column.members.contains(where: includes) })
+        let active = activeColumn.flatMap { column in kept.index(id: column.id) } ?? kept.clampedIndex(columns.prefix(viewport.activeColumnIndex).count { column in kept[id: column.id] != nil })
         return kept == columns ? self : Self(columns: kept, viewport: viewport, extent: extent).aligning(active, with: self)
     }
 
@@ -293,10 +293,15 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     public func swapping(_ source: WindowID, with target: WindowID) -> Self {
         switch (location(of: source), location(of: target)) {
         case (let from?, let to?) where source != target:
-            rearranging { columns in
-                Set([from.column, to.column]).forEach { index in
-                    let members = columns[index].members.map { member in member == source ? target : member == target ? source : member }
-                    columns[index].heights = OrderedDictionary(uniqueKeys: members, values: columns[index].heights.values)
+            rearranging { next in
+                [(from, target), (to, source)].uniqued(on: { location, _ in location.column }).forEach { location, replacement in
+                    let (column, index) = location
+                    switch columns[column].heights.index(forKey: replacement) {
+                    case let other?:
+                        next[column].heights.swapAt(index, other)
+                        next[column].heights.values.swapAt(index, other)
+                    case nil: next[column].heights.replaceElement(at: index, withKey: replacement, value: columns[column].heights.values[index])
+                    }
                 }
             }.focusing(source)
         case (_, _): self
@@ -307,23 +312,28 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
         switch (location(of: source), location(of: target)) {
         case (let from?, let to?) where source != target:
             let height = columns[from.column].heights.values[from.member]
-            let shortened = retaining { member in member != source }.focusing(target)
-            return switch zone {
-            case .centerSwap: swapping(source, with: target)
+            var shortened: Self { retaining { member in member != source }.focusing(target) }
+            switch zone {
+            case .centerSwap: return swapping(source, with: target)
             case .centerStack where from.column != to.column && columns[to.column].heights.count < stackLimit:
-                shortened.editingActiveColumn { column in
+                return shortened.editingActiveColumn { column in
                     column.style = .tabbed
                     column.activate(source, height: height, at: column.heights.count)
                 }
-            case .centerStack: self
-            case .split(let edge) where edge.axis == axis:
-                shortened.insertingColumn(
-                    StripColumn(members: [source], heights: [source: height], id: newColumnID, width: columns[from.column].width),
-                    at: shortened.viewport.activeColumnIndex + (edge == axis.lanes.edges.far ? 1 : 0))
+            case .centerStack: return self
             case .split(let edge):
-                shortened.editingActiveColumn { column in
-                    column.style = .normal
-                    column.activate(source, height: height, at: column.activeMemberIndex + (edge == axis.opposite.lanes.edges.far ? 1 : 0))
+                let destination = shortened
+                let offset = edge == edge.axis.lanes.edges.far ? 1 : 0
+                return switch edge.axis {
+                case axis where destination.columns[id: newColumnID] == nil:
+                    destination.insertingColumn(
+                        StripColumn(members: [source], heights: [source: height], id: newColumnID, width: columns[from.column].width), at: destination.viewport.activeColumnIndex + offset)
+                case axis: self
+                default:
+                    destination.editingActiveColumn { column in
+                        column.style = .normal
+                        column.activate(source, height: height, at: column.activeMemberIndex + offset)
+                    }
                 }
             }
         case (_, _): return self
@@ -332,7 +342,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func consuming(_ member: WindowID) -> Self {
         switch location(of: member) {
-        case let source? where source.column != viewport.activeColumnIndex:
+        case let source? where activeColumn?.heights[member] == nil:
             let height = columns[source.column].heights.values[source.member]
             return retaining { candidate in candidate != member }.editingActiveColumn { column in column.activate(member, height: height, at: column.heights.count) }
         case .some, nil: return self
@@ -341,7 +351,7 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     public func expellingActiveMember(columnID: UUID = UUID()) -> Self {
         switch (activeColumn, activeMember) {
-        case (let column?, let member?) where column.heights.count > 1:
+        case (let column?, let member?) where column.heights.count > 1 && columns[id: columnID] == nil:
             retaining { candidate in candidate != member }.insertingColumn(
                 StripColumn(members: [member], heights: [member: column.heights.values[column.activeMemberIndex]], id: columnID, width: column.width))
         case (_, _): self
@@ -367,19 +377,20 @@ extension [SpanConstraint] {
         let breaks: [Double] = boxes.flatMap { (box: SpanConstraint) -> [Double] in [box.min / box.weight, box.max / box.weight] }.filter(\.isFinite)
         let levels: [Double] = (breaks + [0]).sorted()
         let upper = levels.partitioningIndex { level in filled(level) >= usable }
-        let lower = (level: levels[Swift.max(0, upper - 1)], filled: filled(levels[Swift.max(0, upper - 1)]))
+        let lower = levels[Swift.max(0, upper - 1)]
+        let baseline = filled(lower)
         let level: Double =
             switch upper {
             case levels.startIndex: 0
-            case levels.endIndex: lower.level + (usable - lower.filled) / boxes.filter { box in box.max == .infinity }.reduce(0) { total, box in total + box.weight }
-            default: lower.level + (usable - lower.filled) * (levels[upper] - lower.level) / (filled(levels[upper]) - lower.filled)
+            case levels.endIndex: lower + (usable - baseline) / boxes.lazy.filter { box in box.max == .infinity }.reduce(0) { total, box in total + box.weight }
+            default: lower + (usable - baseline) * (levels[upper] - lower) / (filled(levels[upper]) - baseline)
             }
         return boxes.map { box in box.span(at: level) }
     }
 }
 
 extension RandomAccessCollection where Index == Int {
-    fileprivate func element(at index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+    func element(at index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 
     fileprivate func clampedIndex(_ index: Int) -> Int { Swift.min(Swift.max(index, startIndex), Swift.max(startIndex, endIndex - 1)) }
 }

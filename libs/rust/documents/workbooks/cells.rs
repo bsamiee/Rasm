@@ -1,11 +1,20 @@
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 use core::num::TryFromIntError;
+use std::borrow::Cow;
 
-use calamine::{CellErrorType, CellType, DataType, Range};
+use calamine::{CellErrorType, DataType};
+#[cfg(any(feature = "xlsx", feature = "ods"))]
+use calamine::{CellType, Range};
+use formualizer_common::{DateSystem, validate_excel_serial};
+use jiff::fmt::temporal::Pieces;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, civil};
-use rust_xlsxwriter::{ExcelDateTime, XlsxError};
+use jiff::{SignedDuration, Span, SpanRelativeTo, civil};
+#[cfg(feature = "xlsx")]
+use rust_xlsxwriter::{ExcelDateTime, IntoExcelDateTime, XlsxError};
 
 use crate::WorkbooksError;
+#[cfg(feature = "xlsx")]
+use crate::schema::exact_number;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,6 +29,8 @@ pub enum Value<'cell> {
     Text(&'cell str),
     Boolean(bool),
 
+    Date(civil::Date),
+    Time(civil::Time),
     DateTime(civil::DateTime),
     Duration(SignedDuration),
 
@@ -40,7 +51,14 @@ impl<'cell> Value<'cell> {
                 || match (cell.get_datetime(), cell.get_datetime_iso(), cell.get_duration_iso()) {
                     (Some(serial), ..) if serial.is_duration() => SignedDuration::try_from_secs_f64(serial.as_f64() * DAY.as_secs_f64()).map(Self::Duration),
                     (Some(serial), ..) => serial_date(serial).map(Self::DateTime),
-                    (_, Some(text), _) => text.parse::<Timestamp>().map(|instant| TimeZone::UTC.to_datetime(instant)).or_else(|_| text.parse()).map(Self::DateTime),
+                    (_, Some(text), _) => match Pieces::parse(text) {
+                        Ok(parts) => match (parts.time(), parts.to_numeric_offset()) {
+                            (None, _) => Ok(Self::Date(parts.date())),
+                            (Some(time), None) => Ok(Self::DateTime(parts.date().to_datetime(time))),
+                            (Some(time), Some(offset)) => offset.to_timestamp(parts.date().to_datetime(time)).map(|instant| Self::DateTime(TimeZone::UTC.to_datetime(instant))),
+                        },
+                        Err(_) => text.parse().map(Self::Time),
+                    },
                     (_, _, Some(text)) => duration(text),
                     _ => Ok(Self::Empty),
                 },
@@ -48,12 +66,23 @@ impl<'cell> Value<'cell> {
             )
             .map_err(|source| WorkbooksError::Moment { cell: at, source })
     }
+
+    #[cfg(feature = "xlsx")]
+    pub(super) fn excel(self) -> Result<Self, XlsxError> {
+        const MAX_TEXT: usize = 32_767;
+        match self {
+            Self::Number(value) if !value.is_finite() => Err(XlsxError::ParameterError(format!("Excel cannot represent the number {value}"))),
+            Self::Text(value) if value.len() > MAX_TEXT && value.encode_utf16().nth(MAX_TEXT).is_some() => Err(XlsxError::MaxStringLengthExceeded),
+            _ => Ok(self),
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECODING]
 
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(super) fn values<C, D>(block: &Range<D>, (row, column): (u32, C)) -> impl Iterator<Item = Result<((u32, C), Value<'_>), WorkbooksError>>
 where
     C: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
@@ -73,23 +102,24 @@ fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff:
     let days = serial.as_f64();
     let kind = calamine::ExcelDateTimeType::DateTime;
     let date1904 = serial == calamine::ExcelDateTime::new(days, kind, true);
-    let end = if date1904 { 2_957_004.0 } else { 2_958_466.0 };
-    (0.0..end).contains(&days).ok_or_else(|| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range")))?;
+    let system = if date1904 { DateSystem::Excel1904 } else { DateSystem::Excel1900 };
+    validate_excel_serial(system, days).map_err(|_| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range for {system}")))?;
     let (year, month, day, ..) = calamine::ExcelDateTime::new(days.floor(), kind, date1904).to_ymd_hms_milli();
     civil::Date::new(year.cast_signed(), month.cast_signed(), day.cast_signed())?.at(0, 0, 0, 0).checked_add(SignedDuration::try_from_secs_f64(days.fract() * DAY.as_secs_f64())?)
 }
 
 // --- [ENCODING]
 
-pub(super) fn excel_date(datetime: civil::DateTime) -> Result<ExcelDateTime, XlsxError> {
-    ExcelDateTime::from_ymd(datetime.year().cast_unsigned(), datetime.month().cast_unsigned(), datetime.day().cast_unsigned())?.and_hms(
-        u16::from(datetime.hour().cast_unsigned()),
-        datetime.minute().cast_unsigned(),
-        f64::from(datetime.second()) + SignedDuration::from_nanos(i64::from(datetime.subsec_nanosecond())).as_secs_f64(),
-    )
+#[cfg(feature = "xlsx")]
+pub(super) fn excel_date(datetime: impl IntoExcelDateTime) -> Result<ExcelDateTime, XlsxError> { ExcelDateTime::from_serial_datetime(datetime.to_excel_serial_date()) }
+
+pub(super) fn excel_error(error: &CellErrorType) -> Cow<'_, str> {
+    match error {
+        CellErrorType::GettingData => Cow::Borrowed("#GETTING_DATA"),
+        CellErrorType::Other(value) => Cow::Borrowed(value),
+        _ => Cow::Owned(error.to_string()),
+    }
 }
 
-pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
-    let number = value as f64;
-    (number.to_int_checked::<i64>() == Some(value)).then_some(number).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
-}
+#[cfg(feature = "xlsx")]
+pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> { exact_number(value).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number"))) }

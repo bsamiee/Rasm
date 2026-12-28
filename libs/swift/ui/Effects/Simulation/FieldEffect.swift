@@ -59,6 +59,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     public var colors: [Color] = [.clear, Color(.sRGBLinear, white: 0.5, opacity: 0.25), .white]
     public var glow: [Color] = []
     public var contrast: CGFloat = 1
+    public var threshold: CGFloat = 0.5
     public var angle: Angle = .zero
     public var center: UnitPoint = .center
     public var envelope: CGSize = .zero
@@ -68,7 +69,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver {
-        let moves = [noise, bend?.noise].compactMap(\.self).contains { noise in noise.drift != .zero || noise.evolution != 0 }
+        let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains { noise in noise.drift != .zero || noise.evolution != 0 }
         return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
     }
     public var authoredColors: Set<Color> { Set(colors + glow) }
@@ -83,7 +84,6 @@ internal enum ProceduralFunction: String, EffectFunction {
         let sway = bend?.noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let turns = context.time * (vortex?.turnsPerSecond ?? 0)
-        let extinction = matter.extinction ?? SIMD3(repeating: -1)
         let record = ImagingLayout.Cloud_picture(
             colors: .init(), glow: .init(), cover: metal_varying_parameters(coverage: .init(), value: 1, least: 1), noise: noise.layout(cell: cell, rise: 0, evolution: 0, time: context.time),
             bend: sway, frame: frame, within: metal_packed_float3x2(rows: (SIMD2(side / pixels.x, 0), SIMD2(0, -side / pixels.y), SIMD2(Float(center.x), Float(center.y)))),
@@ -91,7 +91,8 @@ internal enum ProceduralFunction: String, EffectFunction {
             vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
             vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
             envelope: SIMD2(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0), contrast: Float(max(0, contrast)),
-            extinction: .init(x: extinction.x, y: extinction.y, z: extinction.z), absorbed: min(max(matter.absorption, 0), 1), toward_light: light, shadow: matter.shadow, bank: max(0, matter.bank))
+            extinction: .init(matter.extinction ?? SIMD3(repeating: -1)), absorbed: min(max(matter.absorption, 0), 1), toward_light: light, shadow: matter.shadow, bank: max(0, matter.bank),
+            threshold_offset: Float(threshold.unit - 0.5))
         let (ink, shine) = (ColorDrawing.Table([palette]), ColorDrawing.Table([glow.map(context.resolveLinearSRGB)]))
         let step = ColorDrawing.Step(record, tables: [ink, shine]) { [isLit = !glow.isEmpty] device throws(RenderingError) in
             .cloud(record, colors: try EffectLibrary.table(ink, on: device), glow: isLit ? try EffectLibrary.table(shine, on: device) : nil)
@@ -136,7 +137,8 @@ internal enum ProceduralFunction: String, EffectFunction {
 
     public func drawing(in size: CGSize, context: EffectContext) -> ColorDrawing {
         let width = max(cloudSize, .leastNormalMagnitude)
-        let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: CGSize(width: width / 24, height: 0), evolution: speed)
+        let drift = speed == 0 ? CGSize.zero : CGSize(width: width / 24, height: 0)
+        let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: drift, evolution: speed)
         return NoiseField(
             noise: noise, cell: CGSize(width: width, height: width * 19 / 60), opacity: density > 0 ? 1 : 0, colors: [tint.opacity(0), tint], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
             bend: .init(noise: .init(evolution: speed), reach: 0.05), matter: .init(extinction: SIMD3(repeating: Float(max(density, 0))), shadow: 0.32, bank: max(0, height)), seed: seed
@@ -192,7 +194,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         let turn = context.time * drift / (2 * .pi)
         return NoiseField(
             noise: .init(basis: .wave(kind: kind, profile: profile, phase: phase + Float(turn - turn.rounded(.down)) * 2 * .pi), distortion: Float(max(0, distortion))),
-            cell: CGSize(width: cell, height: cell), opacity: opacity, colors: colors, contrast: 0.5 / max(softness, 0.001), angle: angle, seed: seed
+            cell: CGSize(width: cell, height: cell), opacity: opacity, colors: colors, contrast: 0.5 / max(softness, .ulpOfOne), threshold: threshold, angle: angle, seed: seed
         ).drawing(in: size, context: context)
     }
 }
@@ -221,6 +223,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     }
 
     public var pattern: Pattern = .grid
+    public var frame: CGAffineTransform? = nil
     public var spacing: CGFloat = 1.0 / 8
     public var strokeWidth: CGFloat = 1.5 / 1080
     public var dotRadius: CGFloat = 0.0025
@@ -247,24 +250,29 @@ internal enum ProceduralFunction: String, EffectFunction {
     }
 
     public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(ProceduralFunction.patternGrid, record(in: size.extent / Float(context.pixelLength)), colors: palette(in: context))
+        EffectDraw(ProceduralFunction.patternGrid, record(in: size.extent / Float(context.pixelLength), pixelLength: context.pixelLength), colors: palette(in: context))
     }
 
-    private func record(in pixels: SIMD2<Float>) -> Grid_layer {
+    private func record(in pixels: SIMD2<Float>, pixelLength: CGFloat) -> Grid_layer {
         let side = max(1, pixels.min())
         let row = Float(max(.ulpOfOne, spacing)) * side
+        let lattice =
+            frame.map { transform in
+                metal_packed_float3x2(
+                    rows: (SIMD2(Float(transform.a), Float(transform.b)), SIMD2(Float(transform.c), Float(transform.d)), SIMD2(Float(transform.tx / pixelLength), Float(transform.ty / pixelLength))))
+            } ?? metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2))
+        let band = max(Float.ulpOfOne, simd_length(lattice.rows.0), simd_length(lattice.rows.1))
         return Grid_layer(
-            frame: metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, -1), SIMD2(-pixels.x, pixels.y) / 2)),
-            seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
+            frame: lattice, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Grid_layer.self), pattern: pattern.record, row_height: row,
             brick_width: row * Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_frequency: max(0, offsetPeriod), squash: Float(max(.ulpOfOne, squash)),
-            squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: 1, color_spread: Float(colorSpread.unit))
+            squash_frequency: max(0, squashPeriod), mortar_size: Float(max(0, pattern == .dots ? dotRadius : strokeWidth)) * side, band: band, color_spread: Float(colorSpread.unit))
     }
 
     public func encode(
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let palette = try GeneratedLayer.table(palette(in: context), in: context, for: source.pixelFormat, on: graph.commandQueue.device)
-        let record = record(in: SIMD2(Float(destination.width), Float(destination.height)))
+        let record = record(in: SIMD2(Float(destination.width), Float(destination.height)), pixelLength: context.pixelLength)
         try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph) { layer throws(RenderingError) in
             try record.passes(coloring: palette, into: layer)
         }
@@ -317,7 +325,7 @@ internal enum ProceduralFunction: String, EffectFunction {
     private func merged(in pixels: SIMD2<Float>, context: EffectContext) -> shader_shape {
         let center = context.interaction.location(resting: secondaryCenter)
         let side = max(1, pixels.min())
-        let frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+        let frame = GeneratedLayer.centered(in: pixels).frame
         return shader_shape(
             style: style(frame: frame, band: 1 / side), half_size: SIMD2(Float(panel.width.unit), Float(panel.height.unit)) * pixels / (2 * side), corner: Float(max(0, cornerRadius)),
             disc: (SIMD2(Float(center.x), Float(center.y)) - 0.5) * pixels / side, disc_radius: Float(max(0, secondaryRadius)), melting: Float(max(.ulpOfOne, morphSmoothness)),
@@ -329,16 +337,17 @@ internal enum ProceduralFunction: String, EffectFunction {
         placed.attitude.turn.x += Float(turn.radians)
         placed.variation.x += log2(1 + Float(sizeSpread.unit))
         let outline = metal_field_instruction_parameters.roundedBox(half: SIMD2(Float(panel.width.unit), Float(panel.height.unit)), corner: Float(max(0, cornerRadius)))
+        let pixels = size.extent / Float(context.pixelLength)
         let record = shader_population_field(
             elements: placed.record(at: context.time, stream: ShapeComposer.self), clusters: .init(), cluster: .init(),
             sprite: population_sprite(
-                program: metal_field_program_parameters(count: 1, depth: 1), style: style(frame: .identity, band: 1 / Float(max(1, size.extent.min()))),
-                radius: hypot(outline.reach.x, outline.reach.y), softness: 0, additivity: 0, colors: 2))
+                program: metal_field_program_parameters(count: 1, depth: 1), style: style(frame: .identity, band: 1 / max(1, pixels.min())), radius: hypot(outline.reach.x, outline.reach.y),
+                softness: 0, additivity: 0, colors: 2))
         return (record, outline)
     }
 
     public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch copies {
         case let copies?:
@@ -346,23 +355,14 @@ internal enum ProceduralFunction: String, EffectFunction {
             try GeneratedLayer.encode(
                 Self.self, population: drawn.record, outline: drawn.outline.payload, colors: colors(in: context), pictures: image, over: source, into: destination, context: context, session: session,
                 graph: &graph)
-        case nil:
-            let shape = merged(in: SIMD2(Float(source.width), Float(source.height)), context: context)
-            let (across, down, origin) = shape.style.frame.rows
-            let program = try ImageDistanceProgram([
-                metal_field_instruction_parameters(operation: .box, frame: shape.style.frame, first: SIMD4(shape.half_size.x, shape.half_size.y, shape.corner, 0), second: .zero),
-                metal_field_instruction_parameters(
-                    operation: .ellipse, frame: metal_packed_float3x2(rows: (across, down, origin - shape.disc)), first: SIMD4(shape.disc_radius, shape.disc_radius, 2, 0), second: .zero),
-                metal_field_instruction_parameters(operation: .union, frame: .identity, first: SIMD4(shape.melting, 0, 0, 0), second: .zero)
-            ])
-            let distances = try session.resources(of: shader_shape.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg32Float, label: "Effects.Shape")
-            }
-            let ink = colors(in: context)
-            let palette = try GeneratedLayer.table([ink[0] * SIMD4(1, 1, 1, shape.fill), ink[0]], in: context, for: source.pixelFormat, on: graph.commandQueue.device)
-            try GeneratedLayer.encode(Self.self, over: source, into: destination, context: context, session: session, graph: &graph) { layer throws(RenderingError) in
-                try program.distances(into: distances) + ImageShapeLayer.paint(distances, colors: palette, settings: shape.style, into: layer)
-            }
+        case nil where isEnabled(context: context, budget: budget):
+            try destination.requireExtent(of: [source])
+            let space = context.destination
+            let staged = StorageIdentity.overlaps(source, destination) || space.stored(in: source.pixelFormat) != space.stored(in: destination.pixelFormat)
+            let target = try staged ? graph.effectTexture(like: source, label: "Shape.Destination") : destination
+            try draw(in: context.size(of: target), context: context, budget: budget).encode(source: source, destination: target, context: context, into: &graph)
+            try graph.transferEffect(target, into: destination, context: context)
+        case nil: try graph.transferEffect(source, into: destination, context: context)
         }
     }
 }
@@ -418,7 +418,7 @@ internal enum ProceduralFunction: String, EffectFunction {
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
     ) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require([.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat), .pixelFormat(pixelFormat))
-        try RenderingError.require(spots.pictures(in: CGSize(width: width, height: height)).isEmpty, .requiredInput)
+        try RenderingError.require(!spots.readsPicture && !spots.needsLight, .requiredInput)
         let field = try session.resources(of: Self.self, for: (width, height, pixelFormat, spots), in: graph) { allocator throws(RenderingError) in
             let first = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
             let second = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: Self.label)
@@ -600,11 +600,10 @@ extension Fog_layer {
         let extent = SIMD2(Float(view.camera.lens.width), Float(view.camera.lens.height))
         let side = max(1, extent.min())
         let frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(-extent.x, extent.y) / (2 * side)))
-        let normal = up / vertical
         let light = sunGlow > 0 ? sun / solar : .zero
         self.init(
             density: .init(coverage: .init(), value: density, least: least), view: view, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
             seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Fog_layer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
-            variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward)
+            variation: variation, falloff: 1 / height, up: .init(up / vertical), sun: .init(light), glow: sunGlow, forward: forward)
     }
 }

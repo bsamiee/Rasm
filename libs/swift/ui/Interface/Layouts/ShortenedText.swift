@@ -44,7 +44,7 @@ public struct ShortenedText: View {
         let endings = parts.endings(of: value, limit: limit)
         ViewThatFits(in: .horizontal) {
             Text(verbatim: value)
-            ForEach(Array(endings.enumerated()), id: \.offset) { _, ending in Text(verbatim: "…\(ending)") }
+            ForEach(endings.enumerated(), id: \.offset) { _, ending in Text(verbatim: "…\(ending)") }
             Text(verbatim: String(endings.last ?? value[...])).truncationMode(.middle)
         }.lineLimit(1).help(Text(verbatim: value)).accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: value))
     }

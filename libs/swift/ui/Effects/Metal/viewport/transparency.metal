@@ -12,11 +12,13 @@ struct Glass_vertex {
     float4 position [[position]];
     float planes [[clip_distance]][2];
     float4 color [[user(color)]];
+    float depth [[user(clip_depth)]];
 };
 
 struct Glass_varying {
     float4 position [[position]];
     float4 color [[user(color)]];
+    float depth [[user(clip_depth)]];
 };
 
 struct Glass_layers {
@@ -32,13 +34,17 @@ struct Glass_store {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto glass_color(const float4 color, const float4 tint) -> float4 {
+    return premultiply(metal::clamp(color * tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F)));
+}
+
 template <uint... Slot>
 static inline auto empty_layers(metal::integer_sequence<uint, Slot...>) -> Glass_store {
     return {{{}, {(static_cast<void>(Slot), 2.0F)...}, float4(0.0F), 0.0F}};
 }
 
 template <uint... Slot>
-static inline auto insert(const Glass_layers previous, const float4 color, const float depth, const float falloff, metal::integer_sequence<uint, Slot...>) -> Glass_store {
+static inline auto insert(const Glass_layers previous, const float4 color, const float depth, const constant shader_glass_layers& settings, metal::integer_sequence<uint, Slot...>) -> Glass_store {
     const uint rank = (... + uint(previous.depths[Slot] <= depth));
     const auto layered = [rank](const auto& values, const auto incoming, const auto at) {
         constexpr uint slot = decltype(at)::value;
@@ -47,21 +53,13 @@ static inline auto insert(const Glass_layers previous, const float4 color, const
     };
     constexpr uint last = sizeof...(Slot) - 1U;
     const bool displaces = rank <= last;
-    const float4 tail = displaces ? float4(previous.colors[last]) : color;
-    const float tail_depth = metal::min(displaces ? previous.depths[last] : depth, 1.0F);
-    const float weight = 1.0F / (1.0F + falloff * tail_depth);
+    const float4 tail = glass_color(displaces ? float4(previous.colors[last]) : color, settings.tint);
+    const float tail_depth = metal::saturate((displaces ? previous.depths[last] : depth) + (1.0F - settings.camera.depth.empty));
+    const float weight = 1.0F / (1.0F + settings.tail_depth_falloff * tail_depth);
     const float extinction = tail.a < 0x1p-12F ? tail.a * (1.0F + 0.5F * tail.a) : -metal::log(metal::max(1.0F - tail.a, 0x1p-16F));
     const float optical = metal::min(previous.optical + extinction, 32.0F);
     const float4 weighted = metal::min(previous.weighted + tail * weight, FLT_MAX);
-    const half4 retained = half4(metal::min(color, float(metal::numeric_limits<half>::max())));
-    return {{{layered(previous.colors, retained, metal::integral_constant<uint, Slot>{})...}, {layered(previous.depths, depth, metal::integral_constant<uint, Slot>{})...}, weighted, optical}};
-}
-
-static inline auto composite(const Glass_layers, const float4 tail, metal::integer_sequence<uint>) -> float4 { return tail; }
-
-template <uint Nearest, uint... Behind>
-static inline auto composite(const Glass_layers layers, const float4 tail, metal::integer_sequence<uint, Nearest, Behind...>) -> float4 {
-    return blend_normal_premul(composite(layers, tail, metal::integer_sequence<uint, Behind...>{}), float4(layers.colors[Nearest]));
+    return {{{layered(previous.colors, half4(color), metal::integral_constant<uint, Slot>{})...}, {layered(previous.depths, depth, metal::integral_constant<uint, Slot>{})...}, weighted, optical}};
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -70,17 +68,18 @@ static inline auto composite(const Glass_layers layers, const float4 tail, metal
 
 [[vertex]] Glass_vertex viewport_glass_vertex(const uint index [[vertex_id]], const constant shader_glass_layers& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
     const float4 clip = viewport::View::from(settings.camera).projection * float4(float3(geometry[index].position), 1.0F);
-    return {viewport::brought_forward(clip, settings.depth_bias), {clip.z, clip.w - clip.z}, float4(geometry[index].color)};
+    return {viewport::brought_forward(clip, settings.camera.depth, settings.depth_bias), {clip.z, clip.w - clip.z}, float4(geometry[index].color), clip.z};
 }
 
-[[fragment]] Glass_store viewport_glass_accumulate(const Glass_varying in [[stage_in]], const Glass_layers previous [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {
-    const float4 color = metal::clamp(in.color * settings.tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
-    const float depth = in.position.z + settings.depth_bias;
-    return color.a > 0.0F ? insert(previous, premultiply(color), depth, settings.tail_depth_falloff, metal::make_integer_sequence<uint, glass_layer_count>{}) : Glass_store{previous};
+[[fragment, early_fragment_tests]] Glass_store viewport_glass_accumulate(const Glass_varying in [[stage_in]], const Glass_layers previous [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {
+    const float depth = viewport::depth_delta(settings.camera.depth, metal::saturate(in.depth * in.position.w));
+    return in.color.a * settings.tint.a > 0.0F ? insert(previous, in.color, depth, settings, metal::make_integer_sequence<uint, glass_layer_count>{}) : Glass_store{previous};
 }
 
 [[fragment]] float4 viewport_glass_resolve(const Glass_layers layers [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {
     const float alpha = optical_coverage(layers.optical) * settings.tail_opacity;
     const float3 radiance = layers.weighted.w > 0.0F && alpha > 0.0F ? layers.weighted.rgb / layers.weighted.w * alpha : float3(0.0F);
-    return composite(layers, float4(radiance, alpha), metal::make_integer_sequence<uint, glass_layer_count>{});
+    return fold(Steps<glass_layer_count>(), float4(radiance, alpha), [&](const uint index, const float4 behind) {
+        return blend_normal_premul(behind, glass_color(float4(layers.colors[glass_layer_count - index - 1U]), settings.tint));
+    });
 }

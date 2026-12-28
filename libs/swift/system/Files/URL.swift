@@ -39,10 +39,10 @@ extension URL {
 
     public func status(followingLinks: Bool = true) throws(FileError) -> Stat? {
         let path = try localPath
-        return try FileError.ifPresent(self) { try path.stat(followTargetSymlink: followingLinks) }
+        return try FileError.catching(at: path) { try ifPresent { try path.stat(followTargetSymlink: followingLinks) } }
     }
 
-    var localPath: FilePath {
+    public var localPath: FilePath {
         get throws(FileError) {
             switch FilePath(self) {
             case let path?: path
@@ -53,10 +53,7 @@ extension URL {
 
     // --- [CONTENTS]
 
-    public func contents() throws(FileError) -> Data? {
-        _ = try localPath
-        return try FileError.ifPresent(self) { try Data(contentsOf: self) }
-    }
+    public func contents() throws(FileError) -> Data? { try FileError.ifPresent(self) { try Data(contentsOf: self) } }
 
     public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: Durability = .ordered) throws(FileError) {
         let target =
@@ -100,7 +97,7 @@ extension URL {
     // --- [DIRECTORIES]
 
     public func createDirectory(permissions: FilePermissions? = nil) throws(FileError) {
-        try FileError.catching(at: filePath) {
+        try FileError.catching(at: localPath) {
             try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: permissions.rawValue] })
         }
     }
@@ -120,7 +117,7 @@ extension URL {
     ) async throws(FileError) -> (outcome: Result<Value, Failure>, removed: FileError?) {
         let directory = appending(component: [prefix, UUID().uuidString].compactMap(\.self).joined(separator: "-"), directoryHint: .isDirectory)
         try createDirectory()
-        try FileError.catching(at: directory.filePath) {
+        try FileError.catching(at: directory.localPath) {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
         }
         let outcome = await Result { () async throws(Failure) in try await body(directory) }
@@ -131,7 +128,7 @@ extension URL {
     }
 
     @discardableResult public func trash() throws(FileError) -> URL? {
-        try FileError.catching(at: filePath) {
+        try FileError.catching(at: localPath) {
             var resulting: NSURL?
             try unsafe FileManager.default.trashItem(at: self, resultingItemURL: &resulting)
             return resulting as URL?

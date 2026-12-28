@@ -9,7 +9,7 @@ edition.workspace    = true
 license.workspace    = true
 repository.workspace = true
 publish              = false
-description          = "Spreadsheet workbooks read as XLS, XLSX, XLSB, and ODS and written as XLSX"
+description          = "Relational workbooks, typed records, calculated fields and views with spreadsheet interchange"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -19,24 +19,62 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default     = ["calculation", "ods"]
+arrow       = ["dep:arrow-array", "dep:arrow-schema", "dep:serde_json"]
+interchange = ["dep:bytemuck", "dep:bytes", "dep:calamine", "dep:csv", "dep:jiff", "dep:msoffice-crypto", "dep:secrecy", "dep:serde_core", "dep:serde_path_to_error"]
+ods         = ["interchange", "dep:spreadsheet-ods"]
+xlsx        = ["interchange", "dep:rust_xlsxwriter", "dep:xlsx-intact", "dep:formualizer-workbook"]
+editing     = ["xlsx", "dep:umya-spreadsheet"]
+calculation = ["editing", "dep:ironcalc_base", "dep:ironcalc"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-thiserror           = { workspace = true }
-derive_more         = { workspace = true }
-serde_core          = { workspace = true, public = true }
-serde_path_to_error = { workspace = true, public = true }
-bytes               = { workspace = true, public = true }
-jiff                = { workspace = true, public = true }
-secrecy             = { workspace = true, public = true }
-calamine            = { workspace = true, public = true }
-msoffice-crypto     = { workspace = true, public = true }
-ironcalc            = { workspace = true, public = true }
-ironcalc_base       = { workspace = true, public = true }
-rust_xlsxwriter     = { workspace = true, public = true }
-umya-spreadsheet    = { workspace = true, public = true }
-roxmltree           = { workspace = true, public = true }
-zip                 = { workspace = true, public = true }
+chrono             = { workspace = true, public = true, features = ["serde"] }
+derive_more        = { workspace = true }
+formualizer-common = { workspace = true, public = true }
+formualizer-eval   = { workspace = true, public = true }
+formualizer-parse  = { workspace = true, public = true }
+futures            = { workspace = true }
+futures-core       = { workspace = true, public = true }
+imbl               = { workspace = true }
+indexmap           = { workspace = true, public = true }
+itertools          = { workspace = true }
+num-order          = { workspace = true }
+petgraph           = { workspace = true }
+rasm-graphs        = { workspace = true }
+serde              = { workspace = true }
+thiserror          = { workspace = true }
+uuid               = { workspace = true, public = true }
+
+# --- [INTERCHANGE]
+
+arrow-array         = { workspace = true, public = true, optional = true }
+arrow-schema        = { workspace = true, public = true, optional = true }
+serde_json          = { workspace = true, optional = true }
+bytemuck            = { workspace = true, optional = true, features = ["derive"] }
+bytes               = { workspace = true, public = true, optional = true }
+calamine            = { workspace = true, public = true, optional = true }
+csv                 = { workspace = true, public = true, optional = true }
+jiff                = { workspace = true, public = true, optional = true }
+msoffice-crypto     = { workspace = true, public = true, optional = true }
+secrecy             = { workspace = true, public = true, optional = true }
+serde_core          = { workspace = true, public = true, optional = true }
+serde_path_to_error = { workspace = true, public = true, optional = true }
+spreadsheet-ods     = { workspace = true, public = true, optional = true }
+
+# --- [EXCEL]
+
+formualizer-workbook = { workspace = true, public = true, optional = true, features = ["xlsx-recalc"] }
+
+ironcalc         = { workspace = true, public = true, optional = true }
+ironcalc_base    = { workspace = true, public = true, optional = true }
+rust_xlsxwriter  = { workspace = true, public = true, optional = true, features = ["streaming", "serde", "enhanced_autofit", "jiff"] }
+umya-spreadsheet = { workspace = true, public = true, optional = true }
+xlsx-intact      = { workspace = true, public = true, optional = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

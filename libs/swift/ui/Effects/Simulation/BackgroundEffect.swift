@@ -1,4 +1,3 @@
-internal import Color
 public import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
@@ -45,39 +44,15 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var drivers: EffectDriver { speed != 0 && points.contains { point in point.drift != .zero } ? .clock : [] }
     public var authoredColors: Set<Color> { Set(points.map(\.color)) }
 
-    private func field(in context: EffectContext) -> (record: EffectsLayout.shader_color_field, points: [shader_color_point], colors: [SIMD4<Float>]) {
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let drawn = points.prefix(Int(shader_most_color_points))
-        let hues = drawn.compactMap { point -> Double? in
-            let linear = context.resolveLinearSRGB(point.color)
-            let light = SIMD3<Double>(SIMD3<Float>(linear.x, linear.y, linear.z))
-            return linear.w > 0 ? PerceptualColor(gamut: .sRGB, linear: light, alpha: Double(linear.w)).oklch.hue : nil
-        }
-        let hue: Double = hues.first ?? 0
         let placed = drawn.enumerated().map { index, point in
             let phase = context.time * Double(speed) + Double(index)
             return shader_color_point(position: point.position + point.drift * SIMD2(Float(sin(phase)), Float(cos(phase))))
         }
-        let layer = Color_field_layer(
-            falloff: min(falloff.nonnegative, 64), grain: grain.unit, hue: Float(Angle(degrees: hue).radians), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
-        return (EffectsLayout.shader_color_field(layer: layer, points: UInt32(placed.count)), placed, drawn.map { point in context.resolveRGBA(point.color) })
-    }
-
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let field = field(in: context)
-        return EffectDraw(BackdropFunction.colorField, field.record, payload: Data(elements: field.points), colors: field.colors)
-    }
-
-    public func encode(
-        source _: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session _: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(to: destination, into: &graph, context: context) }
-
-    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
-        let field = field(in: context)
-        let space = context.destination.stored(in: output.pixelFormat).linear
-        try RenderingError.require(context.destination.stored(in: output.pixelFormat) == space, .pixelFormat(output.pixelFormat))
-        let entries = zip(field.points, field.colors).flatMap { point, color in [SIMD4(point.position.x, point.position.y, 0, 0), EffectContext.convertLinearDisplayP3(color, to: space)] }
-        let passes = try field.record.layer.passes(through: ImageColorTable(entries, on: graph.commandQueue.device), into: output)
-        try EffectLibrary.encode(passes, into: &graph, label: "Effects.ColorField")
+        let layer = Color_field_layer(falloff: falloff.nonnegative, grain: grain.unit, hue: 0, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self))
+        let field = EffectsLayout.shader_color_field(layer: layer, points: UInt32(placed.count))
+        return EffectDraw(BackdropFunction.colorField, field, payload: Data(elements: placed), colors: drawn.map { context.resolveRGBA($0.color) })
     }
 }
 
@@ -394,10 +369,7 @@ extension EffectContext {
 }
 
 extension BackgroundEffect {
-    fileprivate var pipelines: Set<EffectLibrary.Pipeline> {
-        let function = draw(in: CGSize(width: 1, height: 1), context: .idle, budget: .full).function.name
-        return function == BackdropFunction.colorField.name ? [] : [.compute("image_\(function)")]
-    }
+    fileprivate var pipelines: Set<EffectLibrary.Pipeline> { draw(in: .square(1), context: .idle, budget: .full).function.textureName.map { [.compute($0)] } ?? [] }
 
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         try draw(in: context.size(of: output), context: context, budget: .full).encode(source: nil, destination: output, context: context, into: &graph)

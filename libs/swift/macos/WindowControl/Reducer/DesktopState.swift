@@ -75,7 +75,7 @@ enum DesktopEvent: Equatable, Sendable {
     case keyboardLayoutChanged(KeyboardLayout?)
     case frontmostChanged(pid_t?)
     case focusObserved(WindowSnapshot.ID?)
-    case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [])
+    case displaysChanged(displays: [Display], activeDisplayID: Display.ID?, spacesByDisplay: [UUID: Tagged<Space, UInt64>], managed: OrderedSet<ZoneSurfaceKey> = [], dock: ProcessInstance? = nil)
     case stripMotionTick(workspace: LogicalWorkspaceKey, motion: StripMotion, elapsed: Double)
     case stripCentered(workspace: LogicalWorkspaceKey, columnID: UUID)
     case tabSelected(workspace: LogicalWorkspaceKey, member: WindowSnapshot)
@@ -93,10 +93,11 @@ enum DesktopEvent: Equatable, Sendable {
     case hideApplication(pid: pid_t)
     case quitApplication(pid: pid_t)
     case warpCursor(CGPoint)
-    case setWindowAlpha(windowID: WindowSnapshot.ID, alpha: Float)
+    case setWindowAlpha(windowID: WindowSnapshot.ID, pid: pid_t, ownerConnection: Int32?, creationRank: Int, alpha: Float)
     case performSystemCommand(windowID: WindowSnapshot.ID, pid: pid_t, command: SystemWindowCommand)
     case parkWindow(windowID: WindowSnapshot.ID, displayBounds: CGRect, requiringSpace: Bool = false)
     case unparkWindow(windowID: WindowSnapshot.ID, targetSpaceID: Tagged<Space, UInt64>?)
+    case moveWindowToSpace(window: WindowSnapshot, destination: LogicalWorkspaceKey)
     case switchNativeSpace(NativeSpaceTarget)
     case flashToast(title: String, subtitle: String?, displayID: Display.ID?)
     case launchTarget(target: WorkspaceLaunchTarget, bundleID: String)
@@ -146,11 +147,14 @@ public struct WindowSnapshot: Identifiable, Hashable, Codable, Sendable {
     public internal(set) var creationRank = 0
     public internal(set) var tabGroupID: String?
     var process: ProcessInstance?
+    var ownerConnection: Int32?
     public internal(set) var documentURL: URL?
 
     var isVisible: Bool { !isMinimized && !isHidden }
 
     var ruleTarget: RuleTarget { RuleTarget(appBundleID: bundleID, title: title, role: role, subrole: subrole) }
+
+    func matches(_ record: WindowRecord) -> Bool { id.rawValue == record.id && pid == record.ownerPID && (ownerConnection == nil || ownerConnection == record.ownerConnection) }
 
     consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
         try edit(&self)
@@ -173,7 +177,7 @@ struct ZoneEditState: Equatable, Sendable {
     let surface: ZoneSurfaceKey
     let displayID: Display.ID
     let displayBounds: CGRect
-    let layout: ZoneLayout
+    var layout: ZoneLayout?
 }
 
 struct ZoneSlotKey: Hashable, Sendable {
@@ -399,7 +403,12 @@ struct DesktopState: Equatable, Sendable {
         managed[id, default: ManagedWindow()].scratchpads.insert(name)
     }
 
-    mutating func forgetParking() { managed.keys.forEach { id in managed[id]?.isParked = false } }
+    mutating func forgetParking(_ released: some Sequence<WindowSnapshot.ID>) {
+        released.forEach { id in
+            managed[id]?.isParked = false
+            windows[id]?.nativeMembershipConfirmed = false
+        }
+    }
 
     // --- [WINDOWS]
 
@@ -450,6 +459,7 @@ extension TapContext.Desktop {
         let surfaces = state.displays.map { display in (id: display.id, key: state.surfaceKey(for: display)) }
         self.init(
             modalLayerActive: state.interactionMode.isModal, switcher: state.interactionMode[case: \.switcher]?.input, bindings: state.bindings, displays: state.displays,
+            creationRanks: state.windows.mapValues(\.creationRank),
             zones: Dictionary(uniqueKeysWithValues: surfaces.compactMap { surface in state.zones.layout(for: surface.key).map { layout in (surface.id, layout) } }),
             dropZones: Dictionary(
                 uniqueKeysWithValues: surfaces.compactMap { surface in
@@ -462,6 +472,11 @@ extension TapContext.Desktop {
 }
 
 extension DesktopEvent {
+    init(_ topology: DisplayTopology) {
+        let surfaces = topology.managedSpaces.flatMap { uuid, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: uuid, spaceID: space) } }
+        self = .displaysChanged(displays: topology.displays, activeDisplayID: topology.activeDisplayID, spacesByDisplay: topology.spacesByDisplay, managed: OrderedSet(surfaces), dock: topology.dock)
+    }
+
     enum CoalescingKey: Hashable, Sendable {
         case windowServer(WindowServerEvent)
         case windowOrder

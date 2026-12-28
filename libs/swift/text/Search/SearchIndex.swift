@@ -10,12 +10,7 @@ private let embeddingAccess = Mutex(())
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SearchIndex<Entry> {
-    fileprivate struct Row {
-        let entry: Entry
-        let candidate: FoldedCandidate
-    }
-
-    fileprivate let rows: [Row]
+    fileprivate let rows: [(entry: Entry, candidate: FoldedCandidate)]
     fileprivate let folding: TextFolding
     private let letters: [LetterSet]
     private let starts: [String: [String.Index]]
@@ -25,26 +20,29 @@ public struct SearchIndex<Entry> {
         candidate: (Entry) -> SearchableCandidate?
     ) {
         let (folding, breaker) = (TextFolding(options: folding, locale: locale), WordBreaker(locale: locale))
-        let rows = entries.compactMap { entry in candidate(entry).map { Row(entry: entry, candidate: folding.folded($0, title: folding.folded($0.title))) } }
+        let rows = entries.compactMap { entry in candidate(entry).map { (entry: entry, candidate: folding.folded($0, title: folding.folded($0.title))) } }
         (self.rows, self.folding, letters) = (rows, folding, rows.map(\.candidate.letters))
-        starts = rows.lazy.flatMap { row in chain([row.candidate.title, row.candidate.subtitle], row.candidate.keywords) }.reduce(into: [:]) { starts, text in
-            starts[text] = starts[text] ?? breaker.starts(in: text)
-        }
+        let fields = rows.lazy.flatMap { row in chain([row.candidate.title, row.candidate.subtitle], row.candidate.keywords) }
+        starts = Dictionary(uniqueKeysWithValues: fields.uniqued().map { ($0, breaker.starts(in: $0)) })
     }
 
     public func ranked(_ query: some StringProtocol, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, where isIncluded: (Entry) -> Bool = { _ in true }) -> [Entry] {
-        let matcher = SearchMatcher(query, matching: matching, folding: folding)
-        return matcher.ranked(rows.indices, limit: limit) { row in distance(of: row, from: matcher, where: isIncluded) }.map { rows[$0].entry }
+        ranked(SearchMatcher(query, matching: matching, folding: folding), limit: limit, where: isIncluded)
     }
 
-    fileprivate func distance(of row: Int, from matcher: SearchMatcher, where isIncluded: (Entry) -> Bool) -> Double? {
-        matcher.admits(letters[row]) && isIncluded(rows[row].entry) ? matcher.hit(in: rows[row].candidate) { text in starts[text] ?? [] }?.distance : nil
+    fileprivate func ranked(_ matcher: SearchMatcher, limit: Int?, where isIncluded: (Entry) -> Bool, meaning: ((Int) -> Double?)? = nil) -> [Entry] {
+        withoutActuallyEscaping(isIncluded) { isIncluded in
+            let candidates = rows.indices.lazy.map { (row: $0, canSpell: matcher.admits(letters[$0])) }
+            let eligible = candidates.filter { ($0.canSpell || meaning != nil) && isIncluded(rows[$0.row].entry) }
+            return matcher.ranked(eligible, limit: limit) { item in
+                let spelling = item.canSpell ? matcher.hit(in: rows[item.row].candidate) { text in starts[text] ?? [] } : nil
+                return spelling?.distance ?? meaning?(item.row)
+            }.map { rows[$0.row].entry }
+        }
     }
 }
 
 extension SearchIndex: Sendable where Entry: Sendable {}
-
-extension SearchIndex.Row: Sendable where Entry: Sendable {}
 
 public actor SearchMeaning<Entry: Sendable> {
     private let index: SearchIndex<Entry>
@@ -64,15 +62,8 @@ public actor SearchMeaning<Entry: Sendable> {
         _ query: String, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, within distance: Double = 1, where isIncluded: @Sendable (Entry) -> Bool = { _ in true }
     ) -> [Entry] {
         let matcher = SearchMatcher(query, matching: matching, folding: index.folding)
-        switch matcher.isEmpty ? nil : embedding.direction(of: query) {
-        case let wanted?:
-            let nearest = matcher.ranked(index.rows.indices, limit: limit) { row -> Double? in
-                let spelled = index.distance(of: row, from: matcher, where: isIncluded)
-                return spelled ?? (isIncluded(index.rows[row].entry) ? separation(of: row, from: wanted, within: distance) : nil)
-            }
-            return nearest.map { row in index.rows[row].entry }
-        case nil: return index.ranked(query, matching: matching, limit: limit, where: isIncluded)
-        }
+        let direction = matcher.isEmpty || (limit ?? .max) <= 0 ? nil : embedding.direction(of: query)
+        return index.ranked(matcher, limit: limit, where: isIncluded, meaning: direction.map { wanted in { row in self.separation(of: row, from: wanted, within: distance) } })
     }
 
     private func separation(of row: Int, from wanted: [Double], within distance: Double) -> Double? {

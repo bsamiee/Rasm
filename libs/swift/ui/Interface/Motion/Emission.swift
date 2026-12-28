@@ -21,7 +21,7 @@ public import SwiftUI
     public var limit: Int = 6
 
     func particle(_ index: Int, of burst: Int, at progress: Double) -> (offset: CGSize, turn: Angle, scale: CGFloat, opacity: Double) {
-        let draw = Self.draw(UInt64(truncatingIfNeeded: burst &* 64 &+ index))
+        let draw = Self.draw(UInt64(truncatingIfNeeded: burst &* max(count, 1) &+ index))
         let share: Double = count > 1 ? Double(index) / Double(count - 1) - 0.5 : 0
         let bearing = (heading + spread * share).radians
         let (cosine, sine) = (CGFloat(cos(bearing)), CGFloat(sin(bearing)))

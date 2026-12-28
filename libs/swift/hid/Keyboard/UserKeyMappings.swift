@@ -23,8 +23,6 @@ public enum UserKeyMappings: Hashable, Sendable {
         public let replacement: [HIDUsage]
     }
 
-    private static let (sourceKey, destinationKey) = (kIOHIDKeyboardModifierMappingSrcKey, kIOHIDKeyboardModifierMappingDstKey)
-
     public static var keyboards: [Keyboard] {
         get throws(KeyboardError) {
             try services(of: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).map { id, service in
@@ -72,21 +70,20 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     static func apply(_ changes: [HIDUsage: Change], read: () throws(KeyboardError) -> [NSDictionary], write: ([NSDictionary]) -> Bool) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let current = try read()
-        let previous = try destinations(of: Set(changes.keys), in: current)
-        let edited = try entries(current, applying: changes)
+        let (edited, previous) = try entries(current, applying: changes)
         try expect(current, read)
         switch edited == current || write(edited) {
         case true: ()
         case false: throw .mappingRefused
         }
         try expect(edited, read)
-        return changes.mapKeyedValues { source, _ in previous[source, default: []] }
+        return previous
     }
 
     private static func expect(_ expected: [NSDictionary], _ read: () throws(KeyboardError) -> [NSDictionary]) throws(KeyboardError) {
         let changed = try read().difference(from: expected)
         switch changed.first {
-        case .insert(_, let entry, _)?, .remove(_, let entry, _)?: throw .mappingConflict(usage(sourceKey, in: entry))
+        case .insert(_, let entry, _)?, .remove(_, let entry, _)?: throw .mappingConflict(usage(kIOHIDKeyboardModifierMappingSrcKey, in: entry))
         case nil: ()
         }
     }
@@ -116,7 +113,8 @@ public enum UserKeyMappings: Hashable, Sendable {
 
     static func destinations(of sources: Set<HIDUsage>, in entries: [NSDictionary]) throws(KeyboardError) -> [HIDUsage: [HIDUsage]] {
         let pairs = try entries.map { entry throws(KeyboardError) -> (source: HIDUsage, destination: HIDUsage)? in
-            switch (usage(sourceKey, in: entry).flatMap { source in sources.contains(source) ? source : nil }, usage(destinationKey, in: entry)) {
+            switch (usage(kIOHIDKeyboardModifierMappingSrcKey, in: entry), usage(kIOHIDKeyboardModifierMappingDstKey, in: entry)) {
+            case (let source?, _) where !sources.contains(source): nil
             case (let source?, let destination?): (source, destination)
             case (let source?, nil): throw .malformedMapping(source)
             case (nil, _): nil
@@ -125,7 +123,7 @@ public enum UserKeyMappings: Hashable, Sendable {
         return Dictionary(grouping: pairs.compactMap(\.self), by: \.source).mapValues { pairs in pairs.map(\.destination) }
     }
 
-    static func entries(_ entries: [NSDictionary], applying changes: [HIDUsage: Change]) throws(KeyboardError) -> [NSDictionary] {
+    static func entries(_ entries: [NSDictionary], applying changes: [HIDUsage: Change]) throws(KeyboardError) -> (edited: [NSDictionary], previous: [HIDUsage: [HIDUsage]]) {
         let current = try destinations(of: Set(changes.keys), in: entries)
         let ordered = changes.sorted { lhs, rhs in lhs.key.mapping < rhs.key.mapping }
         switch ordered.first(where: { source, change in change.expected != nil && change.expected != current[source, default: []] }) {
@@ -133,8 +131,11 @@ public enum UserKeyMappings: Hashable, Sendable {
         case nil:
             let edited = ordered.filter { source, change in current[source, default: []] != change.replacement }
             let sources = Set(edited.map(\.key))
-            return entries.filter { entry in usage(sourceKey, in: entry).map(sources.contains) != true }
-                + edited.flatMap { source, change in change.replacement.map { destination in [sourceKey: source.mapping, destinationKey: destination.mapping] as NSDictionary } }
+            let kept = entries.filter { entry in usage(kIOHIDKeyboardModifierMappingSrcKey, in: entry).map(sources.contains) != true }
+            let replacements = edited.flatMap { source, change in
+                change.replacement.map { destination in [kIOHIDKeyboardModifierMappingSrcKey: source.mapping, kIOHIDKeyboardModifierMappingDstKey: destination.mapping] as NSDictionary }
+            }
+            return (kept + replacements, changes.mapKeyedValues { source, _ in current[source, default: []] })
         }
     }
 }

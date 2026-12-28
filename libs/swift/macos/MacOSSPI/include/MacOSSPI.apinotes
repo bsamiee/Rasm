@@ -13,9 +13,7 @@ Typedefs:
 Enumerators:
     - { Name: ls_default_session_id, SwiftName: kLSDefaultSessionID }
 Functions:
-    - { Name: ax_ui_element_get_window, SwiftName: '_AXUIElementGetWindow(_:_:)' }
-    - { Name: ax_ui_element_get_actual_pid, SwiftName: '_AXUIElementGetActualPid(_:_:)' }
-    - { Name: ax_ui_element_create_with_remote_token, SwiftName: '_AXUIElementCreateWithRemoteToken(_:)' }
+    - { Name: ax_ui_element_copy_hierarchy, SwiftName: '_AXUIElementCopyHierarchy(_:_:_:_:)' }
     - { Name: keyboard_brightness_client_is_available, SwiftName: 'isKeyboardBrightnessAvailable()' }
     - { Name: ca_layer_has_corner_radii, SwiftName: 'hasLayerCornerRadii()' }
     - { Name: ca_context_is_available, SwiftName: 'isLayerContextAvailable()' }
@@ -43,13 +41,19 @@ Functions:
     - { Name: mt_actuator_close, SwiftName: 'MTActuator.close(self:)' }
     - { Name: tcc_service_identifier_get_name, SwiftName: 'getter:tcc_service_identifier.name(self:)' }
     - { Name: skylight_event_authenticate, SwiftName: 'authenticateSkyLightEvent(_:pid:version:)' }
-    - { Name: skylight_unmanaged_space_is_available, SwiftName: 'skylight_unmanaged_space.isAvailable(on:)' }
-    - { Name: skylight_unmanaged_space_create, SwiftName: 'skylight_unmanaged_space.create(connection:options:level:recoveryName:space:)' }
+    - { Name: skylight_unmanaged_space_is_available, SwiftName: 'skylight_owned_space.unmanagedIsAvailable(on:)' }
+    - { Name: skylight_unmanaged_space_create, SwiftName: 'skylight_owned_space.createUnmanaged(connection:level:values:recoveryName:requiresBinding:space:)' }
+    - { Name: skylight_managed_space_create, SwiftName: 'skylight_owned_space.createManaged(connection:dock:values:space:)' }
+    - { Name: skylight_native_space_create, SwiftName: 'skylight_owned_space.createNative(connection:type:dock:values:space:)' }
+    - { Name: skylight_owned_space_remove, SwiftName: 'removeSkyLightSpace(connection:space:backend:)' }
     - { Name: skylight_park_space_destroy, SwiftName: 'destroySkyLightParkingSpace(connection:space:backend:recoveryName:)' }
+    - { Name: skylight_spaces_copy, SwiftName: 'copySkyLightSpaces(connection:options:backend:)' }
     - { Name: skylight_space_name_copy, SwiftName: 'copySkyLightSpaceName(connection:space:backend:)' }
+    - { Name: skylight_space_level, SwiftName: 'skyLightSpaceLevel(connection:space:backend:level:)' }
     - { Name: skylight_space_exists, SwiftName: 'skyLightSpaceExists(on:space:backend:exists:)' }
-    - { Name: skylight_space_add_windows, SwiftName: 'moveSkyLightWindows(connection:to:windows:count:options:backend:)' }
+    - { Name: skylight_space_add_windows, SwiftName: 'addSkyLightWindows(connection:to:windows:count:membership:backend:)' }
     - { Name: skylight_spaces_remove_windows, SwiftName: 'removeSkyLightWindows(connection:windows:windowCount:from:spaceCount:backend:)' }
+    - { Name: skylight_managed_space_move_windows, SwiftName: 'moveSkyLightWindowsToManagedSpace(connection:to:windows:count:permitsDirect:)' }
     - { Name: skylight_display_space_set, SwiftName: 'setSkyLightCurrentSpace(connection:display:space:)' }
     - { Name: skylight_spaces_visibility_set, SwiftName: 'setSkyLightSpacesVisibility(connection:spaces:count:visible:)' }
     - { Name: skylight_window_spaces_copy, SwiftName: 'copySkyLightWindowSpaces(connection:windows:count:options:backend:)' }

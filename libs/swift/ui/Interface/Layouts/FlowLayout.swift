@@ -67,8 +67,6 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
             breaks: subviews.indices.dropFirst().filter { subviews[$0][FlowLineBreakKey.self] })
     }
 
-    public func updateCache(_ cache: inout CacheData, subviews: Subviews) { cache = makeCache(subviews: subviews) }
-
     public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize { arrange(in: proposal, subviews: subviews, cache: &cache).size }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
@@ -121,7 +119,7 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
         let (breadth, depth) = oriented(proposal.width, proposal.height)
         let available = breadth ?? .infinity
         let ideal = depth.map { value in subviews.map { measure($0, in: proposed(breadth: nil, depth: value)) } } ?? cache.ideal
-        let cell = lineSizing == .equalCells ? min(available, ideal.map(\.breadth).max() ?? 0) : nil
+        let cell = lineSizing == .equalCells ? min(available, ideal.lazy.map(\.breadth).max() ?? 0) : nil
         let fitted = zip(subviews, ideal).map { view, item in
             let breadth = cell ?? min(item.breadth, available)
             return cell == nil && breadth == item.breadth ? item : measure(view, in: proposed(breadth: breadth, depth: depth))
@@ -224,41 +222,25 @@ private enum FlowLineBreakKey: LayoutValueKey { static var defaultValue: Bool { 
     // --- [LINE_BREAKS]
 
     private func lineRanges(_ indices: Range<Int>, available: CGFloat, breadthOf: @escaping (Range<Int>) -> CGFloat) -> [Range<Int>] {
-        switch (indices.isEmpty, available.isFinite, lineBreaking) {
-        case (true, _, _): []
-        case (false, false, _): [indices]
-        case (false, true, _) where breadthOf(indices) <= available: [indices]
-        case (false, true, .greedy):
-            Array(
-                sequence(state: indices.lowerBound) { start -> Range<Int>? in
-                    let line = (start..<indices.upperBound).first.map { first in
-                        let outside = ((first + 2)..<(indices.upperBound + 1)).first { end in breadthOf(first..<end) > available }
-                        return first..<(outside.map { $0 - 1 } ?? indices.upperBound)
-                    }
-                    start = line?.upperBound ?? indices.upperBound
-                    return line
-                })
-        case (false, true, .balanced): balancedLines(indices, available: available, breadthOf: breadthOf)
-        }
-    }
-
-    private func balancedLines(_ indices: Range<Int>, available: CGFloat, breadthOf: @escaping (Range<Int>) -> CGFloat) -> [Range<Int>] {
         let terminal = indices.upperBound
-        let choices = indices.reversed().reduce(into: Array(repeating: (cost: CGFloat.zero, end: terminal), count: indices.count + 1)) { choices, start in
-            let next = ((start + 1)...terminal).lazy.map { end in (end, breadthOf(start..<end)) }.prefix { end, breadth in end == start + 1 || breadth <= available }
-            choices[start - indices.lowerBound] = next.reduce((cost: .infinity, end: start + 1)) { best, candidate in
-                let (end, breadth) = candidate
-                let slack = max(0, available - breadth)
-                let cost = slack * slack + choices[end - indices.lowerBound].cost
-                return cost < best.cost ? (cost, end) : best
+        let lineEnd: (Int) -> Int
+        switch lineBreaking {
+        case _ where indices.isEmpty: return []
+        case _ where !available.isFinite || breadthOf(indices) <= available: return [indices]
+        case .greedy: lineEnd = { start in ((start + 1)..<terminal).first { next in breadthOf(start..<(next + 1)) > available } ?? terminal }
+        case .balanced:
+            let choices = indices.reversed().reduce(into: Array(repeating: (cost: CGFloat.zero, end: terminal), count: indices.count + 1)) { choices, start in
+                let next = ((start + 1)...terminal).lazy.map { end in (end, breadthOf(start..<end)) }.prefix { end, breadth in end == start + 1 || breadth <= available }
+                choices[start - indices.lowerBound] = next.reduce((cost: .infinity, end: start + 1)) { best, candidate in
+                    let (end, breadth) = candidate
+                    let slack = max(0, available - breadth)
+                    let cost = slack * slack + choices[end - indices.lowerBound].cost
+                    return cost < best.cost ? (cost, end) : best
+                }
             }
+            lineEnd = { choices[$0 - indices.lowerBound].end }
         }
-        return Array(
-            sequence(state: indices.lowerBound) { start -> Range<Int>? in
-                let line = (start..<terminal).first.map { $0..<choices[$0 - indices.lowerBound].end }
-                start = line?.upperBound ?? terminal
-                return line
-            })
+        return sequence(first: indices.lowerBound) { start in indices[start...].first.map(lineEnd) }.adjacentPairs().map { start, end in start..<end }
     }
 }
 

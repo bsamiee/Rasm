@@ -7,11 +7,12 @@ use std::sync::Arc;
 use hayro_syntax::LoadPdfError;
 use krilla::configure::{Accessibility, Archival, ConfigurationError, Validators};
 use krilla::error::KrillaError;
-use kurbo::Rect;
+use kurbo::{Affine, Rect};
 use lopdf::ObjectId;
 use moxcms::CmsError;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use pdf_oxide::compliance::{PdfXLevel, XComplianceError};
+#[cfg(feature = "ocr")]
 use pdf_oxide::ocr::OcrError;
 use rasm_drawing::LineworkError;
 use rasn::error::{DecodeError, EncodeError};
@@ -58,14 +59,14 @@ impl Subject {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display, derive_more::Error)]
 pub enum Refusal {
     #[display("raster fails to decode")]
     Decode,
-    #[display("text reaches the writer unshaped")]
-    Unshaped,
     #[display("metadata holds no element")]
     Metadata,
+    #[display("invalid XMP property")]
+    MetadataProperty,
     #[display("label names two pages")]
     Label,
     #[display("outline entry names no page and no label")]
@@ -78,14 +79,36 @@ pub enum Refusal {
     Usage,
 }
 
+impl Refusal {
+    pub(crate) fn named(self, name: impl Into<Arc<str>>) -> PdfError { PdfError::Named { name: name.into(), refusal: self } }
+}
+
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PdfError {
+    #[error(transparent)]
+    Allocation(#[from] std::collections::TryReserveError),
     #[error(transparent)]
     Structure(#[from] lopdf::Error),
     #[error(transparent)]
     Engine(#[from] pdf_oxide::Error),
     #[error(transparent)]
     Writer(#[from] KrillaError),
+    #[error(transparent)]
+    Tag(#[from] crate::authoring::TagError),
+    #[error(transparent)]
+    Pagination(#[from] crate::authoring::layout::PaginationError),
+    #[error(transparent)]
+    Length(#[from] rasm_drawing::PositiveLengthError),
+    #[cfg(feature = "office")]
+    #[error("the source document has no visible pages")]
+    NoVisiblePages,
+    #[error("could not shape {text:?}")]
+    Typesetting {
+        text: Arc<str>,
+        #[source]
+        source: rasm_drafting::DraftingError,
+    },
     #[error("{}", fmt::from_fn(|formatter| {
         let standards = |validators: Validators| fmt::from_fn(move |list| {
             let archival = validators.archival().map_or("no archival standard", Archival::as_str);
@@ -103,7 +126,11 @@ pub enum PdfError {
     #[error(transparent)]
     Linework(#[from] LineworkError),
     #[error(transparent)]
-    Width(#[from] InvalidNumber),
+    Miter(#[from] rasm_drawing::strokes::MiterLimitError),
+    #[error(transparent)]
+    Number(#[from] InvalidNumber),
+    #[error(transparent)]
+    Dashes(#[from] rasm_drawing::strokes::DashesError),
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]
@@ -117,7 +144,7 @@ pub enum PdfError {
     #[error(transparent)]
     Profile(#[from] CmsError),
     #[error(transparent)]
-    Compare(#[from] image_compare::CompareError),
+    Pixel(#[from] pixel_diff::PixelError),
     #[error(transparent)]
     Xml(#[from] xot::Error),
     #[error(transparent)]
@@ -128,6 +155,7 @@ pub enum PdfError {
     Text(#[from] Utf8Error),
     #[error(transparent)]
     Http(#[from] reqwest::Error),
+    #[cfg(feature = "ocr")]
     #[error(transparent)]
     Recognition(#[from] OcrError),
 
@@ -143,11 +171,39 @@ pub enum PdfError {
     Group(ObjectId),
     #[error("PDF metadata cannot represent year {0}")]
     Year(i16),
+    #[error("page fields require an application name and creation timestamp")]
+    PageFields,
     #[error("profile describes no CMYK output device")]
     Intent,
+    #[error("sheet {sheet} combines incompatible output intents")]
+    OutputIntentConflict { sheet: usize },
+    #[error("an overlay needs at least one page pair")]
+    NoPagePairs,
+    #[error("review anchors must advance in both revisions, encountered pages {pages:?}")]
+    AnchorOrder { pages: [usize; 2] },
+    #[error(transparent)]
+    Parts(#[from] crate::prepress::parts::PartError),
+    #[error("invalid processing-step colorant name {0:?}")]
+    ProcessingColorant(Vec<u8>),
+    #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
+    ViewportVersion(krilla::configure::PdfVersion),
+    #[error("rectilinear measurement cannot represent transform {0:?}")]
+    MeasureGeometry(Affine),
+    #[error("viewport {bounds:?} is not orthogonal at segment {segment:?}")]
+    MeasureBoundary { bounds: Rect, segment: Option<usize> },
+    #[error("dimension annotation {annotation:?} has {operands} coordinate operands")]
+    MeasurePath { annotation: ObjectId, operands: usize },
+    #[error("invalid number format or measurement factor {0:?}")]
+    MeasureFactor(crate::measurement::rectilinear::Factor),
+    #[cfg(feature = "geospatial")]
+    #[error("cannot project map control coordinates for PDF 2.0")]
+    Projection(#[source] Box<crate::measurement::geospatial::RegistrationError>),
+    #[cfg(not(feature = "geospatial"))]
+    #[error("converting projected map controls to PDF 2.0 requires the geospatial feature")]
+    Projection,
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
-    #[error("document claims {family} conformance {claim}, which no validator checks")]
+    #[error("unsupported {family} identification {claim}")]
     Claim { family: Family, claim: Arc<str> },
     #[error("page label range at page {0} numbers from zero, where ISO 32000 starts at one")]
     Numbering(usize),
@@ -160,9 +216,14 @@ pub enum PdfError {
     Imprint,
     #[error("raster of {width} by {height} pixels exceeds addressable memory")]
     Raster { width: u64, height: u64 },
+    #[cfg(feature = "separations")]
+    #[error("the native plate grid for page {page} differs from the render plan at {dpi} dpi")]
+    PlateScale { page: usize, dpi: NonZero<u32> },
     #[error("document is encrypted, and the signer appends its signature dictionary unencrypted")]
     Encrypted,
-    #[error("document holds {0} signatures, and filling rewrites the whole file, which invalidates them")]
+    #[error("changing encryption requires a full rewrite")]
+    IncrementalEncryption,
+    #[error("the requested form changes would invalidate {0} signatures")]
     Signed(NonZero<usize>),
     #[error("{level} validator refused the claim{}", fmt::from_fn(|formatter| errors.iter().try_for_each(|error| write!(formatter, "\n{error}"))))]
     Nonconforming { level: PdfXLevel, errors: Vec<XComplianceError> },

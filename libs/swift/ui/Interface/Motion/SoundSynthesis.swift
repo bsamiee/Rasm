@@ -35,7 +35,7 @@ public import SwiftUI
         let highest = max(start, end) + abs(vibratoDepth)
         let audible = partials.filter { partial in partial.ratio * highest < rate / 2 }
         let loudness = partials.reduce(Double.leastNormalMagnitude) { total, partial in total + abs(partial.gain) }
-        let turns = frames.map { frame in frequency(at: Double(frame) / length, after: Double(frame) / rate) / rate }.reductions(0.0) { turned, step in turned + step }
+        let turns = frames.lazy.reductions(0.0) { turned, frame in turned + frequency(at: Double(frame) / length, after: Double(frame) / rate) / rate }
         let signal = zip(frames, turns).map { frame, turned in
             let envelope: Double = min(Double(frame) / attacked, 1) * pow(1 - Double(frame) / length, decay)
             let wave = audible.reduce(0.0) { total, partial in total + partial.gain * sin(2 * Double.pi * partial.ratio * turned) }

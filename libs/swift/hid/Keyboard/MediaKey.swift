@@ -32,11 +32,15 @@ public enum MediaKey: Hashable, Sendable, CaseIterable {
         public let modifiers: Set<Modifier>
 
         public init?(_ event: NSEvent) {
-            let isMediaKey = event.type == .systemDefined && Int32(event.subtype.rawValue) == NX_SUBTYPE_AUX_CONTROL_BUTTONS
-            let (code, state, isRepeat) = isMediaKey ? (event.data1 >> 16 & 0xFFFF, event.data1 >> 8 & 0xFF, event.data1 & 1 == 1) : (-1, 0, false)
-            switch (MediaKey.allCases.first { key in key.code == code }, Int32(state)) {
-            case (let key?, NX_KEYDOWN): (self.key, phase) = (key, isRepeat ? .repeated : .pressed)
-            case (let key?, NX_KEYUP): (self.key, phase) = (key, .released)
+            let data: Int32
+            switch event.type {
+            case .systemDefined where Int32(event.subtype.rawValue) == NX_SUBTYPE_AUX_CONTROL_BUTTONS: data = Int32(truncatingIfNeeded: event.data1)
+            default: return nil
+            }
+            switch (MediaKey.keys[data >> 16 & 0xFFFF], data >> 8 & 0xFF, data & 1) {
+            case (let key?, NX_KEYDOWN, 0): (self.key, phase) = (key, .pressed)
+            case (let key?, NX_KEYDOWN, _): (self.key, phase) = (key, .repeated)
+            case (let key?, NX_KEYUP, _): (self.key, phase) = (key, .released)
             default: return nil
             }
             modifiers = CGEventFlags(event.modifierFlags).modifiers
@@ -45,24 +49,9 @@ public enum MediaKey: Hashable, Sendable, CaseIterable {
 
     public static let eventType = CGEventType(rawValue: UInt32(NX_SYSDEFINED))
 
-    private var code: Int {
-        let code =
-            switch self {
-            case .volumeUp: NX_KEYTYPE_SOUND_UP
-            case .volumeDown: NX_KEYTYPE_SOUND_DOWN
-            case .mute: NX_KEYTYPE_MUTE
-            case .brightnessUp: NX_KEYTYPE_BRIGHTNESS_UP
-            case .brightnessDown: NX_KEYTYPE_BRIGHTNESS_DOWN
-            case .illuminationUp: NX_KEYTYPE_ILLUMINATION_UP
-            case .illuminationDown: NX_KEYTYPE_ILLUMINATION_DOWN
-            case .illuminationToggle: NX_KEYTYPE_ILLUMINATION_TOGGLE
-            case .play: NX_KEYTYPE_PLAY
-            case .next: NX_KEYTYPE_NEXT
-            case .previous: NX_KEYTYPE_PREVIOUS
-            case .fastForward: NX_KEYTYPE_FAST
-            case .rewind: NX_KEYTYPE_REWIND
-            case .eject: NX_KEYTYPE_EJECT
-            }
-        return Int(code)
-    }
+    private static let keys: [Int32: Self] = [
+        NX_KEYTYPE_SOUND_UP: .volumeUp, NX_KEYTYPE_SOUND_DOWN: .volumeDown, NX_KEYTYPE_MUTE: .mute, NX_KEYTYPE_BRIGHTNESS_UP: .brightnessUp, NX_KEYTYPE_BRIGHTNESS_DOWN: .brightnessDown,
+        NX_KEYTYPE_ILLUMINATION_UP: .illuminationUp, NX_KEYTYPE_ILLUMINATION_DOWN: .illuminationDown, NX_KEYTYPE_ILLUMINATION_TOGGLE: .illuminationToggle, NX_KEYTYPE_PLAY: .play,
+        NX_KEYTYPE_NEXT: .next, NX_KEYTYPE_PREVIOUS: .previous, NX_KEYTYPE_FAST: .fastForward, NX_KEYTYPE_REWIND: .rewind, NX_KEYTYPE_EJECT: .eject
+    ]
 }

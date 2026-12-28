@@ -80,7 +80,7 @@ public struct MeterOptions: Sendable {
     }
 
     func threshold(reachedBy fraction: Double) -> SolvedColorScheme.Role? {
-        thresholds.filter { _, threshold in threshold >= 0 && threshold <= fraction }.max { lhs, rhs in lhs.value < rhs.value }?.key
+        thresholds.lazy.filter { _, threshold in threshold >= 0 && threshold <= fraction }.max { lhs, rhs in lhs.value < rhs.value }?.key
     }
 }
 
@@ -148,9 +148,9 @@ struct MeterReading: Equatable, Sendable {
     func pixelBoundaries(totalPixels: CGFloat) -> [CGFloat] {
         let filled = (totalPixels.nonnegative.rounded(.down) * fill).rounded()
         let scale = total.isFinite ? 1 : values.max() ?? 1
-        let weights = values.map { $0 / scale }
-        let weight = max(weights.reduce(0, +), .leastNonzeroMagnitude)
-        return weights.reductions(+).map { running in (filled * min(1, running / weight)).rounded() }
+        let cumulative = values.reductions(0.0) { running, value in running + value / scale }
+        let weight = max(cumulative.last ?? 0, .leastNonzeroMagnitude)
+        return cumulative.dropFirst().map { running in (filled * min(1, running / weight)).rounded() }
     }
 }
 
@@ -184,9 +184,11 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
             MeterTrack(form: .track, edge: .leading, thickness: nil) { size in
                 let ends = reading.pixelBoundaries(totalPixels: size.width / pixelLength)
                 HStack(spacing: 0) {
-                    ForEach(Array(zip(segments, zip([0] + ends, ends))), id: \.0.id) { segment, span in
-                        Rectangle().fill(segment.tint).frame(width: (span.1 - span.0) * pixelLength).overlay(alignment: .leading) {
-                            Rectangle().fill(.background).frame(width: differentiateWithoutColor && span.0 > 0 && span.1 - span.0 >= 2 ? pixelLength : 0)
+                    ForEach(segments.enumerated(), id: \.element.id) { index, segment in
+                        let start = ends[..<index].last ?? 0
+                        let width = ends[index] - start
+                        Rectangle().fill(segment.tint).frame(width: width * pixelLength).overlay(alignment: .leading) {
+                            Rectangle().fill(.background).frame(width: differentiateWithoutColor && start > 0 && width >= 2 ? pixelLength : 0)
                         }
                     }
                 }

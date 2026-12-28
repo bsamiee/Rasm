@@ -1,5 +1,6 @@
 internal import BenchmarkSupport
 internal import Concurrency
+internal import Files
 internal import Foundation
 internal import JSONRPC
 
@@ -20,15 +21,48 @@ private let add = RemoteMethod<Addition, Int>("add")
     }
 }
 
-private func connected() async throws(any Error) -> Connection<JSONRPCError> {
-    let socket = URL(filePath: "/tmp/\(String(UInt64.random(in: .min ... .max), radix: 36)).sock")
-    let (readiness, ready) = AsyncThrowingStream<Void, any Error>.makeStream()
-    let server = Server(on: .socket(socket), onReady: { ready.yield() }, answer)
-    let connection = Connection(to: .socket(socket), failure: \.self)
-    Task { do { try await server.run() } catch { ready.finish(throwing: error) } }
-    _ = try await readiness.first { _ in true }
-    Task { do { try await connection.run() } catch { ready.finish(throwing: error) } }
-    return connection
+private struct Socket: Sendable {
+    let requests: [Addition]
+    let connection: Connection<JSONRPCError>
+    private let lifetime: Task<Result<Void, any Error>, Never>
+
+    init(concurrent count: Int) async throws(any Error) {
+        let opened = Deferred<Connection<JSONRPCError>, any Error>()
+        let lifetime = Task {
+            let result = await Result { () async throws(any Error) in
+                try await URL(filePath: "/tmp", directoryHint: .isDirectory).withTemporaryDirectory { directory async throws(any Error) in
+                    let transport = Transport.socket(directory.appending(component: "rpc.sock"))
+                    let client = Connection<JSONRPCError>(to: transport)
+                    let server = Server(on: transport, onReady: { opened.resolve(client) }, answer)
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        group.addTask { try await server.run() }
+                        group.addTask { try await opened.outcome()?.get().run() ?? client.close() }
+                        _ = try await group.next()
+                        group.cancelAll()
+                        try await group.waitForAll()
+                    }
+                }
+            }
+            opened.resolve(with: result.flatMap { _ in .failure(JSONRPCError.closed) })
+            return result
+        }
+        do {
+            connection = try await (opened.outcome() ?? .failure(CancellationError())).get()
+            _ = try await connection.processIdentifier
+        } catch {
+            lifetime.cancel()
+            _ = await lifetime.value
+            throw error
+        }
+        self.lifetime = lifetime
+        requests = (0..<count).map { left in Addition(left: left, right: 1_000) }
+    }
+
+    func close() async throws(any Error) {
+        connection.close()
+        lifetime.cancel()
+        try await lifetime.value.get()
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,26 +74,21 @@ let benchmarks: @Sendable () -> Void = {
         } run: { messages in
             let broadcast = Broadcast<Int>()
             let streams = (0..<count).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(messages.count)) }
-            return await withTaskGroup(of: Int.self) { group in
-                streams.forEach { stream in group.addTask { await stream.reduce(0) { sum, message in sum + message } } }
-                messages.forEach(broadcast.yield)
-                broadcast.finish()
-                return await group.reduce(into: []) { sums, sum in sums.append(sum) }
-            }
+            async let sums = streams.concurrentMap(maxConcurrent: count) { stream in await stream.reduce(0) { sum, message in sum + message } }
+            messages.forEach(broadcast.yield)
+            broadcast.finish()
+            return await sums
         } check: { messages, sums in
             sums == Array(repeating: messages.count * (messages.count - 1) / 2, count: count)
         }.register()
     }
     [1, 64].forEach { count in
-        BenchmarkCase("answer-requests", "socket", count, "concurrent", moves: [.timed]) { _ in
-            try await connected()
-        } run: { connection in
-            try await withThrowingTaskGroup(of: Int.self) { group in
-                (0..<count).map { left in Addition(left: left, right: 1_000) }.forEach { addition in group.addTask { try await connection.request(add, addition) } }
-                return try await group.reduce(into: Set<Int>()) { sums, sum in sums.insert(sum) }
-            }
-        } check: { _, sums in
-            sums == Set(1_000..<1_000 + count)
-        }.register()
+        BenchmarkCase("answer-requests", "socket", count, "concurrent", moves: [.timed]) { count in
+            try await Socket(concurrent: count)
+        } run: { socket in
+            try await socket.requests.concurrentMap(maxConcurrent: socket.requests.count) { request async throws(JSONRPCError) in try await socket.connection.request(add, request) }
+        } check: { socket, sums in
+            socket.requests.elementsEqual(sums) { request, sum in request.left + request.right == sum }
+        }.register { socket in try await socket.close() }
     }
 }

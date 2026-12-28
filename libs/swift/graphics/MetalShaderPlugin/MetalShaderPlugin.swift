@@ -51,8 +51,7 @@ extension Target {
             let tokens = text.matches(of: /(?:#\[\[[\s\S]*?\]\]|#[^\n\r]*)|"((?:\\.|[^"\\])*)"|([()])|([^\s()#"]+)/).compactMap { match -> (word: String, quoted: Bool)? in
                 switch (match.output.1, match.output.2, match.output.3) {
                 case (let quoted?, _, _): (String(quoted).replacing(/\\(.)/) { escaped in String(escaped.output.1) }, true)
-                case (_, let paren?, _): (String(paren), false)
-                case (_, _, let bare?): (String(bare), false)
+                case (_, let word?, _), (_, _, let word?): (String(word), false)
                 default: nil
                 }
             }
@@ -146,19 +145,20 @@ extension URL {
         let generatedShaders = generatedSources.filter(\.isMetalSource)
         let importedMetal = target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { !$0.isNative && $0.metalDirectory.isDirectory }
         let inherited = importedMetal.flatMap(\.directTargets).filter(\.isNative)
-        let provided = Set(inherited.map(\.id))
+        let provided = Set(inherited.lazy.map(\.id))
         let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }
         let native = linked + inherited
         let modules = ([target] + native + native.flatMap(\.recursiveTargetDependencies)).uniqued(on: \.id)
         let roots = modules.filter(\.isNative)
-        let owned = Set(linked.map(\.id))
+        let owned = Set(linked.lazy.map(\.id))
         let inputs = try roots.map { root throws(ShaderPluginError) in try root.shaderInputs() }
         let nativeFiles = zip(roots, inputs).filter { owned.contains($0.0.id) }.flatMap(\.1.files)
         let kernels = Set((local + nativeFiles + declaredShaders + generatedShaders).lazy.filter(\.isMetalSource).map(\.canonical))
         return try kernels.first.map { _ throws(ShaderPluginError) -> [Command] in
             let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
             let declaredHeaders = try declared.filter { $0.type == .header || $0.url.isHeaderSource }.map(\.url).filter { url throws(ShaderPluginError) in try url.isRegularFile }
-            let clangSearch = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap { clang in
+            let clangModules = modules.compactMap { $0 as? ClangSourceModuleTarget }
+            let clangSearch = clangModules.flatMap { clang in
                 let base = URL(filePath: clang.directoryURL.filePath, directoryHint: .isDirectory)
                 return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL }
             }
@@ -185,15 +185,15 @@ extension URL {
                 [directory.appending(path: ".config/xcode/xcode.xcconfig"), tools.appending(path: "libs/swift/graphics/MetalCompiler/MetalCompiler.swift")] + roots.map(\.cmakeManifest)
             let configuration = (metalConfiguration + buildConfiguration.filter(\.exists)).map(\.canonical).uniqued(on: \.filePath)
             let includeOptions = includes.map { "-I\($0.filePath)" }
-            let definitions = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
+            let definitions = clangModules.flatMap(\.preprocessorDefinitions).map { "-D\($0)" }
             let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.metalSearchOptions) + definitions
             let options = metalConfiguration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
             let byPath = KeyPathComparator(\URL.filePath, comparator: String.StandardComparator.lexical)
             let sources = kernels.sorted(using: byPath)
             let nativeInputs = inputs.flatMap(\.files)
             let shared = (nativeInputs + included).filter { $0.isHeaderSource || $0.isMetalSource }
-            let headers = Set((local + shared + declaredHeaders + generatedHeaders).map(\.canonical)).subtracting(kernels).subtracting(configuration).sorted(using: byPath)
-            let interface = Set(nativeInputs.filter { $0.pathExtension == "h" }.map(\.canonical)).sorted(using: byPath)
+            let headers = Set((local + shared + declaredHeaders + generatedHeaders).lazy.map(\.canonical)).subtracting(kernels).subtracting(configuration).sorted(using: byPath)
+            let interface = Set(nativeInputs.lazy.filter { $0.pathExtension == "h" }.map(\.canonical)).sorted(using: byPath)
             let script = tools.appending(path: ".config/cmake/digest.cmake")
             let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
             let stamp = context.pluginWorkDirectoryURL.appending(component: "layout.metal")

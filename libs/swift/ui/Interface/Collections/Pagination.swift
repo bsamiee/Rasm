@@ -10,14 +10,14 @@ public import SwiftUI
     public var number: Int = 1
     public var size: Int = 25
 
-    public func count(of items: Int) -> Int { max(1, (max(0, items) + max(1, size) - 1) / max(1, size)) }
+    public func count(of items: Int) -> Int { 1 + (max(1, items) - 1) / max(1, size) }
 
     public func clamped(to items: Int) -> Self { Self(number: min(max(number, 1), count(of: items)), size: max(1, size)) }
 
     public func range(in items: Int) -> Range<Int> {
         let page = clamped(to: items)
         let start = (page.number - 1) * page.size
-        return start..<min(start + page.size, max(0, items))
+        return (start..<max(0, items)).prefix(page.size)
     }
 
     public func resized(to size: Int, in items: Int) -> Self { Self(number: range(in: items).lowerBound / max(1, size) + 1, size: size).clamped(to: items) }
@@ -53,7 +53,8 @@ public struct Pagination: View {
     }
 
     private func numbers(_ current: Int, last: Int) -> some View {
-        let nearby = [1, max(1, current - 1), current, min(last, current + 1), last].uniqued()
+        let next = min(last - 1, current) + 1
+        let nearby = [1, max(1, current - 1), current, next, last].uniqued()
         let shown = [1] + nearby.adjacentPairs().flatMap { before, after in after - before == 2 ? [before + 1, after] : [after] }
         return FlowLayout(spacing: theme.spacing.xs) {
             Button(LocalizedStringResource.previousPage, systemImage: "chevron.backward") { page.number = current - 1 }.disabled(current == 1).help(Text(.previousPage))
@@ -66,7 +67,7 @@ public struct Pagination: View {
                     Text(number, format: .number).fontWeight(weight).accessibilityLabel(Text("Page \(number)", bundle: .module))
                 }.accessibilityAddTraits(traits)
             }
-            Button(LocalizedStringResource.nextPage, systemImage: "chevron.forward") { page.number = current + 1 }.disabled(current == last).help(Text(.nextPage))
+            Button(LocalizedStringResource.nextPage, systemImage: "chevron.forward") { page.number = next }.disabled(current == last).help(Text(.nextPage))
         }.labelStyle(.iconOnly).accessibilityElement(children: .contain)
     }
 }
@@ -81,23 +82,24 @@ public struct PageIndicator: View {
 
     public init(page: Binding<Int>, count: Int, axis: Axis = .horizontal, maximumVisible: Int = 7) {
         _page = page
-        self.count = count
+        self.count = max(1, count)
         self.axis = axis
         self.maximumVisible = max(1, maximumVisible)
     }
 
     public var body: some View {
         let controls = theme.controls
-        let current = min(max(page, 1), max(1, count))
+        let current = min(max(page, 1), count)
         let length = min(maximumVisible, count)
-        let first = min(max(current - length / 2, 1), max(1, count - length + 1))
-        let clipped = Set([first, first + length - 1]).subtracting([1, count])
+        let first = min(max(current - length / 2, 1), count - length + 1)
+        let last = first - 1 + length
+        let visible = (first...last).prefix(count > 1 ? length : 0)
         AnyLayout(along: axis, spacing: theme.spacing.xxs) {
-            ForEach(count > 1 ? Array(first..<(first + length)) : [], id: \.self) { number in
+            ForEach(visible, id: \.self) { number in
                 let mark: (diameter: CGFloat, role: SolvedColorScheme.Role, traits: AccessibilityTraits) =
                     switch number {
                     case current: (controls.pageIndicatorActiveDiameter, .accent, .isSelected)
-                    case _ where clipped.contains(number): (controls.pageIndicatorClippedDiameter, .secondary, [])
+                    case _ where (number == first || number == last) && number != 1 && number != count: (controls.pageIndicatorClippedDiameter, .secondary, [])
                     default: (controls.pageIndicatorInactiveDiameter, .secondary, [])
                     }
                 Button {

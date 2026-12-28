@@ -13,38 +13,39 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct SocketClaim: ~Copyable, Sendable {
-    let url: URL
+    let path: FilePath
+    private let url: URL
     private let lock: OwnedFileDescriptor
 
     init(_ url: URL) throws(JSONRPCError) {
-        let path = FilePath(url.filePath.string + ".lock")
+        let path = try JSONRPCError.catching(url.localPath) { error in .init(connecting: url, error) }
+        let lockPath = FilePath(path.string + ".lock")
         let lock = try JSONRPCError.catching(
-            OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
+            OwnedFileDescriptor(try FileDescriptor.open(lockPath, relativeTo: .workingDirectory, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
         ) { code in .socket(url, code) }
         switch try JSONRPCError.catching(lock.descriptor.tryLock(.exclusive), as: { code in .socket(url, code) }) {
         case true: ()
         case false: throw .socket(url, .addressInUse)
         }
         self.url = url
+        self.path = path
         self.lock = lock
     }
 
     func restrictToOwner() throws(JSONRPCError) {
-        try calling { () throws(Errno) in _ = try fileCall { unsafe url.filePath.withPlatformString { path in unsafe Darwin.fchmodat(AT_FDCWD, path, 0o600, AT_SYMLINK_NOFOLLOW) } } }
-    }
-
-    func removeSocket() throws(JSONRPCError) {
-        try calling { () throws(Errno) in
-            do throws(Errno) {
-                switch try Stat(url.filePath, flags: .symlinkNoFollow).type {
-                case .socket: _ = try fileCall { unsafe url.filePath.withPlatformString { path in unsafe Darwin.unlink(path) } }
-                default: throw .notSocket
-                }
-            } catch where error == .noSuchFileOrDirectory {}
+        _ = try JSONRPCError.catching(fileCall { unsafe path.withPlatformString { path in unsafe Darwin.fchmodat(AT_FDCWD, path, FilePermissions.ownerReadWrite.rawValue, AT_SYMLINK_NOFOLLOW) } }) {
+            code in .socket(url, code)
         }
     }
 
-    private func calling<Value>(_ body: () throws(Errno) -> Value) throws(JSONRPCError) -> Value { do throws(Errno) { return try body() } catch { throw .socket(url, error) } }
+    func removeSocket() throws(JSONRPCError) {
+        do throws(Errno) {
+            switch try Stat(path, flags: .symlinkNoFollow).type {
+            case .socket: _ = try fileCall { unsafe path.withPlatformString { path in unsafe Darwin.unlink(path) } }
+            default: throw .notSocket
+            }
+        } catch where error == .noSuchFileOrDirectory {} catch { throw .socket(url, error) }
+    }
 }
 
 final class SocketListener: Sendable {
@@ -61,20 +62,19 @@ final class SocketListener: Sendable {
     func serve(onReady: @Sendable () -> Void, _ serve: @escaping @Sendable (Peer) async throws(JSONRPCError) -> Void) async throws(JSONRPCError) {
         let claim = try SocketClaim(url)
         try claim.removeSocket()
-        let server = try await bind()
+        let server = try await bind(claim.path)
         try await JSONRPCError.catching {
             try await server.executeThenClose { arrivals in
                 try await JSONRPCError.withCleanup { () async throws(JSONRPCError) in
+                    defer { await closeUnserved() }
                     try claim.restrictToOwner()
                     onReady()
-                    let ended = await withDiscardingTaskGroup { group in
+                    try await withDiscardingTaskGroup { group in
                         defer { group.cancelAll() }
                         return await Result { () async throws(JSONRPCError) in
                             try await JSONRPCError.catching { try await arrivals.forEach { client in group.addTask { await self.serve(client, serve) } } }
                         }
-                    }
-                    await closeUnserved()
-                    try ended.get()
+                    }.get()
                 } cleanup: { () async throws(JSONRPCError) in
                     try claim.removeSocket()
                 }
@@ -84,17 +84,17 @@ final class SocketListener: Sendable {
 
     // --- [CLIENTS]
 
-    private func bind() async throws(JSONRPCError) -> NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never> {
+    private func bind(_ path: FilePath) async throws(JSONRPCError) -> NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never> {
         do {
             return try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup).serverChannelOption(.backlog, value: configuration.backlog).childChannelOption(
                 .allowRemoteHalfClosure, value: true
-            ).bind(unixDomainSocketPath: url.path(percentEncoded: false)) { channel in channel.eventLoop.makeCompletedFuture { try self.admit(channel) } }
+            ).bind(unixDomainSocketPath: path.string) { channel in channel.eventLoop.makeCompletedFuture { try self.admit(channel) } }
         } catch { throw JSONRPCError(connecting: url, error) }
     }
 
     private func admit(_ channel: any Channel) throws(JSONRPCError) -> NIOAsyncChannel<ByteBuffer, ByteBuffer> {
-        let admitted = Result { () throws(JSONRPCError) in
-            try clients.withLock { held throws(JSONRPCError) in
+        do throws(JSONRPCError) {
+            return try clients.withLock { held throws(JSONRPCError) in
                 switch held?.count {
                 case nil: throw .closed
                 case let count? where count >= configuration.maxConnections: throw .atCapacity
@@ -104,12 +104,11 @@ final class SocketListener: Sendable {
                     return client
                 }
             }
-        }
-        return try admitted.mapError { refusal in
-            onDrop(refusal)
+        } catch {
+            onDrop(error)
             channel.close(promise: nil)
-            return refusal
-        }.get()
+            throw error
+        }
     }
 
     private func serve(_ client: NIOAsyncChannel<ByteBuffer, ByteBuffer>, _ serve: @escaping @Sendable (Peer) async throws(JSONRPCError) -> Void) async {

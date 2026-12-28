@@ -42,10 +42,7 @@ extension CameraRecord {
 
 extension ViewportCamera {
     public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
-        let plane = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: positions.width, height: positions.height, mipmapped: false)
-        plane.usage = [.renderTarget, .shaderRead]
-        plane.storageMode = .private
-        let texture = try graph.texture(plane, label: "Viewport.Depth")
+        let texture = try graph.effectTexture(like: positions, format: .depth32Float, label: "Viewport.Depth", usage: [.renderTarget, .shaderRead])
         let descriptor = MTL4RenderPassDescriptor()
         descriptor.depthAttachment.texture = texture
         descriptor.depthAttachment.loadAction = .dontCare
@@ -70,7 +67,7 @@ func viewportDirection(_ vector: SIMD3<Float>) throws(RenderingError) -> SIMD3<F
 
 func held(_ value: Float, in range: ClosedRange<Float>) -> Float { Swift.min(Swift.max(value, range.lowerBound), range.upperBound) }
 
-func viewportDepthState(on device: any MTLDevice, comparing: MTLCompareFunction = .lessEqual, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
+func viewportDepthState(on device: any MTLDevice, comparing: MTLCompareFunction, writes: Bool = false) throws(RenderingError) -> any MTLDepthStencilState {
     let descriptor = MTLDepthStencilDescriptor()
     descriptor.depthCompareFunction = comparing
     descriptor.isDepthWriteEnabled = writes

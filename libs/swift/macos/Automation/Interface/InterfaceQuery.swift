@@ -1,3 +1,4 @@
+public import AccessibilityControl
 internal import Algorithms
 public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
@@ -6,7 +7,8 @@ public import CasePaths
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-internal import Encoding
+internal import Desktop
+public import Encoding
 public import Foundation
 internal import IdentifiedCollections
 internal import MemberwiseInit
@@ -14,7 +16,7 @@ internal import OrderedCollections
 internal import Processes
 internal import Search
 internal import System
-public import WindowServer
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,25 +46,13 @@ public import WindowServer
     }
 }
 
-public struct InterfaceAction: Encodable, Sendable {
-    public let identifier: String
-    public let label: String?
-
-    public var action: NSAccessibility.Action { NSAccessibility.Action(rawValue: identifier) }
-}
-
-public struct InterfaceQuery: Decodable, Sendable {
+public enum InterfaceQuery: Decodable, Sendable {
     @TaggedDecodable public enum Root: Sendable {
         case application
         case window(id: CGWindowID)
         case focused
         case point(at: CGPoint, window: CGWindowID? = nil)
         case element(ref: ElementReference)
-    }
-
-    public enum Order: String, CaseIterable, Decodable, Sendable {
-        case breadthFirst
-        case depthFirst
     }
 
     public enum Candidates: Decodable, Sendable {
@@ -72,6 +62,10 @@ public struct InterfaceQuery: Decodable, Sendable {
             case order
             case keys
             case visibleOnly
+            case direction
+            case start
+            case text
+            case immediateDescendantsOnly
         }
 
         private enum Tag: String, Decodable {
@@ -83,8 +77,10 @@ public struct InterfaceQuery: Decodable, Sendable {
 
         case root
         case children
-        case descendants(depth: Int? = nil, order: Order = .breadthFirst)
-        case search(keys: [NSAccessibilitySearchKey] = [], visibleOnly: Bool = false)
+        case descendants(depth: Int? = nil, order: TraversalOrder = .breadthFirst)
+        case search(
+            keys: [NSAccessibilitySearchKey] = [], visibleOnly: Bool? = nil, direction: SearchPredicate.Direction = .next, start: ElementReference? = nil, text: String? = nil,
+            immediateDescendantsOnly: Bool? = nil)
 
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,11 +88,13 @@ public struct InterfaceQuery: Decodable, Sendable {
                 switch try fields.decode(Tag.self, forKey: .tag) {
                 case .root: .root
                 case .children: .children
-                case .descendants: try .descendants(depth: fields.decodeIfPresent(Int.self, forKey: .depth), order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst)
+                case .descendants: try .descendants(depth: fields.decodeIfPresent(Int.self, forKey: .depth), order: fields.decodeIfPresent(TraversalOrder.self, forKey: .order) ?? .breadthFirst)
                 case .search:
                     try .search(
                         keys: (fields.decodeIfPresent([String].self, forKey: .keys) ?? []).map(NSAccessibilitySearchKey.init(rawValue:)),
-                        visibleOnly: fields.decodeIfPresent(Bool.self, forKey: .visibleOnly) ?? false)
+                        visibleOnly: fields.decodeIfPresent(Bool.self, forKey: .visibleOnly), direction: fields.decodeIfPresent(SearchPredicate.Direction.self, forKey: .direction) ?? .next,
+                        start: fields.decodeIfPresent(ElementReference.self, forKey: .start), text: fields.decodeIfPresent(String.self, forKey: .text),
+                        immediateDescendantsOnly: fields.decodeIfPresent(Bool.self, forKey: .immediateDescendantsOnly))
                 }
         }
     }
@@ -117,21 +115,21 @@ public struct InterfaceQuery: Decodable, Sendable {
         public init(from decoder: any Decoder) throws(any Error) {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             self = try Self(
-                role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decode(forKey: .identifier),
-                label: fields.decode(forKey: .label), value: fields.decode(forKey: .value))
+                role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decodeIfPresent(String.self, forKey: .identifier),
+                label: fields.decodeIfPresent(String.self, forKey: .label), value: fields.decodeIfPresent(AttributeScalar.self, forKey: .value))
         }
 
         var searchKeys: [NSAccessibilitySearchKey] {
             switch role {
             case .button?, .popUpButton?: [.buttonSearchKey, .controlSearchKey]
-            case .checkBox?: [.checkBoxSearchKey, .controlSearchKey]
+            case .checkBox?: [.checkBoxSearchKey, .buttonSearchKey, .controlSearchKey]
             case .colorWell?, .incrementor?, .slider?: [.controlSearchKey]
             case .headingRole?: [.headingSearchKey]
             case .link?: [.linkSearchKey]
             case .outline?: [.outlineSearchKey, .controlSearchKey]
             case .radioGroup?: [.radioGroupSearchKey]
-            case .table?: [.tableSearchKey]
-            case .textArea?, .textField?: [.textFieldSearchKey]
+            case .table?: [.tableSearchKey, .controlSearchKey]
+            case .textArea?, .textField?: [.textFieldSearchKey, .controlSearchKey]
             default: [.anyTypeSearchKey]
             }
         }
@@ -149,30 +147,32 @@ public struct InterfaceQuery: Decodable, Sendable {
             case value(value: AttributeValue<Element>)
             case refused(code: Int32)
             case unanswered
+            case null
+            case missing
             case malformed
             case protected
 
             func compactMap<Other: Hashable & Sendable>(_ transform: (Element) -> Other?) -> Observation<Other> {
                 switch self {
-                case .value(let value): value.compactMap(transform).map(Observation<Other>.value(value:)) ?? .malformed
+                case .value(let value): .value(value: value.resolving(transform))
                 case .refused(let code): .refused(code: code)
                 case .unanswered: .unanswered
+                case .null: .null
+                case .missing: .missing
                 case .malformed: .malformed
                 case .protected: .protected
                 }
             }
         }
 
-        public enum Limit: String, Encodable, Hashable, Sendable {
-            case nodes
-            case depth
-            case results
-            case unavailable
-        }
-
         public struct Attribute: Encodable, Sendable {
             public let name: String
             public let observation: Observation<ElementReference>
+            public var count: Int? = nil
+            public var offset: Int? = nil
+            public var nextOffset: Int? = nil
+            public var error: EncodedError? = nil
+            public var countError: EncodedError? = nil
         }
 
         public struct Match: Encodable, Sendable {
@@ -180,9 +180,16 @@ public struct InterfaceQuery: Decodable, Sendable {
             public let attributes: [Attribute]
         }
 
+        public struct Parameterized: Encodable, Sendable {
+            public let reference: ElementReference
+            public let observation: Observation<ElementReference>
+        }
+
         public let matches: [Match]
         public let visited: Int
-        public let limits: [Limit]
+        public let limits: [TraversalLimit]
+        public var inspection: Inspection.Result? = nil
+        public var parameterized: Parameterized? = nil
     }
 
     private enum CodingKeys: CodingKey {
@@ -192,37 +199,230 @@ public struct InterfaceQuery: Decodable, Sendable {
         case attributes
         case offset
         case limit
+        case maxArrayCount
+        case arrayOffsets
+        case inspection
+        case parameterized
     }
 
     public static let defaultAttributes: [NSAccessibility.Attribute] = [.role, .identifier, .title]
     public static let defaultLimit = 32
 
-    public var root: Root
-    public var candidates: Candidates
-    public var criteria: Criteria
-    public var attributes: [NSAccessibility.Attribute]
-    public var offset: Int
-    public var limit: Int
+    public struct Selection: Sendable {
+        public let root: Root
+        public let candidates: Candidates
+        public let criteria: Criteria
+        public let attributes: [NSAccessibility.Attribute]
+        public let offset: Int
+        public let limit: Int
+        public let maxArrayCount: Int?
+        public let arrayOffsets: [NSAccessibility.Attribute: Int]
+    }
+
+    case select(Selection)
+    case inspect(root: Root, inspection: Inspection)
+    case parameterized(root: Root, attribute: Parameterized)
+
+    @TaggedDecodable public enum Parameterized: Sendable {
+        case stringForRange(start: Int, end: Int)
+        case boundsForRange(start: Int, end: Int)
+        case attributedStringForRange(start: Int, end: Int)
+        case cellForColumnAndRow(column: Int, row: Int)
+        case indexForChild(child: ElementReference)
+    }
 
     public init(
         root: Root = .application, candidates: Candidates? = nil, matching criteria: Criteria = Criteria(), attributes: [NSAccessibility.Attribute] = defaultAttributes, offset: Int = 0,
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit, maxArrayCount: Int? = nil, arrayOffsets: [NSAccessibility.Attribute: Int] = [:]
     ) {
         let implied: Candidates =
             switch root {
             case .application, .window: .descendants()
             case .focused, .point, .element: .root
             }
-        (self.root, self.candidates, self.criteria, self.attributes, self.offset, self.limit) = (root, candidates ?? implied, criteria, attributes, offset, limit)
+        self = .select(
+            .init(root: root, candidates: candidates ?? implied, criteria: criteria, attributes: attributes, offset: offset, limit: limit, maxArrayCount: maxArrayCount, arrayOffsets: arrayOffsets))
     }
+
+    public init(root: Root = .application, inspection: Inspection) { self = .inspect(root: root, inspection: inspection) }
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        self = try Self(
-            root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, candidates: fields.decode(forKey: .candidates),
-            matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
-            attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
-            offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit)
+        let root = try fields.decodeIfPresent(Root.self, forKey: .root) ?? .application
+        let inspection = try fields.decodeIfPresent(Inspection.self, forKey: .inspection)
+        let parameterized = try fields.decodeIfPresent(Parameterized.self, forKey: .parameterized)
+        self = switch (inspection, parameterized) {
+            case (let inspection?, nil) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .inspection }): .inspect(root: root, inspection: inspection)
+            case (nil, let attribute?) where fields.allKeys.allSatisfy({ $0 == .root || $0 == .parameterized }): .parameterized(root: root, attribute: attribute)
+            case (.some, _):
+                throw DecodingError.dataCorruptedError(forKey: .inspection, in: fields, debugDescription: "Inspection accepts only a root and inspection options")
+            case (_, .some):
+                throw DecodingError.dataCorruptedError(forKey: .parameterized, in: fields, debugDescription: "A parameterized read accepts only a root and one attribute")
+            case (nil, nil):
+                try Self(
+                    root: root, candidates: fields.decodeIfPresent(Candidates.self, forKey: .candidates), matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
+                    attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? Self.defaultAttributes,
+                    offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? Self.defaultLimit,
+                    maxArrayCount: fields.decodeIfPresent(Int.self, forKey: .maxArrayCount),
+                    arrayOffsets: Dictionary(
+                        uniqueKeysWithValues: (fields.decodeIfPresent([String: Int].self, forKey: .arrayOffsets) ?? [:]).map { (NSAccessibility.Attribute(rawValue: $0.key), $0.value) }))
+            }
+    }
+}
+
+extension InterfaceQuery { static let protectionAttributes: [NSAccessibility.Attribute] = [.subrole, .containsProtectedContent] }
+
+extension InterfaceQuery.Results.Observation {
+    init(_ native: AttributeObservation<Element>) {
+        self =
+            switch native {
+            case .value(let value): .value(value: value)
+            case .refused(let answer): .refused(code: answer.rawValue)
+            case .null: .null
+            case .missing: .missing
+            case .unanswered: .unanswered
+            case .malformed: .malformed
+            }
+    }
+
+    init(_ failure: AccessibilityError) {
+        self = switch failure.cause {
+        case .accessibility(let status): .refused(code: status.code.rawValue)
+        case .notOpen: .refused(code: AXError.invalidUIElement.rawValue)
+        case .missing, .absent: .missing
+        case .null: .null
+        case .malformed: .malformed
+        default: .unanswered
+        }
+    }
+
+    var value: AttributeValue<Element>? {
+        switch self {
+        case .value(let value): value
+        default: nil
+        }
+    }
+
+    fileprivate var isAnswered: Bool {
+        switch self {
+        case .value, .protected: true
+        case .refused(let code): code == AXError.noValue.rawValue || code == AXError.attributeUnsupported.rawValue
+        default: false
+        }
+    }
+
+    static func contentProtection(subrole: Self, marking: Self) -> Self? {
+        switch (subrole, marking) {
+        case (.value(let value), _) where value.text == NSAccessibility.Subrole.secureTextField.rawValue: .protected
+        case (_, .value(let value)) where value.flag == true: .protected
+        case (.value(let value), _) where value.text?.isEmpty != false: .malformed
+        case (_, .value(let value)) where value.flag == nil: .malformed
+        case _ where !subrole.isAnswered: subrole
+        case _ where !marking.isAnswered: marking
+        default: nil
+        }
+    }
+
+    fileprivate static func metadata(_ attribute: NSAccessibility.Attribute) -> ((AttributeValue<Element>) -> Bool)? {
+        switch attribute {
+        case .role, .subrole: { $0.text != nil }
+        case .enabled, .containsProtectedContent: { $0.flag != nil }
+        case .position: { $0.point != nil }
+        case .size: { $0.size != nil }
+        default: nil
+        }
+    }
+
+    func guarded(_ attribute: NSAccessibility.Attribute, contentProtection: Self?) -> Self {
+        switch (contentProtection, Self.metadata(attribute)) {
+        case (nil, _): self
+        case (let withheld?, nil): withheld
+        case (let withheld?, let accepts?) where value.map(accepts) == false: withheld
+        default: self
+        }
+    }
+}
+
+extension InterfaceQuery.Results {
+    struct Field<Reference: Hashable & Sendable>: Sendable {
+        let name: NSAccessibility.Attribute
+        let observation: Observation<Reference>
+        let count: Int?
+        let offset: Int?
+        let nextOffset: Int?
+        let error: AccessibilityError?
+        let countError: AccessibilityError?
+
+        init(
+            name: NSAccessibility.Attribute, observation: Observation<Reference>, page: ElementSnapshot<Reference>.Field?, decodedCount: Int? = nil, failure: AccessibilityError? = nil, limit: Int,
+            withholding: Bool
+        ) {
+            self.name = name
+            self.observation = observation
+            let visible: ElementSnapshot<Reference>.Field? = switch withholding {
+            case true: nil
+            case false: page
+            }
+            count = switch (withholding, visible) {
+            case (true, _): nil
+            case (false, let field?): field.count
+            case (false, nil): decodedCount
+            }
+            offset = switch visible?.offset {
+            case let start? where start > 0: start
+            default: nil
+            }
+            error = withholding ? nil : visible?.error ?? failure
+            countError = visible?.countError
+            let progress = observation.value?.list?.count ?? 0
+            let (next, overflow) = (offset ?? 0).addingReportingOverflow(progress)
+            nextOffset =
+                switch (progress, overflow, error, count) {
+                case (1..., false, nil, let total?) where next < total: next
+                case (1..., false, nil, nil) where visible != nil && progress == limit: next
+                default: nil
+                }
+        }
+
+        private init<Original: Hashable & Sendable>(_ field: Field<Original>, observation: Observation<Reference>) {
+            (name, self.observation, count, offset, nextOffset, error, countError) = (field.name, observation, field.count, field.offset, field.nextOffset, field.error, field.countError)
+        }
+
+        func compactMap<Other: Hashable & Sendable>(_ transform: (Reference) -> Other?) -> Field<Other> {
+            Field<Other>(self, observation: observation.compactMap(transform))
+        }
+
+        func bind(_ references: [Reference: ElementReference]) -> Attribute {
+            Attribute(
+                name: name.rawValue, observation: observation.compactMap { references[$0] }, count: count, offset: offset, nextOffset: nextOffset,
+                error: error.map { EncodedError(AutomationError($0)) }, countError: countError.map { EncodedError(AutomationError($0)) })
+        }
+    }
+}
+
+extension InterfaceQuery {
+    fileprivate struct Match: Sendable {
+        let target: Element
+        let attributes: [Results.Field<Element>]
+        let limits: [TraversalLimit]
+
+        var references: [Element] { attributes.compactMap { $0.observation.value }.flatMap(\.references) }
+
+        func bindReferences(_ references: [Element: ElementReference]) -> Results.Match? {
+            references[target].map { reference in
+                Results.Match(reference: reference, attributes: attributes.map { $0.bind(references) })
+            }
+        }
+    }
+}
+
+extension InterfaceQuery.Selection {
+    private struct TraversalPlan: Sendable {
+        let starts: [SessionElement]
+        let levels: Int?
+        var countsBelow = false
+        var order: TraversalOrder = .breadthFirst
+        var cuts: OrderedSet<TraversalLimit> = []
     }
 
     fileprivate func requireBounds(attributes maximum: Int) throws(AutomationError) {
@@ -231,142 +431,231 @@ public struct InterfaceQuery: Decodable, Sendable {
             case .descendants(let depth, _): depth ?? 0
             case .root, .children, .search: 0
             }
-        switch (depth, offset, limit, attributes.count) {
-        case (0..., 0..., 1..., ...maximum): ()
+        let required = Set(InterfaceQuery.protectionAttributes).union(criteria.tests.flatMap(\.attributes))
+        let count = attributes.count + required.subtracting(attributes).count
+        switch (depth, offset, limit, count, maxArrayCount ?? 0) {
+        case (0..., 0..., 1..., ...maximum, 0...) where arrayOffsets.values.allSatisfy({ $0 >= 0 }): ()
         default: throw .invalidStep(field: .range, rules: [.invalidQueryBounds(maxProjectedAttributes: maximum)])
         }
     }
-}
 
-extension InterfaceQuery { fileprivate static let metadata: Set<NSAccessibility.Attribute> = [.role, .subrole, .identifier, .title, .description, .help, .enabled, .position, .size] }
-
-extension InterfaceQuery.Results.Observation<AXElementHandle> {
-    fileprivate init(_ observed: AXUIElement.Observation) {
-        self =
-            switch observed {
-            case .value(let value): .value(value: value)
-            case .refused(let answer): .refused(code: answer.rawValue)
-            case .unanswered: .unanswered
-            case .malformed: .malformed
-            }
-    }
-
-    fileprivate var value: AttributeValue<AXElementHandle>? {
-        switch self {
-        case .value(let value): value
-        case .refused, .unanswered, .malformed, .protected: nil
-        }
-    }
-
-    fileprivate var isAnswered: Bool {
-        switch self {
-        case .value: true
-        case .refused(let code): AXError(rawValue: code)?.isAbsent == true
-        case .unanswered, .malformed, .protected: false
-        }
-    }
-
-    fileprivate func guarded(_ attribute: NSAccessibility.Attribute, by subrole: Self) -> Self {
-        switch subrole {
-        case _ where InterfaceQuery.metadata.contains(attribute): self
-        case .value(let value) where value.text == NSAccessibility.Subrole.secureTextField.rawValue: .protected
-        case .value(let value) where value.text == nil: .malformed
-        case .value, .refused, .unanswered, .malformed, .protected: subrole.isAnswered ? self : subrole
-        }
-    }
-}
-
-extension InterfaceQuery {
     fileprivate func matches(
-        under root: ScopedQueryElement, in scope: ProcessInstance, via service: AccessibilityService, budget: Int
-    ) async throws(WindowServerError) -> Traversal<AXElementHandle, (target: ScopedQueryElement, attributes: [(name: String, observation: Results.Observation<AXElementHandle>)])> {
-        let top = [AXElementHandle(root.element)]
-        let plan: (starts: [AXElementHandle], levels: Int?, countsBelow: Bool, order: Order, cuts: OrderedSet<Results.Limit>)
-        switch candidates {
-        case .root: plan = (top, nil, false, .breadthFirst, [])
-        case .children: plan = (top, 1, false, .breadthFirst, [])
-        case .descendants(let depth, let order): plan = (top, depth ?? .max, true, order, [])
-        case .search(let keys, let visibleOnly):
-            let found = try await root.read(in: scope, via: service) { element in
-                Result { () throws(WindowServerError) in
-                    try element.nativeSearch(keys.isEmpty ? criteria.searchKeys : keys, limit: budget, containing: criteria.label, visibleOnly: visibleOnly)?.map(AXElementHandle.init)
+        under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient, budget: Int, handles: Int, startingAt start: SessionElement?
+    ) async throws(AccessibilityError) -> (matches: [InterfaceQuery.Match], visited: Int, limits: [TraversalLimit]) {
+        let plan = try await candidates(under: root, in: scope, via: client, budget: budget, startingAt: start)
+        let width = max(1, client.policy.maxConcurrentRequests)
+        let arrayLimit = min(budget, handles, maxArrayCount ?? InterfaceQuery.defaultLimit)
+        let traversal = try await Traversal<SessionElement, InterfaceQuery.Match>(
+            from: plan.starts, levels: plan.levels, countingBelow: plan.countsBelow, order: plan.order, offset: offset, limit: min(limit, handles), budget: budget, cuts: plan.cuts
+        ).completed(maxConcurrent: width) { visits async throws(AccessibilityError) in
+            try await visits.concurrentMap(maxConcurrent: width) { visit async throws(AccessibilityError) -> Traversal<SessionElement, InterfaceQuery.Match>.Reading? in
+                do throws(AccessibilityError) {
+                    return try await visit.node.read(in: scope, via: client) { raw throws(AccessibilityError) in
+                        try read(visit, from: raw, under: root, in: scope, via: client, arrayLimit: arrayLimit, handles: handles)
+                    }
+                } catch {
+                    switch error.cause {
+                    case .cancelled: throw error
+                    case _ where visit.node == root: throw error
+                    default: return nil
+                    }
                 }
             }
-            plan =
-                switch found {
-                case .success(let elements?): (elements, nil, false, .breadthFirst, elements.count == budget ? [.nodes] : [])
-                case _ where !keys.isEmpty || visibleOnly: ([], nil, false, .breadthFirst, [.unavailable])
-                case .success(nil): (top, .max, true, .breadthFirst, [])
-                case .failure: (top, .max, true, .breadthFirst, [.unavailable])
-                }
         }
-        return try await Traversal(from: plan.starts, levels: plan.levels, countingBelow: plan.countsBelow, order: plan.order, offset: offset, limit: limit, budget: budget, cuts: plan.cuts).completed
-        { visits throws(WindowServerError) in
-            let wave = Dictionary(visits.map { visit in (visit.node.element, (childLimit: visit.childLimit, isCandidate: visit.isCandidate)) }) { first, _ in first }
-            let targets = ScopedQueryElement.scoped(Array(wave.keys), in: scope)
-            let elements = Array(targets.keys)
-            let outcomes = await service.access(elements) { element in
-                let visit = wave[element, default: (childLimit: nil, isCandidate: false)]
-                return read(element, children: visit.childLimit, projecting: visit.isCandidate)
-            }
-            let answers = Dictionary(zip(elements, outcomes)) { first, _ in first }
-            let current = Set(targets.values.uniqued(on: \.receiver).filter { target in target.isCurrent(in: scope) }.map(\.receiver))
-            return try visits.map { visit throws(WindowServerError) in
-                let element = visit.node.element
-                switch (answers[element], targets[element]) {
-                case (.success(let answer)?, let target?) where current.contains(target.receiver):
-                    return .init(children: answer.children, isTruncated: answer.isTruncated, match: answer.attributes.map { attributes in (target, attributes) }, isComplete: answer.isComplete)
-                case (.failure(let failure)?, _) where element == root.element: throw failure
-                case (_, _) where element == root.element: throw .noSuchProcess
-                case (_, _): return nil
+        try AccessibilityError.checkCancellation()
+        let matches = Array(traversal.matches)
+        return (matches, traversal.visited, OrderedSet(traversal.limits).union(matches.flatMap(\.limits)).elements)
+    }
+
+    private func candidates(
+        under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient, budget: Int, startingAt start: SessionElement?
+    ) async throws(AccessibilityError) -> TraversalPlan {
+        switch candidates {
+        case .root: return TraversalPlan(starts: [root], levels: nil)
+        case .children: return TraversalPlan(starts: [root], levels: 1)
+        case .descendants(let depth, let order): return TraversalPlan(starts: [root], levels: depth ?? .max, countsBelow: true, order: order)
+        case .search(let keys, let visible, let direction, _, let text, let immediate):
+            let categories =
+                switch keys.isEmpty {
+                case true: criteria.searchKeys
+                case false: keys
+                }
+            let exclusive = !keys.isEmpty || visible == true || direction != .next || start != nil || text != nil
+            let capacity = min(budget, Int(UInt32.max) - 1)
+            let predicate = SearchPredicate(
+                keys: categories, direction: direction, start: start?.bound(to: client), limit: capacity + 1, text: text, visibleOnly: visible, immediateDescendantsOnly: immediate)
+            do throws(AccessibilityError) {
+                return try await root.read(in: scope, via: client) { element throws(AccessibilityError) -> TraversalPlan in
+                    try start?.requireCurrent(in: scope)
+                    let found = try element.unprotected { () throws(AccessibilityError) in try element.search(predicate) } ?? []
+                    try start?.requireCurrent(in: scope)
+                    let page = found.prefix(capacity).filter { $0 != root.element && $0 != start?.element }
+                    let targets = SessionElement.scoped(page, in: scope)
+                    let selected = page.compactMap { targets[$0] }
+                    let limits: [(reason: TraversalLimit, reached: Bool)] = [(.nodes, found.count > capacity), (.unavailable, selected.count < page.count)]
+                    return TraversalPlan(starts: selected, levels: nil, cuts: OrderedSet(limits.filter(\.reached).map(\.reason)))
+                }
+            } catch where error.cause == .unsupported {
+                return switch (exclusive, immediate) {
+                case (true, _): TraversalPlan(starts: [], levels: nil, cuts: [.unavailable])
+                case (false, true?): TraversalPlan(starts: [root], levels: 1)
+                case (false, _): TraversalPlan(starts: [root], levels: .max, countsBelow: true)
                 }
             }
         }
     }
 
     private func read(
-        _ element: AXUIElement, children childLimit: Int?, projecting isCandidate: Bool
-    ) -> (children: [AXElementHandle], isTruncated: Bool, attributes: [(name: String, observation: Results.Observation<AXElementHandle>)]?, isComplete: Bool) {
-        let (children, isTruncated, isListed): ([AXUIElement], Bool, Bool) =
-            switch childLimit.map({ limit in Result { () throws(WindowServerError) in try element.elements(.children, limit: limit) } }) {
-            case .success(let page)?: (page.elements, page.truncated, true)
-            case .failure?: ([], false, false)
-            case nil: ([], false, true)
+        _ visit: Traversal<SessionElement, InterfaceQuery.Match>.Visit, from element: AXUIElement, under root: SessionElement, in scope: ProcessInstance, via client: AccessibilityClient,
+        arrayLimit: Int, handles: Int
+    ) throws(AccessibilityError) -> Traversal<SessionElement, InterfaceQuery.Match>.Reading {
+        let required = InterfaceQuery.protectionAttributes
+        let decoding = AttributeDecoding(arrayLimit: arrayLimit)
+        let deadline = ProcessRequests.deadline
+        func readProtection() throws(AccessibilityError) -> AXUIElement.Attributes {
+            let read = element.attributes(required, required: Set(required), until: deadline, decoding: decoding)
+            switch visit.node {
+            case root: _ = try read.isProtected()
+            default: break
             }
-        let projected = isCandidate ? project(element) : (attributes: nil, isComplete: true)
-        return (children.map(AXElementHandle.init), isTruncated, projected.attributes, projected.isComplete && isListed)
-    }
-
-    private func project(_ element: AXUIElement) -> (attributes: [(name: String, observation: Results.Observation<AXElementHandle>)]?, isComplete: Bool) {
-        let tests = criteria.tests
-        let tested = tests.flatMap(\.attributes)
-        let read = { (names: [NSAccessibility.Attribute]) in
-            let read = element.attributes([.subrole] + names)
-            let subrole = read.observations[.subrole].map(Results.Observation<AXElementHandle>.init) ?? .malformed
-            let guarded = read.observations.map { name, observation in (name, Results.Observation<AXElementHandle>(observation).guarded(name, by: subrole)) }
-            return (answer: read.answer, observed: Dictionary(uniqueKeysWithValues: guarded))
+            return read
         }
-        let first = read(tests.isEmpty ? attributes : tested)
-        let isMatch = tests.allSatisfy { test in test.attributes.compactMap { name in first.observed[name]?.value }.contains(where: test.accepts) }
-        let shown = isMatch && !tests.isEmpty ? read(attributes) : first
-        let projected: [(name: String, observation: Results.Observation<AXElementHandle>)] = isMatch ? attributes.map { name in (name.rawValue, shown.observed[name] ?? .malformed) } : []
-        let isAnswered: Bool = tested.allSatisfy { name in first.observed[name]?.isAnswered == true }
-        return (isMatch ? projected : nil, first.answer == .success && shown.answer == .success && isAnswered)
+        func protection(_ read: AXUIElement.Attributes) -> InterfaceQuery.Results.Observation<AXElementHandle>? {
+            func observed(_ name: NSAccessibility.Attribute) -> InterfaceQuery.Results.Observation<AXElementHandle> {
+                read.error(for: name).map(InterfaceQuery.Results.Observation.init) ?? read.observations[name].map(InterfaceQuery.Results.Observation.init) ?? .missing
+            }
+            return InterfaceQuery.Results.Observation.contentProtection(subrole: observed(.subrole), marking: observed(.containsProtectedContent))
+        }
+        let read = try readProtection()
+        let initial = protection(read)
+        let canRead = { (name: NSAccessibility.Attribute) in initial == nil || InterfaceQuery.Results.Observation<AXElementHandle>.metadata(name) != nil }
+        let tests = criteria.tests.filter { _ in visit.isCandidate }
+        let testedNames = OrderedSet(tests.flatMap(\.attributes))
+        let tested = element.attributes(testedNames.elements.filter(canRead), until: deadline, decoding: decoding)
+        let accepts = { (protection: InterfaceQuery.Results.Observation<AXElementHandle>?) in
+            tests.allSatisfy { test in
+                test.attributes.compactMap { name in
+                    InterfaceQuery.Results.Observation(tested.observations[name] ?? .missing).guarded(name, contentProtection: protection).value
+                }.contains(where: test.accepts)
+            }
+        }
+        let eligible = visit.isCandidate && accepts(initial)
+        let names = attributes.filter { _ in eligible }
+        let requested = OrderedSet(names).subtracting(testedNames).subtracting(required).elements.filter(canRead)
+        let (ordinary, collections) = requested.partitioned { name in
+            AXUIElement.isCollection(name)
+                || arrayOffsets[name] != nil && InterfaceQuery.Results.Observation<AXElementHandle>.metadata(name) == nil && !Element.Names.scalarRelationships.contains(name)
+        }
+        let projected = element.attributes(ordinary, until: deadline, decoding: decoding)
+        let pages = try collections.map { name throws(AccessibilityError) -> ElementSnapshot<AXElementHandle>.Field in
+            let reply = element.observedField(name, offset: arrayOffsets[name, default: 0], limit: arrayLimit, until: deadline, decoding: decoding)
+            return switch (reply.error?.cause, reply.countError?.cause) {
+            case (.cancelled?, _), (_, .cancelled?): throw .cancelled
+            default: reply
+            }
+        }.keyed(by: \.name)
+        let page = Result { () throws(AccessibilityError) -> (elements: [AXUIElement], truncated: Bool) in
+            switch (initial, visit.childLimit, pages[.children]) {
+            case (nil, let limit?, let page?) where page.offset == 0:
+                switch (page.count, page.observation.projected?.list) {
+                case (let count?, let values?) where values.count >= min(limit, count) && values.prefix(limit).allSatisfy({ $0.element != nil }):
+                    (values.prefix(limit).compactMap { $0.element?.element }, count > limit)
+                case (nil, let values?) where page.error == nil && values.prefix(limit).allSatisfy({ $0.element != nil }):
+                    (values.prefix(limit).compactMap { $0.element?.element }, page.countError != nil || values.count > limit)
+                default: try element.elements(.children, limit: limit)
+                }
+            case (nil, let limit?, _): try element.elements(.children, limit: limit)
+            default: ([], false)
+            }
+        }
+        let readsContent = visit.childLimit != nil || (testedNames.elements + requested).contains { InterfaceQuery.Results.Observation<AXElementHandle>.metadata($0) == nil }
+        let latest =
+            switch (initial, readsContent) {
+            case (nil, true): try readProtection()
+            default: read
+            }
+        let protected = protection(latest)
+        let matches = visit.isCandidate && accepts(protected)
+        try AccessibilityError.checkCancellation()
+        let fields: [InterfaceQuery.Results.Field<AXElementHandle>] = names.map { name in
+            let field = pages[name]
+            let batch = switch name {
+            case _ where required.contains(name): latest
+            case _ where testedNames.contains(name): tested
+            default: projected
+            }
+            let value = field?.observation ?? batch.observations[name] ?? .missing
+            let observed = InterfaceQuery.Results.Observation(value).guarded(name, contentProtection: protected)
+            return .init(
+                name: name, observation: observed, page: field, decodedCount: decoding.counts[name], failure: field == nil ? batch.error(for: name) : nil, limit: arrayLimit,
+                withholding: protected != nil)
+        }
+        let (children, truncated, complete): ([AXUIElement], Bool, Bool) =
+            switch (page, protected) {
+            case (.failure(let error), _) where error.cause == .cancelled: throw error
+            case (_, .some): ([], false, true)
+            case (.success(let value), nil): (value.elements, value.truncated, true)
+            case (.failure(let error), nil) where visit.node == root: throw error
+            case (.failure, nil): ([], false, false)
+            }
+        let nested = Array(fields.lazy.compactMap { $0.observation.value }.flatMap(\.references).map(\.element).filter { $0 != visit.node.element }.uniqued().prefix(handles))
+        let projectedHandles = nested.prefix(handles - 1)
+        let identities = OrderedSet(children).union(projectedHandles)
+        let scoped = SessionElement.scoped(identities.elements, in: scope)
+        let reachable = children.compactMap { scoped[$0] }
+        let available = complete && scoped.count == identities.count && (protected?.isAnswered ?? true)
+        let target = visit.node.bound(to: client)
+        let related = projectedHandles.compactMap { scoped[$0] }.map { ($0.element, $0.bound(to: client)) }
+        let bindings = Dictionary(uniqueKeysWithValues: [(visit.node.element, target)] + related)
+        let clipped = protected == nil && (decoding.truncated || fields.contains { $0.nextOffset != nil || ($0.count ?? 0) - ($0.offset ?? 0) > arrayLimit })
+        let cuts: [(TraversalLimit, Bool)] = [(.array, clipped), (.results, nested.count == handles)]
+        let match: InterfaceQuery.Match? =
+            switch matches {
+            case true:
+                .init(
+                    target: target, attributes: fields.map { field in field.compactMap { bindings[$0.element] } },
+                    limits: cuts.filter(\.1).map(\.0))
+            case false: nil
+            }
+        let failedTest = tested.observations.contains { name, value in
+            tested.error(for: name) != nil || !InterfaceQuery.Results.Observation(value).guarded(name, contentProtection: protected).isAnswered
+        }
+        let completeFields = fields.allSatisfy { field in
+            switch (field.count, field.observation.value?.list) {
+            case _ where field.error != nil || field.countError != nil: false
+            case (let count?, let page?): page.count == min(arrayLimit, count - (field.offset ?? 0)) && (field.name != .children || page.allSatisfy { $0.element != nil })
+            case (let count?, nil) where count > (field.offset ?? 0): false
+            default: field.observation.isAnswered
+            }
+        }
+        return .init(children: reachable, isTruncated: truncated, match: match, isComplete: available && !failedTest && completeFields)
     }
 }
 
-struct ScopedQueryElement: Sendable {
+struct SessionElement: Hashable, Sendable {
     let element: AXUIElement
     let owner: ProcessInstance
     let receiver: ProcessInstance
 }
 
-extension ScopedQueryElement {
+extension SessionElement {
+    init?(_ element: Element) {
+        switch element.process {
+        case let receiver?: self.init(element: element.rawValue, owner: element.owner ?? receiver, receiver: receiver)
+        case nil: return nil
+        }
+    }
+
     init?(_ element: AXUIElement, in scope: ProcessInstance) {
         switch element.process.flatMap({ pid in Result { () throws(Errno) in try ProcessInstance(of: pid) }[case: \.success] }) {
         case let owner? where Self.owns(owner, in: scope):
             let pid = element.actualProcess ?? owner.pid
-            switch pid == owner.pid ? owner : Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) })[case: \.success] {
+            let receiver =
+                switch pid {
+                case owner.pid: Optional(owner)
+                default: Result(catching: { () throws(Errno) in try ProcessInstance(of: pid) })[case: \.success]
+                }
+            switch receiver {
             case let receiver?: self.init(element: element, owner: owner, receiver: receiver)
             case nil: return nil
             }
@@ -395,21 +684,28 @@ extension ScopedQueryElement {
 
     private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
 
-    func isCurrent(in scope: ProcessInstance) -> Bool { (element.actualProcess ?? owner.pid) == receiver.pid && Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver)) }
+    func isCurrent(in scope: ProcessInstance) -> Bool {
+        element.process == owner.pid && (element.actualProcess ?? owner.pid) == receiver.pid && Self.owns(owner, in: scope) && (receiver == owner || Self.isLiving(receiver))
+    }
+
+    func bound(to client: AccessibilityClient) -> Element { Element(element: element, client: client, process: receiver, owner: owner) }
 
     func read<Value: Sendable>(
-        in scope: ProcessInstance, via service: AccessibilityService, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value
-    ) async throws(WindowServerError) -> Value {
-        let worker = try service.worker(for: receiver.pid)
-        return try await worker.perform { () throws(WindowServerError) -> Value in
+        in scope: ProcessInstance, via client: AccessibilityClient, call: AccessibilityCall = .read, timeout: Duration? = nil,
+        _ operation: @escaping @Sendable (AXUIElement) throws(AccessibilityError) -> Value
+    ) async throws(AccessibilityError) -> Value {
+        try await bound(to: client).access(call: call, timeout: timeout) { raw throws(AccessibilityError) in
             try requireCurrent(in: scope)
-            let value = try operation(worker.timed(element))
-            try requireCurrent(in: scope)
+            let value = try operation(raw)
+            switch call {
+            case .read: try requireCurrent(in: scope)
+            case .action: ()
+            }
             return value
         }
     }
 
-    private func requireCurrent(in scope: ProcessInstance) throws(WindowServerError) {
+    fileprivate func requireCurrent(in scope: ProcessInstance) throws(AccessibilityError) {
         switch isCurrent(in: scope) {
         case true: ()
         case false: throw .noSuchProcess
@@ -419,23 +715,18 @@ extension ScopedQueryElement {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AXUIElement {
+    func requiredFlag(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> Bool {
+        switch try observation(of: attribute).requiredValue(process: process).flag {
+        case let flag?: flag
+        case nil: throw .malformed
+        }
+    }
+}
+
 extension ApplicationSession {
 
     // --- [ACTIONS]
-
-    public func actions(for reference: ElementReference) async throws(AutomationError) -> [InterfaceAction] {
-        try requireOpen()
-        let target = try scopedElement(reference)
-        let read = try await AutomationError.catching {
-            try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) -> [InterfaceAction] in
-                let actions = try element.actions()
-                let descriptions = element.actionDescriptions(for: actions)
-                return actions.map { action in InterfaceAction(identifier: action.rawValue, label: descriptions[action]) }
-            }
-        }
-        try requireOpen()
-        return read
-    }
 
     func invoke(_ action: NSAccessibility.Action, on reference: ElementReference) async throws(AutomationError) -> ActionStep.StepOutcome {
         try requireOpen()
@@ -443,28 +734,41 @@ extension ApplicationSession {
         switch open.values.contains(where: { $0.modal && !$0.closed }) {
         case false: ()
         case true:
-            let location = try await AutomationError.catching { () async throws(any Error) -> (window: CGWindowID?, point: CGPoint?) in
-                try await target.read(in: instance.process, via: accessibility) { element throws(WindowServerError) -> (window: CGWindowID?, point: CGPoint?) in
+            let location = try await AutomationError.catching {
+                try await target.read(in: instance.process, via: accessibility) { element throws(AccessibilityError) -> (window: CGWindowID?, point: CGPoint?) in
                     let placed = try element.attributes([.window, .activationPoint, .position, .size]).answered()
                     let point = placed.values[.activationPoint]?.point ?? placed.values.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }
-                    return (element.drawingWindowID ?? placed.elements(.window).first?.drawingWindowID, point)
+                    let window: CGWindowID? =
+                        switch element.drawingWindow {
+                        case (_, let number?): number
+                        case (let answer, nil) where answer == .success || answer.isAbsent: try placed.element(.window)?.drawingWindowID
+                        case (let answer, nil): throw AccessibilityError(answer, process: element.process)
+                        }
+                    return (window, point)
                 }
             }
             try requireReachable(control: reference, window: location.window, point: location.point)
         }
         let result = try await AutomationError.catching {
-            try await target.read(in: instance.process, via: accessibility) { element -> (status: AXError, available: [String], disabled: Bool) in
-                let allowed = element.attributes([.enabled]).values[.enabled]?.bool != false
-                let status = allowed ? element.performAction(action) : .actionUnsupported
-                let offered = status == .actionUnsupported && allowed ? (try? element.actions()) ?? [] : []
-                return (status, offered.map(\.rawValue), !allowed)
+            try await target.read(in: instance.process, via: accessibility, call: .action) { element throws(AccessibilityError) -> (enabled: Bool, unsupported: [String]?) in
+                switch try element.requiredFlag(.enabled) {
+                case false: return (false, nil)
+                case true:
+                    try AccessibilityError.checkCancellation()
+                    let status = element.performAction(action)
+                    switch status {
+                    case .actionUnsupported: return (true, ((try? element.actions()) ?? []).map(\.rawValue))
+                    default:
+                        try status.check(process: element.process, call: .action)
+                        return (true, nil)
+                    }
+                }
             }
         }
-        return switch (result.status, result.disabled) {
-        case (.success, _): ActionStep.StepOutcome(proof: .accepted)
-        case (_, true): throw .disabled
-        case (.actionUnsupported, false): throw .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: result.available))
-        case (let refused, false): throw .init(refused, process: instance.process, call: .action)
+        return switch (result.enabled, result.unsupported) {
+        case (false, _): throw .disabled
+        case (true, let offered?): throw .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: offered))
+        case (true, nil): ActionStep.StepOutcome(proof: .accepted)
         }
     }
 
@@ -472,152 +776,320 @@ extension ApplicationSession {
 
     public func query(_ request: InterfaceQuery) async throws(AutomationError) -> InterfaceQuery.Results {
         try requireOpen()
-        try request.requireBounds(attributes: policy.maxProjectedAttributes)
-        let root = try await queryRoot(request.root)
-        let found = try await AutomationError.catching { try await request.matches(under: root, in: instance.process, via: accessibility, budget: min(policy.walkBudget, policy.handleLimit)) }
-        try requireOpen()
-        let matches = found.matches.map { match in
-            InterfaceQuery.Results.Match(
-                reference: bind(match.target),
-                attributes: match.attributes.map { name, observation in InterfaceQuery.Results.Attribute(name: name, observation: observation.compactMap { handle in bind(handle.element) }) })
+        let selection: InterfaceQuery.Selection
+        switch request {
+        case .inspect(let root, let inspection): return try await inspect(inspection, under: root)
+        case .parameterized(let root, let attribute): return try await parameterized(attribute, under: root)
+        case .select(let query): selection = query
         }
-        pruneHandles()
-        return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: found.limits)
+        try selection.requireBounds(attributes: policy.maxProjectedAttributes)
+        switch (policy.walkBudget, policy.handleLimit) {
+        case (...0, _): return .init(matches: [], visited: 0, limits: [.nodes])
+        case (_, ...0): return .init(matches: [], visited: 0, limits: [.results])
+        default: break
+        }
+        let root = try await queryRoot(selection.root)
+        try requireOpen()
+        let start = try resolveSearchStart(selection.candidates, under: root)
+        let found = try await AutomationError.catching {
+            try await selection.matches(under: root, in: instance.process, via: accessibility, budget: policy.walkBudget, handles: policy.handleLimit, startingAt: start)
+        }
+        try requireOpen()
+        try AutomationError.catching { try root.requireCurrent(in: instance.process) }
+        let identities = OrderedSet(found.matches.map(\.target)).union(found.matches.flatMap(\.references))
+        let (references, cuts) = bind(identities)
+        let matches = found.matches.compactMap { $0.bindReferences(references) }
+        return InterfaceQuery.Results(matches: matches, visited: found.visited, limits: OrderedSet(found.limits).union(cuts).elements)
     }
 
-    private func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> ScopedQueryElement {
-        let absent = AutomationError.absent
+    func bind(_ identities: OrderedSet<Element>) -> (references: [Element: ElementReference], limits: [TraversalLimit]) {
         let scope = instance.process
-        let reached: AXUIElement?
+        let candidates = identities.compactMap { element in SessionElement(element).map { (element: element, target: $0) } }
+        let current = candidates.filter { $0.element.client === accessibility && $0.target.isCurrent(in: scope) }
+        let selected = current.prefix(policy.handleLimit)
+        let held = Set(elementReferences.liveHandleIDs)
+        let (existing, new) = selected.partitioned { _, target in elementReferences.identities[target.element].map(held.contains) != true }
+        let references = Dictionary(uniqueKeysWithValues: (existing + new).map { element, target in (element, bind(target)) })
+        pruneHandles()
+        let limits: [(reason: TraversalLimit, reached: Bool)] = [(.unavailable, current.count < identities.count), (.results, selected.count < current.count)]
+        return (references, limits.filter(\.reached).map(\.reason))
+    }
+
+    private func resolveSearchStart(_ candidates: InterfaceQuery.Candidates, under root: SessionElement) throws(AutomationError) -> SessionElement? {
+        switch candidates {
+        case .search(_, _, _, let reference?, _, _):
+            let start = try scopedElement(reference)
+            return switch start.receiver == root.receiver && start.owner == root.owner {
+            case true: start
+            case false: throw .outsideClaim
+            }
+        default: return nil
+        }
+    }
+
+    func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> SessionElement {
         switch root {
         case .element(let ref): return try scopedElement(ref)
-        case .window(let number): return try await queryWindow(number, missing: absent)
-        case .application: reached = applicationElement
+        case .window(let number): return try await queryWindow(number)
+        case .application: return try queryTarget(applicationRoot)
         case .point(let point, let number): return try await queryPoint(point, in: number)
         case .focused:
-            let app =
-                switch ScopedQueryElement(applicationElement, in: scope) {
-                case let app?: app
-                case nil: throw absent
-                }
-            reached = try await AutomationError.catching {
-                try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) -> AXUIElement? in try target.WindowServer::elements(.focusedUIElement).first }
-            }
-        }
-        return switch reached.flatMap({ element in ScopedQueryElement(element, in: scope) }) {
-        case let target?: target
-        case nil: throw absent
+            let focused = await Result { () async throws(AccessibilityError) in try await applicationRoot.focusedUIElement() }
+            return try queryTarget(focused.available(as: { AutomationError($0) }))
         }
     }
 
-    private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> ScopedQueryElement {
-        let absent = AutomationError.absent
-        let scope = instance.process
-        let records = try AutomationError.catching { try connection.windows(number == nil ? [] : nil, reading: [.title]) }
+    private func queryTarget(_ element: Element?) throws(AutomationError) -> SessionElement {
+        switch element.flatMap(SessionElement.init) {
+        case let target? where target.isCurrent(in: instance.process): target
+        default: throw .absent
+        }
+    }
+
+    private func queryPoint(_ point: CGPoint, in number: CGWindowID?) async throws(AutomationError) -> SessionElement {
         let window: WindowRecord? =
             switch (Float(point.x).isFinite && Float(point.y).isFinite, number) {
             case (false, _): throw .outsideDisplays
             case (true, let number?):
-                switch records[id: number] {
+                switch try AutomationError.catching({ try connection.window(id: number, reading: []) }) {
                 case let record? where record.bounds.contains(point): record
                 case .some: throw AutomationError.outsideWindow
-                case nil: throw absent
+                case nil: throw AutomationError.absent
                 }
             case (true, nil): nil
             }
-        let application: ScopedQueryElement =
-            switch ScopedQueryElement(window.map { AXUIElementCreateApplication($0.ownerPID) } ?? applicationElement, in: scope) {
-            case let application?: application
-            case nil: throw absent
-            }
-        let reached = try await AutomationError.catching { () async throws(any Error) -> AXUIElement? in
-            try await application.read(in: scope, via: accessibility) { target throws(WindowServerError) -> AXUIElement? in
-                try (window == nil ? AXUIElementCreateSystemWide() : target).element(at: point)
-            }
-        }
-        let hit: ScopedQueryElement =
-            switch reached.flatMap({ element in ScopedQueryElement(element, in: scope) }) {
-            case let hit?: hit
-            case nil: throw absent
-            }
+        let source = try window.map { window throws(AutomationError) in try windowApplication(window).bound(to: accessibility) } ?? accessibility.systemWide
+        let reached = try await AutomationError.catching { try await source.element(at: point, fallingBackToSystem: window != nil) }
+        let hit = try queryTarget(reached)
         switch window {
         case nil: return hit
         case let window?:
-            let matches = try await AutomationError.catching { () async throws(any Error) -> Bool in
-                try await hit.read(in: scope, via: accessibility) { element throws(WindowServerError) -> Bool in
-                    let identifies = { (element: AXUIElement) in element.drawingWindowID == window.id || element.drawingWindow(using: records) == window.id }
-                    return switch element.drawingWindowID {
-                    case .some: identifies(element)
-                    case nil: try element.WindowServer::elements(.window).first.map(identifies) ?? false
-                    }
-                }
-            }
-            return switch try AutomationError.catching({ try connection.window(id: window.id, reading: []) }) {
-            case let current? where matches && current.ownerPID == window.ownerPID && current.bounds == window.bounds: hit
-            case .some, nil: throw absent
+            let current = try await AutomationError.catching { try await connection.window(for: hit.bound(to: accessibility), reading: []) }
+            return switch current {
+            case let record? where window.sameOwner(as: record) && record.bounds == window.bounds && hit.isCurrent(in: instance.process): hit
+            default: throw .absent
             }
         }
     }
 
-    private func queryWindow(_ number: CGWindowID, missing: AutomationError) async throws(AutomationError) -> ScopedQueryElement {
+    private func windowApplication(_ window: WindowRecord) throws(AutomationError) -> SessionElement {
+        let application = try AutomationError.catching { try accessibility.application(pid: window.ownerPID) }
+        return try queryTarget(application)
+    }
+
+    private func queryWindow(_ number: CGWindowID) async throws(AutomationError) -> SessionElement {
+        @Sendable func failure<Value>(_ result: Result<Value, AccessibilityError>) -> AccessibilityError? {
+            switch result {
+            case .failure(let error): error
+            case .success: nil
+            }
+        }
         let records = try AutomationError.catching { try connection.windows(reading: [.title]) }
         let scope = instance.process
-        let selection: (row: WindowRecord, app: ScopedQueryElement) =
-            switch records[id: number].flatMap({ row in ScopedQueryElement(AXUIElementCreateApplication(row.ownerPID), in: scope).map { (row, $0) } }) {
-            case let selected?: selected
-            case nil: throw missing
+        let row =
+            switch records[id: number] {
+            case let row?: row
+            case nil: throw AutomationError.absent
             }
-        let (row, app) = selection
+        let app = try windowApplication(row)
         let budget = policy.walkBudget
-        let uniqueSignature = row.title != nil && records.count(where: { record in record.bounds == row.bounds && record.title == row.title && record.ownerPID == row.ownerPID }) == 1
-        let page = try await AutomationError.catching { try await app.read(in: scope, via: accessibility) { target throws(WindowServerError) in try target.elements(.windows, limit: budget) } }
         let service = accessibility
-        let candidatesInScope = page.elements.prefix(while: { _ in !Task.isCancelled }).compactMap { ScopedQueryElement($0, in: scope) }
-        let fallback = !page.truncated && uniqueSignature
-        let probe: @Sendable (ScopedQueryElement) async throws(AutomationError) -> (target: ScopedQueryElement, direct: Bool)? = { candidate async throws(AutomationError) in
-            let result: Result<(target: ScopedQueryElement, direct: Bool)?, WindowServerError> = await Result { () async throws(WindowServerError) in
-                try await candidate.read(in: scope, via: service) { element -> (target: ScopedQueryElement, direct: Bool)? in
-                    switch element.drawingWindowID {
-                    case let direct? where direct == number: return (candidate, true)
-                    case nil where fallback:
-                        let values = element.attributes([.position, .size, .title]).values
-                        return values.frame == row.bounds && values[.title]?.text == row.title ? (candidate, false) : nil
-                    case .some, nil: return nil
+        let page = try await AutomationError.catching {
+            try await app.read(in: scope, via: service) { target throws(AccessibilityError) -> (windows: [SessionElement], failure: AccessibilityError?) in
+                let listing = Result { () throws(AccessibilityError) in try target.elements(.windows, limit: budget) }
+                try AccessibilityError.checkCancellation()
+                let count = Result { () throws(AccessibilityError) in try target.count(of: .windows) }
+                let supplementary: [NSAccessibility.Attribute] = [.focusedWindow, .mainWindow]
+                let extra = Result { () throws(AccessibilityError) in try target.attributes(supplementary, required: Set(supplementary)).answered() }
+                let read = supplementary.map { name in Result { () throws(AccessibilityError) -> AXUIElement? in try extra.get().element(name) } }
+                let listed = try? listing.get()
+                let windows = OrderedSet(listed?.elements ?? []).union(read.compactMap { try? $0.get() })
+                let sampled = Array(windows.prefix(budget))
+                let scoped = SessionElement.scoped(sampled, in: scope)
+                let error = failure(listing) ?? failure(count) ?? read.firstNonNil(failure)
+                let incomplete: AccessibilityError? =
+                    switch (listed?.truncated, scoped.count) {
+                    case (true?, _): .incomplete(.nodes)
+                    case _ where windows.count > budget: .incomplete(.nodes)
+                    case (_, ..<sampled.count): .incomplete(.unavailable)
+                    case _ where (try? count.get()) != listed?.elements.count: .incomplete(.unavailable)
+                    default: nil
+                    }
+                return (sampled.compactMap { scoped[$0] }, error ?? incomplete)
+            }
+        }
+        try requireOpen()
+        func unique(_ rows: IdentifiedArrayOf<WindowRecord>) -> Bool {
+            rows.lazy.filter { $0.ownerPID == row.ownerPID && $0.bounds == row.bounds && $0.title == row.title }.map(\.id).elementsEqual([number])
+        }
+        let fallback = page.failure == nil && row.bounds.isFiniteNonEmpty && row.title?.isEmpty == false && unique(records)
+        let outcomes = await page.windows.concurrentMap(maxConcurrent: max(1, service.policy.maxConcurrentRequests)) { candidate in
+            await Result { () async throws(AccessibilityError) -> (target: SessionElement, direct: Bool)? in
+                try await candidate.read(in: scope, via: service) { element throws(AccessibilityError) -> (target: SessionElement, direct: Bool)? in
+                    switch element.drawingWindow {
+                    case (_, number?) where candidate.owner == app.owner || candidate.receiver == app.owner: return (candidate, true)
+                    case (_, .some) where fallback && candidate.owner != candidate.receiver && element.drawingWindow(using: records) == number: return (candidate, false)
+                    case (let status, nil) where status != .success && !status.isAbsent: throw AccessibilityError(status, process: element.process)
+                    case (_, nil) where fallback && candidate.owner == app.owner:
+                        let names: [NSAccessibility.Attribute] = [.position, .size, .title]
+                        let values = try element.unprotected { () throws(AccessibilityError) in try element.attributes(names, required: Set(names)).answered() }
+                        switch (try values?.value(.position), try values?.value(.size)) {
+                        case (.point(let point)?, .size(let size)?) where CGRect(origin: point, size: size) != row.bounds: return nil
+                        case (.point?, .size?):
+                            return switch try values?.value(.title) {
+                            case .text(let title)? where title == row.title: (candidate, false)
+                            case .text?: nil
+                            default: throw .incomplete(.unavailable)
+                            }
+                        default: throw .incomplete(.unavailable)
+                        }
+                    default: return nil
                     }
                 }
             }
-            return switch result {
-            case .success(let matched): matched
-            case .failure(let failure) where failure == .notOpen || failure == .noSuchProcess || failure.isAbsent: nil
-            case .failure(let failure): throw AutomationError(failure)
-            }
         }
-        let matches: [(target: ScopedQueryElement, direct: Bool)] = try await candidatesInScope.concurrentMap(probe).compactMap(\.self)
         try requireOpen()
+        let matches: [(target: SessionElement, direct: Bool)] = outcomes.compactMap { try? $0.get() }
         let direct = matches.filter(\.direct)
-        let candidates = direct.isEmpty ? matches : direct
-        return switch (candidates.count, (try? connection.window(id: number, reading: []))?.ownerPID) {
-        case (1, let owner?) where owner == row.ownerPID && Result(catching: { () throws(Errno) in try app.owner.presence() })[case: \.success] == .living: candidates[0].target
-        case (2..., _): throw .unmatched(SearchError(subject: "accessibility window", reason: .ambiguous))
-        case (_, _): throw missing
+        let candidates = [direct, matches].first { !$0.isEmpty } ?? []
+        let match =
+            switch (candidates.first, page.failure ?? outcomes.firstNonNil(failure)) {
+            case _ where candidates.count > 1: throw AutomationError.unmatched(SearchError(subject: "accessibility window", reason: .ambiguous))
+            case (let match?, _) where match.direct: match
+            case (_, let error?): throw AutomationError(error)
+            case (let match?, nil): match
+            case (nil, nil): throw AutomationError.absent
+            }
+        let current = try AutomationError.catching { try connection.windows(match.direct ? .ids([number]) : .all, reading: [.title]) }
+        return switch current[id: number] {
+        case let observed? where row.sameOwner(as: observed) && app.isCurrent(in: scope) && match.target.isCurrent(in: scope) && (match.direct || unique(current)): match.target
+        default: throw .absent
         }
     }
 
-    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker { try AutomationError.catching { try accessibility.worker(for: element.process ?? instance.process.pid) } }
+    func worker(for element: AXUIElement) throws(AutomationError) -> ProcessRequests {
+        switch SessionElement(element, in: instance.process) {
+        case let target?: try AutomationError.catching { try accessibility.worker(for: target.receiver) }
+        case nil: throw .outsideClaim
+        }
+    }
+
+    // --- [PARAMETERIZED_ATTRIBUTES]
+
+    private func parameterized(_ request: InterfaceQuery.Parameterized, under root: InterfaceQuery.Root) async throws(AutomationError) -> InterfaceQuery.Results {
+        switch policy.handleLimit {
+        case ...0: return .init(matches: [], visited: 0, limits: [.results])
+        default: break
+        }
+        let target = try await queryRoot(root)
+        try requireOpen()
+        let client = accessibility
+        let process = instance.process
+        let element = target.bound(to: client)
+        let names = Element.Names()
+        let timeout = policy.messagingTimeout
+        let illegal = AutomationError(.illegalArgument, process: target.receiver)
+        func range(_ start: Int, _ end: Int) throws(AutomationError) -> Range<Int> {
+            switch (start, end) {
+            case (0..., ..<NSNotFound) where end >= start && end - start <= policy.maximumTextRangeLength: start..<end
+            default: throw illegal
+            }
+        }
+        func observe<Input: Sendable, Value: Sendable>(
+            _ attribute: ParameterizedAttribute<Input, Value>, passing input: Input, projecting: @escaping @Sendable (Value) -> AttributeValue<Element>?
+        ) async throws(AutomationError) -> InterfaceQuery.Results.Observation<Element> {
+            try await AutomationError.catching {
+                try await target.read(in: process, via: client, timeout: timeout) { raw throws(AccessibilityError) in
+                    let observed = try raw.unprotected { () throws(AccessibilityError) in try attribute.observation(passing: input, on: element, projecting: projecting) }
+                    return switch observed {
+                    case .value(.malformed)?: .malformed
+                    case let native?: .init(native)
+                    case nil: .protected
+                    }
+                }
+            }
+        }
+        let observation: InterfaceQuery.Results.Observation<Element> =
+            switch request {
+            case .stringForRange(let start, let end):
+                try await observe(names.stringForRange, passing: range(start, end)) { text in
+                    text.utf16.count <= end - start ? .text(value: text) : .malformed
+                }
+            case .boundsForRange(let start, let end):
+                try await observe(names.boundsForRange, passing: range(start, end)) { bounds in
+                    [bounds.origin.x, bounds.origin.y, bounds.width, bounds.height].allSatisfy(\.isFinite) ? .rect(value: bounds) : .malformed
+                }
+            case .attributedStringForRange(let start, let end):
+                try await observe(names.attributedStringForRange, passing: range(start, end)) { attributed in
+                    attributed.text.utf16.count <= end - start ? .attributedText(value: attributed) : .malformed
+                }
+            case .cellForColumnAndRow(let column, let row) where (0..<NSNotFound).contains(column) && (0..<NSNotFound).contains(row):
+                try await observe(names.cellForColumnAndRow, passing: (column: column, row: row)) { .element(id: $0) }
+            case .cellForColumnAndRow: throw illegal
+            case .indexForChild(let reference):
+                try await observe(names.indexForChildUIElement, passing: scopedElement(reference).bound(to: client)) { $0.map(AttributeValue<Element>.integer(value:)) }
+            }
+        try requireOpen()
+        let identities = OrderedSet([element]).union(observation.value?.references ?? [])
+        let (references, limits) = bind(identities)
+        let reference = switch references[element] {
+        case let found?: found
+        case nil: throw AutomationError.system(.noSuchProcess)
+        }
+        let result = InterfaceQuery.Results.Parameterized(reference: reference, observation: observation.compactMap { references[$0] })
+        return .init(matches: [], visited: 1, limits: limits, parameterized: result)
+    }
+
+    public func value<Input: Sendable, Value: Sendable>(
+        of attribute: ParameterizedAttribute<Input, Value>, passing parameter: Input, on reference: ElementReference
+    ) async throws(AutomationError) -> Value? {
+        try requireOpen()
+        let target = try scopedElement(reference)
+        let bound = target.bound(to: accessibility)
+        let read = try await AutomationError.catching {
+            try await target.read(in: instance.process, via: accessibility, call: attribute.call) { element throws(AccessibilityError) -> Value?? in
+                try element.unprotected(call: attribute.call) { () throws(AccessibilityError) in try attribute.value(passing: parameter, on: bound) }
+            }
+        }
+        switch (read, attribute.call) {
+        case (nil, _): throw .secureField
+        case (let value?, .action): return value
+        case (let value?, .read):
+            try requireOpen()
+            return value
+        }
+    }
+
+    public func cell(column: Int, row: Int, in table: ElementReference) async throws(AutomationError) -> ElementReference? {
+        let related = try await value(of: Element.Names().cellForColumnAndRow, passing: (column: column, row: row), on: table)
+        let reference: ElementReference? =
+            switch related.flatMap(SessionElement.init) {
+            case let cell? where policy.handleLimit > 0 && cell.isCurrent(in: instance.process): bind(cell)
+            default: nil
+            }
+        pruneHandles()
+        return reference
+    }
 
     // --- [REFERENCES]
 
-    func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
+    func bind(_ element: AXUIElement) -> ElementReference? {
+        switch policy.handleLimit {
+        case 1...: SessionElement(element, in: instance.process).map(bind)
+        default: nil
+        }
+    }
 
-    private func bind(_ target: ScopedQueryElement) -> ElementReference { .bound(ElementReference.Slot(session: referenceScope, slot: handleStore.bind(target))) }
+    func bind(_ target: SessionElement) -> ElementReference { .bound(ElementReference.Slot(session: referenceScope, slot: elementReferences.bind(target))) }
 
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
 
-    func scopedElement(_ reference: ElementReference) throws(AutomationError) -> ScopedQueryElement {
-        let held: ScopedQueryElement? =
+    func scopedElement(_ reference: ElementReference) throws(AutomationError) -> SessionElement {
+        let held: SessionElement? =
             switch reference {
-            case .bound(let bound): bound.session == referenceScope ? handleStore.target(in: bound.slot, ownedBy: instance.process) : nil
-            case .control(let ref): handleStore.element(ref).flatMap { element in ScopedQueryElement(element, in: instance.process) }
+            case .bound(let bound) where bound.session == referenceScope: elementReferences.target(in: bound.slot, ownedBy: instance.process)
+            case .bound: nil
+            case .control(let ref): elementReferences.element(ref).flatMap { element in SessionElement(element, in: instance.process) }
             }
         return switch held {
         case let target?: target

@@ -155,11 +155,7 @@ struct ReflectedArguments: Sendable {
                 case .dispatch: .compute
                 default: .render
                 }
-            let dimensionsMatch =
-                binding.dimensions.map { expected in
-                    let given = tensor.dimensions
-                    return expected.rank == given.rank && zip(expected.extents, given.extents).allSatisfy { required, actual in required == -1 || required == actual }
-                } ?? true
+            let dimensionsMatch = binding.dimensions?.extents.elementsEqual(tensor.dimensions.extents) { required, actual in required == -1 || required == actual } ?? true
             let planes = tensor.auxiliaryPlanes
             let planesMatch =
                 planes.count == binding.auxiliaryPlanes.count

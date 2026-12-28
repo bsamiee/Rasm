@@ -46,8 +46,11 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     public func location(of card: Card.ID) -> Location? { locations[card] }
 
-    public func cards(_ ids: Set<Card.ID>) -> [Card] {
-        ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }.map { columns[$0.column].cards[$0.row] }
+    public func cards(_ ids: Set<Card.ID>) -> [Card] { ordered(ids).cards }
+
+    private func ordered(_ ids: Set<Card.ID>) -> (places: [Location], cards: [Card]) {
+        let places = ids.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
+        return (places, places.map { columns[$0.column].cards[$0.row] })
     }
 
     func column(at leading: CGFloat, width: CGFloat, spacing: CGFloat) -> BoardColumn<ID, Card>? {
@@ -56,7 +59,8 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     }
 
     public func card(nearest place: Location) -> Card.ID? {
-        columns.indices.filter { !columns[$0].cards.isEmpty }.min { first, second in (abs(first - place.column), first) < (abs(second - place.column), second) }.map { column in
+        let target = max(columns.startIndex, place.column)
+        return columns.indices.lazy.filter { !columns[$0].cards.isEmpty }.min { first, second in abs(first - target) < abs(second - target) }.map { column in
             let cards = columns[column].cards
             return cards[min(max(0, place.row), cards.count - 1)].id
         }
@@ -65,15 +69,16 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
     public func column(of card: Card.ID) -> BoardColumn<ID, Card>? { locations[card].map { columns[$0.column] } }
 
     func stepping(_ delta: RovingDelta, from card: Card.ID) -> Card.ID? {
-        column(of: card).flatMap { column in
-            let cards = column.cards.map(\.id)
+        locations[card].flatMap { place in
+            let cards = columns[place.column].cards
+            func adjacent(_ column: BoardColumn<ID, Card>?) -> Card.ID { column.map { $0.cards[min(place.row, $0.cards.count - 1)].id } ?? card }
             return switch delta {
-            case .up: RovingFocus.step(in: cards, current: card, offset: -1)
-            case .down: RovingFocus.step(in: cards, current: card, offset: 1)
-            case .home: cards.first
-            case .end: cards.last
-            case .left: RovingFocus.step2D(in: columns.map { $0.cards.map(\.id) }, current: card, delta: .up)
-            case .right: RovingFocus.step2D(in: columns.map { $0.cards.map(\.id) }, current: card, delta: .down)
+            case .up: cards[..<place.row].last?.id ?? card
+            case .down: cards.dropFirst(place.row + 1).first?.id ?? card
+            case .home: cards.first?.id
+            case .end: cards.last?.id
+            case .left: adjacent(columns[..<place.column].last { !$0.cards.isEmpty })
+            case .right: adjacent(columns.dropFirst(place.column + 1).first { !$0.cards.isEmpty })
             case .pageUp, .pageDown: nil
             }
         }
@@ -142,9 +147,9 @@ public struct Board<ID: Hashable & Sendable, Card: Identifiable> where Card.ID: 
 
     private func arrangement(moving ids: [Card.ID], to destination: ReorderDifference<Card.ID, ID>.Destination, allows: (Card, ID, ID) -> Bool) -> (target: Int, cards: [Card], sources: Set<Int>)? {
         let requested = Set(ids)
-        let places = requested.compactMap { locations[$0] }.sorted { first, second in (first.column, first.row) < (second.column, second.row) }
+        let (places, moved) = ordered(requested)
         return columns.index(id: destination.collectionID).flatMap { target in
-            let (column, moved) = (columns[target], places.map { columns[$0.column].cards[$0.row] })
+            let column = columns[target]
             let arriving = places.count { $0.column != target }
             let isKnown = !requested.isEmpty && places.count == requested.count
             let fits = arriving == 0 || column.capacity.map { column.cards.count + arriving <= $0 } ?? true

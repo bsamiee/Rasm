@@ -89,14 +89,12 @@ internal import Testing
 
     @Test func anAbandonedRunEndsWithoutTheRunThatFollowedIt() async {
         let ended = Deferred<Void, Never>()
-        let abandoned = { (release: Release) in
-            Task.immediate {
-                await tasks.outcome(for: "image") { [gate] () async throws(Refusal) in
-                    withExtendedLifetime(release) {}
-                    return await withTaskCancellationShield { await gate.outcome() == nil ? 1 : 2 }
-                }
+        let abandoned = Task.immediate {
+            await tasks.outcome(for: "image") { [gate, release = Release { ended.resolve() }] () async throws(Refusal) in
+                defer { extendLifetime(release) }
+                return await withTaskCancellationShield { await gate.outcome() == nil ? 1 : 2 }
             }
-        }(Release { ended.resolve() })
+        }
         abandoned.cancel()
         #expect(await abandoned.value == nil)
         let next = Deferred<Int, Refusal>()

@@ -57,25 +57,25 @@ extension FrameRing {
         let gate = try #require(device.makeSharedEvent())
         let count = 512
         let outputs = try (0..<3).map { _ in try device.output(of: UInt32.self, count: count) }
-        let allocated = try await (0..<100).async.reduce(into: [Int]()) { allocated, round in
-            let numbers = outputs.indices.map { UInt32(round * outputs.count + $0) }
-            let frames = try await ring.held(by: gate) {
-                let frames = try await zip(numbers, outputs).async.reduce(into: [GPUSubmission]()) { frames, pair in
-                    let (number, output) = pair
-                    frames.append(
-                        try await ring.submit { graph throws(RenderingError) in
-                            let words = [UInt32](repeating: number, count: count)
-                            let slice = try graph.scratch.allocate(words.span)
-                            try graph.computePass { scope in scope.copy(from: slice.buffer, sourceOffset: slice.offset, to: output, destinationOffset: 0, size: slice.byteCount) }
+        let allocated = try await Array(
+            (0..<100).async.map { round in
+                let numbers = outputs.indices.map { UInt32(round * outputs.count + $0) }
+                let frames = try await ring.held(by: gate) {
+                    let frames = try await Array(
+                        zip(numbers, outputs).async.map { number, output in
+                            try await ring.submit { graph throws(RenderingError) in
+                                let words = [UInt32](repeating: number, count: count)
+                                let slice = try graph.scratch.allocate(words.span)
+                                try graph.computePass { scope in scope.copy(from: slice.buffer, sourceOffset: slice.offset, to: output, destinationOffset: 0, size: slice.byteCount) }
+                            }
                         })
+                    #expect(ring.inFlightCount == outputs.count)
+                    return frames
                 }
-                #expect(ring.inFlightCount == outputs.count)
-                return frames
-            }
-            try await frames.async.forEach { frame in _ = try await frame.completion() }
-            #expect(try outputs.map { output in try Set(output.values(UInt32.self, count: count)) } == numbers.map { [$0] })
-            allocated.append(device.currentAllocatedSize)
-        }
+                try await frames.async.forEach { frame in _ = try await frame.completion() }
+                #expect(try outputs.map { output in try Set(output.values(UInt32.self, count: count)) } == numbers.map { [$0] })
+                return device.currentAllocatedSize
+            })
         #expect(allocated[99] <= allocated[2])
     }
 }

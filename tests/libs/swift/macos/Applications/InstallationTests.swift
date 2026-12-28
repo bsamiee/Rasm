@@ -9,7 +9,7 @@ import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Claim: Codable, Equatable {
+private struct Claim: Decodable, Equatable {
     let server: String
     let scope: String
 }
@@ -31,11 +31,9 @@ private func write(_ plist: [String: Any], to file: URL) throws {
     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: file)
 }
 
-private func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: [String] = ["Contents", "Info.plist"]) throws -> URL {
+private func application(_ name: String, _ plist: [String: Any] = [:], in folder: URL, information: String = "Contents/Info.plist") throws -> URL {
     let bundle = folder.appending(component: "\(name).app", directoryHint: .isDirectory)
-    try write(
-        ["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated },
-        to: information.reduce(bundle) { joined, next in joined.appending(component: next) })
+    try write(["CFBundleIdentifier": "com.example.\(name.lowercased())", "CFBundlePackageType": "APPL"].merging(plist) { _, stated in stated }, to: bundle.appending(path: information))
     return bundle
 }
 
@@ -54,24 +52,24 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
                 "CFBundleURLTypes": [["CFBundleURLSchemes": ["fix", "fix"]]], "CFBundleDocumentTypes": [["CFBundleTypeRole": "Editor", "LSItemContentTypes": ["com.example.doc"]]],
                 "UTExportedTypeDeclarations": types
             ], in: TemporaryFolder.current.url)
-        let intents: [([String], String)] = [
-            (["Resources", "Metadata.appintents", "extract.actionsdata"], #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true,"parameters":[]}}}"#),
-            (["Resources", "Metadata.appintents", "extract.packagedata"], #"{"includes":["9HelperKit"]}"#),
-            (
-                ["Frameworks", "HelperKit.framework", "Resources", "Metadata.appintents", "extract.actionsdata"],
-                #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"parameters":[]}}}"#
-            )
+        let intents = [
+            ("Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"run":{"identifier":"run","title":{"key":"Run"},"openAppWhenRun":true,"parameters":[]}}}"#),
+            ("Resources/Metadata.appintents/extract.packagedata", #"{"includes":["9HelperKit"]}"#),
+            ("Frameworks/HelperKit.framework/Resources/Metadata.appintents/extract.actionsdata", #"{"actions":{"inspect":{"identifier":"inspect","openAppWhenRun":false,"parameters":[]}}}"#)
         ]
         try intents.forEach { path, text in
-            let file = path.reduce(bundle.appending(component: "Contents")) { joined, next in joined.appending(component: next) }
+            let file = bundle.appending(component: "Contents").appending(path: path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: file)
         }
         let installation = try Installation(at: bundle)
-        let facts = try Facts(
+        let declared = try installation.appIntents
+        let facts = Facts(
             identifier: installation.identifier, name: installation.name, version: installation.version, build: installation.build, policy: installation.activationPolicy,
-            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: installation.appIntents.map(\.identifier), title: installation.appIntents.first?.title
+            schemes: installation.urlSchemes, extensions: installation.documentTypes?.map(\.extensions), intents: declared.map(\.identifier), title: declared.first?.title
         )
+        expectNoDifference(declared.map(\.openAppWhenRun), [true, false])
+        expectNoDifference(declared.compactMap(\.supportedModes), [])
         expectNoDifference(
             facts,
             Facts(
@@ -81,10 +79,10 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
     }
 
     @Test func readsAnApplicationWrappedForAnotherDevice() throws {
-        let folder = try TemporaryFolder.current.url
-        let wrapped = try application("Reader", in: folder.appending(component: "Reader.app").appending(component: "Wrapper"), information: ["Info.plist"])
-        try FileManager.default.createSymbolicLink(at: folder.appending(component: "Reader.app").appending(component: "WrappedBundle"), withDestinationURL: wrapped)
-        expectNoDifference(try Installation(at: folder.appending(component: "Reader.app")).identifier, "com.example.reader")
+        let bundle = try TemporaryFolder.current.url.appending(component: "Reader.app")
+        let wrapped = try application("Reader", in: bundle.appending(component: "Wrapper"), information: "Info.plist")
+        try FileManager.default.createSymbolicLink(at: bundle.appending(component: "WrappedBundle"), withDestinationURL: wrapped)
+        expectNoDifference(try Installation(at: bundle).identifier, "com.example.reader")
     }
 
     @Test(arguments: [("café", true), ("CAFE", true), ("Coffee.app", true), ("tea", false)]) func findsAnApplicationByItsNameOrItsFile(text: String, found: Bool) throws {
@@ -114,7 +112,7 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: closed.path(percentEncoded: false)) }
         let found = await Installation.applicationsOnDisk(in: [folder])
-        expectNoDifference(found.compactMap { entry in try? entry.get().lastPathComponent }, [readable.lastPathComponent])
+        expectNoDifference(found.compactMap { entry in entry[case: \.success]?.lastPathComponent }, [readable.lastPathComponent])
         expectNoDifference(found.compactMap { entry in entry[case: \.failure]?.url?.lastPathComponent }, ["Closed"])
     }
 }

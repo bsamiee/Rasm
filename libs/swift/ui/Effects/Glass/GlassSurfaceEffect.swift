@@ -66,9 +66,7 @@ public enum GlassEffect: Sendable {
             let record = shader_glass_panel(
                 glass: body.record, radii: cornerRadii ?? SIMD4(repeating: context.theme.cornerRadius), center: SIMD2(repeating: 0.5), bezel: SIMD2(optics.pull == nil ? 0 : optics.thickness, 0),
                 dome: optics.dome, feather: Float(max(0, feather)), band: .zero, continuous: continuousCorners ? 1 : 0)
-            return EffectDraw(
-                GlassFunction.panel, record, payload: body.lamps, colors: context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, recess: transmission.recess),
-                reach: body.reach(rising: record.dome))
+            return body.panel(record, in: context, tint: tint, tintOpacity, rim: rimColor, rimOpacity)
         }
 
         public func encode(
@@ -128,9 +126,7 @@ public enum GlassEffect: Sendable {
             let record = shader_glass_panel(
                 glass: body.record, radii: SIMD4(repeating: max(0, cornerRadius.map { Float($0) } ?? context.theme.cornerRadius)), center: SIMD2(Float(place.x), Float(place.y)),
                 bezel: SIMD2(shoulder, 1), dome: Float(max(0, domeHeight)), feather: 0, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), continuous: continuousCorners ? 1 : 0)
-            return EffectDraw(
-                GlassFunction.panel, record, payload: body.lamps, colors: context.glassColors(tint: tint, tintOpacity, rim: rimColor, rimOpacity, recess: transmission.recess),
-                reach: body.reach(rising: record.dome))
+            return body.panel(record, in: context, tint: tint, tintOpacity, rim: rimColor, rimOpacity)
         }
     }
 
@@ -146,23 +142,22 @@ public enum GlassEffect: Sendable {
         public var lighting: MaterialLighting = MaterialLighting()
         public var shade: Color = .black
 
-        public var authoredColors: Set<Color> { .stated(tint, highlightColor, shade).union(lighting.lights.prefix(2).map(\.color)) }
+        public var authoredColors: Set<Color> { .stated(tint, highlightColor, shade).union(lighting.glassLightColors) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let width = Float(max(context.pixelLength, bevelWidth))
+            let strengths = [keyStrength, fillStrength]
             var lit = lighting
-            lit.lights = zip(lighting.lights, [keyStrength, fillStrength]).map { light, strength in
-                MaterialLighting.Light(direction: light.direction, intensity: light.intensity * Float(max(0, strength)), color: light.color, angularRadius: light.angularRadius)
-            }
-            let body = lit.glass(in: context, lens: metal_lens_glass(curve: dielectric_n_bk7.index, index: 0, spread: 0), transmission: .clear, thickness: width, rim: width)
+            lit.lights =
+                zip(lighting.lights, strengths).map { light, strength in
+                    MaterialLighting.Light(direction: light.direction, intensity: light.intensity * Float(max(0, strength)), color: light.color, angularRadius: light.angularRadius)
+                } + lighting.lights.dropFirst(strengths.count)
+            let body = lit.glass(
+                in: context, lens: metal_lens_glass(curve: dielectric_n_bk7.index, index: 0, spread: 0), transmission: .init(transmittance: .one, recess: shade), thickness: width, rim: width)
             let record = shader_glass_panel(
                 glass: body.record, radii: SIMD4(repeating: Float(max(0, cornerRadius))), center: SIMD2(repeating: 0.5), bezel: SIMD2(width, Float(min(max(bevelShare, 0), 1))), dome: 0, feather: 0,
                 band: .zero, continuous: 1)
-            let colors = [
-                context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)),
-                context.resolveColor(highlightColor, fallback: \.primaryInk, opacity: min(max(keyStrength, 0), 1)), context.resolveRGBA(shade)
-            ]
-            return EffectDraw(GlassFunction.panel, record, payload: body.lamps, colors: colors, reach: body.reach())
+            return body.panel(record, in: context, tint: tint, tintOpacity, rim: highlightColor, keyStrength, fallback: \.primaryInk)
         }
     }
 
@@ -187,10 +182,7 @@ public enum GlassEffect: Sendable {
             let body = MaterialLighting(roughness: roughness, lights: [lamp]).glass(in: context, lens: glass.held, transmission: .clear, thickness: thickness, lift: thickness)
             let record = shader_glass_relief(
                 field: (height ?? .whole).record(at: context.time), glass: body.record, smoothness: Float(max(smoothness, context.pixelLength)), from_alpha: height == nil ? 1 : 0)
-            let bent = body.reach()
-            let spread = CGFloat(record.smoothness)
-            return EffectDraw(
-                GlassFunction.relief, record, payload: body.lamps, images: [height?.picture(in: size)?.image], reach: CGSize(width: max(bent.width, spread), height: max(bent.height, spread)))
+            return body.draw(GlassFunction.relief, record, images: [height?.picture(in: size)?.image], reach: body.reach(minimum: record.smoothness))
         }
     }
 }
@@ -201,12 +193,6 @@ extension SurfaceEffect where Self == GlassEffect.Clear { public static var clea
 extension SurfaceEffect where Self == GlassEffect.Lens { public static var liquidLens: Self { Self() } }
 extension SurfaceEffect where Self == GlassEffect.Bevel { public static var enclosureBevel: Self { Self() } }
 extension SurfaceEffect where Self == GlassEffect.Relief { public static var reliefSurface: Self { Self() } }
-
-extension EffectContext {
-    fileprivate func glassColors(tint: Color?, _ tintOpacity: CGFloat, rim: Color?, _ rimOpacity: CGFloat, recess: Color) -> [SIMD4<Float>] {
-        [resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1)), resolveRGBA(recess)]
-    }
-}
 
 extension metal_lens_glass {
     internal var held: Self { Self(curve: curve, index: index.isFinite && index > 0 ? max(1, index) : 0, spread: spread.isFinite ? max(0, spread) : 0) }
@@ -227,7 +213,7 @@ extension metal_refractive_index {
     }
 }
 
-internal func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { Data(elements: [left]) == Data(elements: [right]) }
+internal func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }
 
 extension metal_lens_glass { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
@@ -259,9 +245,9 @@ extension MaterialLighting {
         let room = illumination(in: context, reflectance: reflectance, overriding: color)
         let clear = simd_clamp(transmission.transmittance, .zero, .one)
         let record = shader_glass(
-            room: room.record, lens: lens, transmittance: packed_float3(x: clear.x, y: clear.y, z: clear.z), scattering: scattering, thickness: thickness, lift: lift, frost: frost, rim: rim,
+            room: room.record, lens: lens, transmittance: .init(clear), scattering: scattering, thickness: thickness, lift: lift, frost: frost, rim: rim,
             recess: min(max(transmission.recessOpacity, 0), 1), shadow: shadow, opacity: opacity)
-        return GlassBody(record: record, lamps: room.lamps)
+        return GlassBody(record: record, lamps: room.lamps, recess: record.recess > 0 ? context.resolveRGBA(transmission.recess) : .zero)
     }
 }
 
@@ -269,5 +255,23 @@ internal struct GlassBody {
     internal let record: shader_glass
     internal let lamps: Data
 
-    internal func reach(rising dome: Float = 0) -> CGSize { .square((record.thickness + dome) * record.lens.steepest + record.lift * Float(shader_widest_glass_exit) + 2 * record.frost) }
+    fileprivate let recess: SIMD4<Float>
+
+    internal func reach(height: Float? = nil, minimum: Float = 0, spread: (Float) -> Float = { _ in 0 }) -> CGSize {
+        let shift = (height ?? record.thickness) * record.lens.steepest + record.lift * Float(shader_widest_glass_exit)
+        return .square(max(minimum, shift + max(record.frost, spread(shift))))
+    }
+
+    internal func draw(
+        _ function: some EffectFunction, _ surface: some BitwiseCopyable, tint: SIMD4<Float> = .zero, rim: SIMD4<Float> = .zero, shadow: SIMD4<Float> = .zero, images: [Image?] = [],
+        reach: CGSize? = nil
+    ) -> EffectDraw { EffectDraw(function, surface, payload: lamps, colors: [tint, rim, recess, shadow], images: images, reach: reach ?? self.reach()) }
+
+    fileprivate func panel(
+        _ panel: shader_glass_panel, in context: EffectContext, tint: Color?, _ tintOpacity: CGFloat, rim: Color?, _ rimOpacity: CGFloat, fallback: KeyPath<ThemeUniforms, SIMD4<Float>> = \.border
+    ) -> EffectDraw {
+        draw(
+            GlassFunction.panel, panel, tint: context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)),
+            rim: context.resolveColor(rim, fallback: fallback, opacity: min(max(rimOpacity, 0), 1)), reach: reach(height: record.thickness + panel.dome))
+    }
 }

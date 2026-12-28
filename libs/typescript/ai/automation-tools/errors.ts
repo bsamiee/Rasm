@@ -11,7 +11,7 @@ class AutomationToolsError extends ReasonError.tagged<AutomationToolsError>()(
         StaleImage: { windows: Schema.NonEmptyArray(Schema.Finite) },
         WatchEnded: {},
         NotInterned: {},
-        Unsupported: { capability: Schema.Literals(['linkedSource', 'renderer']) },
+        Unsupported: { capability: Schema.Literals(['linkedSource', 'nativeElement', 'renderer']) },
     },
     { severity: { NoTarget: 'Info', TargetPreempted: 'Info', StaleImage: 'Info', WatchEnded: 'Warn', NotInterned: 'Warn', Unsupported: 'Info' } },
 ) {}

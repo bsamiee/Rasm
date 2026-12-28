@@ -49,8 +49,9 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     private static func encodeMethod(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
         let arms = entries.map { entry, tag in
             let writes = entry.parameters.map { parameter in
-                switch parameter.key {
-                case let name?: "try fields.encodeIfPresent(\(parameter.binding), forKey: \(literal(name)))"
+                let omitNil = parameter.standard?.is(NilLiteralExprSyntax.self) ?? true
+                return switch parameter.key {
+                case let name?: "try fields.encode\(omitNil ? "IfPresent" : "")(\(parameter.binding), forKey: \(literal(name)))"
                 case nil: "try encoder.encodePayload(\(parameter.binding), besides: \(keys(beside: entry, key: key)))"
                 }
             }
@@ -69,12 +70,12 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     private static func decodeInitializer(_ entries: [(AnnotatedEnum.Case, tag: String)], key: String) -> String {
         let arms = entries.map { entry, tag in
             let values = entry.parameters.map { parameter in
-                let label = parameter.isLabeled ? "\(parameter.key ?? ""): " : ""
-                return switch (parameter.key, parameter.standard, optionalPayload(parameter.type)) {
-                case (let name?, let standard?, _): "\(label)fields.decode(forKey: \(literal(name)), default: (\(standard)) as \(parameter.type))"
-                case (let name?, nil, let wrapped?): "\(label)fields.decodeIfPresent((\(wrapped)).self, forKey: \(literal(name)))"
-                case (let name?, nil, nil): "\(label)fields.decode((\(parameter.type)).self, forKey: \(literal(name)))"
-                case (nil, _, _): "decoder.decodePayload((\(parameter.type)).self, besides: \(keys(beside: entry, key: key)))"
+                switch parameter.key {
+                case let name?:
+                    let label = parameter.label.map { "\($0): " } ?? ""
+                    let fallback = parameter.standard.map { ", default: \($0)" } ?? ""
+                    return "\(label)fields.decode(forKey: \(literal(name)), as: (\(parameter.type)).self\(fallback))"
+                case nil: return "decoder.decodePayload((\(parameter.type)).self, besides: \(keys(beside: entry, key: key)))"
                 }
             }
             let built = ".\(entry.syntax.name.trimmed)"
@@ -94,13 +95,5 @@ public struct TaggedCodableMacro: ExtensionMacro, Sendable {
 }
 
 private func keys(beside entry: AnnotatedEnum.Case, key: String) -> String { "[\(([key] + entry.keys).map(literal).joined(separator: ", "))]" }
-
-private func optionalPayload(_ type: TypeSyntax) -> TypeSyntax? {
-    switch type.as(TypeSyntaxEnum.self) {
-    case .optionalType(let optional): optional.wrappedType.trimmed
-    case .identifierType(let named) where named.name.text == "Optional": named.genericArgumentClause?.arguments.first.flatMap { TypeSyntax($0.argument) }
-    default: nil
-    }
-}
 
 extension AttributeSyntax { fileprivate func argument(named label: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.text == label }?.expression } }

@@ -17,7 +17,7 @@ constexpr constant uint luma_threads = 256U;
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup float2 subtotals[luma_threads];
+    threadgroup float2 subtotals[luma_threads / least_lanes];
     threadgroup float2 total;
     const uint2 extent = texture_extent(source);
     const auto read = [&](const uint2 at) {

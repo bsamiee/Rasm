@@ -22,13 +22,40 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     public let cellChildMap: [[Int]]
 
     public init(rowsPercents: [Double], columnsPercents: [Double], cellChildMap: [[Int]]) {
-        let cells: [ArraySlice<Int>] = (cellChildMap + repeatElement([Int](), count: rowsPercents.count)).prefix(rowsPercents.count).map { row in
-            (row + repeatElement(-1, count: columnsPercents.count)).prefix(columnsPercents.count)
+        let cells = rowsPercents.indices.map { row in
+            let assigned = cellChildMap.element(at: row) ?? []
+            return columnsPercents.indices.map { column in assigned.element(at: column) ?? -1 }
         }
         let zones = Set(cells.joined().filter { $0 >= 0 }).sorted()
         let ranks = Dictionary(uniqueKeysWithValues: zip(zones, zones.indices))
         (self.rowsPercents, self.columnsPercents) = (Self.valid(rowsPercents), Self.valid(columnsPercents))
         self.cellChildMap = cells.map { row in row.map { ranks[$0] ?? -1 } }
+    }
+
+    public init?(zones: [CGRect], in bounds: CGRect) {
+        let input = [bounds] + zones
+        let regions = input.prefix { $0.isFiniteNonEmpty && $0.minX < $0.maxX && $0.minY < $0.maxY && bounds.contains($0) }
+        let x = Set(regions.flatMap { [$0.minX, $0.maxX] }).sorted()
+        let y = Set(regions.flatMap { [$0.minY, $0.maxY] }).sorted()
+        let runs = regions.dropFirst().enumerated().sorted { left, right in left.element.minX < right.element.minX }.flatMap { index, zone in
+            let rows = y.partitioningIndex(where: { $0 >= zone.minY })..<y.partitioningIndex(where: { $0 >= zone.maxY })
+            let columns = x.partitioningIndex(where: { $0 >= zone.minX })..<x.partitioningIndex(where: { $0 >= zone.maxX })
+            return rows.map { row in (row: row, columns: columns, zone: index) }
+        }
+        let lines = Dictionary(grouping: runs, by: \.row)
+        let overlap = lines.values.lazy.flatMap { $0.adjacentPairs() }.first { first, second in first.columns.overlaps(second.columns) }
+        switch overlap {
+        case nil where regions.count == input.count:
+            rowsPercents = y.adjacentPairs().map { top, bottom in (bottom - top) / bounds.height }
+            columnsPercents = x.adjacentPairs().map { left, right in (right - left) / bounds.width }
+            cellChildMap = y.indices.dropLast().map { row in
+                let spans = lines[row, default: []]
+                let ends = chain([0], spans.lazy.map(\.columns.upperBound))
+                let cells = zip(ends, spans).flatMap { end, span in chain(repeatElement(-1, count: span.columns.lowerBound - end), repeatElement(span.zone, count: span.columns.count)) }
+                return cells + repeatElement(-1, count: x.count - 1 - cells.count)
+            }
+        default: return nil
+        }
     }
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -57,35 +84,33 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
     // --- [TEMPLATES]
 
-    public static func uniform(rows: Int, columns: Int) -> Self {
-        let (rows, columns) = (max(1, rows), max(1, columns))
-        return Self(
-            rowsPercents: Array(repeating: 1 / Double(rows), count: rows), columnsPercents: Array(repeating: 1 / Double(columns), count: columns),
-            cellChildMap: (0..<rows).map { row in Array(row * columns..<(row + 1) * columns) })
+    private init(rows: Int, columns: Int, lastZone: Int = .max) {
+        rowsPercents = Array(repeating: 1 / Double(rows), count: rows)
+        columnsPercents = Array(repeating: 1 / Double(columns), count: columns)
+        cellChildMap = (0..<rows).map { row in (0..<columns).map { column in min(row * columns + column, lastZone) } }
     }
 
+    public static func uniform(rows: Int, columns: Int) -> Self { Self(rows: max(1, rows), columns: max(1, columns)) }
+
     public static func priorityGrid(count: Int) -> Self {
-        let (thirds, centered, quarters): ([Double], [Double], [Double]) = ([0.3333, 0.3334, 0.3333], [0.25, 0.5, 0.25], [0.25, 0.25, 0.25, 0.25])
-        let side = Int(Double(max(1, count)).squareRoot())
-        let span = (count - 1) / side + 1
-        let template: (rows: [Double], columns: [Double], cells: [[Int]])? =
-            switch count {
-            case ...0: ([], [], [])
-            case 1: ([1], [1], [[0]])
-            case 2: ([1], [0.6667, 0.3333], [[0, 1]])
-            case 3: ([1], centered, [[0, 1, 2]])
-            case 4: ([0.5, 0.5], centered, [[0, 1, 2], [0, 1, 3]])
-            case 5: ([0.5, 0.5], centered, [[0, 1, 2], [3, 1, 4]])
-            case 6: (thirds, centered, [[0, 1, 2], [0, 1, 3], [4, 1, 5]])
-            case 7: (thirds, centered, [[0, 1, 2], [3, 1, 4], [5, 1, 6]])
-            case 8: (thirds, quarters, [[0, 1, 2, 3], [4, 1, 2, 5], [6, 1, 2, 7]])
-            case 9: (thirds, quarters, [[0, 1, 2, 3], [4, 1, 2, 5], [6, 1, 7, 8]])
-            case 10: (thirds, quarters, [[0, 1, 2, 3], [4, 1, 5, 6], [7, 1, 8, 9]])
-            case 11: (thirds, quarters, [[0, 1, 2, 3], [4, 1, 5, 6], [7, 8, 9, 10]])
-            default: nil
+        let centered = [1.0, 2.0, 1.0]
+        let divided = Array(repeating: 1.0, count: centered.count + 1)
+        switch count {
+        case ...0: return Self(rowsPercents: [], columnsPercents: [], cellChildMap: [])
+        case (centered.count * divided.count)...:
+            let rows = Int(Double(count).squareRoot())
+            let columns = (count - 1) / rows + 1
+            return Self(rows: rows, columns: columns, lastZone: count - 1)
+        default:
+            let rows = min(centered.count, max(1, count / 2))
+            let (widths, priority) = count > rows * 2 + 1 ? (divided, [1, 2]) : (Array(centered.suffix(count)), [1, 0])
+            let extra = rows * widths.count - count
+            let columns = widths.indices.map { column in
+                let joined = priority.firstIndex(of: column).map { rank in min(rows, max(1, extra - rank * (rows - 1) + 1)) } ?? 1
+                return Array(repeating: column, count: joined) + (joined..<rows).map { row in row * widths.count + column }
             }
-        return template.map { template in Self(rowsPercents: template.rows, columnsPercents: template.columns, cellChildMap: template.cells) }
-            ?? uniform(rows: side, columns: span).mergingZones(count - 1..<side * span)
+            return Self(rowsPercents: Array(repeating: 1 / Double(rows), count: rows), columnsPercents: fractions(widths), cellChildMap: transposing(columns))
+        }
     }
 
     // --- [EDITING]
@@ -93,7 +118,7 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     public func splittingCell(_ zone: Int, along axis: LayoutAxis, fraction: Double) -> Self {
         editing(along: axis) { tracks, lines in
             let origins = tracks.stacked().map(\.start)
-            let occupied = lines.indices.filter { lines[$0].contains(zone) }
+            let occupied = lines.indices.filter { zone >= 0 && lines[$0].contains(zone) }
             let cut = (fraction > 0 && fraction < 1 ? occupied.minAndMax() : nil).flatMap { span -> (tracks: [Double], lines: [[Int]], split: Int)? in
                 let target = origins[span.min] + tracks[span.min...span.max].reduce(0, +) * fraction
                 let boundary = occupied.dropFirst().first { abs(origins[$0] - target) <= 1e-9 }
@@ -150,8 +175,12 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     // --- [GEOMETRY]
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
-        let x = Self.fractions(columnsPercents).reductions(Double(bounds.minX)) { edge, weight in edge + weight * bounds.width }
-        let y = Self.fractions(rowsPercents).reductions(Double(bounds.minY)) { edge, weight in edge + weight * bounds.height }
+        let edges = { (tracks: [Double], origin: Double, length: Double) in
+            let total = tracks.reduce(0, +)
+            return [origin] + tracks.reductions(+).map { origin + $0 / total * length }
+        }
+        let x = edges(columnsPercents, bounds.minX, bounds.width)
+        let y = edges(rowsPercents, bounds.minY, bounds.height)
         let extents = self.extents
         let regions = (0..<extents.count).compactMap { extents[$0] }.map { (box: CGRect) -> (rect: CGRect, left: Double, right: Double, top: Double, bottom: Double) in
             let (left, right, top, bottom) = (Int(box.minX), Int(box.maxX), Int(box.minY), Int(box.maxY))
@@ -171,10 +200,10 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     public let zones: [CGRect]
 
     fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
-        let scale = CGSize(width: bounds.width / referenceSize.width, height: bounds.height / referenceSize.height)
+        let transform = CGAffineTransform(translationX: bounds.minX, y: bounds.minY).scaledBy(x: bounds.width / referenceSize.width, y: bounds.height / referenceSize.height)
         return referenceSize.isPositiveFinite
             ? zones.map { zone in
-                let scaled = CGRect(x: bounds.minX + zone.minX * scale.width, y: bounds.minY + zone.minY * scale.height, width: zone.width * scale.width, height: zone.height * scale.height)
+                let scaled = zone.applying(transform)
                 return scaled.insetBy(dx: min(scaled.width, gap) / 2, dy: min(scaled.height, gap) / 2)
             } : []
     }
@@ -182,14 +211,14 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
 @TaggedCodable public enum ZoneLayoutKind: Hashable, Sendable {
     case blank
-    case focus(count: Int, offset: Double)
+    case focus(count: Int, offset: Double, metrics: FocusMetrics = .standard)
     case columns(count: Int)
     case rows(count: Int)
     case grid(GridZoneModel)
     case priorityGrid(count: Int)
     case canvas(CanvasZoneModel)
 
-    public struct FocusMetrics: Hashable, Sendable {
+    public struct FocusMetrics: Hashable, Codable, Sendable {
         public static let standard = Self()
 
         public let sizeRatio: CGFloat
@@ -199,12 +228,17 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
             self.sizeRatio = min(max(0.1, sizeRatio), 1)
             self.maximumInset = max(0, maximumInset)
         }
+
+        public init(from decoder: any Decoder) throws(any Error) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(sizeRatio: fields.decode(forKey: .sizeRatio, default: Self.standard.sizeRatio), maximumInset: fields.decode(forKey: .maximumInset, default: Self.standard.maximumInset))
+        }
     }
 
-    fileprivate func resolved(in bounds: CGRect, gap: Double, focusMetrics: FocusMetrics = .standard) -> [CGRect] {
+    fileprivate func resolved(in bounds: CGRect, gap: Double) -> [CGRect] {
         switch self {
         case .blank: []
-        case .focus(let count, let offset): Self.cascade(count, offset: offset, in: bounds, metrics: focusMetrics)
+        case .focus(let count, let offset, let metrics): Self.cascade(count, offset: offset, in: bounds, metrics: metrics)
         case .columns(let count): Self.divisions(max(1, count), in: bounds, gap: gap)
         case .rows(let count): Self.divisions(max(1, count), in: bounds.facing(.down), gap: gap).map { rect in rect.facing(.down) }
         case .grid(let grid): grid.resolved(in: bounds, gap: gap)
@@ -216,7 +250,7 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
     private static func cascade(_ count: Int, offset: Double, in bounds: CGRect, metrics: FocusMetrics) -> [CGRect] {
         let size = CGSize(width: bounds.width * metrics.sizeRatio, height: bounds.height * metrics.sizeRatio)
         let inset = CGSize(width: min(metrics.maximumInset, bounds.width - size.width), height: min(metrics.maximumInset, bounds.height - size.height))
-        let steps = Double(max(1, count - 1))
+        let steps = Double(max(2, count) - 1)
         let step = min(max(0, offset), (bounds.width - size.width - inset.width) / steps, (bounds.height - size.height - inset.height) / steps)
         return (0..<max(0, count)).map { index in
             CGRect(x: bounds.minX + inset.width, y: bounds.minY + inset.height, width: size.width, height: size.height).offsetBy(dx: Double(index) * step, dy: Double(index) * step)
@@ -298,7 +332,7 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
 
     public func combinedZoneRange(from start: Int, to end: Int, in bounds: CGRect) -> [Int] {
         let rects = resolvedZoneRects(in: bounds)
-        let span = [start, end].allSatisfy { rects.indices.contains($0) } ? rects[start].union(rects[end]) : .null
+        let span = rects.element(at: start).flatMap { first in rects.element(at: end).map(first.union) } ?? .null
         return rects.indices.filter { index in
             let overlap = rects[index].intersection(span)
             return overlap.width > 1 && overlap.height > 1
@@ -310,7 +344,7 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
     public static func combinedZonesRect(across selections: [(layout: Self, bounds: CGRect, indices: [Int])]) -> CGRect? {
         let rects = selections.flatMap { selection -> [CGRect] in
             let zones = selection.layout.resolvedZoneRects(in: selection.bounds)
-            return selection.indices.compactMap { zones.indices.contains($0) && !zones[$0].isEmpty ? zones[$0] : nil }
+            return selection.indices.lazy.compactMap(zones.element(at:)).filter { !$0.isEmpty }
         }
         return rects.first.map { first in rects.dropFirst().reduce(first) { union, rect in union.union(rect) } }
     }

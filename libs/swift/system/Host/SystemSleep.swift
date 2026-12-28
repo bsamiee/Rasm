@@ -68,12 +68,11 @@ public struct SystemSleep: Equatable, Sendable {
         }
 
         public let message: Message
-        private let answers: [HostQuery: @Sendable () -> IOReturn]
-        private let answered: Mutex<HostQuery?>
+        private let reply: Mutex<(answers: [HostQuery: @Sendable () -> IOReturn], sent: HostQuery?)>
 
         init(message: Message, answers: [HostQuery: @Sendable () -> IOReturn]) {
-            (self.message, self.answers) = (message, answers)
-            answered = Mutex(answers.isEmpty ? .allowPowerChange : nil)
+            self.message = message
+            reply = Mutex((answers, answers.isEmpty ? .allowPowerChange : nil))
         }
 
         deinit { _ = Result { () throws(HostError) in try allow() } }
@@ -83,12 +82,12 @@ public struct SystemSleep: Equatable, Sendable {
         public func vetoIdleSleep() throws(HostError) { try answer(.cancelPowerChange) }
 
         private func answer(_ answer: HostQuery) throws(HostError) {
-            try answered.withLock { answered throws(HostError) in
-                switch (answered, answers[answer]) {
+            try reply.withLock { reply throws(HostError) in
+                switch (reply.sent, reply.answers[answer]) {
                 case (answer?, _): ()
                 case (nil, let send?):
                     try answer.check(send())
-                    answered = answer
+                    reply = ([:], answer)
                 case (nil, nil), (_?, _): throw .unsupported(answer)
                 }
             }
@@ -115,18 +114,23 @@ extension SystemSleep {
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }
 
-    public static func request() throws(HostError) { try HostQuery.sleepSystem.check(RootDomain().sleep()) }
+    public static func request() throws(HostError) {
+        let connection = IOPMFindPowerManagement(kIOMainPortDefault)
+        switch connection {
+        case IO_OBJECT_NULL: throw .absent(.powerManagement)
+        default:
+            defer { _ = IOServiceClose(connection) }
+            try HostQuery.sleepSystem.check(IOPMSleepSystem(connection))
+        }
+    }
 
     public static func powerChanges(
         acknowledgment: Acknowledgment = .automatic, bufferingPolicy: AsyncStream<PowerChange>.Continuation.BufferingPolicy = .bufferingNewest(16)
     ) throws(HostError) -> AsyncStream<PowerChange> {
-        let root = try RootDomain()
+        let root = RootDomain()
         return try powerChanges(
             acknowledgment: acknowledgment, bufferingPolicy: bufferingPolicy, answers: { id in [.allowPowerChange: { root.allowChange(id) }, .cancelPowerChange: { root.cancelChange(id) }] },
-            register: { receive throws(HostError) in
-                let registration = try PowerRegistration(receive)
-                return { registration.queue.async { withExtendedLifetime(registration) {} } }
-            })
+            register: { receive throws(HostError) in try PowerRegistration(root, receive: receive).end })
     }
 
     static func powerChanges(
@@ -156,17 +160,17 @@ extension SystemSleep {
 
     public static func assertions() throws(HostError) -> Set<Assertion.Kind> {
         let levels: [String: Int] = try unsafe table(.assertionsStatus, IOPMCopyAssertionsStatus)
-        return Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys.map(Assertion.Kind.init(rawValue:)))
+        return Set(levels.lazy.filter { _, level in level != kIOPMAssertionLevelOff }.map { name, _ in Assertion.Kind(rawValue: name) })
     }
 
     public static func assertions(of process: ProcessInstance) throws(HostError) -> [Assertion.Kind: [String]] {
         try process.read(exited: HostError.system(.process(process.pid), .noSuchProcess)) { () throws(HostError) in
             let holders: [NSNumber: [[String: Any]]] = try unsafe table(.assertionsByProcess, IOPMCopyAssertionsByProcess)
             let held = try (holders[NSNumber(value: process.pid)] ?? []).map { assertion throws(HostError) -> (kind: Assertion.Kind, reason: String, level: Int) in
-                func field<Value>(_ key: String) throws(HostError) -> Value { try HostQuery.assertionsByProcess.decode(HostQuery.assertionsByProcess.require(assertion[key])) }
+                func field<Value>(_ key: String) throws(HostError) -> Value { try HostQuery.assertionsByProcess.decode(assertion[key]) }
                 return try (Assertion.Kind(rawValue: field(kIOPMAssertionTypeKey)), field(kIOPMAssertionNameKey), field(kIOPMAssertionLevelKey))
             }
-            return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.kind).mapValues { assertions in Set(assertions.map(\.reason)).sorted() }
+            return Dictionary(grouping: held.lazy.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.kind).mapValues { assertions in Set(assertions.lazy.map(\.reason)).sorted() }
         }
     }
 
@@ -175,44 +179,47 @@ extension SystemSleep {
         let status = unsafe read(&output)
         let table = unsafe output?.takeRetainedValue()
         try query.check(status)
-        return try query.decode(query.require(table))
+        return try query.decode(table)
     }
 }
 
 private final class RootDomain: Sendable {
-    private let connection: io_connect_t
+    private let connection = Mutex<io_connect_t>(IO_OBJECT_NULL)
 
-    init() throws(HostError) {
-        connection = IOPMFindPowerManagement(kIOMainPortDefault)
-        switch connection {
-        case IO_OBJECT_NULL: throw .absent(.powerManagement)
-        default: ()
+    func open(_ port: io_connect_t) throws(HostError) {
+        switch port {
+        case IO_OBJECT_NULL: throw .absent(.systemPowerRegistration)
+        default: connection.withLock { connection in connection = port }
         }
     }
 
-    deinit { _ = IOServiceClose(connection) }
+    deinit {
+        switch connection.withLock(\.self) {
+        case IO_OBJECT_NULL: ()
+        case let port: _ = IOServiceClose(port)
+        }
+    }
 
-    func sleep() -> IOReturn { IOPMSleepSystem(connection) }
+    func allowChange(_ id: Int) -> IOReturn { IOAllowPowerChange(connection.withLock(\.self), id) }
 
-    func allowChange(_ id: Int) -> IOReturn { IOAllowPowerChange(connection, id) }
-
-    func cancelChange(_ id: Int) -> IOReturn { IOCancelPowerChange(connection, id) }
+    func cancelChange(_ id: Int) -> IOReturn { IOCancelPowerChange(connection.withLock(\.self), id) }
 }
 
 @safe private final class PowerRegistration: Sendable {
     private static let handlers = CallbackRegistry<@Sendable (SystemSleep.PowerChange.Message, Int) -> Void>()
 
-    let queue = DispatchQueue(label: String(reflecting: SystemSleep.PowerChange.self))
+    private let queue = DispatchQueue(label: String(reflecting: SystemSleep.PowerChange.self))
     private let handler: CallbackRegistry<@Sendable (SystemSleep.PowerChange.Message, Int) -> Void>.Registration
-    private let connection: io_connect_t
+    private let root: RootDomain
     private let port: Mutex<IONotificationPortRef>
     private let notifier: io_object_t
 
-    init(_ receive: @escaping @Sendable (SystemSleep.PowerChange.Message, Int) -> Void) throws(HostError) {
+    init(_ root: RootDomain, receive: @escaping @Sendable (SystemSleep.PowerChange.Message, Int) -> Void) throws(HostError) {
+        self.root = root
         handler = Self.handlers.register(receive)
         var registered: IONotificationPortRef?
         var notifier: io_object_t = IO_OBJECT_NULL
-        connection = unsafe IORegisterForSystemPower(
+        let connection = unsafe IORegisterForSystemPower(
             handler.context, &registered,
             { context, _, message, argument in
                 switch (unsafe PowerRegistration.handlers[context], io_system_power_message(rawValue: message).map(SystemSleep.PowerChange.Message.init)) {
@@ -220,15 +227,17 @@ private final class RootDomain: Sendable {
                 case (nil, _), (_, nil): ()
                 }
             }, &notifier)
+        try root.open(connection)
         self.notifier = notifier
         unsafe port = Mutex(try HostQuery.systemPowerRegistration.require(registered))
         unsafe port.withLock { port in unsafe IONotificationPortSetDispatchQueue(port, queue) }
     }
 
-    deinit {
-        var notifier = notifier
-        _ = unsafe IODeregisterForSystemPower(&notifier)
-        unsafe port.withLock { port in unsafe IONotificationPortDestroy(port) }
-        _ = IOServiceClose(connection)
+    func end() {
+        queue.async { [self] in
+            var notifier = notifier
+            _ = unsafe IODeregisterForSystemPower(&notifier)
+            unsafe port.withLock { port in unsafe IONotificationPortDestroy(port) }
+        }
     }
 }

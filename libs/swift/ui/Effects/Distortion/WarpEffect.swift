@@ -76,8 +76,8 @@ public enum WarpEffect: Sendable {
 
         internal var layout: metal_octaves_parameters {
             metal_octaves_parameters(
-                detail: min(max(0, detail), 15), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100), advection: min(max(-10, advection), 10),
-                turn: Float(turn.radians))
+                detail: min(max(0, detail), Float(metal_octaves_limit_count.rawValue - 1)), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity), damping: min(max(0, damping), 100),
+                advection: min(max(-10, advection), 10), turn: Float(turn.radians))
         }
     }
 
@@ -118,7 +118,7 @@ public enum WarpEffect: Sendable {
             source.evolution = Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned)
             source.octaves = octaves.layout
             source.distortion = max(0, distortion)
-            source.stages = min(stages, 4)
+            source.stages = min(stages, metal_noise_limit_stages.rawValue)
             source.dimensions = min(max(1, dimensions), 4)
             switch basis {
             case .perlin(let fractal, let offset, let gain):
@@ -138,7 +138,7 @@ public enum WarpEffect: Sendable {
                 source.wave = metal_wave_noise_parameters(type: kind, profile: profile, phase: phase, detail_scale: max(0.01, detailScale))
             case .shard(let sharpness, let count):
                 source.basis = .shard
-                source.shard = metal_shard_parameters(sharpness: max(0.02, sharpness), count: min(max(1, count), 8))
+                source.shard = metal_shard_parameters(sharpness: max(0.02, sharpness), count: min(max(1, count), metal_noise_limit_shards.rawValue))
             case .white: source.basis = .white
             }
             return source
@@ -159,7 +159,7 @@ public enum WarpEffect: Sendable {
         public var radius: Float = 0.75
         public var seed: Int32 = 0
 
-        public static let counts: ClosedRange<Int32> = 1...64
+        public static let counts: ClosedRange<Int32> = 1...Int32(wave_count_limit)
 
         public static var ripple: Self { Self() }
 
@@ -635,7 +635,7 @@ extension CoordinateWarp {
             let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(context.pixelLength * 0.5)
             return switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
             case .success(let maps):
-                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.follows?.picture(in: size)?.image], reach: warp.reach + footprint)
+                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.modulation?.picture(in: size)?.image], reach: warp.reach + footprint)
             case .failure: EffectDraw(warp: .warp, UInt32.zero, reach: .zero, inlineFailure: .textureInputs)
             }
         } ?? .unchanged
@@ -665,7 +665,7 @@ extension CoordinateWarp {
             let varying = warp.share.record(at: context.time)
             let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
             let applies = varying.least != 1 && varying.coverage.kind != .constant
-            try RenderingError.require(!applies || warp.share.follows?.readsPicture != true || image != nil, .requiredInput)
+            let modulation = try varying.picture(image, session: session, into: &graph)
             let field: (any MTLTexture)? =
                 switch (applies, mask) {
                 case (false, nil): nil
@@ -677,7 +677,7 @@ extension CoordinateWarp {
                 let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
                 let fraction = shader_varying(coverage: shape, value: 1, least: varying.least)
                 let prepared = EffectLibrary.pass(
-                    "warp_strength", textures: [field, source, applies ? image : nil, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
+                    "warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
                 try EffectLibrary.encode([prepared], into: &graph)
             case nil: ()
             }
@@ -686,7 +686,7 @@ extension CoordinateWarp {
             case (let mask?, let field?):
                 let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float && destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
                 let picture = try graph.effectTexture(like: destination, format: format, label: "Warp.Picture")
-                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: picture, context: context, session: session, into: &graph, destinationSpace: stored.linear) {
+                try EffectLibrary.filter(Self.self, source: source, destination: picture, context: context, session: session, into: &graph, destinationSpace: stored.linear) {
                     input, output, _ throws(RenderingError) in try warped.passes(from: input, into: output)
                 }
                 let target = try StorageIdentity.overlaps(source, destination) ? graph.effectTexture(like: destination, label: "Warp.Destination") : destination
@@ -696,7 +696,7 @@ extension CoordinateWarp {
                 try EffectLibrary.encode([present], into: &graph)
                 try graph.encode(target === destination ? [] : ImagePresentation.copy(target, into: destination))
             default:
-                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+                try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                     try warped.passes(from: input, into: output)
                 }
             }

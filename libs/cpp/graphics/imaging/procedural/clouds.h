@@ -35,9 +35,10 @@ typedef struct Cloud_picture {
     packed_float2 toward_light;
     float shadow MEANING("Stops a full rise of density toward the light takes");
     float bank MEANING("Height at which the cloud has thinned to nothing, 0 to leave it whole");
+    float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Shift of the density at the midpoint of the color ramp from half density");
 } Cloud_picture;
 
-static_assert(sizeof(Cloud_picture) == 416U && alignof(Cloud_picture) == 8U);
+static_assert(sizeof(Cloud_picture) == 424U && alignof(Cloud_picture) == 8U);
 static_assert(__builtin_offsetof(Cloud_picture, noise) == 32U && __builtin_offsetof(Cloud_picture, frame) == 288U && __builtin_offsetof(Cloud_picture, bend_reach) == 348U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -76,7 +77,8 @@ template <typename Table>
         const auto density_at = [&](const float2 offset) { return noise_sample(cloud.noise, places[0] + float4(offset, 0.0F, 0.0F), branch(field, 0U), span).value; };
         const float density = density_at(float2(0.0F));
         const float inside = metal::saturate(1.0F - metal::length(local * float2(cloud.envelope)));
-        const float4 ink = ramp_sample(colors, 0U, colors.get_width(), 0.0F, metal::fma(density - 0.5F, cloud.contrast, 0.5F) - (1.0F - inside * inside));
+        const float threshold = 0.5F + cloud.threshold_offset;
+        const float4 ink = ramp_sample(colors, 0U, colors.get_width(), 0.0F, metal::fma(density - threshold, cloud.contrast, 0.5F) - (1.0F - inside * inside));
         const auto lit = [&] {
             const float3 light = table_missing(glow) ? ink.rgb : ramp_sample(glow, 0U, glow.get_width(), 0.0F, ink.a).rgb;
             const float2 toward(cloud.toward_light);

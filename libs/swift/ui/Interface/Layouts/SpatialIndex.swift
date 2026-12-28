@@ -34,7 +34,7 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public init() {}
 
-    public init(_ items: some Sequence<(id: ID, bounds: CGRect)>) { rebuild(OrderedDictionary(items.lazy.filter { $0.bounds.isIndexable }.map { ($0.id, $0.bounds) }) { _, last in last }) }
+    public init(_ items: some Sequence<(id: ID, bounds: CGRect)>) { rebuild(OrderedDictionary(items.lazy.map { ($0.id, $0.bounds) }) { _, last in last }) }
 
     public init(points: some Sequence<(id: ID, point: CGPoint)>) { self.init(points.lazy.map { (id: $0.id, bounds: CGRect(origin: $0.point, size: .zero)) }) }
 
@@ -91,16 +91,23 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
 
     public mutating func update(_ changes: some Sequence<(id: ID, bounds: CGRect)>) {
         let changes = OrderedDictionary(changes.lazy.map { ($0.id, $0.bounds) }) { _, last in last }.filter { id, bounds in bounds.isIndexable || leaves[id] != nil }
-        let moved = changes.compactMap { id, bounds in bounds.isIndexable ? leaves[id].map { ($0, bounds.standardized) } : nil }
+        let moved = changes.compactMap { id, bounds in
+            leaves[id].flatMap { leaf -> (leaf: Int, entry: Int, bounds: CGRect)? in
+                switch nodes[leaf].kind {
+                case .leaf(let entry) where bounds.isIndexable: (leaf, entry, bounds.standardized)
+                default: nil
+                }
+            }
+        }
         switch moved.count {
         case changes.count:
-            moved.forEach { leaf, bounds in
+            moved.forEach { leaf, entry, bounds in
                 nodes[leaf].bounds = bounds
-                entries[entry(at: leaf)] = Entry(id: entries[entry(at: leaf)].id, bounds: bounds, order: entries[entry(at: leaf)].order)
+                entries[entry] = Entry(id: entries[entry].id, bounds: bounds, order: entry)
             }
-            let ancestors = Set(moved.flatMap { [nodes] leaf, _ in sequence(first: leaf) { nodes[$0].parent }.dropFirst() })
+            let ancestors = Set(moved.lazy.flatMap { [nodes] move in sequence(first: move.leaf) { nodes[$0].parent }.dropFirst() })
             ancestors.sorted(by: >).forEach { refit($0) }
-        default: rebuild(OrderedDictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.bounds) }).merging(changes) { _, changed in changed }.filter { $0.value.isIndexable })
+        default: rebuild(OrderedDictionary(uniqueKeysWithValues: entries.lazy.map { ($0.id, $0.bounds) }).merging(changes) { _, changed in changed })
         }
     }
 
@@ -112,22 +119,15 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
         }
     }
 
-    private func entry(at leaf: Int) -> Int {
-        switch nodes[leaf].kind {
-        case .leaf(let entry): entry
-        case .branch: preconditionFailure("Node \(leaf) holds no entry")
-        }
-    }
-
     private mutating func refit(_ index: Int) {
         switch nodes[index].kind {
-        case .branch(let left, let right): nodes[index].bounds = nodes[left].bounds.enclosing(nodes[right].bounds)
+        case .branch(let left, let right): nodes[index].bounds = nodes[left].bounds.union(nodes[right].bounds)
         case .leaf: ()
         }
     }
 
     private mutating func rebuild(_ items: OrderedDictionary<ID, CGRect>) {
-        entries = items.enumerated().map { order, item in Entry(id: item.key, bounds: item.value.standardized, order: order) }
+        entries = items.lazy.filter { $0.value.isIndexable }.enumerated().map { order, item in Entry(id: item.key, bounds: item.value.standardized, order: order) }
         nodes = []
         nodes.reserveCapacity(max(0, entries.count * 2 - 1))
         leaves = [:]
@@ -144,7 +144,7 @@ public struct SpatialIndex<ID: Hashable & Sendable>: Sendable {
             nodes.append(Node(parent: parent, bounds: entries[entry].bounds, kind: .leaf(entry: entry)))
         default:
             func spread(_ center: KeyPath<CGRect, CGFloat>) -> CGFloat {
-                let centers: [CGFloat] = order[range].map { index in entries[index].bounds[keyPath: center] }
+                let centers = order[range].lazy.map { [entries] index in entries[index].bounds[keyPath: center] }
                 return centers.minAndMax().map { ends in ends.max - ends.min } ?? 0
             }
             let axis: KeyPath<CGRect, CGFloat> = spread(\.midX) >= spread(\.midY) ? \.midX : \.midY
@@ -166,11 +166,6 @@ extension SpatialIndex: Equatable { public static func == (lhs: Self, rhs: Self)
 
 extension CGRect {
     fileprivate var isIndexable: Bool { !isNull && !isInfinite && [origin.x, origin.y, size.width, size.height].allSatisfy(\.isFinite) }
-
-    fileprivate func enclosing(_ other: Self) -> Self {
-        let (minX, minY) = (min(minX, other.minX), min(minY, other.minY))
-        return Self(x: minX, y: minY, width: max(maxX, other.maxX) - minX, height: max(maxY, other.maxY) - minY)
-    }
 
     fileprivate func distance(to point: CGPoint) -> CGFloat { hypot(max(minX - point.x, 0, point.x - maxX), max(minY - point.y, 0, point.y - maxY)) }
 }

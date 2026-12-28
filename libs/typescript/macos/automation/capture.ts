@@ -1,12 +1,14 @@
-import { Effect, Schema, SchemaTransformation } from 'effect';
+import { Effect, Schema, SchemaTransformation, Struct } from 'effect';
 import { Instance } from '#/application/instance';
 import { InstanceEvent } from '#/application/instance-event';
 import { AutomationError } from '#/errors';
 import { InterfaceElement } from '#/interface/element';
+import { InterfaceQuery } from '#/interface/query';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
+const TableCell = Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame, ...Struct.Record(['rowRange', 'columnRange'], Schema.optionalKey(Schema.Tuple([Schema.Natural, Schema.Natural]))) });
 const Image = Schema.Struct({
     png: Schema.Uint8Array,
     width: Schema.Int,
@@ -18,7 +20,7 @@ const Image = Schema.Struct({
     activation: Schema.optionalKey(Instance.ActivationState),
     text: Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame, imageFrame: InterfaceElement.Frame, enabled: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
     barcodes: Schema.Struct({ payload: Schema.optionalKey(Schema.String), symbology: Schema.String, frame: InterfaceElement.Frame }).pipe(Schema.Array, Schema.optionalKey),
-    tables: Schema.Struct({ rows: Schema.Struct({ text: Schema.String, frame: InterfaceElement.Frame }).pipe(Schema.Array, Schema.Array), frame: InterfaceElement.Frame }).pipe(Schema.Array, Schema.optionalKey),
+    tables: Schema.Struct({ rows: TableCell.pipe(Schema.Array, Schema.Array), frame: InterfaceElement.Frame }).pipe(Schema.Array, Schema.optionalKey),
     generatedNames: Schema.Struct({ ref: InterfaceElement.Ref, frame: InterfaceElement.Frame, name: Schema.String }).pipe(Schema.Array, AutomationError.Result, Schema.optionalKey),
     at: Schema.optionalKey(Schema.DateTimeUtcFromString),
     changed: Schema.optionalKey(InterfaceElement.Frame),
@@ -26,7 +28,7 @@ const Image = Schema.Struct({
 });
 class Capture extends Schema.Opaque<Capture>()(
     Schema.Struct({
-        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceElement.Ref }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
+        source: Schema.TaggedUnion({ windows: { numbers: Schema.NonEmptyArray(InterfaceElement.WindowNumber) }, element: { ref: InterfaceQuery.Target }, region: { frame: InterfaceElement.Frame, window: Schema.optionalKey(InterfaceElement.WindowNumber) } }),
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
             still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean), names: Schema.optionalKey(Schema.Boolean) },

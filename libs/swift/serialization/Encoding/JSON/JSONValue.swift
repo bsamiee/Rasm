@@ -30,12 +30,7 @@ internal import Foundation
     }
 
     private static func number(in value: some SingleValueDecodingContainer) throws(any Error) -> Self? {
-        func exact<Integer: Decodable>(_ type: Integer.Type) -> Integer? {
-            switch Result(catching: { try value.decode(type) }) {
-            case .success(let integer): integer
-            case .failure: nil
-            }
-        }
+        func exact<Integer: Decodable>(_ type: Integer.Type) -> Integer? { try? value.decode(type) }
         func integer() -> Self? {
             exact(Int64.self).map { .integer(Int128($0)) } ?? exact(UInt64.self).map { .integer(Int128($0)) } ?? exact(Int128.self).map(Self.integer) ?? exact(UInt128.self).map(Self.unsignedInteger)
         }
@@ -82,12 +77,7 @@ extension JSONValue {
         }
     }
 
-    public subscript(name: String) -> Self? {
-        switch self {
-        case .object(let fields): fields[name]
-        case .null, .bool, .integer, .unsignedInteger, .number, .string, .array: nil
-        }
-    }
+    public subscript(name: String) -> Self? { self.object?[name] }
 }
 
 // --- [MERGE_PATCH]
@@ -118,8 +108,7 @@ extension JSONValue {
         switch (self, target) {
         case _ where self == target: nil
         case (.object(let fields), .object(let edited)):
-            .object(
-                Dictionary(uniqueKeysWithValues: Set(fields.keys).union(edited.keys).compactMap { key in (fields[key] ?? .null).difference(to: edited[key] ?? .null).map { change in (key, change) } }))
+            .object(fields.merging(edited) { _, value in value }.compactMapKeyedValues { key, value in edited[key] == nil ? .null : (fields[key] ?? .null).difference(to: value) })
         default: target
         }
     }

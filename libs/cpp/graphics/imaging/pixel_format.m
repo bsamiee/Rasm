@@ -181,7 +181,7 @@ pixel_transfer pixel_transfer_footprint(pixel_block block, MTLSize extent, size_
 
 size_t pixel_texture_maximum_width(id<MTLDevice> _Nonnull device, MTLTextureType type) {
     const bool apple2 = type != MTLTextureType3D && [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
-    return type == MTLTextureType3D ? 2048U : type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U) : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : apple2 ? 8192U : 16384U;
+    return type == MTLTextureType3D ? 2048U : type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U) : [device supportsFamily:MTLGPUFamilyApple10] ? pixel_maximum_texture_side : apple2 ? 8192U : 16384U;
 }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {

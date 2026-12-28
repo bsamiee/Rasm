@@ -1,4 +1,5 @@
 internal import AVFAudio
+internal import Algorithms
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
@@ -33,7 +34,7 @@ struct SoundEffectTests {
 
     @Test(.temporaryFolder) func aSoundLongerThanThePlayerAllowsIsRefused() async throws {
         let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
-        let clips = [48, 49].compactMap { frames in SoundSamples(samples: Array(repeating: 0, count: frames), sampleRate: 48_000) }.map(SoundSource.pcm)
+        let clips = try [48, 49].map { frames in try SoundSource.pcm(#require(SoundSamples(samples: Array(repeating: 0, count: frames), sampleRate: 48_000))) }
         let files = try [recording("fitting", frames: 48), recording("long", frames: 49)].map(SoundSource.file)
         try await player.preload(clips[0])
         try await player.preload(files[0])
@@ -62,8 +63,13 @@ struct SoundEffectTests {
         try await player.preload(.file(first))
         try await player.preload(.file(second))
         try FileManager.default.removeItem(at: first)
-        let replayed: Void? = try? await player.preload(.file(first))
-        expectNoDifference(replayed != nil, isKept)
+        do throws(InterfaceError) {
+            try await player.preload(.file(first))
+            #expect(isKept)
+        } catch {
+            #expect(!isKept)
+            expectNoDifference(error[case: \.soundFile]?.0, first)
+        }
     }
 
     // --- [SYNTHESIS]
@@ -78,8 +84,8 @@ struct SoundEffectTests {
 
     @Test func aToneTurnsAsOftenAsItsFrequencyStates() throws {
         let clip = try #require(SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(100)).samples())
-        let crossings = zip(clip.samples, clip.samples.dropFirst()).filter { first, second in (first < 0) != (second < 0) }
-        #expect((198...201).contains(crossings.count))
+        let crossings = clip.samples.adjacentPairs().count { first, second in (first < 0) != (second < 0) }
+        #expect((198...201).contains(crossings))
     }
 
     @Test func aPartialAboveTheHighestFrequencyOfTheRateIsLeftOut() throws {
@@ -87,7 +93,7 @@ struct SoundEffectTests {
         let tone = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.4, partials: partials)
         let halved = SoundSynthesis(start: 1_000, end: 1_000, duration: .milliseconds(20), gain: 0.2)
         let (heard, expected) = try (#require(tone.samples()), #require(halved.samples()))
-        #expect(zip(heard.samples, expected.samples).allSatisfy { first, second in abs(first - second) < 1e-6 })
+        #expect(heard.samples.elementsEqual(expected.samples) { first, second in abs(first - second) < 1e-6 })
     }
 
     @Test func aRecipeLongerThanThePlayerAllowsIsRefused() async {

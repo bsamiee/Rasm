@@ -1,4 +1,3 @@
-internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -78,13 +77,8 @@ extension ProcessInstance {
             switch try presence() {
             case .gone, .replaced, .living: return nil
             case .zombie:
-                var info = unsafe siginfo_t()
-                _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) }
-                return switch (try presence(), unsafe info.si_pid, unsafe info.si_code) {
-                case (.zombie, pid, CLD_EXITED): .exited(unsafe info.si_status)
-                case (.zombie, pid, CLD_KILLED), (.zombie, pid, CLD_DUMPED): .signaled(unsafe info.si_status)
-                default: nil
-                }
+                let status = try TerminationStatus.unreaped(pid)
+                return try presence() == .zombie ? status : nil
             }
         } catch where error == .noChildProcess { return nil }
     }
@@ -93,12 +87,12 @@ extension ProcessInstance {
 extension ProcessExit {
     init(reaping pid: pid_t, seenBy watch: FileDescriptor?) {
         var status: Int32 = 0
-        let reaped = Result { () throws(Errno) in try fileCall(retryingInterrupts: true) { unsafe waitpid(pid, &status, 0) } }
+        let reaped = try? fileCall(retryingInterrupts: true) { unsafe waitpid(pid, &status, 0) }
         let seen = watch.flatMap { queue -> Self? in
             let owner = OwnedFileDescriptor(queue)
-            return Result { () throws(Errno) in try Self.readEvent(from: owner.descriptor) }[case: \.success].flatMap(\.self)
+            return try? Self.readEvent(from: owner.descriptor)
         }
-        self = seen ?? (reaped == .success(pid) ? .exited(TerminationStatus(waitStatus: status), detail: []) : .unobserved(nil))
+        self = seen ?? (reaped == pid ? .exited(TerminationStatus(waitStatus: status), detail: []) : .unobserved(nil))
     }
 
     static func openWatch(of pid: pid_t) throws(Errno) -> OwnedFileDescriptor {
@@ -127,4 +121,43 @@ extension ProcessExit {
     }
 }
 
-extension TerminationStatus { init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) } }
+extension TerminationStatus {
+    init(waitStatus status: Int32) { self = status & _WSTOPPED == 0 ? .exited(status >> 8 & 0xff) : .signaled(status & _WSTOPPED) }
+
+    fileprivate static func unreaped(_ pid: pid_t, options: Int32 = 0) throws(Errno) -> Self? {
+        var info = unsafe siginfo_t()
+        _ = try fileCall(retryingInterrupts: true) { unsafe waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT | options) }
+        return switch (unsafe info.si_pid, unsafe info.si_code) {
+        case (pid, CLD_EXITED): .exited(unsafe info.si_status)
+        case (pid, CLD_KILLED), (pid, CLD_DUMPED): .signaled(unsafe info.si_status)
+        default: nil
+        }
+    }
+
+    static func pending(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
+
+    static func observe(_ child: ProcessIdentifier, group: Bool, finishing pipes: [ChunkReader]) -> (group: Deferred<Self, Errno>?, end: @Sendable () -> Void)? {
+        let exit: Deferred<Self, Errno>?
+        switch (group, pipes.isEmpty) {
+        case (false, true): return nil
+        case (false, false): exit = nil
+        case (true, _): exit = Deferred()
+        }
+        let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
+        source.setEventHandler {
+            let status = Result { () throws(Errno) -> Self in
+                switch try unreaped(child.value) {
+                case let status?: status
+                case nil: throw .noChildProcess
+                }
+            }
+            switch status {
+            case .success: pipes.forEach { pipe in pipe.finish() }
+            case .failure(let failure): pipes.forEach { pipe in pipe.finish(throwing: failure) }
+            }
+            exit?.resolve(with: status)
+        }
+        source.activate()
+        return (exit, { source.cancel() })
+    }
+}

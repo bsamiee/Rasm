@@ -49,6 +49,7 @@
     const float footprint = noise_footprint(frame);
     const float pixel = footprint > 0.0F && metal::isfinite(footprint) ? footprint : 1.0F / float(metal::min(extent.x, extent.y));
     const auto palette = [&](const uint index) { return premultiply(colors.read(uint2(index, 0U))).rgb; };
-    const float3 light = starfield_radiance(sky, frame * float3(shading::sample_position(position), 1.0F), pixel, colors.get_width(), Scatter_frame{transform(sky.within)}, palette);
+    const Scatter_frame read{transform(sky.within)};
+    const float3 light = starfield_radiance(sky, frame * float3(shading::sample_position(position), 1.0F), pixel, colors.get_width(), read, read, palette);
     output.write(float4(light, sky.dimming), position);
 }

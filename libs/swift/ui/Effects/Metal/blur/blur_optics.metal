@@ -82,9 +82,17 @@ struct Kuwahara {
         const float radius = metal::abs(varied(record.radius, at, [&] { return center; }));
         const auto painted = [&] {
             const auto tap = [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); };
-            const auto slope = [&](const float2 step) { return tap(step).rgb - tap(-step).rgb; };
-            const float2 step(at.site.pixel, 0.0F);
-            const Orientation flow = Orientation::of(structure_tensor(slope(step), slope(step.yx)));
+            const auto tensor = [&](const float2 point) {
+                const auto slope = [&](const float2 step) { return tap(point + step).rgb - tap(point - step).rgb; };
+                const float2 step(at.site.pixel, 0.0F);
+                return structure_tensor(slope(step), slope(step.yx));
+            };
+            const auto field = [&] {
+                const float3 local = tensor(float2(0.0F));
+                const float2 axis(metal::sqrt(3.0F) * record.uniformity, 0.0F);
+                return record.uniformity > 0.0F ? 2.0F * local + tensor(axis) + tensor(-axis) + tensor(axis.yx) + tensor(-axis.yx) : local;
+            };
+            const Orientation flow = Orientation::of(record.eccentricity > 0.0F ? field() : float3(0.0F));
             const float stretch = 1.0F + record.eccentricity * flow.coherence;
             const metal::float2x2 reach(radius * stretch * flow.along, radius / stretch * float2(-flow.along.y, flow.along.x));
             return at.site.shown(brushed(Steps<shader_kuwahara_pairs>(), tap, at.site.linear(center), reach, record.sharpness));

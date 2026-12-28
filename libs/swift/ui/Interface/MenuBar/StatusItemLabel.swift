@@ -11,9 +11,16 @@ private struct StatusItemLabel<Content: View>: View {
     var body: some View { content().font(Font(NSFont.menuBarFont(ofSize: 0))).environment(\.colorScheme, colorScheme) }
 }
 
+@MainActor private final class LabelObservation {
+    let subscription: AnyCancellable
+
+    init(_ subscription: AnyCancellable) { self.subscription = subscription }
+
+    isolated deinit { subscription.cancel() }
+}
+
 @MainActor final class StatusItemLabelRenderer<Content: View> {
     private let renderers: [(appearance: NSAppearance.Name, scales: [ImageRenderer<StatusItemLabel<Content>>])]
-    private var subscriptions: [AnyCancellable] = []
 
     init(_ content: @escaping () -> Content) {
         renderers = [(NSAppearance.Name.aqua, ColorScheme.light), (.darkAqua, .dark)].map { appearance, scheme in
@@ -29,7 +36,9 @@ private struct StatusItemLabel<Content: View>: View {
 
     func changes() -> AsyncStream<Void> {
         let (stream, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        subscriptions = renderers.map { renderer in renderer.scales[0].objectWillChange.sink { changed.yield() } }
+        let updates = Publishers.MergeMany(renderers.map { $0.scales[0].objectWillChange })
+        let observation = LabelObservation(updates.sink { @Sendable in changed.yield() })
+        changed.onTermination = { _ in extendLifetime(observation) }
         return stream
     }
 

@@ -6,6 +6,7 @@ internal import Encoding
 public import Foundation
 internal import Search
 public import SwiftUI
+private import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,17 +48,33 @@ public struct FindQuery: Hashable, Sendable {
         let limit: Duration
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.utf8.elementsEqual(rhs.pattern.utf8) && lhs.text.hasSameBytes(as: rhs.text)
+            lhs.options == rhs.options && lhs.limit == rhs.limit && lhs.ranges == rhs.ranges && lhs.pattern.hasSameBytes(as: rhs.pattern) && lhs.text.hasSameBytes(as: rhs.text)
         }
     }
 
-    fileprivate struct Search: Hashable, Sendable {
+    fileprivate final class Search: Hashable, Sendable {
         let input: SearchInput
         let expression: NSRegularExpression?
         let matches: [NSRange]
         let error: InterfaceError?
+        let captures: Mutex<[NSTextCheckingResult]>
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.input == rhs.input }
+        init(_ input: SearchInput, compiled: Result<NSRegularExpression, InterfaceError>? = nil) {
+            self.input = input
+            expression = compiled?[case: \.success]
+            let (found, complete) = expression.map { FindQuery.scan($0, in: input) } ?? ([], true)
+            matches = found.map(\.range)
+            error = switch complete {
+            case true: compiled?[case: \.failure]
+            case false: .slowPattern(input.pattern, limit: input.limit)
+            }
+            switch complete && input.options.contains(.regularExpression) {
+            case true: captures = Mutex(found)
+            case false: captures = Mutex([])
+            }
+        }
+
+        static func == (lhs: Search, rhs: Search) -> Bool { lhs === rhs || lhs.input == rhs.input && (lhs.error == nil) == (rhs.error == nil) && lhs.matches == rhs.matches }
         func hash(into hasher: inout Hasher) { hasher.combine(input) }
     }
 
@@ -97,7 +114,7 @@ public struct FindQuery: Hashable, Sendable {
     private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
 
     fileprivate var currentSearch: Search? {
-        lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.utf8.elementsEqual(pattern.utf8) && search.input.options == matchOptions ? search : nil }
+        lastSearch.flatMap { search in !pattern.isEmpty && search.input.pattern.hasSameBytes(as: pattern) && search.input.options == matchOptions && search.input.limit == timeLimit ? search : nil }
     }
 
     public var matches: [NSRange] { currentSearch?.matches ?? [] }
@@ -115,10 +132,7 @@ public struct FindQuery: Hashable, Sendable {
 
     @concurrent fileprivate func search(_ input: SearchInput) async -> Search? { resolve(input) }
 
-    public mutating func step(by offset: Int) {
-        let indices = Array(matches.indices)
-        selectedIndex = RovingFocus.step(in: indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp)
-    }
+    public mutating func step(by offset: Int) { selectedIndex = RovingFocus.step(in: matches.indices, current: activeIndex, offset: offset, boundary: options.contains(.wrapAround) ? .wrap : .clamp) }
 
     @discardableResult public mutating func replace(in text: inout String, scope: Replacement = .active) -> (count: Int, lastInsertion: NSRange?) {
         let ranges = lastSearch.flatMap { search in
@@ -153,68 +167,66 @@ public struct FindQuery: Hashable, Sendable {
     }
 
     fileprivate func resolve(_ input: SearchInput) -> Search? {
-        switch input.pattern {
-        case "": return input.ranges.map { _ in Search(input: input, expression: nil, matches: [], error: nil) }
-        default:
-            let previous = currentSearch
-            switch previous {
-            case let cached? where cached.input == input: return cached
-            case .some, nil:
-                let compiled: Result<NSRegularExpression, InterfaceError> =
-                    previous?.expression.map(Result.success)
-                    ?? Result { () throws(InterfaceError) in
-                        let body = input.options.contains(.regularExpression) ? input.pattern : NSRegularExpression.escapedPattern(for: input.pattern)
-                        let bounded = input.options.contains(.wholeWord) ? Self.wholeWordPattern(for: input.pattern, body: body, isRegularExpression: input.options.contains(.regularExpression)) : body
-                        let regexOptions: NSRegularExpression.Options = input.options.contains(.caseSensitive) ? [.useUnicodeWordBoundaries] : [.caseInsensitive, .useUnicodeWordBoundaries]
-                        return try InterfaceError.catching(NSRegularExpression(pattern: bounded, options: regexOptions)) { (failure: any Error) in .invalidPattern(bounded, failure as NSError) }
+        switch currentSearch {
+        case _ where input.pattern.isEmpty: return input.ranges.map { _ in Search(input) }
+        case let cached? where cached.input == input: return cached
+        case let previous:
+            let compiled: Result<NSRegularExpression, InterfaceError> =
+                previous?.expression.map(Result.success)
+                ?? Result { () throws(InterfaceError) in
+                    let pattern = Self.expressionPattern(for: input)
+                    let flags: NSRegularExpression.Options = switch input.options.contains(.caseSensitive) {
+                    case true: [.useUnicodeWordBoundaries]
+                    case false: [.caseInsensitive, .useUnicodeWordBoundaries]
                     }
-                let (found, isComplete) = compiled[case: \.success].map { regex in scan(regex, in: input) } ?? ([], true)
-                return Search(
-                    input: input, expression: compiled[case: \.success], matches: found.map(\.range),
-                    error: compiled[case: \.failure] ?? (isComplete ? nil : .slowPattern(input.pattern, limit: input.limit)))
-            }
+                    return try InterfaceError.catching(NSRegularExpression(pattern: pattern, options: flags)) { (failure: any Error) in .invalidPattern(pattern, failure as NSError) }
+                }
+            return Search(input, compiled: compiled)
         }
     }
 
-    private static func wholeWordPattern(for pattern: String, body: String, isRegularExpression: Bool) -> String {
-        switch isRegularExpression {
-        case true: return #"\b(?:\#(body))\b"#
-        case false:
+    private static func expressionPattern(for input: SearchInput) -> String {
+        let pattern = input.pattern
+        switch (input.options.contains(.regularExpression), input.options.contains(.wholeWord)) {
+        case (true, false): return pattern
+        case (true, true): return #"\b(?:\#(pattern))\b"#
+        case (false, false): return NSRegularExpression.escapedPattern(for: pattern)
+        case (false, true):
             let wordClass = #"[\p{L}\p{N}\p{Pc}\p{Mn}\p{Mc}]"#
             let isWordScalar: (Unicode.Scalar) -> Bool = { scalar in
                 let properties = scalar.properties
                 return properties.isAlphabetic || properties.numericType != nil || properties.generalCategory == .connectorPunctuation || properties.generalCategory == .nonspacingMark
                     || properties.generalCategory == .spacingMark
             }
-            let leading: String =
-                switch pattern.unicodeScalars.first {
-                case let first? where !isWordScalar(first) && !first.properties.isWhitespace: "(?<!\(wordClass))(?<!\(NSRegularExpression.escapedPattern(for: String(first))))"
-                default: "(?<!\(wordClass))"
+            func excluded(_ edge: Unicode.Scalar?) -> String {
+                switch edge {
+                case let scalar? where !isWordScalar(scalar) && !scalar.properties.isWhitespace: "(?:\(wordClass)|\(NSRegularExpression.escapedPattern(for: String(scalar))))"
+                default: wordClass
                 }
-            let trailing: String =
-                switch pattern.unicodeScalars.last {
-                case let last? where !isWordScalar(last) && !last.properties.isWhitespace: "(?!\(wordClass))(?!\(NSRegularExpression.escapedPattern(for: String(last))))"
-                default: "(?!\(wordClass))"
-                }
-            return "\(leading)(?:\(body))\(trailing)"
+            }
+            return "(?<!\(excluded(pattern.unicodeScalars.first)))\(NSRegularExpression.escapedPattern(for: pattern))(?!\(excluded(pattern.unicodeScalars.last)))"
         }
     }
 
-    private func scan(_ regex: NSRegularExpression, in input: SearchInput, at target: NSRange? = nil) -> (found: [NSTextCheckingResult], isComplete: Bool) {
-        let ranges = target.map { [$0] } ?? input.ranges ?? [NSRange(0..<input.text.utf16.count)]
+    private static func scan(_ regex: NSRegularExpression, in input: SearchInput) -> (found: [NSTextCheckingResult], isComplete: Bool) {
+        let ranges = input.ranges ?? [NSRange(0..<input.text.utf16.count)]
         let clock = ContinuousClock()
         let deadline = clock.now + input.limit
-        return ranges.reduce((found: [], isComplete: true)) { scanned, range in
-            let remaining = scanned.isComplete ? deadline - clock.now : .zero
-            let (found, isComplete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, within: remaining)
-            let admitted = found.filter { hit in hit.range.upperBound <= range.upperBound && (target == nil || target == hit.range) }
-            return (scanned.found + admitted, scanned.isComplete && isComplete)
-        }
+        let batches = Array(
+            sequence(state: ranges[...]) { pending -> (found: [NSTextCheckingResult], isComplete: Bool)? in
+                pending.first.map { range in
+                    let (found, complete) = regex.matches(in: input.text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: range, until: deadline, clock: clock)
+                    pending = complete ? pending.dropFirst() : []
+                    return (found.filter { $0.range.upperBound <= range.upperBound }, complete)
+                }
+            })
+        return (batches.flatMap(\.found), batches.last?.isComplete ?? true)
     }
 
     fileprivate mutating func publish(_ search: Search?, advancing plan: ReplacementPlan? = nil) {
-        let anchor = currentSearch.flatMap { search in selectedIndex.map { search.matches[$0].location } }
-        let keepSelection = search?.input == currentSearch?.input && plan == nil
+        let previous = currentSearch
+        let anchor = previous.flatMap { search in selectedIndex.map { search.matches[$0].location } }
+        let keepSelection = search === previous && plan == nil
         lastSearch = search
         switch keepSelection ? nil : plan?.lastInsertion.upperBound ?? anchor {
         case let location?:
@@ -229,19 +241,20 @@ public struct FindQuery: Hashable, Sendable {
     fileprivate func plan(for input: SearchInput, replacing scope: Replacement) -> ReplacementPlan? {
         switch currentSearch {
         case let search? where search.input == input && search.error == nil:
-            let active = selectedIndex.map { search.matches[$0] }
+            let targets = switch scope {
+            case .active: selectedIndex.map { $0..<($0 + 1) } ?? 0..<0
+            case .all: search.matches.indices
+            }
             let replacements: [EditorSourceEdit.Replacement]
-            switch (scope, active, search.expression) {
-            case (.active, nil, _): return nil
-            case (_, _, let regex?) where input.options.contains(.regularExpression):
-                let (found, isComplete) = scan(regex, in: input, at: scope == .active ? active : nil)
-                replacements = (isComplete ? found : []).map { hit in .init(range: hit.range, text: regex.replacementString(for: hit, in: input.text, offset: 0, template: replacement)) }
-            default:
-                let targets = scope == .all ? search.matches : active.map { [$0] } ?? []
-                replacements = targets.map { .init(range: $0, text: replacement) }
+            switch search.expression {
+            case let regex? where input.options.contains(.regularExpression):
+                replacements = search.captures.withLock { hits in
+                    hits[targets].map { hit in .init(range: hit.range, text: regex.replacementString(for: hit, in: input.text, offset: 0, template: replacement)) }
+                }
+            default: replacements = search.matches[targets].map { .init(range: $0, text: replacement) }
             }
             let source = input.text as NSString
-            let edit = EditorSourceEdit(replacements.filter { !source.substring(with: $0.range).utf8.elementsEqual($0.text.utf8) })
+            let edit = EditorSourceEdit(replacements.filter { !source.substring(with: $0.range).hasSameBytes(as: $0.text) })
             return replacements.last.map { last in
                 let length = last.text.utf16.count
                 let end = edit.translate(NSRange(location: last.range.upperBound, length: 0)).location
@@ -321,7 +334,8 @@ public struct FindReplacePanel: View {
             case .readOnly: findRow(result)
             }
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).environment(\.fieldChrome, .inset).onExitCommand(perform: onDismiss).task(id: input) {
-            let result = await query.search(input)
+            [snapshot = query] in
+            let result = await snapshot.search(input)
             switch (searchInput == input, Task.isCancelled) {
             case (true, false): query.publish(result)
             case (false, _), (_, true): ()

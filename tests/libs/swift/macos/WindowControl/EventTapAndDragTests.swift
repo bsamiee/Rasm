@@ -7,6 +7,7 @@ internal import Darwin
 internal import Desktop
 internal import Foundation
 internal import Keyboard
+internal import OrderedCollections
 internal import Pointer
 internal import Synchronization
 internal import Tagged
@@ -356,14 +357,14 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let letterOnFrenchLayout: CGKeyCode = 6
         router.update { context in
             context.desktop.bindings = BindingStore(bindings: [open])
-            context.legends = [letterOnFrenchLayout: "w"]
+            context.switcherShortcuts = [SystemShortcut(keyCode: letterOnFrenchLayout, modifiers: [.command]): .close]
         }
         let stream = events.stream()
-        let routed = try await Task.detached {
-            #expect(pthread_main_np() == 0)
-            return try [Key.Special.tab.codes.key, letterOnFrenchLayout].map { code in try double.deliver(keyboard(.keyDown, code: code, flags: .maskCommand)) }
+        let (mainThread, routed) = try await Task.detached {
+            (pthread_main_np(), try [Key.Special.tab.codes.key, letterOnFrenchLayout].map { code in try double.deliver(keyboard(.keyDown, code: code, flags: .maskCommand)) })
         }.value
         events.finish()
+        #expect(mainThread == 0)
         expectNoDifference(routed, [true, true])
         let actions = await Array(stream).compactMap { event in event[case: \.switcher] }
         #expect(

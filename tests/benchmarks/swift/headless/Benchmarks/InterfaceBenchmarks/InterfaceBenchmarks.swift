@@ -26,16 +26,17 @@ private func distance(_ point: CGPoint, _ bounds: CGRect) -> CGFloat {
 }
 
 private func filledHeight(_ width: CGFloat) -> CGFloat {
-    let filled = tags.reduce(into: (lines: 1, used: CGFloat.zero)) { row, tag in
+    let filled = tags.reduce((lines: 1, used: CGFloat.zero)) { row, tag in
         let used: CGFloat = row.used + tag.width
-        row = used <= width ? (row.lines, used) : (row.lines + 1, tag.width)
+        return used <= width ? (row.lines, used) : (row.lines + 1, tag.width)
     }
     return 20 * CGFloat(filled.lines)
 }
 
 private func source(_ bytes: Int) -> String {
     let line = "    let total = values.reduce(0) { sum, value in sum + value }\n"
-    return String(repeating: line, count: bytes / line.utf8.count)
+    let (lines, padding) = bytes.quotientAndRemainder(dividingBy: line.utf8.count)
+    return String(repeating: line, count: lines) + String(repeating: " ", count: padding)
 }
 
 private struct Lookup: Sendable {
@@ -57,7 +58,7 @@ private struct Lookup: Sendable {
 
     var nearest: [CGFloat] { points.map { point in index.nearest(to: point)?.distance ?? .infinity } }
 
-    var nearestByScan: [CGFloat] { points.map { point in items.map { item in distance(point, item.bounds) }.min() ?? .nan } }
+    var nearestByScan: [CGFloat] { points.map { point in items.lazy.map { item in distance(point, item.bounds) }.min() ?? .nan } }
 }
 
 private func moved(_ origins: [CGPoint]) -> CGSize? { origins.count == 2 ? CGSize(width: origins[0].x - origins[1].x, height: origins[0].y - origins[1].y) : nil }
@@ -102,7 +103,7 @@ private struct Commands: View {
     struct Command: Identifiable { let id: Int }
 
     let observed: Observed
-    let outline = Outline((0..<10_000).map(Command.init))
+    let outline: Outline<Command>
     var highlighted: Int?
 
     var body: some View { ListBox(outline, highlighted: .constant(highlighted), activate: { _ in }, row: label) }
@@ -207,13 +208,14 @@ private final class ShownPanel: NSPanel {
     private let notice = Overlay(.toast) { $0.lane.waitingLimit = .max }
     private let window: Window<WindowRoot<Color>>
 
-    init() async {
+    init() async throws(CancellationError) {
         window = Window(WindowRoot(overlays: overlays) { Color.clear }, width: 800, height: 600) { frame in
             ShownPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         }
-        _ = await AsyncStream<Void> { await Task.yield() }.prefix(8).first { @MainActor _ in
-            window.layOut()
-            return overlays.isAttached
+        window.layOut()
+        switch overlays.isAttached {
+        case false where !(await overlays.events().contains(.attached)): throw CancellationError()
+        default: ()
         }
     }
 
@@ -260,9 +262,8 @@ extension Window<Commands> {
 
 let benchmarks: @Sendable () -> Void = {
     [100, 100_000].forEach { count in
-        BenchmarkCase("find-nearest", "scattered", count, "rectangles", moves: [.instructions, .timed], input: { count in Lookup(rectangles: count) }, run: \.nearest) { lookup, found in
-            let errors = zip(found, lookup.nearestByScan).map { (nearest: CGFloat, wanted: CGFloat) -> CGFloat in abs(nearest - wanted) }
-            return errors.count == lookup.points.count && errors.allSatisfy { error in error < 1e-9 }
+        BenchmarkCase("find-nearest", "scattered", count, "rectangles", moves: [.instructions, .timed], input: { Lookup(rectangles: $0) }, run: \.nearest) { lookup, found in
+            found.elementsEqual(lookup.nearestByScan) { nearest, wanted in abs(nearest - wanted) < 1e-9 }
         }.register()
     }
     BenchmarkCase("flow-tags", "resized", tags.count, "tags", moves: [.instructions, .timed]) { _ in
@@ -272,8 +273,8 @@ let benchmarks: @Sendable () -> Void = {
     } check: { _, heights in
         heights == [filledHeight(600), filledHeight(900)]
     }.register()
-    BenchmarkCase("step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed]) { _ in
-        await MainActor.run { Window(Commands(observed: Observed()), width: 320, height: 480) }
+    BenchmarkCase("step-list", "arrow", 10_000, "rows", moves: [.instructions, .timed]) { count in
+        await MainActor.run { Window(Commands(observed: Observed(), outline: Outline((0..<count).map(Commands.Command.init))), width: 320, height: 480) }
     } run: { window in
         await MainActor.run { window.lit(at: [1, 2]) }
     } check: { _, lit in
@@ -281,7 +282,7 @@ let benchmarks: @Sendable () -> Void = {
     }.register()
     [4, 256].forEach { count in
         BenchmarkCase("show-notices", "burst", count, "notices", moves: [.instructions, .timed]) { _ in
-            await Notices()
+            try await Notices()
         } run: { notices in
             await notices.show(count)
         } check: { _, counts in

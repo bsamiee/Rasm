@@ -90,11 +90,10 @@ internal import SwiftUI
         attachment = Attachment(choice: choice, reference: reference, offscreen: offscreen)
         (staysOpen, dwell) = (presentation == .expanded, ignoresPointer ? nil : presentation.dwell)
         envelope = .null
-        change { [expandedSize] scene in
+        refreshDisplayGeometry { [expandedSize] scene in
             scene.openSize = size ?? expandedSize
             (scene.bleed, scene.style, scene.spacing, scene.isRightToLeft) = (bleed.isFinite ? bleed : 0, theme.surface.notch, theme.spacing.sm, direction == .rightToLeft)
         }
-        refreshDisplayGeometry()
     }
 
     func measure(_ size: CGSize, of slot: NotchSlot) {
@@ -105,11 +104,17 @@ internal import SwiftUI
 
     func peek(_ size: CGSize?) { change { $0.peek = size.flatMap { $0.isPositiveFinite ? $0 : nil } } }
 
-    private func refreshDisplayGeometry() {
-        let screen = attachment?.offscreen == nil ? attachment?.choice.screen(orElse: attachment?.reference) : nil
+    private func refreshDisplayGeometry(_ configure: (inout NotchScene) -> Void = { _ in }) {
+        let choice = attachment?.offscreen == nil ? attachment?.choice : nil
+        let screen = choice?.screen(orElse: attachment?.reference.flatMap { PanelPlacementResolver.matchedScreen(displayID: nil, in: NSScreen.screens, fallback: $0) })
         let resolved = screen.map { NotchGeometry.resolve(for: $0, clearance: clearanceProvider($0)) }
-        change(.regionChanged(under: NSEvent.mouseLocation)) { [attachment] scene in
-            scene.geometry = resolved ?? attachment?.offscreen.map { NotchGeometry(screenFrame: $0.screenFrame) } ?? scene.geometry
+        let offscreen = attachment?.offscreen.map { display in
+            let frame = display.screenFrame.isFiniteNonEmpty ? display.screenFrame : display.screenVisibleFrame
+            return NotchGeometry(screenFrame: frame, backingScaleFactor: display.backingScaleFactor)
+        }
+        change(screen.map { _ in .regionChanged(under: NSEvent.mouseLocation) }) { scene in
+            configure(&scene)
+            scene.geometry = resolved ?? offscreen ?? NotchGeometry()
             scene.geometry.floatingGap = scene.style.floatingGap
         }
     }
@@ -122,7 +127,12 @@ internal import SwiftUI
         case false: scene = next
         case true: break
         }
-        envelope = next.geometry == previous.scene.geometry ? envelope.union(next.envelope) : next.envelope
+        envelope =
+            switch next.geometry {
+            case let geometry where !geometry.screenFrame.isFiniteNonEmpty: .zero
+            case previous.scene.geometry: envelope.union(next.envelope)
+            default: next.envelope
+            }
         switch event {
         case let event?: hover.receive(event, in: regions, dwell: dwell, at: ProcessInfo.processInfo.systemUptime)
         case nil: break

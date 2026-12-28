@@ -14,26 +14,25 @@ extension DesktopState {
     mutating func steerRadial(_ phase: GesturePhase, at location: CGPoint, movement: CGVector?, modifiers: Set<Modifier>) -> [DesktopEffect] {
         switch phase {
         case .began: beginRadial(at: location)
-        case .changed: moveRadial(to: location, by: movement)
-        case .ended: commitRadial(shiftHeld: modifiers.contains(.shift))
+        case .changed: moveRadial(to: location, by: movement == .zero ? nil : movement)
+        case .ended: moveRadial(to: location) + commitRadial(shiftHeld: modifiers.contains(.shift))
         case .cancelled: cancelRadial()
         }
     }
 
     mutating func steerRadial(_ gesture: TrackpadGestureEvent) -> [DesktopEffect] {
-        switch (gesture.kind, gesture.phase) {
-        case (.swipe(let direction, _), .began), (.swipe(let direction, _), .changed): stepRadial(by: direction.displacement(policy.radialMetrics.swipeStepThreshold))
-        case (.pinch(let scale, _), .began), (.pinch(let scale, _), .changed):
-            interactionMode[case: \.radial].map { (radial: RadialState) in showRadial(radial.magnifying(to: scale, maxRings: settings.input.multitouch.maximumPinchRing, metrics: policy.radialMetrics))
-            } ?? []
-        case (.rotation, .began), (.rotation, .changed): []
-        case (_, .ended): commitRadial()
-        case (_, .cancelled): cancelRadial()
+        switch (gesture.phase, interactionMode) {
+        case (.cancelled, _): return cancelRadial()
+        case (_, .radial(let radial)):
+            let metrics = policy.radialMetrics
+            let next = switch gesture.kind {
+            case .swipe(let direction, _): radial.steering(by: direction.displacement(metrics.swipeStepThreshold), metrics: metrics)
+            case .pinch(let scale, _): radial.magnifying(to: scale, maxRings: settings.input.multitouch.maximumPinchRing, metrics: metrics)
+            case .rotation: radial
+            }
+            return showRadial(next) + (gesture.phase == .ended ? commitRadial() : [])
+        default: return []
         }
-    }
-
-    private mutating func stepRadial(by delta: CGVector = .zero, rings: Int = 0) -> [DesktopEffect] {
-        interactionMode[case: \.radial].map { radial in showRadial(radial.steering(by: delta, rings: rings, metrics: policy.radialMetrics)) } ?? []
     }
 
     // --- [LIFECYCLE]

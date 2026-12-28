@@ -1,22 +1,17 @@
 internal import Accessibility
 internal import Clocks
 internal import Foundation
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendable {
-    private struct RowSection: Identifiable {
-        struct ID: Hashable { let offset: Int }
-
-        let id: ID
-        let title: LocalizedStringResource?
-        let rows: ArraySlice<Outline<Item>.Row>
-    }
+    private struct SectionID: Hashable { let offset: Int }
 
     private let outline: Outline<Item>
     private let section: ((Item) -> LocalizedStringResource?)?
-    private let canActivate: (Item) -> Bool
+    private let canActivate: ((Item) -> Bool)?
     private let isLocked: (Item) -> Bool
     private let activate: (Item) -> Void
     private let title: ((Item) -> LocalizedStringResource)?
@@ -34,8 +29,8 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
 
     public init(
         _ outline: Outline<Item>, highlighted: Binding<Item.ID?>, expanded: Binding<Set<Item.ID>> = .constant([]), title: ((Item) -> LocalizedStringResource)? = nil,
-        section: ((Item) -> LocalizedStringResource?)? = nil, canActivate: @escaping (Item) -> Bool = { _ in true }, isLocked: @escaping (Item) -> Bool = { _ in false },
-        activate: @escaping (Item) -> Void, @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
+        section: ((Item) -> LocalizedStringResource?)? = nil, canActivate: ((Item) -> Bool)? = nil, isLocked: @escaping (Item) -> Bool = { _ in false }, activate: @escaping (Item) -> Void,
+        @ContentBuilder row: @escaping (Item, _ isHighlighted: Bool) -> Row
     ) {
         self.outline = outline
         self.section = section
@@ -50,17 +45,18 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
 
     public var body: some View {
         let rows = outline.visible(expanded: expanded)
-        let reachable = rows.filter { row in row.isBranch || canActivate(row.item) }.map(\.id)
+        let reachable = canActivate == nil && outline.isFlat ? outline.ids : outline.reachable(in: rows) { canActivate?($0) != false }
+        let active = { highlighted.flatMap(reachable.firstIndex(of:)).map { reachable[$0] } }
         let runs: [(title: LocalizedStringResource?, rows: ArraySlice<Outline<Item>.Row>)] = section.map { title in outline.sections(of: rows, titled: title) } ?? [(nil, rows[...])]
-        let sections = runs.enumerated().map { offset, run in RowSection(id: .init(offset: offset), title: run.title, rows: run.rows) }
+        let sections = runs.enumerated().lazy.map { offset, run in (id: SectionID(offset: offset), section: run) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: theme.spacing.xxs) {
-                ForEach(sections) { section in
+                ForEach(sections, id: \.id) { id, section in
                     Section {
-                        ForEach(section.rows) { entry in cell(entry, isReachable: entry.isBranch || canActivate(entry.item)) }
+                        ForEach(section.rows) { entry in cell(entry, isReachable: reachable.contains(entry.id)) }
                     } header: {
                         section.title.map { title in
-                            Text(title).textRole(.caption).foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.top, section.id.offset > 0 ? theme.spacing.sm : 0)
+                            Text(title).textRole(.caption).foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.top, id.offset > 0 ? theme.spacing.sm : 0)
                                 .accessibilityAddTraits(.isHeader)
                         }
                     }
@@ -70,14 +66,9 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
             idType: Item.ID.self
         ) { ids in visibleCount = max(1, ids.count) }.focusable(isEnabled && !reachable.isEmpty).focusEffectDisabled().onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
             navigate(press, among: reachable)
-        }.onKeyPress(keys: [.return, .space], phases: .down) { press in
-            let target = press.heldModifiers.isEmpty ? highlighted.flatMap { outline[$0] } : nil
-            return target.map { row in
-                choose(row)
-                return .handled
-            } ?? .ignored
-        }.onChange(of: reachable) { previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous) }.onChange(of: highlighted, initial: true) {
-            _, current in
+        }.onKeyPress(keys: [.return, .space], phases: .down) { press in choose(press.heldModifiers.isEmpty ? active().flatMap { outline[$0] } : nil) }.onChange(of: reachable.elements) {
+            previous, current in highlighted = RovingFocus.reconcile(in: current, current: highlighted, previousOrder: previous)
+        }.onChange(of: active(), initial: true) { _, current in
             switch current {
             case let id? where id != hovered: position.scrollTo(id: id)
             case .some, nil: ()
@@ -93,9 +84,9 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
                 : Image(systemName: "chevron.right").font(theme.typography.caption.weight(.semibold)).foregroundStyle(theme.colors.secondary).rotationEffect(turn).flipsForRightToLeftLayoutDirection(
                     true
                 ).frame(width: theme.spacing.lg).opacity(entry.isBranch ? 1 : 0).accessibilityHidden(true)
-            row(entry.item, highlighted == entry.id)
+            row(entry.item, isReachable && highlighted == entry.id)
         }.padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).contentShape(.rect).onTapGesture { choose(entry) }.allowsWindowActivationEvents().onHoverIntent(
-            isPaused: isScrolling || !isReachable || (hovered == entry.id && highlighted != entry.id)
+            isPaused: !isEnabled || isScrolling || !isReachable || (hovered == entry.id && highlighted != entry.id)
         ) { isInside in
             hovered = isInside ? entry.id : nil
             highlighted = hovered ?? highlighted
@@ -104,21 +95,22 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         ).id(entry.id)
     }
 
-    private func navigate(_ press: KeyPress, among reachable: [Item.ID]) -> KeyPress.Result {
+    private func navigate(_ press: KeyPress, among reachable: OrderedSet<Item.ID>) -> KeyPress.Result {
         let axes: Axis.Set = outline.isFlat ? .vertical : [.horizontal, .vertical]
-        let delta = press.heldModifiers.isEmpty ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: visibleCount) : nil
-        return delta.map { delta in
-            let next = outline.stepping(delta, from: highlighted, expanded: expanded, where: canActivate)
+        switch RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection, pageSize: visibleCount) {
+        case let delta? where isEnabled && !reachable.isEmpty && press.heldModifiers.isEmpty:
+            let next = outline.stepping(delta, from: highlighted, expanded: expanded, among: reachable)
             switch next.expanded.count - expanded.count {
             case 0: announce(next.current, among: reachable)
             case let change: AccessibilityNotification.Announcement(AttributedString(localized: change > 0 ? .expanded : .collapsed)).post()
             }
             (highlighted, expanded) = next
             return .handled
-        } ?? .ignored
+        default: return .ignored
+        }
     }
 
-    private func announce(_ id: Item.ID?, among reachable: [Item.ID]) {
+    private func announce(_ id: Item.ID?, among reachable: OrderedSet<Item.ID>) {
         let row = id.flatMap { outline[$0] }
         switch (row.flatMap { row in title?(row.item) }, row.flatMap { row in reachable.firstIndex(of: row.id) }) {
         case (let title?, let index?): AccessibilityNotification.Announcement(highlighting: title, at: index, of: reachable.count).post()
@@ -126,26 +118,33 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         }
     }
 
-    private func choose(_ row: Outline<Item>.Row) {
-        switch (isEnabled, row.isBranch) {
-        case (true, true): expanded[contains: row.id].toggle()
-        case (true, false) where canActivate(row.item) || isLocked(row.item): activate(row.item)
-        case (true, false), (false, _): ()
+    @discardableResult private func choose(_ row: Outline<Item>.Row?) -> KeyPress.Result {
+        switch (isEnabled, row) {
+        case (true, let row?) where row.isBranch: expanded[contains: row.id].toggle()
+        case (true, let row?) where canActivate?(row.item) != false || isLocked(row.item): activate(row.item)
+        default: return .ignored
         }
+        return .handled
     }
 }
 
 private struct MatchCount: ViewModifier {
-    let query: String
-    let count: Int
+    struct Announcement: Equatable {
+        let query: String
+        let count: Int
+        let delay: Duration
+    }
+
+    let announcement: Announcement?
 
     @Environment(\.continuousClock) private var clock
 
     func body(content: Content) -> some View {
-        content.task(id: query) {
-            switch query.allSatisfy(\.isWhitespace) {
-            case false where (try? await clock.sleep(for: .seconds(1))) != nil: AccessibilityNotification.Announcement(String(localized: "\(count) matches", bundle: .module)).post()
-            case _: ()
+        content.task(id: announcement) {
+            switch announcement {
+            case let announcement? where (try? await clock.sleep(for: announcement.delay)) != nil && !Task.isCancelled:
+                AccessibilityNotification.Announcement(String(localized: "\(announcement.count) matches", bundle: .module)).post()
+            default: break
             }
         }
     }
@@ -153,4 +152,8 @@ private struct MatchCount: ViewModifier {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension View { func speaksMatches(_ count: Int, of query: String) -> some View { modifier(MatchCount(query: query, count: count)) } }
+extension View {
+    func speaksMatches(_ count: Int, of query: String, after delay: Duration = .seconds(1)) -> some View {
+        modifier(MatchCount(announcement: query.allSatisfy(\.isWhitespace) ? nil : .init(query: query, count: count, delay: delay)))
+    }
+}

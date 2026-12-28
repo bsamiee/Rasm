@@ -2,25 +2,22 @@ use core::assert_matches;
 use core::panic::Location;
 use std::sync::Arc;
 
-use approx::assert_abs_diff_eq;
 use color::OpaqueColor;
 use hayro_syntax::object::dict::keys::ACRO_FORM;
 use kurbo::{Rect, Size};
 use lopdf::Object;
 use pdf_oxide::editor::{EncryptionAlgorithm, EncryptionConfig, FormFieldValue, SaveOptions};
+use pdf_oxide::extractors::forms::FieldValue;
 use pdf_oxide::redaction::RedactionOptions;
 use pdf_oxide::signatures::{
     ByteRangeCalculator, DigestAlgorithm, PadesLevel, PdfSigner, SignOptions, SignerVerify, SigningCredentials, classify_pades_level, enumerate_signatures, verify_signer_detached,
 };
 use pdf_writer::{Finish as _, Name, Pdf, Ref, Str};
-use rand::SeedableRng as _;
-use rand::rngs::StdRng;
-use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::author;
-use rasm_pdf::editing::annotations::{Finish, Redaction, fill, form_fields, redact};
-use rasm_pdf::editing::overlay::overlay;
+use rasm_pdf::editing::forms::{self, Finish, fill};
+use rasm_pdf::editing::redaction::{Redaction, apply, image_only};
 use rasm_pdf::editing::signing::{Authority, Level, sign};
-use rasm_pdf::proofs::render;
+use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError, Subject};
 use rasn::der;
 use rasn::types::{Any, GeneralizedTime, Integer, ObjectIdentifier, OctetString, Oid, SetOf};
@@ -37,15 +34,9 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::errors::Failure;
-use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, rect_fill, simple_page, text_widget};
+use crate::fixtures::{base_options, filled_layer, raster, raw_pages, raw_pdf, self_signed_credentials, simple_page, text_widget};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)?;
-    let cert = rcgen::CertificateParams::new(vec!["rasm.test".to_owned()])?.self_signed(&key)?;
-    Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
-}
 
 #[derive(Clone, Copy)]
 enum TsaMode {
@@ -161,21 +152,21 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
         Document::new(pdf.finish(), None)?
     };
 
-    let initial = form_fields(&doc)?;
+    let initial = forms::read(&doc)?;
     assert_eq!(initial.len(), 1);
-    assert_eq!((initial[0].name(), initial[0].value().as_text()), ("ProjectName", Some("Before")));
+    assert_eq!((&*initial[0].source.full_name, &initial[0].source.value), ("ProjectName", &FieldValue::Text("Before".to_owned())));
 
     let interactive = fill(&doc, [("ProjectName", FormFieldValue::Text("After".to_owned()))], Finish::Interactive)?;
-    let after_fill = form_fields(&interactive)?;
+    let after_fill = forms::read(&interactive)?;
     assert_eq!(after_fill.len(), 1);
-    assert_eq!((after_fill[0].name(), after_fill[0].value().as_text()), ("ProjectName", Some("After")));
+    assert_eq!((&*after_fill[0].source.full_name, &after_fill[0].source.value), ("ProjectName", &FieldValue::Text("After".to_owned())));
     let interactive_pdf = lopdf::Document::load_mem(interactive.bytes())?;
     let field_tree = interactive_pdf.catalog()?.get_deref(ACRO_FORM, &interactive_pdf)?.as_dict()?;
     let field = interactive_pdf.dereference(&field_tree.get(b"Fields")?.as_array()?[0])?.1.as_dict()?;
     assert_eq!(lopdf::decode_text_string(field.get(b"V")?)?, "After");
 
     let flattened = fill(&doc, [("ProjectName", FormFieldValue::Text("Locked".to_owned()))], Finish::Flattened)?;
-    assert_eq!(form_fields(&flattened)?.len(), 0, "flattened form leaves zero interactive fields");
+    assert_eq!(forms::read(&flattened)?.len(), 0, "flattened form leaves zero interactive fields");
     let structure = flattened.structure()?;
     let page = structure.page_iter().next().ok_or(Location::caller())?;
     let page_ops = structure.get_and_decode_page_content(page)?.operations;
@@ -192,8 +183,8 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
     let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(appearances, [b"Locked".as_slice()], "flattened page operators: {page_ops:?}, invoked forms: {invoked:?}");
     let raster = raster(72.0)?;
-    let pixels = render(&flattened, 0, &raster)?;
-    let source = render(&doc, 0, &raster)?;
+    let pixels = Renderer::new(&flattened, &raster)?.render(0, None)?.image;
+    let source = Renderer::new(&doc, &raster)?.render(0, None)?.image;
     assert_ne!(pixels, source, "flattened text appearance must be painted onto the page");
 
     let credentials = self_signed_credentials()?;
@@ -205,73 +196,51 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
     Ok(())
 }
 
-// --- [OVERLAYS]
-
-#[test]
-fn overlay_respects_user_unit_scaling() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [100.0; 2], [b"0 0 0 rg 10 50 40 40 re f"], |_, page| {
-        page.user_unit(2.0);
-    })?;
-    pdf.catalog(ids.bump()).pages(tree);
-    let scaled_doc = Document::new(pdf.finish(), None)?;
-
-    let overlaid = overlay(&scaled_doc, &scaled_doc, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
-    let (width, height) = overlaid.page(0)?.render_dimensions();
-    assert_abs_diff_eq!(width, 200.0, epsilon = 1.0e-4);
-    assert_abs_diff_eq!(height, 200.0, epsilon = 1.0e-4);
-    let image = render(&overlaid, 0, &raster(72.0)?)?;
-    assert_eq!(image.dimensions(), (200, 200));
-    assert_eq!(image.get_pixel(75, 75).0, [0, 0, 0, 255]);
-    assert_eq!(image.get_pixel(110, 75).0, [255, 255, 255, 255]);
-    Ok(())
-}
-
-#[test]
-fn overlay_separates_differences_by_color_and_darkens_matching_geometry() -> Result<(), Failure> {
-    let options = base_options()?;
-    let common = rect_fill(Rect::new(10.0, 10.0, 40.0, 40.0), [0.0; 3])?;
-    let [earlier, later] = [10.0, 55.0].try_map(|y| {
-        let distinct = rect_fill(Rect::new(55.0, y, 85.0, y + 30.0), [0.0; 3])?;
-        let page = simple_page(Size::new(100.0, 100.0), vec![Layer { name: Arc::from("L"), elements: vec![common.clone(), distinct], .. }])?;
-        Ok::<_, Failure>(author([page], options)?)
-    })?;
-
-    let overlaid = overlay(&earlier, &later, [(0, 0)], [OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])])?;
-    let image = render(&overlaid, 0, &raster(72.0)?)?;
-
-    let overlap = image.get_pixel(25, 25);
-    assert!(overlap[0] < 30 && overlap[1] < 30 && overlap[2] < 30, "overlapping red*blue multiplies to dark: {overlap:?}");
-    let earlier_only = image.get_pixel(70, 25);
-    assert!(earlier_only[0] > 200 && earlier_only[2] < 30, "earlier-only shape renders red: {earlier_only:?}");
-    let later_only = image.get_pixel(70, 70);
-    assert!(later_only[2] > 200 && later_only[0] < 30, "later-only shape renders blue: {later_only:?}");
-    let bare = image.get_pixel(5, 95);
-    assert!(bare[0] > 240 && bare[1] > 240 && bare[2] > 240, "untouched paper remains white: {bare:?}");
-    Ok(())
-}
-
 // --- [REDACTION]
 
 #[test]
-fn redact_paints_redacted_region_and_refuses_out_of_bounds_page() -> Result<(), Failure> {
+fn intersecting_forms_require_explicit_image_only_redaction() -> Result<(), Failure> {
     let layer = filled_layer("Content".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), [0.9, 0.1, 0.1]), (Rect::new(60.0, 60.0, 90.0, 90.0), [0.1, 0.1, 0.9])])?;
     let page = simple_page(Size::new(100.0, 100.0), vec![layer])?;
     let doc = author(&[page], base_options()?)?;
 
-    let (redacted, report) = redact(&doc, [Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) }], RedactionOptions::default())?;
-    assert_eq!(report.regions, 1);
-    let rendered = render(&redacted, 0, &raster(72.0)?)?;
+    let selected = Redaction { page: 0, area: Rect::new(5.0, 5.0, 45.0, 45.0), fill: Some(OpaqueColor::new([0.0, 0.0, 0.0])) };
+    assert_matches!(apply(&doc, [selected], RedactionOptions::default()), Err(PdfError::Engine(pdf_oxide::Error::Unsupported(_))));
+    let redacted = image_only(&doc, [selected], &raster(144.0)?)?;
+    assert_eq!(redacted.structure()?.revision_count(), 1);
+    assert_eq!(rasm_pdf::layers::groups(&redacted)?.len(), 0);
+    let rendered = Renderer::new(&redacted, &raster(72.0)?)?.render(0, None)?.image;
     let inside = rendered.get_pixel(25, 25);
     assert!(inside[0] < 20 && inside[1] < 20 && inside[2] < 20, "redacted region filled black: {inside:?}");
     let outside = rendered.get_pixel(75, 75);
     assert!(outside[2] > 180 && outside[0] < 60, "unredacted blue square preserved: {outside:?}");
 
     assert_matches!(
-        redact(&doc, [Redaction { page: 4, area: Rect::new(0.0, 0.0, 10.0, 10.0), fill: None }], RedactionOptions::default()),
+        apply(&doc, [Redaction { page: 4, area: Rect::new(0.0, 0.0, 10.0, 10.0), fill: None }], RedactionOptions::default()),
         Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(4), PdfError::Page { index: 4, count: 1 }))
     );
+    Ok(())
+}
+
+#[test]
+fn image_only_consumes_pending_marks_and_omits_prior_revisions() -> Result<(), Failure> {
+    let source = raw_pdf([b"1 0 0 rg 5 5 100 80 re f", b"BT /F1 12 Tf 15 20 Td (Private) Tj ET"])?;
+    let (marked, ()) = source.revise(|prior, changed| {
+        let id = prior.page_iter().next().ok_or(lopdf::Error::ObjectIdMismatch)?;
+        let mut page = prior.get_dictionary(id)?.clone();
+        let mark = changed.try_add_object(lopdf::dictionary! { "Type" => "Annot", "Subtype" => "Redact", "Rect" => vec![20.into(), 30.into(), 60.into(), 50.into()] })?;
+        page.set("Annots", vec![Object::Reference(mark)]);
+        changed.set_object(id, page);
+        Ok(())
+    })?;
+    let redacted = image_only(&marked, [Redaction { page: 1, area: Rect::new(10.0, 50.0, 120.0, 100.0), fill: None }], &raster(72.0)?)?;
+    assert_eq!(redacted.page_count(), 2);
+    assert_eq!(redacted.structure()?.revision_count(), 1);
+    assert_eq!(redacted.engine()?.extract_text(1)?.trim(), "");
+    assert!(!redacted.bytes().windows(7).any(|bytes| bytes == b"Private"));
+    let image = Renderer::new(&redacted, &raster(72.0)?)?.render(0, None)?.image;
+    assert_eq!(image.get_pixel(25, 65).0, [0, 0, 0, 255]);
+    assert_eq!(image.get_pixel(25, 25).0, [255, 0, 0, 255]);
     Ok(())
 }
 
@@ -286,7 +255,7 @@ fn redact_removes_text_from_content_not_only_from_view() -> Result<(), Failure> 
     }
 
     let source = raw_pdf([b"BT /F1 12 Tf 20 70 Td (CONFIDENTIAL) Tj ET BT /F1 12 Tf 20 20 Td (RETAINED) Tj ET"])?;
-    let (redacted, report) = redact(&source, [Redaction { page: 0, area: Rect::new(10.0, 15.0, 180.0, 40.0), fill: None }], RedactionOptions::default())?;
+    let (redacted, report) = apply(&source, [Redaction { page: 0, area: Rect::new(10.0, 15.0, 180.0, 40.0), fill: None }], RedactionOptions::default())?;
     assert_eq!(report.glyphs_removed, 12);
     let engine = pdf_oxide::PdfDocument::from_bytes(redacted.bytes().to_vec())?;
     assert_eq!(engine.extract_text(0)?.trim(), "RETAINED");
@@ -314,8 +283,7 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
     let credentials = self_signed_credentials()?;
 
     let signed_once = sign(&doc, &credentials, SignOptions::default(), &Level::Basic)?;
-    let mut engine_1 = pdf_oxide::PdfDocument::from_bytes(signed_once.bytes().to_vec())?;
-    let first = enumerate_signatures(&mut engine_1)?;
+    let first = enumerate_signatures(&signed_once.engine()?)?;
     let [signature] = first.as_array::<1>().ok_or(Location::caller())?;
     let range = signature.byte_range().as_array::<4>().ok_or(Location::caller())?;
     let data = ByteRangeCalculator::extract_signed_bytes(signed_once.bytes(), range)?;
@@ -324,8 +292,7 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
     assert_valid_detached_signature(signature.contents().ok_or(Location::caller())?, &data)?;
 
     let signed_twice = sign(&signed_once, &credentials, SignOptions::default(), &Level::Basic)?;
-    let mut engine_2 = pdf_oxide::PdfDocument::from_bytes(signed_twice.bytes().to_vec())?;
-    let both = enumerate_signatures(&mut engine_2)?;
+    let both = enumerate_signatures(&signed_twice.engine()?)?;
     assert_eq!(both.len(), 2);
     assert_eq!(both[0].contents(), signature.contents());
     assert_eq!(both[0].byte_range(), signature.byte_range());
@@ -347,9 +314,8 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
         .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(names, ["Signature1", "Signature2"]);
 
-    let mut rng = StdRng::seed_from_u64(99);
     let config = EncryptionConfig::new("user", "owner").with_algorithm(EncryptionAlgorithm::Aes256);
-    let encrypted_bytes = doc.save(SaveOptions { incremental: false, encryption: Some(config), ..SaveOptions::default() }, &mut rng)?;
+    let encrypted_bytes = doc.save(SaveOptions { incremental: false, encryption: Some(config), ..SaveOptions::default() })?;
     let encrypted_doc = Document::new(encrypted_bytes, Some(&SecretString::from("user")))?;
     assert_matches!(sign(&encrypted_doc, &credentials, SignOptions::default(), &Level::Basic), Err(PdfError::Encrypted));
     Ok(())
@@ -381,8 +347,7 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
         };
 
         let stamped = sign(&doc, &credentials, SignOptions::default(), &Level::Timestamp(authority("valid")?))?;
-        let mut engine = pdf_oxide::PdfDocument::from_bytes(stamped.bytes().to_vec())?;
-        let signatures = enumerate_signatures(&mut engine)?;
+        let signatures = enumerate_signatures(&stamped.engine()?)?;
         let [signature] = signatures.as_array::<1>().ok_or(Location::caller())?;
         assert_eq!(classify_pades_level(signature, None), PadesLevel::BT);
         let contents = signature.contents().ok_or(Location::caller())?;

@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Use when Swift code misbehaves at runtime and its cause is unproven (trap, crash with no message, thrown error, hung task, deadlock, data race, executor violation, leak, wrong value, failure of optimized builds alone, failing or crashing test), covering launches without a window, LLDB on Swift values and tasks, runtime flags, sanitizer runs, crash reports, memory graphs, Instruments traces, optimizer bisection, and compiler crashes"
+description: "Use when diagnosing Swift compiler crashes or runtime failures, covering LLDB, crash reports, task hangs, races, memory, sanitizers, Instruments, and optimization"
 ---
 
 # [SWIFT_DEBUGGING]
@@ -185,14 +185,18 @@ tail -n +2 <report>.ips | jq -cr '{asi, exception, termination}, (.threads[] | s
 - Debug builds add one at each write of `[Handler]` or `inout T` as well, so hold a closure in a `struct` property (`Mutex<State>`), which adds none
 - Released objects take the thread sanitizer first, then `references/interoperability.md` for `Unmanaged` and Core Foundation references
 
-Stripped apps print offsets in place of names, which the dSYM of the same link turns into lines with their inlined checks. Reports hold offsets in decimal and `atos` reads hexadecimal:
+Take `$uuid` from the matching slice in `xcrun dwarfdump --uuid "$dsym"`. Walk the crashed thread in `$report` in frame order. Each frame’s `imageIndex` selects its binary in the `.ips` report’s `usedImages`.
 
 ```bash
-tail -n +2 <report>.ips | jq '.threads[] | select(.triggered).frames[] | select(.imageIndex == 0).imageOffset' \
-    | xargs printf '0x%x\n' | xcrun atos -o <dSYM> -arch arm64 -i -offset
+jq -r --arg uuid "$uuid" '
+    .usedImages as $images
+    | [.threads[]? | select(.triggered).frames[]
+       | select(($images[.imageIndex].uuid | strings | ascii_downcase) == ($uuid | ascii_downcase))]
+    | select(length > 0) | [$images[.[0].imageIndex].arch, .[].imageOffset] | @tsv' "$report" |
+    (read -ra frames && printf '0x%x\n' "${frames[@]:1}" | xcrun atos -o "$dsym" -arch "${frames[0]}" -i -offset)
 ```
 
-- `xcrun dwarfdump --uuid <binary> <dSYM>` prints one UUID for both files of a link, and `imageIndex` counts images in `usedImages`
+- `atos -offset` takes hexadecimal image offsets. `-i` includes inlined calls
 - `target symbols add <dSYM>` in LLDB binds breakpoints left `pending` by a binary with no debug information
 - Process names keep 25 reports, then macOS logs `not saved because the limit of 25 logs has been reached` and drops each new one
 - Deleted reports still count toward that limit, so run a copy of the binary under another name
@@ -288,15 +292,17 @@ xcrun lldb --batch -p <pid> -o 'language swift task info <address>' -o 'language
 
 | [INDEX] | [TOP_FRAME_OR_FLAG]                                  | [WAITS_FOR]                                                    |
 | :-----: | :--------------------------------------------------- | :------------------------------------------------------------- |
-|  [01]   | `withCheckedContinuation...`, or waiter if optimized | `resume` that no code path reaches, its waiter one frame below |
-|  [02]   | `withUnsafeContinuation` in `libswift_Concurrency`   | Element or `finish()` of an `AsyncStream`                      |
+|  [01]   | `withContinuation` or `withCheckedContinuation`       | Completion or cancellation path that owns the next `resume`    |
+|  [02]   | `withUnsafeContinuation` in `libswift_Concurrency`   | Callback, stream element or stream termination                 |
 |  [03]   | `task_future_wait_resume_adapter` as resume function | Value of another task or `async let`                           |
 |  [04]   | `task_group_wait_resume_adapter` as resume function  | Child task listed under it                                     |
 |  [05]   | Flag `enqueued`                                      | Executor, its `job queue` under `ACTORS` for a default actor   |
 |  [06]   | `Task<>._sleep`                                      | Clock                                                          |
 
-- Checked continuations print `SWIFT TASK CONTINUATION MISUSE: <function> leaked its continuation` once released, and nothing while stored
-- Unsafe continuations print nothing when leaked, and a second `resume` ends in 138, 139, or 134 at once or inside the task's next job
+- Destroying an unresumed `Continuation` traps. Storing it can leave the waiter suspended indefinitely
+- Trace which completion or cancellation path claims the continuation with `take()` under the lock and resumes it after unlocking
+- Dropping the last copy of an unresumed `CheckedContinuation` logs `SWIFT TASK CONTINUATION MISUSE: <function> leaked its continuation`
+- `UnsafeContinuation` has no leak diagnostic. A second `resume` is undefined behavior and can crash in a later job
 - `SWIFT_DEBUG_VALIDATE_UNCHECKED_CONTINUATIONS=YES` ends that `resume` in `Resuming continuation for task <address> that is not awaited`
 - Names from `Task(name:)` and `addTask(name:)` alone tell tasks of one function apart
 
@@ -329,9 +335,9 @@ Each report prints its call and stack, then the program continues and exits with
 
 ## [10]-[SANITIZERS]
 
-Sanitizers prove each defect they report and nothing about paths a run skipped, and they change timing, so reproduce without one first:
+Reproduce the symptom before enabling a sanitizer. Instrumentation changes timing and covers only executed paths. For a race report, read both access stacks and establish how the program orders the accesses.
 
-| [INDEX] | [SANITIZER] | [SWIFTPM]              | [XCODEBUILD]                            | [PROVES]                                                |
+| [INDEX] | [SANITIZER] | [SWIFTPM]              | [XCODEBUILD]                            | [REPORTS]                                               |
 | :-----: | :---------- | :--------------------- | :-------------------------------------- | :------------------------------------------------------ |
 |  [01]   | Thread      | `--sanitize=thread`    | `-enableThreadSanitizer YES`            | Unordered accesses to one address, with both stacks     |
 |  [02]   | Address     | `--sanitize=address`   | `-enableAddressSanitizer YES`           | Use after free, overflow, double free, allocation stack |
@@ -348,11 +354,11 @@ xcodebuild test -workspace <workspace> -scheme <Package>-Package -enableThreadSa
 - `$AGENT` loads it from `DYLD_INSERT_LIBRARIES="$(xcrun clang --print-file-name=libclang_rt.tsan_osx_dynamic.dylib)"`, or `asan` in that name
 - Sessions stop at each report (`Swift access race detected`, `Use of deallocated memory`), and `thread info -s` prints it as JSON
 
-Thread reports cover `nonisolated(unsafe)`, `@unchecked Sendable`, and C code, as the compiler checks the rest, and have known errors:
-- False report: a queue callback writes memory and then calls `resume()`, and the awaiting task's read can report in spite of their order
-- Missed race: a plain flag polled in a loop reports in a debug build alone, as instrumented `-O` code ends that loop with no report
-- Missed deadlock: `Mutex` values locked in opposite orders print nothing
-- Logic races (actor reentrancy, a check and an update under separate locks) hold no unordered access, so no report covers them
+Trace shared state behind `nonisolated(unsafe)`, `@unchecked Sendable` and C interfaces. Thread Sanitizer can miss synchronization or the conflicting accesses themselves.
+
+- For a callback write and a waiter’s read, trace the write through `resume()` to the read. The tool can miss that ordering
+- Optimization can remove repeated reads of a polled flag. Reproduce the race in a debug build
+- Inspect lock order separately for deadlocks. Actor reentrancy and updates under separate locks can violate invariants without a data race
 
 Address runs miss these until asked:
 - Pointer that left `withUnsafeMutablePointer(to:)` reads a dead stack slot, reported under `ASAN_OPTIONS=detect_stack_use_after_return=1`

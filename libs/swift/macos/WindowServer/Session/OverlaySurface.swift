@@ -50,7 +50,7 @@ public enum OverlayCapability: CaseIterable, Sendable {
         frame: CGRect, connectionID: Int32? = nil, backingScale: CGFloat = 2, ignoreForScreenCapture: Bool = true, tags: WindowTags = [.floating, .ignoreEvents],
         colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
     ) throws(WindowServerError) {
-        let connection = try SkyLightRegistry.connectionID(connectionID)
+        let connection = try ServerTransport.connectionID(connectionID)
         let (create, release) =
             switch (unsafe SLSNewWindow, SLSReleaseWindow) {
             case (let create?, let release?): unsafe (create, release)
@@ -74,14 +74,17 @@ public enum OverlayCapability: CaseIterable, Sendable {
             case nil: ()
             }
         }
-        let region = try SkyLightRegistry.region(frame)
+        let region = try WindowTransaction.region(frame)
         let status = unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &window)
         try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status)
         try WindowServerError.check(withUnsafePointer(to: tags.rawValue) { bits in unsafe SLSSetWindowTags?(connection, window, bits, Int32(UInt64.bitWidth)) } ?? .notImplemented)
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
-        _ = SkyLightRegistry.ignoreCapture(ignoreForScreenCapture, of: window, on: connection)
+        switch ignoreForScreenCapture {
+        case true: try WindowServerError.check(ServerTransport.ignoreCapture(true, of: window, on: connection))
+        case false: ()
+        }
         (self.windowID, self.connectionID, self.frame, self.layer, self.context) = (window, connection, frame, layer, context)
         releaseWindow = release
         pendingContext = nil
@@ -103,10 +106,10 @@ public enum OverlayCapability: CaseIterable, Sendable {
         }
     }
 
-    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID)) }
+    public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(ServerTransport.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
     public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        try SkyLightRegistry.commit(operations, on: connectionID, synchronous: synchronous)
+        try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
     }
 }
 
@@ -135,11 +138,11 @@ extension CALayer {
 }
 
 extension CATransaction {
-    static func withoutActions(_ change: () -> Void) {
+    static func withoutActions<Value>(_ change: () -> Value) -> Value {
         begin()
         setDisableActions(true)
-        change()
-        commit()
+        defer { commit() }
+        return change()
     }
 }
 

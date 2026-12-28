@@ -1,26 +1,32 @@
-use core::borrow::Borrow;
-use core::{convert, iter};
+use core::convert;
+use core::hash::Hash;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, NAME, OC, OCG, OCGS, OCPROPERTIES, OFF, ON, ORDER, PRINT, PRINT_STATE, PROPERTIES, ROOT, TYPE, USAGE, VIEW, VIEW_STATE};
-use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, Itertools as _};
-use lopdf::content::{Content, Operation};
-use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary, text_string};
+use hayro_syntax::object::dict::keys::{AS, BASE_STATE, D, EXPORT, EXPORT_STATE, INTENT, NAME, OCGS, OCPROPERTIES, OFF, ON, PRINT, PRINT_STATE, UNCHANGED, USAGE, VIEW, VIEW_STATE};
+use itertools::Itertools as _;
+use lopdf::{Dictionary, Object, ObjectId, decode_text_string};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
-use pdf_oxide::compliance::{PdfAPart, PdfUaLevel};
 use rasm_drawing::Visibility;
 use validated::Validated;
 
-use crate::conformance::{self, Standard};
-use crate::objects::{entry, page_content, resolved};
-use crate::{Document, PdfError, Refusal, Subject};
+use crate::objects::{entry, nested, resolved};
+use crate::{Document, PdfError, Subject};
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+mod catalog;
+mod membership;
+pub(crate) mod selection;
+mod session;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CATEGORY: &[u8] = b"Category";
+const CONFIGS: &[u8] = b"Configs";
 const EVENT: &[u8] = b"Event";
+const RADIO_GROUPS: &[u8] = b"RBGroups";
+const ALL_INTENTS: &[u8] = b"All";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,75 +37,97 @@ pub struct Group {
     pub view: Visibility,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Event {
+    View,
+    Print,
+    Export,
+}
+
+impl Event {
+    const fn keys(self) -> [&'static [u8]; 2] {
+        match self {
+            Self::View => [VIEW, VIEW_STATE],
+            Self::Print => [PRINT, PRINT_STATE],
+            Self::Export => [EXPORT, EXPORT_STATE],
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CONFIGURATION]
+
+fn initial<T>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility>
+where T: Eq + Hash {
+    match base {
+        _ if off.contains(id) => Some(Visibility::Hidden),
+        _ if on.contains(id) => Some(Visibility::Visible),
+        OFF => Some(Visibility::Hidden),
+        UNCHANGED => None,
+        _ => Some(Visibility::Visible),
+    }
+}
+
+fn shares_intent(selected: &[impl AsRef<[u8]>], group: &[impl AsRef<[u8]>]) -> bool {
+    selected.iter().any(|intent| intent.as_ref() == ALL_INTENTS || group.iter().any(|candidate| candidate.as_ref() == ALL_INTENTS || candidate.as_ref() == intent.as_ref()))
+}
+
+fn intents<'structure>(structure: &'structure lopdf::Document, owner: &'structure Dictionary) -> Result<Vec<&'structure [u8]>, lopdf::Error> {
+    match entry(structure, owner, INTENT)? {
+        None => Ok(vec![VIEW]),
+        Some(Object::Name(name)) => Ok(vec![name]),
+        Some(held) => held.as_array()?.iter().map(|item| resolved(structure, item)?.as_name()).collect(),
+    }
+}
+
+fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf::Error> { nested(structure, structure.catalog()?, &[OCPROPERTIES]) }
+
+fn configuration<'structure>(structure: &'structure lopdf::Document, properties: &'structure Dictionary, index: usize) -> Result<Option<&'structure Dictionary>, lopdf::Error> {
+    match index {
+        0 => nested(structure, properties, &[D]),
+        index => listed(structure, properties, CONFIGS)?.and_then(|entries| entries.get(index - 1)).map(|object| resolved(structure, object)?.as_dict()).transpose(),
+    }
+}
 
 // --- [READING]
 
 pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> { document.structure().and_then(entries) }
 
+pub(crate) fn identifiers(structure: &lopdf::Document) -> Result<impl Iterator<Item = Result<ObjectId, lopdf::Error>>, lopdf::Error> {
+    let groups = properties(structure)?.map(|properties| listed(structure, properties, OCGS)).transpose()?.flatten();
+    Ok(groups.into_iter().flatten().map(Object::as_reference))
+}
+
 pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Group)>, PdfError> {
     let absent = Dictionary::new();
-    let properties = crate::objects::nested(structure, structure.catalog()?, &[OCPROPERTIES])?.unwrap_or(&absent);
-    let configuration = crate::objects::nested(structure, properties, &[D])?.unwrap_or(&absent);
-    let listed = |parent: &Dictionary, key: &[u8]| entry(structure, parent, key)?.map(|object| object.as_array()?.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>()).transpose();
-
-    let scope = |application: &Dictionary| -> Result<_, lopdf::Error> {
-        let event = application.get_deref(EVENT, structure)?.as_name()?;
-        let categories = application.get_deref(CATEGORY, structure)?.as_array()?;
-        let declared = categories.iter().map(|category| resolved(structure, category)?.as_name()).process_results(|mut categories| categories.any(|category| category == event))?;
-        match [VIEW, PRINT].into_iter().find(|&category| category == event && declared) {
-            Some(category) => Ok(Some((category, listed(application, OCGS)?))),
-            None => Ok(None),
-        }
-    };
-    let applied = || {
-        let mut governed = HashMap::<_, Option<HashSet<_>>>::new();
-        applications(structure, configuration)?.map(|application| application.and_then(scope)).filter_map(Result::transpose).try_for_each(|selection| {
-            let (event, groups) = selection?;
-            let current = governed.entry(event).or_insert_with(|| Some(HashSet::new()));
-            *current = current.take().zip(groups).map(|(mut existing, added)| {
-                existing.extend(added);
-                existing
-            });
-            Ok::<_, lopdf::Error>(())
-        })?;
-        Ok::<_, lopdf::Error>(governed)
-    };
-
-    let (on, off, governed) = Validated::from(listed(configuration, ON))
-        .map3(Validated::from(listed(configuration, OFF)), Validated::from(applied()), |on, off, governed| (on.unwrap_or_default(), off.unwrap_or_default(), governed))
+    let configuration = properties(structure)?.map(|properties| configuration(structure, properties, 0)).transpose()?.flatten().unwrap_or(&absent);
+    let indexed = |key| listed(structure, configuration, key)?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>();
+    let (on, off, governed) = Validated::from(indexed(ON).map_err(PdfError::from))
+        .map3(Validated::from(indexed(OFF).map_err(PdfError::from)), Validated::from(usage_groups(structure, configuration)), |on, off, governed| (on, off, governed))
         .map_err(Subject::Configuration.located())
         .ok()?;
-    let decoded = |state: &Object| {
-        state.as_name().map(|name| match name {
-            OFF => Visibility::Hidden,
-            _ => Visibility::Visible,
-        })
-    };
-    let (base, flipped, overridden) = match entry(structure, configuration, BASE_STATE)?.map(decoded).transpose()? {
-        Some(Visibility::Hidden) => (Visibility::Hidden, Visibility::Visible, on),
-        Some(Visibility::Visible) | None => (Visibility::Visible, Visibility::Hidden, off),
-    };
-    let stated = |id, ocg: &Dictionary, category: &[u8], key: &[u8]| {
-        let selected = governed.get(category).is_some_and(|targets| targets.as_ref().is_none_or(|targets| targets.contains(&id)));
-        let usage = selected.then(|| crate::objects::nested(structure, ocg, &[USAGE, category])).transpose()?.flatten();
-        usage.and_then(|usage| entry(structure, usage, key).transpose()).map(|state| state.and_then(decoded)).transpose()
-    };
-
-    entry(structure, properties, OCGS)?
-        .map(Object::as_array)
-        .transpose()?
-        .into_iter()
-        .flatten()
-        .map(|reference| {
-            let id = reference.as_reference().map_err(NEVec::new)?;
+    let base = entry(structure, configuration, BASE_STATE)?.map(Object::as_name).transpose()?.unwrap_or(ON);
+    let selected = intents(structure, configuration)?;
+    identifiers(structure)?
+        .map(|id| {
+            let id = id.map_err(NEVec::new)?;
             let ocg = structure.get_dictionary(id).map_err(NEVec::new)?;
-            Validated::from(ocg.get_deref(NAME, structure).and_then(decode_text_string))
-                .map3(Validated::from(stated(id, ocg, VIEW, VIEW_STATE)), Validated::from(stated(id, ocg, PRINT, PRINT_STATE)), |name, view, print| {
-                    let view = view.or(overridden.contains(&id).then_some(flipped)).unwrap_or(base);
-                    (id, Group { name: Arc::from(name), print: print.unwrap_or(view), view })
+            let name = ocg.get_deref(NAME, structure).and_then(decode_text_string).map(Arc::from).map_err(NEVec::new)?;
+            let group = intents(structure, ocg).map_err(NEVec::new)?;
+            let (view, print) = shares_intent(&selected, &group)
+                .then(|| {
+                    let usage = |event| Validated::from(usage_visibility(structure, id, ocg, &governed, event));
+                    usage(Event::View)
+                        .map2(usage(Event::Print), |view, print| {
+                            let view = view.or(initial(&id, base, &on, &off)).unwrap_or(Visibility::Visible);
+                            (view, print.unwrap_or(view))
+                        })
+                        .ok()
                 })
-                .ok()
+                .transpose()?
+                .unwrap_or((Visibility::Visible, Visibility::Visible));
+            Ok((id, Group { name, print, view }))
         })
         .enumerate()
         .map(|(index, read)| read.map_err(Subject::Group(index).located()))
@@ -108,135 +136,58 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))
 }
 
-// --- [WRITING]
-
-pub fn set<I>(document: &Document, application: &str, groups: I) -> Result<Document, PdfError>
-where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
-    let prior = document.structure()?;
-    let mut held = entries(prior)?.into_iter().collect::<IndexMap<_, _>>();
-    groups.into_iter().try_for_each(|requested| {
-        let (id, group) = requested.borrow();
-        held.get_mut(id).ok_or(PdfError::Group(*id)).map(|current| current.clone_from(group))
-    })?;
-    let ocgs = held.into_iter().collect::<Vec<_>>();
-    match &ocgs {
-        [] => Ok(document.clone()),
-        ocgs => {
-            let edits = edits(prior, ocgs, application)?;
-            document.revised(prior, edits)
-        }
-    }
+fn listed<'structure>(structure: &'structure lopdf::Document, parent: &'structure Dictionary, key: &[u8]) -> Result<Option<&'structure [Object]>, lopdf::Error> {
+    entry(structure, parent, key)?.map(|object| object.as_array().map(Vec::as_slice)).transpose()
 }
 
-pub(crate) fn bind(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: &[Vec<Group>], application: &str) -> Result<(), PdfError> {
-    let registered = pages.iter().flatten().collect::<IndexSet<_>>();
-    let ocgs = registered.iter().map(|&group| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
-    apply(structure, &ocgs, application)?;
-
-    iter::zip(sheets, pages).filter(|(_, layers)| !layers.is_empty()).try_for_each(|(&page, layers)| {
-        let bound = layers.iter().filter_map(|group| registered.get_index_of(group)).map(|index| ocgs[index].0).map(|id| (format!("oc{}", id.0), id));
-        let mut pending = bound.clone().peekable();
-        let content = page_content(structure, page)?.unwrap_or_default();
-        let tag = |operation: Operation| match pending.next_if(|_| operation.operator == "Do") {
-            Some((name, _)) => Either::Left([Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::from(name)]), operation, Operation::new("EMC", Vec::new())].into_iter()),
-            None => Either::Right(iter::once(operation)),
-        };
-        let operations = Content::decode_iter(&content).process_results(|operations| operations.flat_map(tag).collect::<Vec<_>>())?;
-        structure.change_page_content(page, Content { operations }.encode()?)?;
-        let properties = structure.get_or_create_resources(page)?.as_dict_mut()?.as_hashmap_mut().entry(PROPERTIES.to_vec()).or_insert_with(|| Object::Dictionary(Dictionary::new())).as_dict_mut()?;
-        properties.as_hashmap_mut().extend(bound.map(|(name, id)| (name.into_bytes(), Object::Reference(id))));
-        Ok(())
-    })
-}
-
-pub(crate) fn apply(structure: &mut lopdf::Document, ocgs: &[(ObjectId, Group)], application: &str) -> Result<(), PdfError> {
-    let updates = edits(structure, ocgs, application)?;
-    structure.objects.extend(updates);
-    Ok(())
-}
-
-fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &str) -> Result<impl Iterator<Item = (ObjectId, Object)> + use<>, PdfError> {
-    let forbids = conformance::declared(structure)?.0.iter().any(|standard| match standard {
-        Standard::Archival(level) => match level.part() {
-            PdfAPart::Part1 | PdfAPart::Part2 | PdfAPart::Part3 => true,
+fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Result<HashMap<Event, Option<HashSet<ObjectId>>>, PdfError> {
+    let scope = |application: &Dictionary| {
+        let event = application.get_deref(EVENT, structure)?.as_name()?;
+        let categories = application.get_deref(CATEGORY, structure)?.as_array()?;
+        let declared = categories.iter().map(|category| resolved(structure, category)?.as_name()).process_results(|mut categories| categories.any(|category| category == event))?;
+        [Event::View, Event::Print, Event::Export]
+            .into_iter()
+            .find(|category| category.keys()[0] == event && declared)
+            .map(|category| {
+                let targets = listed(structure, application, OCGS)?.map(|groups| groups.iter().map(Object::as_reference).collect::<Result<HashSet<_>, _>>()).transpose()?;
+                Ok((category, targets))
+            })
+            .transpose()
+    };
+    let mut governed = HashMap::<_, Option<HashSet<_>>>::new();
+    let automatic = entry(structure, configuration, AS)?.is_some() && catalog::configuration_policy(structure, None)?.0;
+    automatic.then(|| applications(structure, configuration)).transpose()?.into_iter().flatten().map(|application| application.and_then(scope)).filter_map(Result::transpose).try_for_each(
+        |selection| {
+            let (event, groups) = selection?;
+            let current = governed.entry(event).or_insert_with(|| Some(HashSet::new()));
+            *current = current.take().zip(groups).map(|(mut existing, added)| {
+                existing.extend(added);
+                existing
+            });
+            Ok::<_, lopdf::Error>(())
         },
-        Standard::Accessibility(PdfUaLevel::Ua1 | PdfUaLevel::Ua2) => true,
-        Standard::Press(_) => false,
-    });
-    let split = ocgs.iter().find(|(_, group)| group.print != group.view);
-    split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: group.name.clone(), refusal: Refusal::Usage }))?;
+    )?;
+    Ok(governed)
+}
 
-    let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::objects::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
-    let updated = ocgs
-        .iter()
-        .map(|(id, group)| {
-            let reference = Object::Reference(*id);
-            let (resolved, object) = structure.dereference(&reference)?;
-            let mut ocg = object.as_dict()?.clone();
-            let mut usage = subdictionary(structure, &ocg, USAGE)?;
-            [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
-                let state = match visibility {
-                    Visibility::Visible => ON,
-                    Visibility::Hidden => OFF,
-                };
-                let mut stated = subdictionary(structure, &usage, category)?;
-                stated.set(key, Object::Name(state.to_vec()));
-                usage.set(category, stated);
-                Ok::<_, lopdf::Error>(())
-            })?;
-            ocg.set(NAME, text_string(&group.name));
-            ocg.set(USAGE, usage);
-            Ok::<_, lopdf::Error>((resolved.unwrap_or(*id), Object::Dictionary(ocg)))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let all = ocgs.iter().map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
-    let shown = |visibility: Visibility| ocgs.iter().filter(|(_, group)| group.view == visibility).map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
-    let root = structure.trailer.get(ROOT)?;
-    let (id, catalog) = structure.dereference(root)?;
-    let mut catalog = catalog.as_dict()?.clone();
-    let mut properties = subdictionary(structure, &catalog, OCPROPERTIES)?;
-    let mut configuration = subdictionary(structure, &properties, D)?;
-
-    let usage = (!forbids)
-        .then(|| applications(structure, &configuration))
-        .transpose()?
-        .into_iter()
-        .flatten()
-        .map(|usage| {
-            let usage = usage?;
-            let event = usage.get_deref(EVENT, structure)?.as_name()?;
-            let stated = usage.get_deref(CATEGORY, structure)?.as_array()?.iter();
-            let categories = stated.filter(|category| !category.as_name().is_ok_and(|name| name == event && [VIEW, PRINT].contains(&name))).cloned().collect::<Vec<_>>();
-            Ok::<_, lopdf::Error>((!categories.is_empty()).then(|| {
-                let mut kept = usage.clone();
-                kept.set(CATEGORY, categories);
-                Object::Dictionary(kept)
-            }))
-        })
-        .filter_map(Result::transpose)
-        .chain(
-            split
-                .into_iter()
-                .flat_map(|_| [VIEW, PRINT])
-                .map(|event| Ok(Object::from(dictionary! { EVENT => Object::Name(event.to_vec()), CATEGORY => vec![Object::Name(event.to_vec())], OCGS => all.clone() }))),
-        )
-        .collect::<Result<Vec<_>, _>>()?;
-
-    configuration.set(ON, shown(Visibility::Visible));
-    configuration.set(OFF, shown(Visibility::Hidden));
-    configuration.as_hashmap_mut().entry(NAME.to_vec()).or_insert_with(|| text_string(application));
-    configuration.as_hashmap_mut().entry(ORDER.to_vec()).or_insert_with(|| Object::Array(all.clone()));
-    match usage {
-        [] => drop(configuration.remove(AS)),
-        usage => configuration.set(AS, usage),
-    }
-    properties.set(OCGS, all);
-    properties.set(D, configuration);
-    catalog.set(OCPROPERTIES, properties);
-    Ok(updated.into_iter().chain(iter::once((id.unwrap_or(root.as_reference()?), Object::Dictionary(catalog)))))
+fn usage_visibility(structure: &lopdf::Document, id: ObjectId, group: &Dictionary, governed: &HashMap<Event, Option<HashSet<ObjectId>>>, event: Event) -> Result<Option<Visibility>, lopdf::Error> {
+    let [category, state] = event.keys();
+    let applies = governed.get(&event).is_some_and(|targets| targets.as_ref().is_none_or(|targets| targets.contains(&id)));
+    let usage = applies.then(|| nested(structure, group, &[USAGE, category])).transpose()?.flatten();
+    let stated = usage.and_then(|usage| entry(structure, usage, state).transpose()).map(|state| state.and_then(Object::as_name)).transpose()?;
+    Ok(match stated {
+        Some(OFF) => Some(Visibility::Hidden),
+        Some(ON) => Some(Visibility::Visible),
+        _ => None,
+    })
 }
 
 fn applications<'structure>(structure: &'structure lopdf::Document, configuration: &'structure Dictionary) -> Result<impl Iterator<Item = Result<&'structure Dictionary, lopdf::Error>>, lopdf::Error> {
     Ok(entry(structure, configuration, AS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(|listed| resolved(structure, listed).and_then(Object::as_dict)))
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use catalog::{add, set};
+pub(crate) use catalog::{bind, register};
+pub use session::Session;

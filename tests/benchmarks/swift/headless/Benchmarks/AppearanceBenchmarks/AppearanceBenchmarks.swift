@@ -18,17 +18,16 @@ private func palette(_ count: Int, chroma: Double) -> [PerceptualColor] {
     }
 }
 
-private func contrast(_ first: PerceptualColor, _ second: PerceptualColor) -> Double {
-    let luminances = [first, second].map { color in simd_dot(simd_clamp(color.linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) + 0.05 }.sorted()
-    return luminances[1] / luminances[0]
+private func contrast(_ role: SolvedColorScheme.Role, in appearance: SolvedColorScheme.Appearance) -> Double {
+    func luminance(_ color: PerceptualColor) -> Double { simd_dot(simd_clamp(appearance.viewing.corresponding(color).linear(.sRGB), .zero, .one), SIMD3(0.2126, 0.7152, 0.0722)) + 0.05 }
+    let canvas = appearance[.canvas]
+    let (ink, paper) = (luminance(appearance[role].composited(over: canvas)), luminance(canvas))
+    return max(ink, paper) / min(ink, paper)
 }
-
-private func isUntouched(_ color: PerceptualColor, _ mapped: PerceptualColor) -> Bool { mapped == color }
 
 private func isOnBoundary(_ color: PerceptualColor, _ mapped: PerceptualColor) -> Bool {
     let linear = mapped.linear(.sRGB)
-    let distances: [Double] = [linear.min(), 1 - linear.max()]
-    let nearest: Double = distances.min() ?? .nan
+    let nearest = min(linear.min(), 1 - linear.max())
     let moved: Double = abs(mapped.oklch.lightness - color.oklch.lightness)
     return moved < 0.02 && nearest > -1e-9 && nearest < 1e-3
 }
@@ -36,13 +35,16 @@ private func isOnBoundary(_ color: PerceptualColor, _ mapped: PerceptualColor) -
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    [(regime: "inside", chroma: 0.02), (regime: "outside", chroma: 0.32)].forEach { regime, chroma in
+    let palettes: [(regime: String, chroma: Double, matches: @Sendable (PerceptualColor, PerceptualColor) -> Bool)] = [
+        ("inside", 0.02, { color, mapped in color == mapped }), ("outside", 0.32, isOnBoundary)
+    ]
+    palettes.forEach { regime, chroma, matches in
         BenchmarkCase("map-gamut", regime, 1_024, "colors", moves: [.instructions, .timed]) { count in
             palette(count, chroma: chroma)
         } run: { colors in
             colors.map { color in color.gamutMapped(to: .sRGB) }
         } check: { colors, mapped in
-            colors.count == mapped.count && zip(colors, mapped).allSatisfy(regime == "outside" ? isOnBoundary : isUntouched)
+            colors.elementsEqual(mapped, by: matches)
         }.register()
     }
     Contrast.Preference.allCases.forEach { preference in
@@ -50,8 +52,10 @@ let benchmarks: @Sendable () -> Void = {
             SolvedColorScheme.Configuration(seeds: brand, contrast: preference)
         } run: { configuration in
             try SolvedColorScheme(configuration)
-        } check: { _, scheme in
-            [scheme.light, scheme.dark].allSatisfy { roles in contrast(roles[.primary], roles[.canvas]) >= 7 && contrast(roles[.accent], roles[.canvas]) >= 4.5 }
+        } check: { configuration, scheme in
+            [SolvedColorScheme.Role.primary, .accent].allSatisfy { role in
+                configuration.contrast(of: role)?.wcag21.map { minimum in [scheme.light, scheme.dark].allSatisfy { appearance in contrast(role, in: appearance) >= minimum } } ?? false
+            }
         }.register()
     }
 }

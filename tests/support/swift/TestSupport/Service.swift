@@ -1,3 +1,5 @@
+internal import Concurrency
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ServiceEndedEarly: Error {}
@@ -7,24 +9,15 @@ public struct ServiceEndedEarly: Error {}
 public func withService<Ready: Sendable, Output: Sendable>(
     _ run: @escaping @Sendable (_ ready: @escaping @Sendable (Ready) -> Void) async throws -> Void, _ body: @escaping @Sendable (Ready) async throws -> Output
 ) async throws -> Output {
-    try await withThrowingTaskGroup(of: Output?.self) { group in
-        let (readiness, signal) = AsyncThrowingStream<Ready, any Error>.makeStream()
+    try await withThrowingTaskGroup(of: Output.self) { group in
+        let ready = Deferred<Ready, Never>()
         group.addTask {
-            do { try await run { value in signal.yield(value) } } catch {
-                signal.finish(throwing: error)
-                throw error
-            }
-            signal.finish(throwing: ServiceEndedEarly())
-            return nil
+            try await run { value in ready.resolve(value) }
+            try Task.checkCancellation()
+            throw ServiceEndedEarly()
         }
-        group.addTask {
-            var ready = readiness.makeAsyncIterator()
-            return switch try await ready.next() {
-            case let value?: try await body(value)
-            case nil: throw CancellationError()
-            }
-        }
-        let output = try await group.compactMap(\.self).first { _ in true }
+        group.addTask { try await body(ready.value()) }
+        let output = try await group.next()
         group.cancelAll()
         do { try await group.waitForAll() } catch is CancellationError {}
         return switch output {

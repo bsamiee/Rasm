@@ -1,4 +1,4 @@
-#![feature(default_field_values, error_reporter, iter_intersperse)]
+#![feature(default_field_values, error_reporter, iter_intersperse, nonpoison_mutex, sync_nonpoison)]
 
 // --- [MODULES] -------------------------------------------------------------------------
 

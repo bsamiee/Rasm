@@ -93,19 +93,14 @@ private struct ImagePaletteExtractor: Sendable {
         case 0: return []
         case ...count: return weights.compactMap { color, weight in swatch(color, weight: Float(weight / coverage)) }
         case _ where count == 1:
-            let sum = weights.reduce(SIMD3<Double>.zero) { total, entry in
-                let weighted = SIMD3<Double>(entry.key) * entry.value
-                return total + weighted
-            }
-            let mean = sum / coverage
-            return swatch(SIMD3<Float>(mean), weight: 1).map { [$0] } ?? []
+            let sum = weights.reduce(SIMD3<Double>.zero) { total, entry in total + SIMD3<Double>(entry.key) * entry.value }
+            return swatch(SIMD3<Float>(sum / coverage), weight: 1).map { [$0] } ?? []
         case _ where coverage == Double(sampled.count): return try await clusters(in: image, count: count)
         default:
             let visibleCount = visible.count
             let resampleCount = coverage == Double(visibleCount) ? visibleCount : Self.maximumDimension * Self.maximumDimension
             let scale = Double(resampleCount) / coverage
-            let totals = weights.values.reductions(0) { (total: Double, weight: Double) -> Double in total + weight }
-            let offsets = totals.map { (total: Double) -> Int in Int((total * scale).rounded()) }
+            let offsets = weights.values.lazy.reductions(0.0, +).map { total in Int((total * scale).rounded()) }
             let samples = zip(weights.keys, offsets.adjacentPairs()).lazy.flatMap { color, offsets in repeatElement(SIMD4(color, 1), count: offsets.1 - offsets.0) }
             return try await clusters(in: row(from: Array(samples)), count: count)
         }
@@ -123,11 +118,13 @@ private struct ImagePaletteExtractor: Sendable {
         case let output? where output.extent.size == CGSize(width: count, height: 1):
             let centers = try await swatches(in: output.settingAlphaOne(in: output.extent))
             let places = centers.map(\.color.oklab)
-            let members = try await swatches(in: image).compactMap { pixel in
+            let members = try await swatches(in: image).compactMap { pixel -> Int? in
                 let place = pixel.color.oklab
-                return places.indices.min { left, right in simd_distance_squared(places[left], place) < simd_distance_squared(places[right], place) }
+                let distances = places.enumerated().lazy.map { index, center -> (index: Int, distance: Double) in (index, simd_distance_squared(center, place)) }
+                return distances.min { left, right in left.distance < right.distance }?.index
             }
-            let counts = Dictionary(members.map { member in (member, 1) }, uniquingKeysWith: +)
+            let entries = members.lazy.map { member in (member, 1) }
+            let counts = [Int: Int](entries, uniquingKeysWith: +)
             let clusters = counts.compactMap { member, count in swatch(centers[member].linearRGB, weight: Float(count) / Float(members.count)) }
             return try await clusters.isEmpty ? average(in: image) : clusters
         default: return try await average(in: image)
@@ -155,21 +152,22 @@ private struct ImagePaletteExtractor: Sendable {
     }
 
     private func accented(_ swatches: [ImagePalette.Swatch]) -> ImagePalette? {
-        let vividness = swatches.map { swatch in
+        let ranked = swatches.map { swatch in
             let lab = swatch.color.cieLab
-            return Double(swatch.weight) * hypot(lab.y, lab.z)
-        }
-        let ranked = swatches.indices.sorted { left, right in (vividness[left], -left) > (vividness[right], -right) }.map { index in swatches[index] }
-        return zip(swatches, ranked).first { _ in true }.map { dominant, accent in
-            let secondary = ranked.dropFirst().first { swatch in swatch.color.deltaE(to: accent.color, method: .cie2000) >= Self.noticeableDifference }
-            return ImagePalette(swatches: swatches, dominant: dominant, accent: accent, secondaryAccent: secondary)
+            return (swatch: swatch, vividness: Double(swatch.weight) * hypot(lab.y, lab.z))
+        }.sorted { left, right in left.vividness > right.vividness }
+        switch (swatches.first, ranked.first) {
+        case (let dominant?, let accent?):
+            let secondary = ranked.dropFirst().first { $0.swatch.color.deltaE(to: accent.swatch.color, method: .cie2000) >= Self.noticeableDifference }
+            return ImagePalette(swatches: swatches, dominant: dominant, accent: accent.swatch, secondaryAccent: secondary?.swatch)
+        default: return nil
         }
     }
 
     // --- [SAMPLING]
 
     private func row(from pixels: [SIMD4<Float>]) -> CIImage {
-        let bytes = pixels.withUnsafeBytes { buffer in unsafe Data(buffer) }
+        let bytes = pixels.withUnsafeBufferPointer { buffer in unsafe Data(buffer: buffer) }
         return CIImage(bitmapData: bytes, bytesPerRow: bytes.count, size: CGSize(width: pixels.count, height: 1), format: .RGBAf, colorSpace: space)
     }
 

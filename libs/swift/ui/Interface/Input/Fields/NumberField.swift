@@ -22,7 +22,7 @@ public struct NumberField: View {
     public init(
         _ title: LocalizedStringResource, value: Binding<Double>, scale: NumericScale = NumericScale(), format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil,
         scrubbing: Axis? = .horizontal, onEditingChanged: @escaping (Bool) -> Void = { _ in }
-    ) { self.init(Text(title), value: Edited(value.paired, onEditingChanged: onEditingChanged), scale: scale, format: format as any NumericFormatStyle, unit: unit, scrubbing: scrubbing) }
+    ) { self.init(Text(title), value: Edited(value.paired, onEditingChanged: onEditingChanged), scale: scale, format: format, unit: unit, scrubbing: scrubbing) }
 
     init(_ title: Text, value: Edited<SIMD2<Double>>, scale: NumericScale, format: any NumericFormatStyle, unit: Text?, scrubbing: Axis?) {
         (self.title, _value, self.scale, self.format, self.unit, self.scrubbing) = (title, value, scale, format, unit, scrubbing)
@@ -36,11 +36,11 @@ public struct NumberField: View {
             ZStack(alignment: .trailing) {
                 ForEach(Set([shown] + limits).sorted(), id: \.self) { Text(verbatim: $0).fixedSize().hidden().accessibilityHidden(true) }
                 TextField(text: Binding(get: { draft ?? shown }, set: { (draft, isRefused) = ($0 == shown ? nil : $0, false) })) { title }.textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused).onSubmit { commit() }.onExitCommand(perform: draft == nil ? nil : { cancel() }).onKeyPress(
-                        keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-                    ) { press in
+                    .autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused).onSubmit { commit() }.onExitCommand(perform: draft == nil ? nil : { cancel() }).onFieldKey([
+                        .upArrow, .downArrow
+                    ]) { press in
                         commit(adding: theme.adjustment.factor(for: press.modifiers) * (press.key == .upArrow ? 1 : -1))
-                        return .handled
+                        return true
                     }.accessibilityAdjustableAction { commit(adding: $0 == .increment ? 1 : -1) }
             }.monospacedDigit().fixedSize(horizontal: !limits.isEmpty, vertical: false)
 
@@ -52,8 +52,9 @@ public struct NumberField: View {
                 case nil: unit
                 }
             }.font(theme.typography.caption).foregroundStyle(.theme(isEnabled ? .secondary : .disabled)).accessibilityHidden(true)
-        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).onChange(of: scale.clamp(value.x), cancel).onChange(of: scale, cancel).onChange(of: isFocused)
-        { commit() }
+        }.fieldFrame().fieldValidation(validation).preference(key: FieldDraftKey.self, value: validation).onChange(of: value.x.bitPattern, cancel).onChange(of: scale, cancel).onChange(of: isFocused) {
+            commit()
+        }
     }
 
     private func cancel() { (draft, isRefused) = (nil, false) }

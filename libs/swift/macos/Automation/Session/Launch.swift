@@ -1,186 +1,197 @@
+internal import AccessibilityControl
 internal import AppKit
 public import Applications
 internal import AsyncAlgorithms
 public import CasePaths
 internal import CasePathsCore
 internal import Concurrency
-internal import CoreServices.AE
-internal import Encoding
+public import Encoding
 public import Foundation
 public import Processes
 internal import Search
 internal import Synchronization
-internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CasePathable @TaggedEncodable public enum LaunchEvent: Sendable {
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
+    case activated(activation: EncodedResult<ApplicationSession.ActivationState>)
     case opened(reply: AppleEventValue)
     case failed(failure: AutomationError)
-}
-
-struct LaunchReveal: Sendable {
-    let ends: ContinuousClock.Instant
-
-    func next(hidden: Bool, active: Bool, at now: ContinuousClock.Instant) -> (unhides: Bool, watching: Self?) {
-        let watches = now < ends
-        return (watches && hidden, watches && !hidden && !active ? self : nil)
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SessionRegistry {
     public nonisolated func launch(
-        _ installation: Installation, within deadline: Duration? = nil, opening documents: [URL] = [], with parameters: [String: AppleEventValue] = [:], arguments: [String] = [],
-        environment: [String: String] = [:], newInstance: Bool = false, activate: Bool = false
+        _ installation: Installation, instance selected: ProcessInstance? = nil, within deadline: Duration? = nil, opening documents: [URL] = [],
+        with parameters: [String: AppleEventValue] = [:], arguments: [String] = [], environment: [String: String] = [:], newInstance: Bool = false, activate: Bool? = nil
     ) -> some AsyncSequence<LaunchEvent, Never> & Sendable {
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
-        let files: AppleEventValue = .list(documents.map { document in document.isFileURL ? .file(document) : .text(document.absoluteString) })
-        let opening: [String: AppleEventValue]? = parameters.isEmpty ? nil : parameters.merging(["direct": files]) { _, direct in direct }
+        let limit = deadline ?? foregroundGrant.limit
         let clock = ContinuousClock()
-        let expires = deadline.map { duration in clock.now.advanced(by: duration) }
-        let expired = deadline.map { duration in AutomationError.pastReplyDeadline(duration) }
+        let expiry = clock.now.advanced(by: limit)
+        let expired = AutomationError.pastReplyDeadline(limit)
         let lane = Mutex<AsyncStream<LaunchEvent>.Continuation?>(output)
         let emit = { @Sendable (event: LaunchEvent) in lane.withLock { active in _ = active?.yield(event) } }
-        let finish = { @Sendable (replies: [LaunchEvent]) in
-            switch lane.withLock({ active in active.take() }) {
-            case let active?:
-                replies.forEach { reply in _ = active.yield(reply) }
-                active.finish()
-            case nil: ()
+        let finish = { @Sendable (failure: AutomationError?) in
+            let active = lane.withLock { $0.take() }
+            _ = failure.map { failure in active?.yield(.failed(failure: failure)) }
+            active?.finish()
+        }
+        let remaining = { @Sendable () throws(AutomationError) -> Duration in
+            try AutomationError.checkCancellation()
+            let left = clock.now.duration(to: expiry)
+            return switch left {
+            case ...Duration.zero: throw expired
+            default: left
             }
         }
-        let work = { @Sendable () async -> [LaunchEvent] in
-            let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
-                try AutomationError.checkCancellation()
-                let running = try await AutomationError.catching { try await installation.runningInstances }
-                switch (newInstance, running.count) {
-                case (false, 2...): throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted()))
-                case (_, _): ()
-                }
-                let before = Set(running.map(\.process))
-                let pids = Set(before.map(\.pid))
-                let creates: Bool = newInstance || running.isEmpty
-                let start = { () async throws(AutomationError) -> ApplicationSession? in
-                    try AutomationError.checkCancellation()
-                    let instance = try await AutomationError.catching {
-                        try await installation.open(documents: opening.map { _ in [] } ?? documents) { configuration in
-                            configuration.activates = activate
-                            configuration.promptsUserIfNeeded = false
-                            configuration.addsToRecentItems = false
-                            configuration.hides = !activate && creates
-                            configuration.createsNewApplicationInstance = newInstance
-                            configuration.arguments = arguments
-                            configuration.environment = environment
-                        }
-                    }
-                    let created = !before.contains(instance.process)
-                    let attached = await Result { () async throws(AutomationError) -> ApplicationSession in
-                        try AutomationError.checkCancellation()
-                        let runsInstalledCode = created ? nil : await Result { () async throws(ApplicationError) in try await instance.process.runsInstalledCode() }[case: \.success]
-                        emit(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: runsInstalledCode == false))
-                        return try await self.session(for: instance)
-                    }
-                    switch (attached, created && instance.isHidden) {
-                    case (.failure, true): _ = instance.application.unhide()
-                    case (.success, _), (.failure, false): ()
-                    }
-                    let session = try attached.get()
-                    await session.addOpenCommandDocuments(documents)
-                    let unsettled: (state: InstanceState?, done: Bool) = (nil, false)
-                    let states = chain(
-                        await session.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState?, done: Bool) in
-                            switch state {
-                            case .running(let activity): (state, activity.prompting)
-                            case .failed: (state, true)
-                            case .exited(let termination): (state, !termination.reportPending)
-                            }
-                        }, [(state: InstanceState?.none, done: true)].async)
-                    let finished = [()].async.filter { _ in await instance.wait(for: \.isFinishedLaunching, equals: true) }.map { _ -> (state: InstanceState?, done: Bool) in
-                        (await session.update(), true)
-                    }
-                    let settled: InstanceState? = await merge(states, finished).reductions(into: unsettled) {
-                        (step: inout (state: InstanceState?, done: Bool), element: (state: InstanceState?, done: Bool)) in
-                        switch element.state {
-                        case let state? where state != step.state: emit(.state(state: state))
-                        case .some, nil: ()
-                        }
-                        step = (element.state ?? step.state, element.done)
-                    }.first(where: \.done)?.state
-                    let requested: Bool? = await !activate && created ? session.reveal() : nil
-                    let refusal: AutomationError? =
-                        switch requested {
-                        case let requested?: await instance.wait(for: \.isHidden, equals: false) ? nil : requested ? .readBack(.bool(true)) : .refused
-                        case nil: nil
-                        }
-                    switch (Task.isCancelled, refusal) {
-                    case (true, _): throw .cancelled
-                    case (false, let reason?): emit(.failed(failure: reason))
-                    case (false, nil): ()
-                    }
-                    let activated: Result<ApplicationSession.ActivationState, AutomationError>? =
-                        await (activate && settled?.running != nil ? Result(catching: { () async throws(AutomationError) in try await session.activate() }) : nil)
-                    switch activated {
-                    case .failure(let failure)?: emit(.failed(failure: failure))
-                    case .success?, nil: ()
-                    }
-                    let final: InstanceState? = await created || activate ? session.update(reconciling: created) : settled
-                    switch (final != settled, final) {
-                    case (true, let refreshed?): emit(.state(state: refreshed))
-                    default: ()
-                    }
-                    return final?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
-                }
-                let held =
-                    try await activate
-                    ? nil : self.foregroundGrant.holding(excluding: { application in installation.runs(application) && !(creates && pids.contains(application.processIdentifier)) }, start)
-                switch held {
-                case nil: return try await start()
-                case let hold?:
-                    switch hold.released {
-                    case let released?: emit(.failed(failure: released))
-                    case nil: ()
-                    }
-                    return try hold.value.get()
-                }
-            }
-            return switch (launched, opening) {
-            case (.failure(let failure), _): [.failed(failure: failure)]
-            case (.success(let session?), let arguments?):
-                await Task.race { () async -> [LaunchEvent] in
-                    let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, ApplicationError> in
-                        let left = expires.map { end in clock.now.duration(to: end) }
-                        switch (left, expired) {
-                        case (let left?, let expired?) where left <= .zero: throw expired
-                        default: try AutomationError.checkCancellation()
-                        }
-                        return await Result { () async throws(ApplicationError) -> AppleEventValue in
-                            try await session.instance.send(.event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments)), arguments, within: left, dictionaries: self.dictionaries)
-                        }
-                    }
-                    return switch sent {
-                    case .failure(let failure): [.failed(failure: failure)]
-                    case .success(.success(let reply)): [.opened(reply: reply)]
-                    case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError.event(failure)) }
-                    }
-                } against: { () async -> Result<[LaunchEvent], Never>? in
-                    await session.states().first { state in state.exited != nil || state.running?.prompting == true }.map { state in .success([.state(state: state)]) } ?? .success([])
-                }
-            case (.success(nil), _), (.success, nil): []
-            }
+        let timeout = Task {
+            do { try await clock.sleep(until: expiry) } catch { return }
+            finish(expired)
         }
         let launching = Task {
-            let replies: [LaunchEvent] =
-                switch (expires, expired) {
-                case (let end?, let failure?): await Task.withDeadline(in: clock.now.duration(to: end), clock: clock, work) ?? [.failed(failure: failure)]
-                case (_, _): await work()
+            defer { timeout.cancel() }
+            do throws(AutomationError) {
+                _ = try remaining()
+                let running: [RunningApplication] =
+                    switch selected {
+                    case nil: try await AutomationError.catching { try await installation.runningInstances }
+                    case .some: []
+                    }
+                let before = Set(running.map(\.process))
+                let destination: RunningApplication? =
+                    switch (selected, newInstance, before.count) {
+                    case (let process?, false, _) where arguments.isEmpty && environment.isEmpty:
+                        try self.instance(process, matching: { $0 == installation.identifier })
+                    case (.some, _, _): throw .alreadyRunning
+                    case (nil, false, 2...): throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: before.map(\.rawValue).sorted()))
+                    case (nil, _, _): nil
+                    }
+                switch destination {
+                case let app? where !installation.runs(app.application): throw .absent
+                default: ()
                 }
-            finish(replies)
+                let start = { () async throws(AutomationError) in
+                    _ = try remaining()
+                    let instance =
+                        switch destination {
+                        case let target?: target
+                        case nil:
+                            try await AutomationError.catching {
+                                try await installation.open(documents: parameters.isEmpty ? documents : [], within: remaining()) { configuration in
+                                    configuration.activates = activate == true
+                                    configuration.promptsUserIfNeeded = false
+                                    configuration.addsToRecentItems = false
+                                    configuration.createsNewApplicationInstance = newInstance
+                                    configuration.arguments = arguments
+                                    configuration.environment = environment
+                                }
+                            }
+                        }
+                    let created = destination == nil && !before.contains(instance.process)
+                    let installed: Result<Bool, ApplicationError>? =
+                        switch created {
+                        case true: nil
+                        case false: await Result(catching: instance.process.runsInstalledCode)
+                        }
+                    emit(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: installed?[case: \.success] == false))
+                    _ = installed?[case: \.failure].map { failure in emit(.failed(failure: .event(failure))) }
+                    try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }) { session async throws(AutomationError) in
+                        await session.addOpenCommandDocuments(documents)
+                        let opening = destination != nil || !parameters.isEmpty
+                        let initial = try await session.launchState(within: remaining(), emitting: emit)
+                        _ = try remaining()
+                        switch activate {
+                        case true?:
+                            let activated = await Result { () async throws(AutomationError) in try await session.activate(clock: clock) }
+                            emit(.activated(activation: EncodedResult(activated)))
+                        default: ()
+                        }
+                        switch opening && initial.exited == nil && initial.running?.prompting != true {
+                        case true:
+                            let opened = await Task.race { () async -> [LaunchEvent] in
+                                do throws(AutomationError) {
+                                    let left = try remaining()
+                                    let reply = try await AutomationError.catching {
+                                        try await instance.open(documents, with: parameters, within: left, dictionaries: self.dictionaries)
+                                    }
+                                    return [.opened(reply: reply)]
+                                } catch { return [.failed(failure: error)] }
+                            } against: { () async -> Result<[LaunchEvent], Never>? in
+                                await session.states().first { state in state.exited != nil || state.running?.prompting == true }.map { state in .success([.state(state: state)]) }
+                            }
+                            opened.forEach(emit)
+                        case false: ()
+                        }
+                        let final = await session.update(reconciling: created || activate != true)
+                        switch final {
+                        case initial: ()
+                        default: emit(.state(state: final))
+                        }
+                    }
+                }
+                switch activate {
+                case true?: try await start()
+                case false?, nil:
+                    let hold = try await self.foregroundGrant.holding(excluding: { application in
+                        switch destination {
+                        case let app?: app.isAlive && app.application.isEqual(application)
+                        case nil: installation.runs(application) && (!newInstance || !running.contains { $0.application.isEqual(application) && $0.isAlive })
+                        }
+                    }, start)
+                    try hold.value.mapError { $0.adding([hold.released]) }.get()
+                    _ = hold.released.map { failure in emit(.failed(failure: failure)) }
+                }
+                finish(nil)
+            } catch { finish(error) }
         }
-        output.onTermination = { _ in launching.cancel() }
+        output.onTermination = { _ in
+            launching.cancel()
+            timeout.cancel()
+        }
         return events
+    }
+}
+
+extension ApplicationSession {
+    fileprivate func launchState(within remaining: Duration, emitting emit: @escaping @Sendable (LaunchEvent) -> Void) async -> InstanceState {
+        let initial = state
+        emit(.state(state: initial))
+        let ready = { @Sendable (state: InstanceState) -> Bool in
+            return switch state {
+            case .running(let activity): activity.prompting || activity.status == .responding || activity.windows.contains(where: \.presented)
+            case .failed: true
+            case .exited(let termination): !termination.reportPending
+            }
+        }
+        switch ready(initial) {
+        case true: return initial
+        case false:
+            let updates = states()
+            let limit = min(remaining, policy.messagingTimeout)
+            let settled = await Task.withDeadline(in: limit, clock: ContinuousClock()) { [applicationRoot] in
+                await Task.race {
+                    await updates.removeDuplicates().first { state in
+                        switch state {
+                        case initial: ()
+                        default: emit(.state(state: state))
+                        }
+                        return ready(state)
+                    }
+                } against: { () async -> Result<InstanceState?, Never>? in
+                    do throws(AccessibilityError) {
+                        _ = try await applicationRoot.attribute(.role)(timeout: limit)
+                        return .success(await self.state)
+                    } catch { return nil }
+                }
+            }
+            return switch settled {
+            case let latest??: latest
+            default: state
+            }
+        }
     }
 }

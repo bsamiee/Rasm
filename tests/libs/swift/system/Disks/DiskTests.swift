@@ -13,9 +13,8 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 private func disk(_ node: String? = nil, at path: String? = nil, named name: String = "Work") throws -> Disk {
-    let stated: [String: Any] = [kDADiskDescriptionVolumeNameKey as String: name]
-    let mounted: [String: Any] = path.map { path in [kDADiskDescriptionVolumePathKey as String: URL(filePath: path, directoryHint: .isDirectory)] } ?? [:]
-    return try #require(Disk(node: node, Disk.Fields(values: stated.merging(mounted) { _, path in path })))
+    let values: [String: Any?] = [kDADiskDescriptionVolumeNameKey as String: name, kDADiskDescriptionVolumePathKey as String: path.map { URL(filePath: $0, directoryHint: .isDirectory) }]
+    return try #require(Disk(node: node, Disk.Fields(values: values.compactMapValues(\.self))))
 }
 
 @Suite(.timeLimit(.minutes(1))) struct DiskTests {
@@ -52,10 +51,10 @@ private func disk(_ node: String? = nil, at path: String? = nil, named name: Str
     }
 
     @Test(.temporaryFolder) func refusesToUnmountAVolumeThisProcessHoldsAndAllowsAMount() throws {
-        let path = try TemporaryFolder.current.path.appending("held")
-        let volume = try #require(try path.removingLastComponent().url.resourceValues(forKeys: [.volumeURLKey]).volume)
+        let folder = try TemporaryFolder.current.path
+        let volume = try #require(try folder.url.resourceValues(forKeys: [.volumeURLKey]).volume)
         let approval = Disk.Approval.unmount(try disk(at: volume.path(percentEncoded: false)))
-        let file = OwnedFileDescriptor(try FileDescriptor.open(path, .writeOnly, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
+        let file = OwnedFileDescriptor(try FileDescriptor.open(folder.appending("held"), .writeOnly, options: [.create, .closeOnExec], permissions: .ownerReadWrite))
         try file.descriptor.writeAll(Data("held".utf8))
         #expect(try approval.holders().contains(.current()))
         #expect(approval.refusalWhileHeld?.status == MachStatus(DAReturn(truncatingIfNeeded: kDAReturnBusy)))

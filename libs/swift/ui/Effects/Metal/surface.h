@@ -16,8 +16,10 @@ static inline auto swiftui_normalized_uv(const float2 position, const float4 bou
 static inline auto swiftui_pixel_width(const float2 position) -> float { return metal::max(metal::fast::length(metal::fwidth(position)) * M_SQRT1_2_F, 0.25F); }
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> metal_display_encoding {
-    const bool wide = red.g > 0.01H;
-    return gray.r > 0.4H ? (wide ? metal_display_encoding_display_p3 : metal_display_encoding_srgb) : (wide ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb);
+    const auto display = red.g > 0.01H ? metal_display_encoding_display_p3 : metal_display_encoding_srgb;
+    const float midpoint = 0.5F * (srgb_to_display_p3[0].r + srgb_to_bt2020[0].r);
+    const auto linear = float(red.r) < midpoint ? metal_display_encoding_linear_bt2020 : linear_encoding(display);
+    return gray.r > 0.4H ? display : linear;
 }
 
 static inline auto swiftui_contains(const float2 position, const float4 bounds) -> bool {

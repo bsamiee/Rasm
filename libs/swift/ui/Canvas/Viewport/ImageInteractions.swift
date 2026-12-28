@@ -23,7 +23,7 @@ extension ImageInteractions {
             (.automatic, [.text, .machineReadableCode, .visualLookUp]), (.automaticTextOnly, [.text, .machineReadableCode]), (.textSelection, .text), (.dataDetectors, [.text, .machineReadableCode]),
             (.imageSubject, .visualLookUp), (.visualLookUp, .visualLookUp)
         ]
-        return found.reduce(into: []) { analyzed, entry in analyzed.formUnion(types.isSuperset(of: entry.0) ? entry.1 : []) }
+        return ImageAnalyzer.AnalysisTypes(found.lazy.filter { types.isSuperset(of: $0.0) }.map(\.1))
     }
 }
 
@@ -134,13 +134,6 @@ private struct ImageInteractionModifier: ViewModifier {
     let request: ThumbnailRequest?
     let placement: CGRect?
     let onAnalysis: (Result<ImageAnalysis, any Error>) -> Void
-
-    init(interactions: ImageInteractions?, request: ThumbnailRequest?, placement: CGRect?, onAnalysis: @escaping (Result<ImageAnalysis, any Error>) -> Void) {
-        self.interactions = interactions
-        self.request = request
-        self.placement = placement
-        self.onAnalysis = onAnalysis
-    }
 
     private var key: ImageAnalysisKey? {
         switch (interactions, request) {

@@ -32,10 +32,12 @@ struct Starfield {
     [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const Starfield_layer sky = record.sky;
-        const shader_scatter placed{record.density, record.size, record.gain, record.attractor, sky.stars.population.elements};
-        const auto read = scatter_reader(placed, at, [&](const float2 position) { return at.clamped(position); });
+        const auto color = [&](const float2 position) { return at.clamped(position); };
+        const auto read = [&](const shader_scatter_coverage coverage) __attribute__((always_inline)) {
+            return scatter_reader({coverage.density, coverage.size, coverage.gain, coverage.attractor, {}}, site, color);
+        };
         const auto palette = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
-        const float3 light = starfield_radiance<starfield_most_visits>(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read, palette);
+        const float3 light = starfield_radiance<starfield_most_visits>(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read(record.stars), read(record.clusters), palette);
         const float4 source = site.linear(at.center());
         return site.shown(float4((1.0F - sky.dimming) * source.rgb + source.a * light, source.a));
     }
@@ -200,7 +202,7 @@ INSTANTIATE_EFFECT("flame", half4, Layer_view<flame_from<Table_texels>>);
 INSTANTIATE_EFFECT("embers", half4, Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_EFFECT("lightning", half4, Lightning);
 INSTANTIATE_EFFECT("pattern_grid", half4, Pattern_grid);
-INSTANTIATE_EFFECT("shape", half4, Shape);
+INSTANTIATE_IMAGE_EFFECT("shape", half4, Shape);
 INSTANTIATE_EFFECT("population_field", SwiftUI::Layer, Population_field);
 INSTANTIATE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
 

@@ -18,12 +18,14 @@ public enum SeriesPlotStyle: Sendable {
     case bars(axis: Axis = .vertical, stacking: MarkStackingMethod? = nil)
     case line(interpolation: InterpolationMethod? = nil, area: Bool = false, minimumPointSpacing: CGFloat? = nil, points: Points = .isolated, showsExtrema: Bool = false)
 
-    var isLine: Bool {
+    var lineOptions: (area: Bool, spacing: CGFloat?)? {
         switch self {
-        case .bars: false
-        case .line: true
+        case .bars: nil
+        case .line(_, let area, let spacing, _, _): (area, spacing)
         }
     }
+
+    var isLine: Bool { lineOptions != nil }
 
     var isVertical: Bool {
         switch self {
@@ -45,33 +47,17 @@ public enum SeriesPlotStyle: Sendable {
     @Init(default: nil) public var label: LocalizedStringResource?
 }
 
-public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
-    private let data: ChartData<Position>
-    private let style: SeriesPlotStyle
-    private let guides: [ChartGuide<Position>]
-    private let titles: (position: Text, value: Text, series: Text)
-    private let visible: ClosedRange<Double>?
-    private let columns: Int
-    private let plotSize: CGSize
-    private let differentiatesWithoutColor: Bool
-    private let chartStyle: ChartStyle
-    private let theme: Theme
-
-    init(
-        _ data: ChartData<Position>, titles: (position: Text, value: Text, series: Text), style: SeriesPlotStyle, guides: [ChartGuide<Position>], visible: ClosedRange<Double>?, columns: Int,
-        plotSize: CGSize, differentiatesWithoutColor: Bool, chartStyle: ChartStyle, theme: Theme
-    ) {
-        self.data = data
-        self.titles = titles
-        self.style = style
-        self.guides = guides
-        self.visible = visible
-        self.columns = columns
-        self.plotSize = plotSize
-        self.differentiatesWithoutColor = differentiatesWithoutColor
-        self.chartStyle = chartStyle
-        self.theme = theme
-    }
+@MemberwiseInit(.internal) public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+    @Init(.internal, label: "_") private let data: ChartData<Position>
+    @Init(.internal) private let titles: (position: Text, value: Text, series: Text)
+    @Init(.internal) private let style: SeriesPlotStyle
+    @Init(.internal) private let guides: [ChartGuide<Position>]
+    @Init(.internal) private let visible: ClosedRange<Double>?
+    @Init(.internal) private let columns: Int
+    @Init(.internal) private let plotSize: CGSize
+    @Init(.internal) private let differentiatesWithoutColor: Bool
+    @Init(.internal) private let chartStyle: ChartStyle
+    @Init(.internal) private let theme: Theme
 
     public init(
         _ data: ChartData<Position>, positions: LocalizedStringResource, values: LocalizedStringResource, series: LocalizedStringResource? = nil, style: SeriesPlotStyle = .line(),
@@ -168,11 +154,7 @@ public struct SeriesMarks<Position: Plottable & Sendable>: ChartContent where Po
     // --- [GUIDES]
 
     private var categoryLength: CGFloat {
-        let scrolled: CGFloat? =
-            switch style {
-            case .bars: nil
-            case .line(_, _, let spacing, _, _): spacing.flatMap { spacing in data.scrollWidth(spacing: spacing, limit: chartStyle.maximumScrollWidth) }
-            }
+        let scrolled = style.lineOptions?.spacing.flatMap { data.scrollWidth(spacing: $0, limit: chartStyle.maximumScrollWidth) }
         return (style.isVertical ? plotSize.height : max(plotSize.width, scrolled ?? 0)) / CGFloat(max(1, data.positions.count))
     }
 

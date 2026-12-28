@@ -45,6 +45,12 @@ typedef struct shader_splat {
     packed_float3 axes MEANING("Deviations along three directions, the columns of a root of the covariance")[3];
 } shader_splat;
 
+typedef struct shader_splat_projection {
+    simd_float4 clip;
+    simd_float4 axes;
+    simd_float4 color;
+} shader_splat_projection;
+
 typedef struct shader_view_plane {
     simd_float3 origin;
     simd_float3 across;
@@ -274,6 +280,7 @@ typedef struct shader_daylight_ramp {
 static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
 static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
+static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
 static_assert(sizeof(shader_view_plane) == 48U && alignof(shader_view_plane) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
 static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);

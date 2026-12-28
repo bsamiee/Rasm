@@ -74,11 +74,7 @@ public import Rendering
         let range = preferredFrameRateRange
         let activityLimit = renderActivity.merged(with: budget.activity).effectiveHz.map { Float($0) }
         let limits = [activityLimit, range.maximum, Float(1 / minimumPresentationInterval)].compactMap(\.self).filter { $0.isFinite && $0 > 0 }
-        return limits.min().map { maximum in
-            let minimum = min(range.minimum, maximum)
-            let preferred = range.preferred.map { min(max($0, minimum), maximum) } ?? maximum
-            return CAFrameRateRange(minimum: minimum, maximum: maximum, preferred: preferred)
-        } ?? range
+        return limits.min().map(range.limited(to:)) ?? range
     }
 
     public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {

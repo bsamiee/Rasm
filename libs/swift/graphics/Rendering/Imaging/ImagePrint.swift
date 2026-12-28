@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Concurrency
 public import ImagingLayout
 internal import MemberwiseInit
@@ -120,12 +121,11 @@ public struct ImagePrint: Sendable {
         try ImageGPU.requireDisjoint(reads, from: target)
         let record = Pass.Argument.value(process)
         func planes() throws(RenderingError) -> [any MTLTexture] { try films.map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) } }
-        let originals = try [source] + sheet.copies.map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
-        let copied = zip(sheet.copies, zip(originals, originals.dropFirst())).map { copier, pictures in
-            ImageGPU.kernel("photocopied", into: pictures.1, reading: [pictures.0], buffers: [.value(copier)])
-        }
+        let sheets = try sheet.copies.prefix(2).map { _ throws(RenderingError) in try ImageGPU.surface(target, format: .rgba16Float) }
+        let originals = [source] + sheets.cycled().prefix(sheet.copies.count)
+        let copied = zip(sheet.copies, originals.adjacentPairs()).map { copier, pictures in ImageGPU.kernel("photocopied", into: pictures.1, reading: [pictures.0], buffers: [.value(copier)]) }
         let (tones, plates, impressions) = (try planes(), try planes(), try planes())
-        let separated = Self.kernel("plate_separations", into: tones, reading: [.texture(2): .texture(originals[originals.count - 1]), .texture(3): Self.pair(films)])
+        let separated = Self.kernel("plate_separations", into: tones, reading: [.texture(2): .texture(originals.last), .texture(3): Self.pair(films)])
         let exposed =
             switch sheet.raster {
             case let raster?: try struck(tones, by: raster, into: plates)
@@ -163,8 +163,12 @@ public struct ImagePrint: Sendable {
 
     private func struck(_ tones: [any MTLTexture], by raster: Raster, into plates: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         let inch: Float = 0.0254
-        func dots(_ pixels: Int, _ resolution: Float) -> Int { Int((Float(pixels) * process.texel_size / inch * resolution).rounded(.up)) }
-        try RenderingError.require(raster.marks.resolution.x > 0 && raster.marks.resolution.y > 0, .parameters)
+        func dots(_ pixels: Int, _ resolution: Float) throws(RenderingError) -> Int {
+            switch Int(exactly: (Float(pixels) * process.texel_size / inch * resolution).rounded(.up)) {
+            case let count? where count > 0: count
+            default: throw .unmet(.parameters)
+            }
+        }
         let (rows, width, height) = (Int(Diffusion_tile.diffusion_tile_rows.rawValue), Int(Diffusion_tile.diffusion_tile_width.rawValue), Int(Diffusion_tile.diffusion_tile_height.rawValue))
         return try zip(tones, plates).enumerated().map { half, planes throws(RenderingError) in
             let raised = try ImageGPU.surface(planes.1, width: dots(planes.1.width, raster.marks.resolution.x), height: dots(planes.1.height, raster.marks.resolution.y), format: .rgba16Float)

@@ -17,6 +17,7 @@ internal enum InterfaceFunction: String, EffectFunction {
     case pointerLight = "pointer_light"
     case contrastVeil = "contrast_veil"
     case spotlight
+    case spotlightColor = "spotlight_color"
     case selectionAnts = "selection_ants"
     case voiceOrb = "voice_orb"
     case pixelLoupe = "pixel_loupe"
@@ -27,7 +28,7 @@ internal enum InterfaceFunction: String, EffectFunction {
     var usage: Shader.UsageType {
         switch self {
         case .contentMerge, .contrastVeil, .spotlight, .pixelLoupe: .layerEffect
-        case .controlMerge, .pointerLight, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
+        case .controlMerge, .pointerLight, .spotlightColor, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
         }
     }
 }
@@ -295,7 +296,8 @@ public enum InterfaceEffect: Sendable {
             let record = EffectsLayout.shader_spotlight(
                 dim: context.resolveLinearSRGB(dim) * attenuation, rim_color: context.resolveLinearSRGB(rim) * attenuation, feather: positive(feather), rim: positive(rimWidth),
                 desaturation: unit(desaturation) * presence, falloff: max(.leastNormalMagnitude, positive(falloffPower)), regions: UInt32(lit.count))
-            return EffectDraw(InterfaceFunction.spotlight, record, payload: Data(elements: lit))
+            let function: InterfaceFunction = source == .color ? .spotlightColor : .spotlight
+            return EffectDraw(function, record, payload: Data(elements: lit))
         }
     }
 
@@ -373,10 +375,9 @@ public enum InterfaceEffect: Sendable {
                 direction: SIMD3(Float(2 * origin.x - 1), Float(2 * origin.y - 1), 1), intensity: max(0, appearance.highlightGain), color: appearance.highlight, angularRadius: 0.1)
             let skin = MaterialLighting(roughness: pow(2 / (max(1, appearance.gloss) + 2), 0.25), lights: [glint])
             let room = skin.illumination(in: context)
-            let tones = SIMD3<Float>(activity.bands)
             var record = EffectsLayout.shader_voice_orb()
             (record.color, record.ribbon, record.room) = (color, context.resolveLinearSRGB(appearance.ribbon), room.record)
-            (record.bands, record.level) = (packed_float3(x: tones.x, y: tones.y, z: tones.z), Float(activity.level))
+            (record.bands, record.level) = (packed_float3(SIMD3<Float>(activity.bands)), Float(activity.level))
             record.opacity = SIMD2(appearance.opacity.lowerBound, appearance.opacity.upperBound)
             (record.index, record.agitation) = (max(1, appearance.refractiveIndex), mix.y)
             record.phase = Float(activity.phase.truncatingRemainder(dividingBy: 1))

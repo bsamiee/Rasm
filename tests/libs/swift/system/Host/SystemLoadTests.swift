@@ -9,12 +9,11 @@ import Testing
 
 struct SystemLoadTests {
     @Test func encodesTheIdleShareOfProcessorTicksAndSwapGrowthBetweenTwoReadings() throws {
-        let readings: [(processor: (UInt64, UInt64, UInt64), paging: (UInt64, UInt64, UInt64))] = [((100, 100, 100), (10, 10, 100)), ((130, 110, 160), (12, 13, 140))]
+        let readings: [(processor: SIMD4<UInt32>, paging: (UInt64, UInt64, UInt64))] = [([100, 100, 100, 0], (10, 10, 100)), ([130, 110, 160, 0], (12, 13, 140))]
         let loads = readings.map { reading -> SystemLoad in
-            let processor = SIMD4<UInt32>(UInt32(reading.processor.0), UInt32(reading.processor.1), UInt32(reading.processor.2), 0)
             var memory = vm_statistics64()
             (memory.swapins, memory.swapouts, memory.faults) = reading.paging
-            return SystemLoad(processors: [processor], vmStatistics: memory, swapUsage: xsw_usage(), memoryFreePercentage: 0, loadAverage: .zero)
+            return SystemLoad(processors: [reading.processor], vmStatistics: memory, swapUsage: xsw_usage(), memoryFreePercentage: 0, loadAverage: .zero)
         }
         struct Wire: Decodable, Equatable {
             let processorIdle: Double
@@ -22,7 +21,7 @@ struct SystemLoadTests {
             let vmStatistics: [String: Int64]
         }
         let wire = try JSONDecoder().decode(Wire.self, from: JSONEncoder().encode(SystemLoad.Interval(start: loads[0], end: loads[1])))
-        let grown: [String: Int64] = wire.vmStatistics.filter { (counter: (key: String, value: Int64)) -> Bool in counter.value != 0 }
+        let grown = wire.vmStatistics.filter { _, value in value != 0 }
         expectNoDifference(
             Wire(processorIdle: wire.processorIdle, processorsIdle: wire.processorsIdle, vmStatistics: grown),
             Wire(processorIdle: 0.6, processorsIdle: [0.6], vmStatistics: ["faults": 40, "swapins": 2, "swapouts": 3]))

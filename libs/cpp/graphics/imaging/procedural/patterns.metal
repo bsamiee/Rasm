@@ -136,7 +136,10 @@ INSTANTIATE_KERNEL("stripe_layer", ramp_layer, Stripe_layer);
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const auto site = [&](const uint index) { return points.read(uint2(2U * index, 0U)).xy; };
-    const auto color = [&](const uint index) { return points.read(uint2(2U * index + 1U, 0U)); };
+    const auto color = [&](const uint index) {
+        const float4 polar = points.read(uint2(2U * index + 1U, 0U));
+        return float4(polar.x, polar.y * bearing(polar.z), polar.w);
+    };
     const float noise = parameters.grain * (sample_sequence(position, 0U, seeded(parameters.seed))(0U).square.x - 0.5F) / float(UCHAR_MAX);
     const float4 painted =
         color_field_shade(shading::sample_position(position) / extent, extent / metal::min(extent.x, extent.y), parameters.falloff, parameters.hue, noise, points.get_width() / 2U, site, color);

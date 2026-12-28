@@ -84,8 +84,10 @@ private struct TraceContextCarrier: Extractor { func extract(key: String, from c
 extension Envelope {
     fileprivate var traceParent: String? {
         get throws(any Error) {
-            let (trace, span, sampled) = try (fields.stated(String?.self, at: .traceId), fields.stated(String?.self, at: .spanId), fields.stated(Bool?.self, at: .sampled))
-            return trace.flatMap(\.self).flatMap { trace in span.flatMap(\.self).map { span in "00-\(trace)-\(span)-\(sampled == false ? "00" : "01")" } }
+            let (trace, span, sampled) = try (
+                fields.decodeIfPresent(String.self, forKey: .traceId), fields.decodeIfPresent(String.self, forKey: .spanId), fields.decodeIfPresent(Bool.self, forKey: .sampled)
+            )
+            return trace.flatMap { trace in span.map { span in "00-\(trace)-\(span)-\(sampled == false ? "00" : "01")" } }
         }
     }
 }

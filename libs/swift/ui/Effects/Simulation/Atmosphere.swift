@@ -100,8 +100,8 @@ internal final class PreparedTextures: Sendable {
             let aerosol = max(aerosolExtinction, 0) * max(turbidity, 0)
             return shader_sky_medium(
                 ground: simd_clamp(groundAlbedo, .zero, SIMD3(repeating: 1)), rayleigh: pointwiseMax(rayleighScattering, .zero), ozone: pointwiseMax(ozoneAbsorption, .zero),
-                scale_heights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), SIMD2(repeating: 1)), ozone_layer: SIMD2(ozonePeakAltitude, max(ozoneHalfWidth, 1)),
-                aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planet_radius: max(planetRadius, 1_000), atmosphere_height: max(atmosphereHeight, 2),
+                scale_heights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), .one), ozone_layer: pointwiseMax(SIMD2(ozonePeakAltitude, ozoneHalfWidth), .one),
+                aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planet_radius: max(planetRadius, 1), atmosphere_height: max(atmosphereHeight, 1),
                 aerosol_asymmetry: simd_clamp(aerosolAsymmetry, -0.99, 0.99))
         }
 
@@ -148,7 +148,7 @@ internal final class PreparedTextures: Sendable {
     fileprivate var record: shader_sky_air {
         shader_sky_air(
             medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
-            solar_radius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
+            solar_radius: simd_clamp(Float(solarAngularRadius.radians), 0, 0.8), samples: UInt32(min(max(samples, 1), Int(shader_sky_most_samples))))
     }
 
     private var normalizedSun: SIMD3<Float> {
@@ -189,6 +189,8 @@ internal final class PreparedTextures: Sendable {
 
     public func panorama(height: Int = 512, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(height > 0, .parameters)
+        let maximum = session.device.maximumTexture2DExtent / 2
+        try RenderingError.require(height <= maximum, .capacity(height, limit: maximum))
         let table = try radiance(session: session, into: &graph)
         let output = try session.resources(of: shader_clear_sky.self, for: height, in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: 2 * height, height: height, pixelFormat: .rgba32Float, label: "Effects.ClearSky.Panorama")
@@ -337,11 +339,13 @@ private struct SkySurface: SurfaceEffect {
         let chord: (Float) -> Float = { height in (height * (2 * ground + height)).squareRoot() }
         let reach = maxDistance ?? (chord(max(0, cloud.condensation + cloud.condensation_spread + cloud.growth)) + chord(light.air.altitude))
         try RenderingError.require(
-            [travel.x, travel.y, reach, shadowGrowth, cloud.condensation, cloud.growth, cloud.spacing, cloud.radius].allSatisfy(\.isFinite) && dropDiameter > 0 && cloud.spacing > 0, .parameters)
+            [travel.x, travel.y, reach, shadowGrowth, dropDiameter, cloud.condensation, cloud.growth, cloud.spacing, cloud.radius].allSatisfy(\.isFinite) && dropDiameter > 0 && cloud.spacing > 0,
+            .parameters)
+        let march = metal_march_parameters(samples: UInt32(min(max(steps, 1), Int(cloud_most_steps))), octaves: UInt32(min(max(octaves, 0), Int(metal_march_most_octaves))), growth: 1, cutoff: 0.01)
         return metal_cloud_layer(
-            cloud: cloud, march: metal_march_parameters(samples: UInt32(min(max(steps, 4), 128)), octaves: UInt32(min(max(octaves, 1), 8)), growth: 1, cutoff: 0.01), travel: travel,
-            diameter: dropDiameter, reach: max(reach, 10), shadow_steps: UInt32(min(max(shadowSteps, 2), 64)), near_steps: UInt32(min(max(nearSteps, 1), 6)), shadow_growth: max(shadowGrowth, 1),
-            frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: metal_cloud_layer.self))
+            cloud: cloud, march: march, travel: travel, diameter: simd_clamp(dropDiameter, 1.5e-6, 50e-6), reach: simd_clamp(reach, 1, 1e6),
+            shadow_steps: UInt32(min(max(shadowSteps, 1), Int(cloud_most_shadow_steps))), near_steps: UInt32(min(max(nearSteps, 1), Int(cloud_most_near_steps))),
+            shadow_growth: simd_clamp(shadowGrowth, 0.125, 8), frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: metal_cloud_layer.self))
     }
 
     private func shade(

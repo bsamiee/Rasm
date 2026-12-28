@@ -29,16 +29,20 @@ struct ZoneLayoutEditorView: View {
         let reference = CGRect(origin: .zero, size: model.referenceSize)
         let zones = model.layout.resolvedZoneRects(in: reference)
         let outline = theme.surfaceShape(.panel)
+        let gridReset = model.gridReset
         VStack(alignment: .leading, spacing: theme.spacing.section) {
             TextField(LocalizedStringResource("Layout Name", bundle: .module), text: $model.name).textFieldStyle(.bordered)
             HStack(spacing: theme.spacing.item) {
                 Picker(LocalizedStringResource("Mode", bundle: .module), selection: Binding(get: { model.mode.kind }, set: { apply(.convert(to: $0)) })) {
-                    ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in Text(ZoneEdit.convert(to: kind).traits.title).tag(kind) }
+                    ForEach(ZoneEditorMode.Kind.allCases, id: \.self) { kind in
+                        let edit = ZoneEdit.convert(to: kind)
+                        Text(edit.traits.title).tag(kind).disabled(kind == .grid && gridReset != nil)
+                    }
                 }.pickerStyle(.segmented)
                 switch model.mode {
                 case .grid: EmptyView()
                 case .canvas:
-                    actions([.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))])
+                    actions([ZoneEdit.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4)), gridReset].compactMap(\.self))
                     Menu(LocalizedStringResource("Select Zone", bundle: .module)) {
                         ForEach(zones.indices, id: \.self) { zone in Button(LocalizedStringResource("Zone \(zone + 1)", bundle: .module)) { model.selection = [zone] } }
                     }.disabled(zones.isEmpty)
@@ -508,6 +512,7 @@ extension ZoneEdit {
         case .toggle: (LocalizedStringResource("Toggle Selection", bundle: .module), nil)
         case .convert(to: .grid): (LocalizedStringResource("Grid", bundle: .module), nil)
         case .convert(to: .canvas): (LocalizedStringResource("Canvas", bundle: .module), nil)
+        case .resetGrid: (LocalizedStringResource("Reset as Grid", bundle: .module), .destructive)
         }
     }
 }

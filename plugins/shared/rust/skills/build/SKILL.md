@@ -1,292 +1,112 @@
 ---
 name: build
-description: "Use when configuring, building, or laying out Rust crates in a Cargo workspace, covering manifests, dependency catalog, profiles, Cargo config, toolchain, and task commands"
+description: "Use when configuring, packaging, or tuning Cargo builds, covering targets, features, build scripts, profiles, and toolchains"
 ---
 
 # [RUST_BUILD]
 
-Cargo workspaces on a dated nightly toolchain, every member reading one catalog, one lint table, and one `.cargo/config.toml`:
-- Use `rust:testing` for suites and runner configuration
-- Use `rust:debugging` for diagnosing runtime failures and compile errors
-- Use `rust:coding` for code
+- Use `rust:coding` for Rust module boundaries and implementations.
+- Use `rust:testing` for suites and runner configuration.
+- Use `rust:debugging` for compiler diagnostics and optimized debug information.
 
-## [01]-[LAYOUT]
+## [01]-[TARGETS]
 
-Group targets that ship and version together in one package. Group complete packages by field. Keep optional backends, algorithms and transports of the same API in its module tree.
+Group targets that ship and version together. Split packages for independent consumers, host and target roles, or distinct dependency graphs.
 
-Root `members` globs name the package directories.
+- A `[[bin]]` owns startup and imports the package's `[lib]` through its crate name. Declaring a module in two targets creates distinct types and statics.
+- Give a procedural macro a `[lib]` with `proc-macro = true`. Keep the runtime library in a separate crate when callers need it. Place internal binaries in a private package when installation should expose only the product commands.
+- Declare a non-inferred root with the target's `path`. Set `required-features` on a binary, example, test or benchmark that needs an optional capability. Cargo skips ineligible targets in bulk selection and rejects an explicit request for one. Gate optional library items with `#[cfg]`.
+- Select the deliverable's target. `--all-targets` can add development dependencies and harnesses. Set `test`, `bench`, or `doctest` to `false` for a target whose corresponding harness serves no callers.
+- Set `resolver = "3"` in a virtual workspace. Explicitly exclude local path dependencies that live under the workspace but belong to another package set.
+- Set `publish = false` on private packages. A registry package declares its version, description and license or license file. Use `cargo package --list -p <package>` when a packaged build cannot find an input.
 
-| [INDEX] | [MEMBER]   | [PATH]                                                                |
-| :-----: | :--------- | :-------------------------------------------------------------------- |
-|  [01]   | Library    | `<libs>/<category>/<crate>`                                           |
-|  [02]   | Product    | `<products>/<product>`, its binaries                                  |
-|  [03]   | Suite      | `<tests>/<libs>/<category>/<crate>`, `<tests>/<products>/<product>`   |
-|  [04]   | Benchmarks | `<benches>/<category>`, one package per category                      |
-|  [05]   | Harness    | `<support>/<harness>`, one crate per harness kind (tests, benchmarks) |
+## [02]-[DEPENDENCIES_AND_FEATURES]
 
-- Suites mirror library paths, one package per library, as affected-task runners key on the package and one library change rebuilds one suite
-- Suites stay out of library packages, where `cargo install` of a library package would install its fixture binaries
-- `exclude` lists folders where a tool unpacks packages under the root (Python sdists), as Cargo inside one finds the root and refuses a non-member
-- Virtual manifests state `resolver = "3"`, as `[workspace.package] edition = "2024"` sets no resolver for them
-
-## [02]-[MANIFESTS]
-
-Each target is a separate crate. Name its root in the manifest and give it only the responsibilities that require that target.
-
-- `[lib]` points to the API or host registration. `[[bin]]` points to program startup. A command needs a library only when there is a library contract
-- Declare a shared module in its owning crate. A second `mod` in another target creates distinct types and separate statics
-- Use additive Cargo features for capabilities with distinct dependencies. Gate their imports and nightly features with the implementation
-- Inspect workspace feature unification before attributing a successful build to a member's own feature set
-
-Member manifests hold only what differs from the workspace.
-
-```toml
-cargo-features = ["public-dependency"]
-
-[package]
-name                 = "<crate>"
-version              = "0.1.0"
-edition.workspace    = true
-license.workspace    = true
-repository.workspace = true
-publish              = false
-description          = "<contract>"
-
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
-[dependencies]
-<dependency> = { workspace = true, public = true }
-<facade>     = { workspace = true, optional = true }
-<core>       = { workspace = true, optional = true, public = true }
-tokio        = { workspace = true, features = ["rt", "time"] }
-
-[features]
-<feature> = ["dep:<facade>", "dep:<core>"]
-
-[lints]
-workspace = true
-```
-
-`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` a crate sources name beside the `<facade>` re-exporting it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code more than one target shares.
-
-```toml
-[package]
-name              = "<package>"
-edition.workspace = true
-
-[[test]]
-name = "<target>"
-path = "<target>.rs"
-
-[[bin]]
-name  = "<fixture>"
-path  = "<fixture>.rs"
-test  = false
-bench = false
-
-[dependencies]
-<crate>.workspace = true
-
-[dev-dependencies]
-<harness>.workspace = true
-
-[lints]
-workspace = true
-```
-
-- `version` sits on libraries and products alone, and a package with no `version` is unpublishable, so suites and harnesses carry no `publish` key
-- `publish = false` marks a versioned package kept off registries
-- Libraries inherit `license` and state a `description`, as crates.io refuses a crate missing either
-- Libraries set `test`, `doctest`, and `bench` false, as their tests sit in the suite package and each flag drops a harness `--all-targets` compiles
-- Every `[[bin]]` with `test = false` also sets `bench = false`, as `--all-targets` includes `--benches` and builds a bench harness per binary
-- Targets rooted outside `src/`, `tests/`, and `benches/` declare their `path`, as Cargo infers roots in those folders alone
-- `[lib]` and `[[bin]]` targets read `[dependencies]` alone, the crates fixtures and shared types name, and tests add `[dev-dependencies]`
-- `{ workspace = true }` rows add `features`, `optional`, and `public` alone, the version staying in the catalog
-- Rows no member source names (artifact reads of `CARGO_BIN_FILE_<DEP>`, a peer's feature) sit in `[package.metadata.cargo-shear] ignored`
-- `cargo-features = ["public-dependency"]` opens each manifest stating `public` rows, and `public = true` marks each dependency whose types the API exposes
-- The gate stays out of `.cargo/config.toml`, where Cargo marks every dependency of every registry crate private and splits their compiler cache keys
-- `exported_private_dependencies` names each exposed crate without the mark. Types a public facade re-exports need no row of their own
-- Rows sit in their table's divider block, as TOML files a row under the last table header above it whatever divider comment stands between
-- Members state every feature their sources read, as workspace feature unification supplies a missing one to every build inside the workspace
-- Cargo refuses member `[lints]` rows beside `workspace = true`, so a lint wrong for a whole target class changes once in its checker's configuration
-
-| [INDEX] | [FOUND]                                                  | [REBUILD]                                                     |
-| :-----: | :------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | `<facade> = { workspace = true, public = true }` alone   | `<core>` row with `public = true`, under `<facade>`'s feature |
-|  [02]   | Row appended below a later divider (`# --- [LINTS]`)     | Row in its own table's block beside related rows              |
-|  [03]   | One crate-level `#![expect]` copied across sibling roots | Checker scope set once (`clippy.toml` key, Dylint rule)       |
-
-## [03]-[CATALOG]
-
-Root `[workspace.dependencies]` holds every version once:
+Put shared source and version constraints in `[workspace.dependencies]`. Each member declares the dependencies and features its own targets use. Inherited features are additive, so put only universal features in the catalog and set `default-features = false` there when consumers need to opt in individually.
 
 ```toml
 [workspace.dependencies]
-<package> = "<version>"
-<core>    = "<version>"                                         # Defines <facade> types
-<library> = { version = "<version>", features = ["<feature>"] }
-<crate>   = { path = "<libs>/<category>/<crate>", version = "0.1.0" }
-<bin>     = { path = "<products>/<product>", artifact = "bin" }
-<fork>    = { version = "<release>", git = "<url>", rev = "<commit>" }
-
-[patch.crates-io]
-<crate> = { git = "<url>", rev = "<commit>" }
+serde = { version = "1", default-features = false }
 ```
-
-- Rows exist only while a member inherits them, and Cargo lint `unused_workspace_dependencies` reports dead ones
-- Rows carry only features every consumer needs, and each consumer adds the rest
-- Rows of crates defining types a facade re-exports carry `# Defines <facade> types`
-- Path and git rows state `version` beside their source; Cargo builds from the source locally, and published manifests keep `version` alone
-- Cargo refuses a commit with a version outside `version`, so commits ahead of their release take a range covering both (`">=0.8.0, <0.10"`)
-- Git rows needing API no release holds state no `version`, and Cargo packages no crate reading them
-- Artifact rows (`artifact = "bin"`, `lib = true` to keep the library importable) give suites built binaries through `[unstable] bindeps`
-- Stable Cargo refuses `artifact` keys, so every tool calling `cargo metadata` on the workspace (task runners, editors) runs the nightly
-- Git and `[patch]` rows, which `cargo upgrade` skips, name in a comment the unreleased commit they need until a release holds it
-- Capped ranges (`<<major>`) name in a comment the peer that links that release
-
-## [04]-[PROFILES]
-
-Profiles state each departure from Cargo's defaults once:
 
 ```toml
-[profile.dev.package."*"]
-debug = false
+[dependencies]
+serde = { workspace = true, optional = true, features = ["derive"] }
 
-[profile.release]
-debug = "line-tables-only"
-
-[profile.release.package.<lint-library>]
-debug = "full"
-
-[profile.bench]
-codegen-units = 1
-lto           = "thin"
-
-[profile.dist]
-inherits        = "bench"
-panic           = "abort"
-overflow-checks = true
+[features]
+serialization = ["dep:serde"]
+std = ["serde?/std"]
 ```
 
-- `dev` and `test` state `debug = "full"` for workspace crates. Dependencies take none, as line tables cost 9% more instructions and panics name their file and line without them
-- Thin LTO inlines and optimizes across crates in parallel, near fat LTO's code at a fraction of its link time
-- `bench` holds LTO and one codegen unit, as `cargo dylint` compiles lint libraries under `release` with parallel codegen units
-- `release` sets `line-tables-only` and no `strip` key, so installed panic backtraces name files and lines
-- Lint libraries Dylint loads from their `release` build take `debug = "full"` for stops inside their passes
-- Installed binaries build under `dist`, inheriting `bench` so benchmarks measure installed code, and `release` keeps unwinding for lint libraries
-- `build-override` sets every build script, proc macro, and their dependencies, so one member's macro takes `[profile.<profile>.package.<macro>]`
+The member can support the standard library independently of serialization. `dep:serde` keeps the capability's name independent of the package. `serde?/std` forwards `std` only when another feature activates Serde.
 
-## [05]-[CONFIG]
+- Make features additive. Put per-call choices in parameters. Give incompatible native stacks separate adapters or binaries when both cannot link into one executable.
+- Use the same platform predicate in `[target.'cfg(...)'.dependencies]` and the source that imports those dependencies. `[features]` activates optional packages. `#[cfg]` removes items before name resolution, while `cfg!` leaves both paths subject to type checking.
+- A workspace build can supply features a member forgot to declare. Resolver 3 separates normal features from build dependency and proc-macro features, skips inactive platform edges, and includes dev features for commands that build dev targets. With nightly `resolver.feature-unification = "workspace"`, `-p` still uses the workspace union. Set `CARGO_RESOLVER_FEATURE_UNIFICATION=selected` to diagnose the member in isolation.
+- Mark a normal dependency `public = true` when the public API exposes its items. A facade can expose the original type through a re-export. Use `-Zpublic-dependency` on the diagnostic invocation for `exported_private_dependencies`. Cargo applies the flag to registry units in that invocation too.
+- Pair a local `path` or `git` dependency with a registry version range when publishing. Cargo uses the range in the published manifest, so publish any newly required dependency API first.
+- Declare `artifact = "bin:<name>"` with nightly `-Zbindeps`. A build dependency defaults to the host and exposes `CARGO_BIN_FILE_<DEP>_<name>` to `build.rs`. Normal and dev dependencies default to the consumer target and expose that variable at compilation. Use a build dependency with `target = "target"` when the script packages a target executable. Set `lib = true` when the consumer also imports the library.
 
-`.cargo/config.toml` holds build settings and unstable gates, as tools calling `cargo metadata` (nextest, cargo-mutants, task runners) pass no `-Z` flag:
+## [03]-[BUILD_SCRIPTS]
 
-```toml
-[build]
-target-dir  = "<artifacts>/cargo"
-build-dir   = "{workspace-root}/<cache>/cargo"
-fingerprint = "content"
-incremental = false
-warnings    = "deny"
+Keep generated sources, native compilation and link metadata in the package that owns them. Cargo compiles `build.rs` and its build dependencies for the host. Select work for the build target from `TARGET` and `CARGO_CFG_*`. An ordinary `cfg` in the script describes the machine running it.
 
-[env]
-CLIPPY_CONF_DIR  = { value = "<config>", relative = true }
-DYLINT_RUSTFLAGS = "-Zflatten-format-args=no"
+```rust
+use std::path::Path;
 
-[resolver]
-feature-unification        = "workspace"
-incompatible-rust-versions = "allow"
-
-[unstable]
-bindeps                    = true
-checksum-freshness         = true
-feature-unification        = true
-git                        = "shallow-deps"
-gitoxide                   = true
-profile-hint-mostly-unused = true
-rustdoc-depinfo            = true
-rustdoc-mergeable-info     = true
-section-timings            = true
+fn main() {
+    let native = Path::new("native");
+    println!("cargo::rerun-if-changed={}", native.display());
+    cc::Build::new()
+        .include(native)
+        .file(native.join("decoder.c"))
+        .compile("decoder");
+}
 ```
 
-| [INDEX] | [SETTING]                                       | [EFFECT]                                                               |
-| :-----: | :---------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `build.warnings = "deny"`                       | Warnings fail the build, including warnings from cached units          |
-|  [02]   | `build-dir`                                     | Intermediate units apart from final artifacts in `target-dir`          |
-|  [03]   | `checksum-freshness`, `fingerprint = "content"` | Freshness by file content, a restored build folder staying fresh       |
-|  [04]   | `feature-unification = "workspace"`             | One feature set per crate whatever packages a command selects          |
-|  [05]   | `incompatible-rust-versions = "allow"`          | Newest releases whatever a member's `rust-version`, the nightly pinned |
-|  [06]   | `git = "shallow-deps"`, `gitoxide`              | Shallow fetches of git rows                                            |
-|  [07]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites       |
-|  [08]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes          |
-|  [09]   | `section-timings`                               | `cargo build --timings` adds rustc sections to per-unit memory data    |
-|  [10]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file   |
-|  [11]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks   |
-|  [12]   | `incremental = false`                           | No `incremental` sets, which Cargo adds per build hash and never drops |
+Track files when the inputs are fixed. Track their narrowest directory when discovery, includes or additions can change the output. `cc` emits environment triggers and leaves source and header triggers to the script.
 
-- `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
-- `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
-- Leave `rustflags` unset, as each flag enters the compiler cache key of every registry crate and splits it from other workspaces
-- Cargo joins matching target tables and drops `build.rustflags` beside them
-- `RUSTFLAGS` replaces every configured `rustflags` list, so a flag set there repeats the configured ones
-- `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
-- Machine `RUSTC_WRAPPER` routes rustc through sccache, caching `rlib`, `staticlib`, proc-macro, and metadata units
-- `CARGO_INCREMENTAL=1` turns incremental compilation on for one command, `SCCACHE_ALLOW_INCREMENTAL=1` passing its crates through uncached
-- Linux objects keep their DWARF (`split-debuginfo = "off"`), as `unpacked` writes `.dwo` files sccache leaves out of a hit
-- Linux DWARF stays uncompressed, as `-Zdebuginfo-compression=zstd` strips file and line from std's backtraces and nixpkgs' LLDB cannot read it. `zlib` keeps both and lengthens each link
-- Workspaces on one nightly with equal dependency profiles and flags share every registry crate of equal features through sccache
-- `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
+- A `rerun-if` directive replaces Cargo's package-wide scan with the declared inputs. Watch caller-provided settings with `cargo::rerun-if-env-changed`. For a script without external inputs, watch `build.rs` alone.
+- Write current outputs under `OUT_DIR`, which persists across runs. Watch the source inputs to prevent writes from triggering another run. Path directives still use modification times under content fingerprints.
+- Give the native library's owner `links` and emit link settings and `cargo::metadata` for immediate dependents' build scripts. Share Cargo's jobserver with parallel native compilers.
 
-Settings held off take the form beside each, by its cause:
+## [04]-[PROFILES_AND_CODEGEN]
 
-| [INDEX] | [FOUND]                         | [REBUILD]                                                                                         |
-| :-----: | :------------------------------ | :------------------------------------------------------------------------------------------------ |
-|  [01]   | `[unstable] fine-grain-locking` | Whole build-folder lock, the gate deadlocking concurrent commands on one folder                   |
-|  [02]   | `resolver.lockfile-path`        | Root lock, nested workspace builds rewriting a moved lock and failing `--locked`                  |
-|  [03]   | Wild linker                     | Platform linker, Wild lacking Mach-O and needing a `[target]` rustflags row on Linux              |
-|  [04]   | Cranelift `codegen-backend`     | LLVM, Cranelift forcing `-Cpanic=abort` on macOS and Windows against `catch_unwind` and shrinking |
-|  [05]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
-|  [06]   | `--jobs-frontend`               | Serial frontend, the parallel one doubling build time on a loaded machine at 27% more CPU         |
-|  [07]   | `[unstable] rustc-unicode`      | ASCII diagnostics, the gate entering every compiler cache key                                     |
-|  [08]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
+Set profiles in the root manifest. Scope each override to the consumer that needs it.
 
-## [06]-[TOOLCHAIN]
+- Keep symbols at the detail callers need. `debug = "line-tables-only"` gives source lines without variable and type debug data. A package override can retain full debug info for one dependency. Choose the split-debug mode with the installed artifact's symbol path in mind.
+- Keep benchmark and shipped optimization settings under one profile definition when a benchmark claims shipped performance. Run the built binary itself where panic strategy, process startup or final linking matters. Cargo's default test or benchmark harness can use unwind even when the shipped binary aborts.
+- Thin LTO enables cross-crate optimization. Fewer codegen units reduce partition boundaries at the cost of parallelism. Measure compiler time and the resulting artifact for the target that matters before changing both.
+- Use `[profile.<profile>.build-override]` for build scripts, proc macros and their dependencies as a class. A named package override applies to both roles of a package also used as a normal dependency. Divergent settings can split a unit even in a native build.
+- Inspect the crate instantiating a costly generic. An optimization override on the defining dependency may leave downstream instances under the caller's settings. Try `opt-level = 1` for development optimization that can still share generic instances across crates.
+- Move type-independent work repeated across monomorphizations into a concrete shared body. Preserve generic code where specializing the kernel reduces runtime work.
+- Use `-Zprofile-hint-mostly-unused` with a package override when a broad dependency's consumers exercise little of its API. A dependency can supply the default as `[hints] mostly-unused = true`. Use `-Zhint-min-opt-level` with `[hints] min-opt-level` when a package needs a numeric optimization floor. Targeted profile overrides take precedence.
 
-`rust-toolchain.toml` pins a dated nightly with the components the workspace runs:
+## [05]-[BUILD_COST]
 
-```toml
-[toolchain]
-channel    = "nightly-<date>"
-profile    = "minimal"
-components = ["clippy", "llvm-tools", "rust-analyzer", "rust-docs-json", "rust-src", "rustc-dev", "rustfmt"]
-```
+Start with the command and target that incur the cost. Distinguish a unit waiting on dependencies, a compiler phase consuming CPU, graph expansion, and fallout from changed inputs.
 
-- Dylint lint libraries link compiler crates through a `clippy_utils` git `rev` building on one nightly, `dylint_linting` tracking `cargo-dylint`
-- Match the nightly to `rust-toolchain.toml` at the `clippy_utils` revision. Change both together when compiler APIs move
-- Lint code matches `Ty::kind()` (`ty::Param(_)`, `ty::Adt(..)`), as rustc drops convenience methods and renames queries between nightlies
-- Channel moves fail lint library builds at each removed or renamed compiler API, each call taking the form the new nightly's compiler source declares
-- `rustc-dev` and `llvm-tools` build lint libraries, and `rust-src` serves `-Zbuild-std` and debugger std sources
-- `rust-docs-json` writes rustdoc JSON of `core`, `alloc`, and `std` under `<sysroot>/share/doc/rust/json`
+| [INDEX] | [QUESTION] | [COMMAND] | [EVIDENCE] |
+| :-----: | :--------- | :-------- | :--------- |
+| [01] | Who requests this dependency or feature? | `cargo tree -p <package> -e normal,build,features -i <dependency>` | Requesting edges. Match the original platform and features, and include dev edges when relevant. |
+| [02] | What will Cargo compile twice? | Add `-Zunstable-options --unit-graph` to the affected build command | Target, mode, features and profile of repeated units. |
+| [03] | Which unit delays dependents? | `cargo build -p <package> -Zsection-timings --timings` | Dependency chain on the timeline and the phase making it wait. |
+| [04] | Which type and const arguments generate code? | `cargo rustc -p <package> --lib --profile <profile> -- -Zprint-mono-items=yes` | Concrete instances for the selected target. Use the binary where it instantiates the library generics. |
 
-## [07]-[TASKS]
+- Compare a clean build and a representative edit separately. A separate crate can reduce the work invalidated by one edit and lengthen the clean build's critical path. Confirm which change matters before splitting packages.
+- Keep final artifacts in `target-dir` and intermediate artifacts in `build-dir` when their storage or consumers differ. A `{workspace-root}` or `{workspace-path-hash}` template keeps build directories distinct. For restored build directories, nightly `[unstable] checksum-freshness = true` with `[build] fingerprint = "content"` fingerprints compiler source inputs by content.
+- Align toolchain, target, features, profiles and flags when sharing outputs. Cargo freshness skips units, rustc incremental state reuses work inside a unit, and sccache reuses compiler outputs. For incremental units sccache's `SCCACHE_ALLOW_INCREMENTAL=1` passes through and `cache` can reuse the compiler output. A cache hit leaves local incremental state unchanged.
+- Use sccache's `SCCACHE_CACHE_PROC_MACROS=1` for eligible proc-macro links on hosts with matching system toolchains. The key covers the linker executable, while system libraries and linker-wrapper environment remain inputs outside it.
+- Put durable platform settings under `[target.<tuple>]`. Cargo takes encoded environment flags, `RUSTFLAGS`, joined matching target entries, or `build.rustflags` in that order. An explicit `--target`, including `host-tuple`, keeps target flags off host build scripts and proc macros. For one target's compiler experiment, pass extra flags through `cargo rustc --lib` or `cargo rustc --bin <name>`.
+- Trace effective settings with `cargo -Zunstable-options config get --show-origin`. Collect unexplained rebuilds with `-Zbuild-analysis` and `CARGO_BUILD_ANALYSIS_ENABLED=true`. Find the invocation with `cargo -Zbuild-analysis report sessions`, then read `cargo -Zbuild-analysis report rebuilds --id <session>`.
+- For large rustdoc builds, `-Zrustdoc-depinfo` tracks documentation input files and `-Zrustdoc-mergeable-info` lets independent rustdoc runs build their indexes in parallel for Cargo to merge.
 
-Each workspace task runs one Cargo command line, compiling ones under `--locked` and `--keep-going` so every crate reports in one run:
+## [06]-[TOOLCHAIN_AND_DELIVERY]
 
-| [INDEX] | [TASK]  | [COMMAND]                                                                                  |
-| :-----: | :------ | :----------------------------------------------------------------------------------------- |
-|  [01]   | Check   | `cargo clippy --all-targets --all-features`, `cargo dylint --all`, `cargo doc --no-deps`   |
-|  [02]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
-|  [03]   | Build   | `cargo build --profile <profile>`                                                          |
-|  [04]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
-|  [05]   | Bench   | `cargo bench --bench <kind>`                                                               |
-|  [06]   | Install | `cargo build --profile dist`, each program copied into `bin` of the install root           |
-|  [07]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
-|  [08]   | Unused  | `cargo shear --deny-warnings`                                                              |
+Pin a dated nightly and the components the workspace uses in `rust-toolchain.toml`. Enable persistent manifest features in Cargo configuration when consumers invoke Cargo themselves. Pass diagnostic flags with the affected command.
 
-- `cargo doc --lib --bins --examples` shares dependencies with `--all-targets` checks, as plain `cargo doc` leaves development features out
-- `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`
-- `--locked` commands refuse a stale `Cargo.lock`, and `cargo update --workspace` refreshes it after manifest edits, moving no pinned release
-- Bench packages take one `harness = false` `[[bench]]` per measurement profile, an allocator each, as `#[global_allocator]` binds one per binary
+- Inherit the shared lint table with `[lints] workspace = true`. Cargo treats inheritance as the whole table, so a change for a class of targets belongs in the owning lint's configuration or the shared policy.
+- Match Dylint's nightly pin to the revision of `clippy_utils` and its compiler crate APIs. Use `rustc-dev` for private compiler crates, `rust-src` for sysroot builds and debugger source maps, `llvm-tools` for toolchain-matched LLVM utilities, and `rust-docs-json` for tools reading sysroot API metadata.
+- Select the target and supply any native toolchain it needs. Use nightly `-Zbuild-std` on the affected command when the target needs a sysroot built from source. A freestanding target can request `-Zbuild-std=core,alloc` when those are its sysroot crates, and a custom JSON target takes `-Zjson-target-spec`.
+- Build deliverables with the package, target and profile that will ship, such as `cargo build --locked -p <package> --bin <name> --profile <profile>`. Take the executable path from Cargo's `compiler-artifact` message when automating delivery.
+- Keep dependency updates explicit. `cargo update --workspace` updates workspace member versions in the lockfile and keeps locked dependency versions where possible. Use `cargo update -p <dependency>` when deliberately moving one dependency, then build against the resolved lock.

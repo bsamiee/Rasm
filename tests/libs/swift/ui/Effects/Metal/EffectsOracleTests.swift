@@ -23,12 +23,14 @@ struct EffectsOracleTests {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
                 let available = try Set(EffectLibrary.pipelineLibrary(on: device).library.functionNames)
-                let names = Set(EffectLibrary.stitchablePasses.compactMap { pass in pass.configuration?.shader.function.name })
+                let passes = EffectLibrary.stitchablePasses
+                let names = Set(passes.compactMap { pass in pass.configuration?.shader.function.name })
                 expectNoDifference(names.subtracting(available), [])
-                let kernels = available.intersection(names.map { name in "image_\(name)" }).map { kernel in EffectLibrary.Pipeline.compute(kernel, constants: [:]) }
-                async let compiled = EffectLibrary.prepare(Set(kernels), device: device, format: .rgba8Unorm)
-                await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount).forEach { failure in Issue.record(failure) }
-                try await compiled.flushPipelineArchive()
+                let required = WarpFunction.allCases.compactMap(\.textureName) + GlassFunction.allCases.compactMap(\.textureName)
+                let kernels = available.intersection(names.lazy.map { name in "image_\(name)" }).union(required)
+                async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
+                await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: passes).forEach { failure in Issue.record(failure) }
+                _ = try await compiled
             }
         }
     }
@@ -246,8 +248,7 @@ struct EffectsOracleTests {
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
         let height = foreground.count / width
         return foreground.indices.map { index in
-            let x = index % width
-            let y = index / width
+            let (y, x) = index.quotientAndRemainder(dividingBy: width)
             let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
                 let dx = x - other % width
                 let dy = y - other / width
@@ -264,7 +265,7 @@ struct EffectsOracleTests {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height, seeds) = mask
-        let foreground = (0..<(width * height)).map { seeds.contains($0) }
+        let foreground = (0..<(width * height)).map(seeds.contains)
         let source =
             try format == .r8Unorm
             ? device.texture(.r8, width, height) { x, y in foreground[y * width + x] ? UInt8.max : 0 }
@@ -275,27 +276,22 @@ struct EffectsOracleTests {
         }
         let feedback = try await ring.awaitCompletion(ticket)
         expectNoDifference(feedback.error, nil)
-        let expected = Self.signedDistances(foreground, width: width).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
-        let actual = try output.raster(.rgba32).values
-        try #require(actual.count == expected.count)
-        let mismatch = actual.indices.first { index in actual[index].indices.contains { !(abs(actual[index][$0] - expected[index][$0]) <= 0.002) } }
-        switch mismatch {
-        case let index?: Issue.record("Field sample at (\(index % width), \(index / width)) was \(actual[index]), expected \(expected[index])")
-        case nil: ()
-        }
+        let expected = Raster(width: width, height: height, values: Self.signedDistances(foreground, width: width)).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
+        let actual = try output.raster(.rgba32)
+        try #require(actual.values.count == expected.values.count)
+        expectNoDifference(actual.snapped(to: expected, within: 0.002), expected)
     }
 
     @Test(.gpu) func layerStylesDistance() async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height) = (41, 27)
-        let foreground = (0..<(width * height)).map { index in
-            let (x, y) = (index % width, index / width)
+        let foreground = Raster(width: width, height: height) { x, y in
             let body = (6..<29).contains(x) && (4..<22).contains(y)
             let notch = (21..<29).contains(x) && (14..<22).contains(y)
             let hole = (12..<16).contains(x) && (9..<13).contains(y)
             return body && !notch && !hole
-        }
+        }.values
         let source = try device.texture(.rgba8, width, height) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
         let field = try device.output(.rgba32, width, height)
         let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)

@@ -78,9 +78,7 @@ extension Overlay {
     @ObservationIgnored private var departing: Set<Overlay.Presentation.ID> = []
     @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:] { didSet { reportCards() } }
     @ObservationIgnored var onCardsMoved: (@MainActor () -> Void)?
-    @ObservationIgnored private var closing: [Overlay.Presentation.ID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input> = []
-    @ObservationIgnored private var isDraining = false
+    @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input>?
     @ObservationIgnored private var wake: (deadline: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private let broadcast = Broadcast<Overlay.Event>()
     @ObservationIgnored private let clock: AnyClock<Duration>
@@ -95,7 +93,7 @@ extension Overlay {
 
     isolated deinit {
         wake?.task.cancel()
-        closing.values.forEach { $0.cancel() }
+        presentations.values.forEach { $0.confirmation?.cancel() }
         openPanels([])
         openSharedPanels([])
         Task { @MainActor [presentations, broadcast] in
@@ -157,12 +155,11 @@ extension Overlay {
     public func present<Output: Sendable, Content: View>(
         _ overlay: Overlay, replacing previous: Overlay.Presentation? = nil, from origin: Overlay.Presentation? = nil, @ContentBuilder content: @escaping @MainActor (Overlay.Reply<Output>) -> Content
     ) async -> Output? {
-        let reply = Overlay.Reply<Output>(presentation: Overlay.Presentation(overlay, controller: self))
-        reply.presentation.update { content(reply) }
-        submit(reply.presentation, replacing: previous, from: origin, animated: true)
-        let output = await reply.value()
-        send(.withdraw(reply.presentation.id, animated: false))
-        return output
+        do { try Task.checkCancellation() } catch { return nil }
+        let presentation = Overlay.Presentation(overlay, controller: self)
+        presentation.content.update { [weak presentation] in presentation.map { content(Overlay.Reply(presentation: $0)) } }
+        submit(presentation, replacing: previous, from: origin, animated: true)
+        return await Overlay.Reply<Output>(presentation: presentation).value()
     }
 
     private func submit(_ presentation: Overlay.Presentation, replacing previous: Overlay.Presentation?, from origin: Overlay.Presentation?, animated: Bool) {
@@ -200,7 +197,13 @@ extension Overlay {
     }
 
     func enter(_ change: (inout OverlaySchedule.Host) -> Void) {
-        var next = schedule.host
+        var next =
+            inbox?.reversed().firstNonNil { input -> OverlaySchedule.Host? in
+                switch input {
+                case .host(let pending): pending
+                default: nil
+                }
+            } ?? schedule.host
         change(&next)
         send(.host(next))
     }
@@ -246,35 +249,35 @@ extension Overlay {
     }
 
     func owns(_ target: NSWindow, from host: NSWindow) -> Bool {
-        let open = panels.values.map { ($0.panelWindow, $0.overlays) } + sharedPanels.values.map { ($0.panelWindow, $0.overlays) }
-        return hostWindow === host && open.contains { window, overlays in window.map { $0.owns(target) || overlays.owns(target, from: $0) } == true }
+        func owns<Content: View>(_ panel: SurfacePanel<Content>) -> Bool { panel.panelWindow.map { $0.owns(target) || panel.overlays.owns(target, from: $0) } == true }
+        return hostWindow === host && (panels.values.contains(where: owns) || sharedPanels.values.contains(where: owns))
     }
 
     // --- [RECEIVING]
 
     private func send(_ input: OverlaySchedule.Input) {
-        inbox.append(input)
-        switch isDraining {
-        case true: break
-        case false: drain()
+        switch inbox {
+        case .some: inbox?.append(input)
+        case nil:
+            inbox = [input]
+            drain()
         }
     }
 
     private func drain() {
-        isDraining = true
-        sequence(state: Self.inputsPerTurn) { remaining in
-            remaining -= 1
-            return remaining < 0 ? nil : self.inbox.popFirst()
-        }.forEach(receive)
-        isDraining = !inbox.isEmpty
-        switch isDraining {
-        case true: Task { [weak self] in self?.drain() }
-        case false: break
+        sequence(state: self) { $0.inbox?.popFirst() }.prefix(Self.inputsPerTurn).forEach(receive)
+        switch inbox?.first {
+        case nil: inbox = nil
+        case .some: Task { [weak self] in self?.drain() }
         }
     }
 
     private func receive(_ input: OverlaySchedule.Input) {
-        let effects = schedule.receive(input, at: epoch.duration(to: clock.now))
+        let effects: [OverlaySchedule.Effect]
+        switch input {
+        case .presented(let id) where !isMounted(id): return
+        default: effects = schedule.receive(input, at: epoch.duration(to: clock.now))
+        }
         let ordered = schedule.ordered
         ordered.forEach { entry in
             presentations[entry.id]?.enter(entry.phase)
@@ -283,31 +286,45 @@ extension Overlay {
         Dictionary(grouping: ordered.lazy.filter(\.isLive), by: \.overlay.lane.id).values.forEach { peers in
             peers.reversed().enumerated().forEach { depth, entry in presentations[entry.id]?.depth = depth }
         }
-        let queued = schedule.waiting.sorted { first, second in first.position < second.position }.map { ($0.id, $0.overlay.lane.id) }
-        let shown = Dictionary(grouping: ordered.map { ($0.id, $0.overlay.lane.id) } + queued, by: \.1).mapValues { rows in rows.compactMap { presentations[$0.0] } }
+        let queued = schedule.waiting.sorted { first, second in first.position < second.position }
+        let shown = Dictionary(grouping: chain(ordered.lazy.map(\.request), queued), by: \.overlay.lane.id).mapValues { rows in rows.compactMap { presentations[$0.id] } }
         Set(lanes.keys).union(shown.keys).forEach { contents(of: $0).presentations = shown[$0] ?? [] }
         draw(ordered)
         effects.forEach(perform)
-        let (separate, shared) = schedule.entries.filter { !$0.request.isInWindow }.partitioned { schedule.sharesPanel($0) }
+        let attached = schedule.host.isAttached
+        let (separate, shared) = schedule.entries.lazy.filter { attached && !$0.request.isInWindow }.partitioned(by: schedule.sharesPanel)
         openPanels(separate)
         openSharedPanels(shared)
         schedule(wakeAt: schedule.deadline)
     }
 
+    private func isMounted(_ id: Overlay.Presentation.ID) -> Bool {
+        switch schedule.entries[id: id] {
+        case let entry? where schedule.host.isAttached && entry.isLive:
+            switch (entry.request.isInWindow, schedule.sharesPanel(entry)) {
+            case (true, _): true
+            case (false, true): sharedPanels[entry.overlay.lane.id]?.isPresented == true
+            case (false, false): panels[id]?.isPresented == true
+            }
+        default: false
+        }
+    }
+
     private func draw(_ ordered: [OverlaySchedule.Entry]) {
         let next = schedule.modal?.id
-        let (away, present) = ordered.filter { $0.request.isInWindow || schedule.sharesPanel($0) }.partitioned(by: \.isLive)
-        let shown = present.filter { _ in schedule.host.isAttached }
-        let drawn = Set((shown + away.filter { $0.handoff?.keepsLeavingCard == true }).map(\.id))
-        let following = ordered.filter { drawn.contains($0.id) }.compactMap { card(for: $0, beneath: next) }
+        let entries = ordered.filter { $0.request.isInWindow || schedule.sharesPanel($0) }
+        let (away, present) = entries.partitioned(by: \.isLive)
+        let shown = schedule.host.isAttached ? present : []
+        let following = entries.compactMap { card(for: $0, beneath: next) }
         let leaving = away.filter { !departing.contains($0.id) }
-        let arriving = shown.filter { $0.phase == .presenting && !standing.contains($0.id) }
+        let arriving = shown.filter { $0.awaitsPresentation && !standing.contains($0.id) }
         let changed = leaving + arriving
         standing = Set(shown.map(\.id))
         cardFrames = cardFrames.filter { standing.contains($0.key) }
         steps = steps.filter { schedule.entries[id: $0.key] != nil }
-        departing = departing.union(leaving.map(\.id)).filter { schedule.entries[id: $0] != nil }
+        departing = Set(away.map(\.id))
         let animation = changed.contains(where: \.isAnimated) ? scope.animation(changed.lazy.compactMap(\.overlay.animation).first) : nil
+        let completions = changed.map { ($0.id, $0.slot, $0.isLive) }
         withAnimation(animation, completionCriteria: .removed) {
             (cards, modal, host, heldBack) = (following, next, schedule.host, schedule.heldBack)
             backdrop = schedule.backdropOwner.flatMap { owner in
@@ -315,14 +332,24 @@ extension Overlay {
             }
             consumesEscape = next != nil || schedule.topInteractive?.overlay.allowsInteractiveDismissal == true
         } completion: { [weak self] in
-            leaving.forEach { self?.send(.removed($0.id)) }
-            arriving.forEach { self?.send(.presented($0.id)) }
+            completions.forEach { id, slot, arriving in
+                switch self?.schedule.entries[id: id]?.slot {
+                case slot?: self?.send(arriving ? .presented(id) : .removed(id))
+                default: break
+                }
+            }
         }
     }
 
     private func card(for entry: OverlaySchedule.Entry, beneath modal: Overlay.Presentation.ID?) -> Card? {
         let isInPanel = !entry.request.isInWindow
-        let placement: UnitPoint? = isInPanel ? .center : entry.overlay.placement.point
+        let placement: UnitPoint? =
+            switch (entry.isLive, isInPanel) {
+            case (true, _) where !schedule.host.isAttached: nil
+            case (false, _) where entry.handoff?.keepsLeavingCard != true: nil
+            case (_, true): .center
+            case (_, false): entry.overlay.placement.point
+            }
         return placement.map { point in
             Card(
                 id: entry.id, slot: entry.slot, lane: schedule.lane(entry.overlay.lane), placement: point, isBlocked: !isInPanel && schedule.isBlocked(entry.id, by: modal), handoff: entry.handoff,
@@ -332,87 +359,100 @@ extension Overlay {
 
     private func perform(_ effect: OverlaySchedule.Effect) {
         switch effect {
-        case .confirmClose(let id, let reason): confirmClose(id, reason: reason)
+        case .confirmClose(let id, let reason): presentations[id]?.confirmClose(reason) { [weak self] closes in self?.send(.answer(id, reason, closes: closes)) }
         case .announce(let text): AccessibilityNotification.Announcement(text).post()
-        case .announceEscape: AccessibilityNotification.Announcement(AttributedString(localized: "Press Escape again to dismiss", bundle: .module)).post()
+        case .announceEscape: AccessibilityNotification.Announcement(AttributedString(localized: .pressEscapeAgainToDismiss)).post()
         case .publish(let event):
             broadcast.yield(event)
             switch event {
-            case .finished(let id, _, let reason):
-                closing.removeValue(forKey: id)?.cancel()
-                presentations.removeValue(forKey: id)?.enter(.finished(reason))
+            case .presented(let id, _): presentations[id]?.shown.resolve(true)
+            case .finished(let id, _, let reason): presentations.removeValue(forKey: id)?.enter(.finished(reason))
             case .invalidated: broadcast.finish()
-            case .attached, .detached, .presented, .answered, .reserved, .released: break
+            case .attached, .detached, .answered, .reserved, .released: break
             }
-        }
-    }
-
-    private func confirmClose(_ id: Overlay.Presentation.ID, reason: DismissReason) {
-        let shouldClose = presentations[id]?.overlay.shouldClose
-        closing[id] = Task { @MainActor [weak self] in
-            let closes = await shouldClose?(reason) ?? true
-            (Task.isCancelled ? nil : self)?.send(.answer(id, reason, closes: closes))
         }
     }
 
     private func schedule(wakeAt deadline: Duration?) {
         switch deadline {
         case wake?.deadline: break
-        default:
-            wake?.task.cancel()
-            wake = deadline.map { deadline in
-                let task = Task { @MainActor [weak self, clock, instant = epoch.advanced(by: deadline)] in
-                    switch await Result(catching: { () async throws(any Error) in try await clock.sleep(until: instant) }) {
-                    case .success:
-                        self?.wake = nil
-                        self?.send(.wake)
-                    case .failure: break
-                    }
-                }
-                return (deadline, task)
+        case nil: wake.take()?.task.cancel()
+        case let deadline?:
+            let task = Task { @MainActor [weak self, clock, instant = epoch.advanced(by: deadline)] in
+                do {
+                    try await clock.sleep(until: instant)
+                    try Task.checkCancellation()
+                } catch { return }
+                self?.wake = nil
+                self?.send(.wake)
             }
+            exchange(&wake, with: (deadline, task))?.task.cancel()
         }
     }
 
     // --- [PANELS]
 
     private func openPanels(_ entries: [OverlaySchedule.Entry]) {
-        let shown = Dictionary(uniqueKeysWithValues: entries.filter { _ in schedule.host.isAttached }.map { ($0.id, $0) })
-        panels.filter { shown[$0.key] == nil }.forEach { id, panel in
+        let shown = Set(entries.lazy.map(\.id))
+        panels.filter { !shown.contains($0.key) }.forEach { id, panel in
             panels[id] = nil
             panel.onDismiss = nil
+            panel.overlays.invalidate()
             panel.dismiss(animated: false)
         }
-        entries.compactMap { shown[$0.id] }.forEach { entry in
-            switch (entry.phase, panels[entry.id]) {
-            case (.dismissing, let panel?): panel.dismiss(reason: entry.dismissReason, animated: entry.isAnimated)
-            case (.dismissing, nil): send(.removed(entry.id))
-            case (_, let panel): (panel?.isPresented == true ? nil : panel ?? makePanel(for: entry)).map { show($0, entry) }
+        entries.forEach { entry in
+            switch (entry.isLive, panels[entry.id]) {
+            case (false, let panel?): panel.dismiss(reason: entry.dismissReason, animated: entry.isAnimated)
+            case (false, nil): send(.removed(entry.id))
+            case (true, nil): openPanel(for: entry)
+            case (true, .some): break
             }
         }
     }
 
-    private func show(_ panel: SurfacePanel<OverlayPanelContent>, _ entry: OverlaySchedule.Entry) {
-        switch entry.overlay.placement {
-        case .panel(_, let placement, let size): panel.show(at: placement.moved(by: step(of: entry), in: (hostWindow?.screen ?? NSScreen.main)?.visibleFrame.size), size: size)
-        case .window, .inline: break
+    private func openPanel(for entry: OverlaySchedule.Entry) {
+        let id = entry.id
+        switch (entry.overlay.placement, presentations[id]) {
+        case (.panel(let base, let placement, let size), let presentation?):
+            let panel = makePanel(base.admitting(entry.overlay), transition: entry.isAnimated ? nil : .instant) { [weak self] in OverlayPanelContent(presentation: presentation, controller: self) }
+            panel.onPresented = { [weak self] in self?.send(.presented(id)) }
+            panel.onInteractiveDismissRequest = { [weak self] reason in reason == .escape ? self?.escape(id) : self?.dismiss(id, reason: reason) }
+            panel.onDismiss = { [weak self] reason in
+                let closed = self?.panels.removeValue(forKey: id)
+                let completion: OverlaySchedule.Input =
+                    switch self?.schedule.entries[id: id] {
+                    case let entry? where entry.isLive || reason == .closed: .terminated([id], .dismissed(reason))
+                    default: .removed(id)
+                    }
+                self?.send(completion)
+                closed?.overlays.invalidate()
+            }
+            panels[id] = panel
+            switch panel.show(at: placement, size: size, referenceScreen: hostWindow?.screen, cascade: step(of: entry)) {
+            case true: return
+            case false:
+                panels[id] = nil
+                send(.terminated([id], .placementUnavailable))
+            }
+        case (.panel, nil), (.window, _), (.inline, _): return
         }
     }
 
     private func step(of entry: OverlaySchedule.Entry) -> CGFloat {
-        let lane = schedule.lane(entry.overlay.lane)
-        let peers = schedule.entries.filter { $0.id != entry.id && $0.overlay.lane.id == lane.id && $0.overlay.placement == entry.overlay.placement }
-        let taken = Set(peers.compactMap { steps[$0.id] })
-        let step = (0...taken.count).first { !taken.contains($0) } ?? 0
-        steps[entry.id] = step
-        return switch lane.panels {
-        case .separate(let cascade): CGFloat(step) * cascade
-        case .shared: 0
+        let lane = schedule.configured(entry.overlay.lane)
+        switch lane.panels {
+        case .shared, .separate(cascade: 0): return 0
+        case .separate(let cascade):
+            let peers = schedule.entries.lazy.filter { $0.id != entry.id && $0.overlay.lane.id == lane.id && $0.overlay.placement == entry.overlay.placement }
+            let taken = Set(peers.compactMap { self.steps[$0.id] })
+            let step = (0...taken.count).first { !taken.contains($0) } ?? 0
+            steps[entry.id] = step
+            return CGFloat(step) * cascade
         }
     }
 
     private func openSharedPanels(_ entries: [OverlaySchedule.Entry]) {
-        let lanes = OrderedDictionary(grouping: entries.filter { _ in schedule.host.isAttached }, by: \.overlay.lane.id)
+        let lanes = OrderedDictionary(grouping: entries, by: \.overlay.lane.id)
         sharedPanels.filter { lanes[$0.key] == nil }.forEach { lane, panel in
             sharedPanels[lane] = nil
             panel.onDismiss = nil
@@ -429,14 +469,22 @@ extension Overlay {
             var profile = base.admitting(entry.overlay)
             (profile.dismissal, profile.takesClicksOnCardsAlone) = (.manual, false)
             let panel = makePanel(profile, transition: .instant) { [weak self] in OverlayPanelStack(controller: self, lane: lane, placement: placement.edge) }
-            panel.onDismiss = { [weak self] _ in
-                self?.sharedPanels[lane] = nil
-                self?.dismiss(in: entry.overlay.lane, animated: false)
+            panel.onDismiss = { [weak self] reason in
+                let closed = self?.sharedPanels.removeValue(forKey: lane)
+                let members = self?.cards.filter { $0.isInPanel && $0.lane.id == lane }.map(\.id) ?? []
+                self?.send(.terminated(members, .dismissed(reason)))
+                closed?.overlays.invalidate()
             }
             (base.takesClicksOnCardsAlone ? panel : nil)?.setHitRegion { [weak self] point, _ in self?.hasCard(at: point, inPanelOf: lane) == true }
             sharedPanels[lane] = panel
-            panel.show(at: placement, size: size)
-        case .window, .inline: break
+            switch panel.show(at: placement, size: size, referenceScreen: hostWindow?.screen) {
+            case true: return
+            case false:
+                sharedPanels[lane] = nil
+                standing.subtract(schedule.entries.lazy.filter { $0.overlay.lane.id == lane && !$0.request.isInWindow }.map(\.id))
+                send(.terminated([entry.id], .placementUnavailable))
+            }
+        case .window, .inline: return
         }
     }
 
@@ -447,25 +495,6 @@ extension Overlay {
         panel.focusOwner = hostWindow.flatMap { host in NSApp.keyWindow.flatMap { $0 === host || owns($0, from: host) ? $0 : nil } }
         return panel
     }
-
-    private func makePanel(for entry: OverlaySchedule.Entry) -> SurfacePanel<OverlayPanelContent>? {
-        switch (entry.overlay.placement, presentations[entry.id]) {
-        case (.panel(let base, _, _), let presentation?):
-            let id = entry.id
-            let panel = makePanel(base.admitting(entry.overlay), transition: entry.isAnimated ? nil : .instant) { [weak self] in OverlayPanelContent(presentation: presentation, controller: self) }
-            panel.onPresented = { [weak self] in self?.send(.presented(id)) }
-            panel.onInteractiveDismissRequest = { [weak self] reason in reason == .escape ? self?.escape(id) : self?.dismiss(id, reason: reason) }
-            panel.onDismiss = { [weak self] _ in
-                self?.panels[id]?.overlays.invalidate()
-                self?.panels[id] = nil
-                self?.dismiss(id, reason: .closed, animated: false)
-                self?.send(.removed(id))
-            }
-            panels[id] = panel
-            return panel
-        case (.window, _), (.inline, _), (.panel, nil): return nil
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -475,7 +504,9 @@ extension Overlay.Presentation: Equatable { public nonisolated static func == (l
 extension Sequence where Element == OverlayController {
     @MainActor public var front: OverlayController? {
         let focused = [NSApp.keyWindow, NSApp.mainWindow].compactMap(\.self).flatMap(\.owners)
-        return (focused + NSApp.orderedWindows).firstNonNil { (window: NSWindow) -> OverlayController? in first { controller in controller.hostWindow === window } }
+        let mounted = compactMap { controller in controller.hostWindow.map { (ObjectIdentifier($0), controller) } }
+        let controllers = Dictionary(mounted, uniquingKeysWith: { first, _ in first })
+        return chain(focused, NSApp.orderedWindows).firstNonNil { controllers[ObjectIdentifier($0)] }
     }
 }
 
@@ -506,15 +537,6 @@ extension PanelPlacement {
         case .screen(let point, _, _): point
         case .anchored(_, .top, _, _, _), .beside(_, .top, _, _, _): .bottom
         case .anchored, .beside, .cursor, .notch, .frame: .top
-        }
-    }
-
-    fileprivate func moved(by step: CGFloat, in room: CGSize?) -> Self {
-        switch (self, room) {
-        case (.screen(let point, let inset, let displayID), let room?) where step > 0:
-            .screen(UnitPoint(x: point.x + (point.x > 0.5 ? -step : step) / room.width, y: point.y + (point.y > 0.5 ? -step : step) / room.height), inset: inset, displayID: displayID)
-        case (.frame(let frame), _): .frame(frame.offsetBy(dx: step, dy: -step))
-        case (.screen, _), (.cursor, _), (.anchored, _), (.beside, _), (.notch, _): self
         }
     }
 }

@@ -59,37 +59,49 @@ public struct PickerOptionLabel: View {
 
 @MainActor struct OptionSelection<ID: Hashable> {
     let isRequired: Bool
-    let allowsSeveral: Bool
     private let binding: Binding<Set<ID>>
-    private let limit: Int
+    private let limit: Int?
 
-    init(_ id: Binding<ID>) { (binding, isRequired, allowsSeveral, limit) = (id.onlyMember, true, false, .max) }
+    init(_ id: Binding<ID>) { (binding, isRequired, limit) = (id.onlyMember, true, nil) }
 
-    init(_ id: Binding<ID?>) { (binding, isRequired, allowsSeveral, limit) = (id.members, false, false, .max) }
+    init(_ id: Binding<ID?>) { (binding, isRequired, limit) = (id.members, false, nil) }
 
-    init(_ ids: Binding<Set<ID>>, limit: Int?) { (binding, isRequired, allowsSeveral, self.limit) = (ids, false, true, limit ?? .max) }
+    init(_ ids: Binding<Set<ID>>, limit: Int?) { (binding, isRequired, self.limit) = (ids, false, max(0, limit ?? .max)) }
+
+    var allowsSeveral: Bool { limit != nil }
 
     var ids: Set<ID> { binding.wrappedValue }
 
-    func canSelect(_ id: ID) -> Bool { ids.contains(id) || ids.count < limit }
+    func canSelect(_ id: ID) -> Bool {
+        let selected = ids
+        return limit.map { selected.count < $0 || selected.contains(id) } ?? true
+    }
 
-    func toggle(_ id: ID?) { select(id.map { toggling($0) } ?? ids) }
+    func toggle(_ id: ID?) { select(id.map(toggling) ?? ids) }
 
     func choose(_ id: ID?) { select(id.map { allowsSeveral ? toggling($0) : [$0] } ?? ids) }
 
     func select(_ ids: Set<ID>) { binding.commit(ids) }
 
-    func bulk(over offered: [ID]) -> (selects: Bool, ids: Set<ID>)? {
-        let missing = offered.filter { !ids.contains($0) }
-        let result = missing.isEmpty ? ids.subtracting(offered) : ids.union(missing.prefix(max(0, limit - ids.count)))
-        return allowsSeveral && !offered.isEmpty ? (!missing.isEmpty, result) : nil
+    func bulk(over options: @autoclosure () -> [ID]) -> (selects: Bool, ids: Set<ID>)? {
+        limit.flatMap { limit in
+            let (offered, selected) = (options(), ids)
+            let missing = offered.lazy.filter { !selected.contains($0) }
+            return switch (offered.isEmpty, missing.isEmpty) {
+            case (true, _): nil
+            case (false, true): (false, selected.subtracting(offered))
+            case (false, false): (true, selected.union(missing.prefix(max(0, limit - selected.count))))
+            }
+        }
     }
 
     private func toggling(_ id: ID) -> Set<ID> {
-        switch (ids.contains(id), allowsSeveral) {
-        case (true, _): ids.subtracting([id])
-        case (false, false): [id]
-        case (false, true): canSelect(id) ? ids.union([id]) : ids
+        let selected = ids
+        return switch limit {
+        case _ where selected.contains(id): selected.subtracting([id])
+        case nil: [id]
+        case let maximum? where selected.count < maximum: selected.union([id])
+        case .some: selected
         }
     }
 }

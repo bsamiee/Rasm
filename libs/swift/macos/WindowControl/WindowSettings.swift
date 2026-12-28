@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CasePathsCore
 public import Color
 public import Desktop
@@ -18,6 +19,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         public var windows = WindowFilterPolicy(excludedTags: [], minimumAlpha: .zero)
         public var hyperKey: HyperKeyPolicy?
         @Seconds public var reservedShortcutCacheTTL: Duration = .seconds(30)
+        @Seconds public var windowNotificationRetryInterval: Duration = .milliseconds(100)
 
         public init() {}
 
@@ -25,6 +27,7 @@ public struct WindowSettings: Codable, Equatable, Sendable {
             eventTap.clamp()
             multitouch.clamp()
             reservedShortcutCacheTTL = max(.zero, reservedShortcutCacheTTL)
+            windowNotificationRetryInterval = windowNotificationRetryInterval > .zero ? windowNotificationRetryInterval : Self().windowNotificationRetryInterval
         }
     }
 
@@ -82,11 +85,12 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     }
 
     public var shortcuts: [KeyChord: WindowCommand] {
-        get { Dictionary(uniqueKeysWithValues: bindings.bindings.map { link in (link.trigger, link.command) }) }
+        get { Dictionary(uniqueKeysWithValues: bindings.bindings.lazy.map { link in (link.trigger, link.command) }) }
         set {
+            let existing = bindings.bindings.keyed(by: \.trigger)
             bindings = BindingStore(
                 bindings: newValue.sorted { lhs, rhs in lhs.key.description < rhs.key.description }.map { key, command in
-                    let present = bindings.link(for: key)
+                    let present = existing[key]
                     return BindingLink(
                         trigger: key, command: command, id: present?.id ?? UUID(), sequenceOriginID: present?.sequenceOriginID, allowsReservedShortcut: present?.allowsReservedShortcut ?? false)
                 })
@@ -136,18 +140,31 @@ struct WindowSettingsFile: Sendable {
     func load() throws(WindowControlError) -> (settings: WindowSettings, refused: JSONValue?)? {
         try storing {
             try stored().map { stored throws(any Error) in
-                let (accepted, refused) = readable(stored, over: try value(of: defaults), within: \.self)
-                return (try settings(changedBy: accepted ?? .object([:])), refused)
+                let base = try document(defaults)
+                let (accepted, refused) = readable(stored, over: base)
+                return (try settings(from: accepted.map(base.applying) ?? base), refused)
             }
         }
     }
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
         try storing {
-            let refused = try stored().flatMap { stored throws(any Error) in readable(stored, over: try value(of: defaults), within: \.self).refused }
-            let changes = try value(of: defaults).patch(to: value(of: settings)).flatMap { patch in meaningful(patch, within: \.self) }
-            let kept = [refused, changes].compactMap(\.self).reduce(.object([:]), joined)
+            let stored = try stored()
+            let base = try document(defaults)
+            let refused = stored.flatMap { readable($0, over: base).refused }
+            let edits = try base.patch(to: document(settings)).flatMap { changes(in: $0, over: base, within: \.self) }
+            let kept = [refused, edits].compactMap(\.self).reduce(.object([:]), joined)
             try path.url.writeAtomically(JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encodeLine(kept))
+        }
+    }
+
+    private func document(_ settings: WindowSettings) throws(CodingError) -> JSONValue { try JSONValue.object([:]).applying(JSONValue(encoding: settings)) }
+
+    private func changes(in patch: JSONValue, over base: JSONValue, within wrap: (JSONValue) -> JSONValue) -> JSONValue? {
+        switch patch {
+        case .object(let fields) where !fields.isEmpty: object(containing: fields.compactMapKeyedValues { key, value in changes(in: value, over: base) { inner in wrap(.object([key: inner])) } })
+        case .array where (try? settings(from: base.applying(wrap(patch)))) == defaults: nil
+        default: patch
         }
     }
 
@@ -160,32 +177,41 @@ struct WindowSettingsFile: Sendable {
         }
     }
 
-    private func readable(_ patch: JSONValue, over held: JSONValue?, within wrap: @escaping (JSONValue) -> JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
-        let replacement: JSONValue =
-            switch (patch, held) {
-            case (.object(let fields), .object(let held)?): .object(held.mapValues { _ in .null }.merging(fields) { _, stated in stated })
-            case (_, _): patch
+    private func readable(_ patch: JSONValue, over base: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?) {
+        func partition(_ patch: JSONValue, over held: JSONValue?, at path: [String]) -> (accepted: JSONValue?, refused: JSONValue?) {
+            func read(_ candidate: JSONValue) -> (accepted: JSONValue?, refused: JSONValue?)? {
+                let wrapped = path.reversed().reduce(candidate) { inner, key in .object([key: inner]) }
+                let decoded = try? JSONValue(encoding: settings(from: base.applying(wrapped)))
+                return decoded.map { document in recognized(candidate, over: held, as: path.reduce(Optional(document)) { value, key in value?[key] }) }
             }
-        switch (isRead(wrap(patch)) ? patch : isRead(wrap(replacement)) ? replacement : nil, patch) {
-        case (let accepted?, _): return (accepted, nil)
-        case (nil, .object(let fields)) where !fields.isEmpty:
-            let parts = fields.map { key, value in (key, readable(value, over: held?[key]) { inner in wrap(.object([key: inner])) }) }
-            let accepted = parts.compactMap { key, part in part.accepted.map { value in (key, value) } }
-            let refused = parts.compactMap { key, part in part.refused.map { value in (key, value) } }
-            return (accepted.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: accepted)), refused.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: refused)))
-        case (nil, _): return (nil, patch)
+            let result = read(patch) ?? patch.object.flatMap { fields in held?.object.flatMap { base in read(.object(base.mapValues { _ in .null }.merging(fields) { _, stated in stated })) } }
+            switch (result, patch) {
+            case (let result?, _): return result
+            case (nil, .object(let fields)) where !fields.isEmpty:
+                let parts = fields.mapKeyedValues { key, value in partition(value, over: held?[key], at: path + [key]) }
+                return (object(containing: parts.compactMapValues(\.accepted)), object(containing: parts.compactMapValues(\.refused)))
+            case (nil, _): return (nil, patch)
+            }
         }
+        return partition(patch, over: base, at: [])
     }
 
-    private func isRead(_ patch: JSONValue) -> Bool {
-        func holds(_ value: JSONValue?, _ patch: JSONValue) -> Bool {
-            switch (value, patch) {
-            case (.object(let held)?, .object(let fields)): fields.allSatisfy { key, field in holds(held[key], field) }
-            case (_, .null): true
-            case (_, _): value != nil && value != .null
-            }
+    private func object(containing fields: [String: JSONValue]) -> JSONValue? { fields.first.map { _ in .object(fields) } }
+
+    private func recognized(_ patch: JSONValue, over base: JSONValue?, as value: JSONValue?) -> (accepted: JSONValue?, refused: JSONValue?) {
+        switch (value, patch) {
+        case (.object(let held)?, .object(let fields)):
+            let parts = fields.mapKeyedValues { key, field in recognized(field, over: base?[key], as: held[key]) }
+            return (.object(parts.compactMapValues(\.accepted)), object(containing: parts.compactMapValues(\.refused)))
+        case (.array(let held)?, .array(let fields))
+        where held.count == fields.count
+            && (zip(held, fields).allSatisfy { observed, field in recognized(field, over: nil, as: observed).refused == nil }
+                || Dictionary(grouping: held, by: \.self).mapValues(\.count) == Dictionary(grouping: fields, by: \.self).mapValues(\.count)):
+            return (patch, nil)
+        case (_, .null) where base != nil || value == .null: return (patch, nil)
+        case (_, .object), (_, .array), (_, .null), (nil, _), (.null?, _): return (nil, patch)
+        default: return (patch, nil)
         }
-        return holds(Result { try value(of: settings(changedBy: patch)) }[case: \.success], patch)
     }
 
     private func joined(_ lhs: JSONValue, _ rhs: JSONValue) -> JSONValue {
@@ -195,22 +221,11 @@ struct WindowSettingsFile: Sendable {
         }
     }
 
-    private func meaningful(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> JSONValue? {
-        switch patch {
-        case .object(let fields):
-            let kept = Dictionary(uniqueKeysWithValues: fields.compactMap { key, value in meaningful(value) { inner in wrap(.object([key: inner])) }.map { value in (key, value) } })
-            return kept.isEmpty ? nil : .object(kept)
-        default: return Result { try settings(changedBy: wrap(patch)) }[case: \.success] == defaults ? nil : patch
-        }
-    }
-
-    private func settings(changedBy changes: JSONValue) throws(any Error) -> WindowSettings {
-        var changed = try JSONDecoder().decode(WindowSettings.self, from: JSONEncoder().encode(value(of: defaults).applying(changes)))
+    private func settings(from value: JSONValue) throws(CodingError) -> WindowSettings {
+        var changed: WindowSettings = try value.decoded()
         changed.clamp()
         return changed
     }
-
-    private func value(of settings: WindowSettings) throws(any Error) -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(settings)) }
 
     private func storing<Value>(_ body: () throws(any Error) -> Value) throws(WindowControlError) -> Value {
         try WindowControlError.catching(body()) { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }

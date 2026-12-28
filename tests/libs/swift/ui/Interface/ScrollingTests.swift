@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import CustomDump
 internal import Desktop
@@ -12,17 +13,30 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class Feed {
+    let loads = Call<Int, Int>.held()
+    let screens: CGFloat = 2
     var length: CGFloat = 200
     var next: Int? = 1
     var loading: Int?
+    var isNearEnd: Bool?
     var pages: [Int?] = []
+
+    func host() -> NSView { Offscreen().host(FeedList(feed: self), size: CGSize(width: 100, height: 100)) }
 }
 
 private struct FeedList: View {
     @Bindable var feed: Feed
-    let load: @Sendable (Int) async throws -> Int
 
-    var body: some View { ScrollView { Color.clear.frame(height: feed.length) }.scrollPrefetch(feed.next, loading: $feed.loading, load: load) { _, page in feed.pages.append(try? page.get()) } }
+    var body: some View {
+        let screens = feed.screens
+        ScrollView { Color.clear.frame(height: feed.length) }.scrollPrefetch(feed.next, within: screens, loading: $feed.loading, load: feed.loads.dependency) { _, page in
+            feed.pages.append(try? page.get())
+        }.onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.isNear(.bottom, within: screens)
+        } action: { _, near in
+            feed.isNearEnd = near
+        }
+    }
 }
 
 private func wheel(_ phase: NSEvent.Phase, at time: Double, delta: CGFloat = -5, coasts: Bool = false) -> WheelSample {
@@ -30,13 +44,10 @@ private func wheel(_ phase: NSEvent.Phase, at time: Double, delta: CGFloat = -5,
 }
 
 private func scroll(_ samples: [WheelSample], from start: Int, in held: WheelSequence<Int> = .idle) -> (sequence: WheelSequence<Int>, positions: [Int]) {
-    var (sequence, position) = (held, start)
-    let positions = samples.map { sample in
-        let step = sequence.receiving(sample, position: position, advance: { $0 + 1 }, finalize: { $0 * 10 })
-        (sequence, position) = (step?.sequence ?? sequence, step?.position ?? position)
-        return position
+    let steps = samples.reductions((sequence: held, position: start, consumed: false)) { previous, sample in
+        previous.sequence.receiving(sample, position: previous.position, advance: { $0 + 1 }, finalize: { $0 * 10 }) ?? previous
     }
-    return (sequence, positions)
+    return (steps.last?.sequence ?? held, steps.dropFirst().map(\.position))
 }
 
 @MainActor private func editor(isRightToLeft: Bool = false) -> EditorTextController {
@@ -103,7 +114,7 @@ struct ScrollingTests {
             perform: { offset, velocity, container, content in
                 let targets = modes.map { mode in ScrollSnapSolver(mode: mode).resolveTarget(proposedOffset: offset, velocity: velocity, containerLength: container, contentLength: content) }
                 let end = CGFloat(max(0, content - container))
-                expectNoDifference(targets.filter { target in target < 0 || target > end }, [])
+                expectNoDifference(targets.filter { target in !(0...end).contains(target) }, [])
             }, sourceLocation: #Testing::sourceLocation)
     }
 
@@ -116,32 +127,34 @@ struct ScrollingTests {
 
     @MainActor @Test(.timeLimit(.minutes(1))) func aPageKeepsLoadingWhenAPersonLeavesTheEnd() async throws {
         let feed = Feed()
-        let (calls, load) = Call<Int, Int>.held()
-        let host = Offscreen().host(FeedList(feed: feed, load: load), size: CGSize(width: 100, height: 100))
-        var requests = calls.makeAsyncIterator()
+        let host = feed.host()
+        var requests = feed.loads.calls.makeAsyncIterator()
         let page = try #require(await requests.next())
-        #expect(feed.loading == 1)
-        feed.length = 10_000
+        try #require(page.input == 1 && feed.loading == page.input)
+        try #require(await Observations { feed.isNearEnd == true }.contains(true))
+        feed.length += feed.screens * host.bounds.height
         host.layoutSubtreeIfNeeded()
-        await Task.yield()
+        try #require(await Observations { feed.isNearEnd == false }.contains(true))
         host.layoutSubtreeIfNeeded()
+        try #require(feed.loading == page.input)
         page.answer(10)
-        _ = await Observations { feed.loading == nil }.contains(true)
+        try #require(await Observations { feed.loading == nil }.contains(true))
         withExtendedLifetime(host) { #expect(feed.pages == [10]) }
     }
 
     @MainActor @Test(.timeLimit(.minutes(1))) func aPageOfTheListBeforeARefreshIsDropped() async throws {
         let feed = Feed()
-        let (calls, load) = Call<Int, Int>.held()
-        let host = Offscreen().host(FeedList(feed: feed, load: load), size: CGSize(width: 100, height: 100))
-        var requests = calls.makeAsyncIterator()
+        let host = feed.host()
+        var requests = feed.loads.calls.makeAsyncIterator()
         let old = try #require(await requests.next())
         feed.next = 2
         host.layoutSubtreeIfNeeded()
         let new = try #require(await requests.next())
+        #expect(old.input == 1)
+        #expect(new.input == 2)
         old.answer(10)
         new.answer(20)
-        _ = await Observations { feed.loading == nil }.contains(true)
+        try #require(await Observations { feed.loading == nil }.contains(true))
         withExtendedLifetime(host) { #expect(feed.pages == [20]) }
     }
 

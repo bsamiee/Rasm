@@ -58,12 +58,18 @@ struct BoardTests {
         expectNoDifference(cards(full.moving([1], to: .init(position: .end, collectionID: "todo"))), [[2, 3, 1], [4, 5], [6]])
     }
 
-    @Test func offersOnlyStepsThatChangeTheBoard() async {
+    @Test func offersOnlyStepsThatChangeTheBoard() async throws {
+        let pair = try board([("todo", [1, 2])])
+        let down = try #require(pair.steps(for: 1).first { $0.edge == .bottom })
+        #expect(cards(pair.moving([1], to: down.destination)) == [[2, 1]])
+
+        let rows = 0...4
+        let columns = 1...4
         await propertyCheck(
-            input: Gen.int(in: 0...4).array(of: 1...4), Gen.int(in: 0...4).optional(), Gen.int(in: 0...15),
+            input: Gen.int(in: rows).array(of: columns), Gen.int(in: rows).optional(), Gen.int(in: 0..<(rows.upperBound * columns.upperBound)),
             perform: { sizes, capacity, pick in
-                let starts = sizes.reductions(0) { total, size in total + size }
-                let start = try board(zip(sizes, starts).enumerated().map { index, column in ("\(index)", Array(column.1..<column.1 + column.0)) }, capacity: capacity)
+                let ranges = sizes.reductions(0, +).adjacentPairs()
+                let start = try board(ranges.enumerated().map { index, ends in ("\(index)", Array(ends.0..<ends.1)) }, capacity: capacity)
                 let ids = start.columns.flatMap { column in column.cards.map(\.id) }
                 let steps = ids.isEmpty ? [] : start.steps(for: ids[pick % ids.count])
                 let outcomes = steps.map { step in cards(start.moving([ids[pick % ids.count]], to: step.destination)) }
@@ -230,7 +236,7 @@ struct LogOutputTests {
         let output = LogOutput<Int>()
         output.append(contentsOf: (0..<500).map(line))
         output.query = "cafe"
-        stride(from: 500, to: 2_000, by: batch).forEach { start in output.append(contentsOf: (start..<min(start + batch, 2_000)).map(line)) }
+        (500..<2_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(line)) }
         let expected = (0..<2_000).filter { $0.isMultiple(of: 3) }
         expectNoDifference(output.blocks.flatMap(\.matches).map(\.id), expected)
         #expect(output.matchCount == expected.count)
@@ -242,9 +248,9 @@ struct LogOutputTests {
         #expect(output.matchCount == 2_000)
     }
 
-    @MainActor @Test(arguments: [1, 3, 100, 1_000], [1, 64, 900]) func keepsTheNewestLinesWithinItsCapacity(capacity: Int, batch: Int) throws {
+    @MainActor @Test(arguments: [1, 3, 100, 1_000], [1, 64, 900]) func keepsTheNewestLinesWithinItsCapacity(capacity: Int, batch: Int) {
         let output = LogOutput<Int>(capacity: capacity)
-        stride(from: 0, to: 5_000, by: batch).forEach { start in output.append(contentsOf: (start..<min(start + batch, 5_000)).map(line)) }
+        (0..<5_000).chunks(ofCount: batch).forEach { output.append(contentsOf: $0.map(line)) }
         let kept = output.lines.map(\.id)
         expectNoDifference(kept, Array(5_000 - kept.count..<5_000))
         #expect(output.count == kept.count)
@@ -302,11 +308,10 @@ struct EditableCellTests {
 
     @MainActor private func committing(_ typed: [String], over stored: Int, changedTo synced: Int? = nil, commits: Int = 1, rule: FieldRule<Int>? = nil) -> (value: Int, text: String?, isInvalid: Bool)
     {
-        var value = stored
         var edit = CellEdit<Int>()
-        typed.forEach { text in edit.type(text, over: value, shown: Self.german.format(value)) }
-        value = synced ?? value
-        (0..<commits).forEach { _ in edit.commit(to: Binding(get: { value }, set: { value = $0 }), as: Self.german, rule: rule) }
+        typed.forEach { text in edit.type(text, over: stored, shown: Self.german.format(stored)) }
+        @Binding(storing: synced ?? stored) var value: Int
+        (0..<commits).forEach { _ in edit.commit(to: $value, as: Self.german, rule: rule) }
         return (value, edit.text, edit.validation.isInvalid)
     }
 
@@ -346,7 +351,7 @@ struct EditableCellTests {
     @MainActor @Test func aValueItsOwnerRefusesStaysInTheCell() {
         var edit = CellEdit<Int>()
         edit.type("12", over: 5, shown: "5")
-        edit.commit(to: Binding(get: { 5 }, set: { _ in }), as: Self.german, rule: nil)
+        edit.commit(to: .constant(5), as: Self.german, rule: nil)
         #expect(edit.text == "12")
         #expect(edit.validation.isInvalid)
     }
@@ -354,8 +359,8 @@ struct EditableCellTests {
 
 struct SelectionWithinTests {
     @MainActor @Test func rowsOutOfViewKeepTheirSelection() {
-        var selected: Set = [1, 2, 9]
-        let visible = Binding(get: { selected }, set: { selected = $0 }).within([1, 2, 3])
+        @Binding(storing: [1, 2, 9]) var selected: Set<Int>
+        let visible = $selected.within([1, 2, 3])
         #expect(visible.wrappedValue == [1, 2])
         visible.wrappedValue = [3]
         #expect(selected == [3, 9])

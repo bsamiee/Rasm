@@ -42,14 +42,14 @@ private func occupying(_ url: URL, _ body: () async throws -> Void) async throws
     let path = url.path(percentEncoded: false)
     let group = MultiThreadedEventLoopGroup.singleton
     let claim = OwnedFileDescriptor(try FileDescriptor.open(FilePath(path + ".lock"), .readWrite, options: .create, permissions: .ownerReadWrite))
+    defer { extendLifetime(claim) }
     try #require(try claim.descriptor.tryLock(.exclusive))
     let owner = try await ServerBootstrap(group: group).serverChannelOption(.backlog, value: 1).serverChannelOption(.autoRead, value: false).bind(unixDomainSocketPath: path).get()
     var waiting: [any Channel] = []
+    defer { await withTaskCancellationShield { await (waiting + [owner]).async.forEach { channel in _ = await Result { try await channel.close() } } } }
     while waiting.count < 64, case .success(let client) = await Result(catching: { try await ClientBootstrap(group: group).connect(unixDomainSocketPath: path).get() }) { waiting.append(client) }
     try #require(waiting.count < 64, "The queue of the owner never filled")
-    let outcome = await Result { try await body() }
-    await (waiting + [owner]).async.forEach { channel in _ = await Result { try await channel.close() } }
-    try outcome.get()
+    try await body()
 }
 
 private func ping(_ value: String = "hi") -> String { #"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":"\#(value)"}}"# }

@@ -22,7 +22,7 @@ extension DomainError {
 
     public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.compactMap { error in (error as NSError).localizedRecoverySuggestion }.first { _ in true } }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encodeFields(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encode(to: encoder) }
 
     public static func catching<Value: ~Copyable, Failure: Error>(_ call: @autoclosure () throws(Failure) -> Value, as failure: (Failure) -> Self) throws(Self) -> Value {
         do throws(Failure) { return try call() } catch { throw failure(error) }

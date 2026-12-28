@@ -1,62 +1,140 @@
-use core::ops::{ControlFlow, DerefMut};
-use std::collections::{BTreeMap, HashSet};
+use std::sync::nonpoison::RwLock;
 use std::sync::{Arc, OnceLock};
 
 use itertools::Itertools as _;
-use merman::{RenderError, RenderEvidence, Renderer, SvgOutput, SvgRequest};
-use merman_export::{NativeFontContext, NativeFontLimits};
-use merman_model::OperationControl;
-use rayon::iter::{IntoParallelIterator, ParallelIterator, walk_tree_prefix};
-use typst::diag::{FileError, Warned};
-use typst::foundations::{Bytes, Output, Repr as _};
-use typst::syntax::ast::{Raw, Text};
-use typst::syntax::{FileId, RootedPath, Source, SyntaxNode, VirtualRoot};
-use typst::utils::hash128;
-use typst_kit::diagnostics::DiagnosticWorld as _;
-use typst_kit::files::FileStore;
+use merman::model::runtime::RuntimeValueSource;
+use merman::svg::export::{NativeFontContext, NativeFontLimits};
+use merman::{DiagramFamilyId, OperationControl, RenderError, Renderer, SvgOutput, SvgRequest};
+use rustc_hash::FxHashMap;
+use typst::foundations::{Bytes, Output, Str};
+use typst::syntax::FileId;
 use typst_kit::fonts::FontStore;
 
-use crate::files::Files;
-use crate::{Project, TypstError};
+use crate::files::Storage;
+use crate::{Document, Project, TypstError};
+
+use self::image::SankeyLabels;
+use self::show::Session;
+use self::source::{diagnostic, identify, without_bom};
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod flows;
+pub(crate) mod geometry;
+mod image;
+pub mod network;
+mod show;
+mod source;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+pub struct BlockId {
+    pub file: FileId,
+    pub index: usize,
+}
+
 #[derive(Debug)]
 pub struct Compilation<T> {
-    pub output: Result<Warned<T>, TypstError>,
-    pub evidence: Vec<(FileId, RenderEvidence)>,
+    pub output: Result<Document<T>, TypstError>,
+    pub evidence: Vec<(BlockId, Arc<SvgOutput>)>,
     pub errors: Vec<TypstError>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SOURCES]
-
-#[must_use]
-pub fn blocks(source: &Source) -> Vec<(FileId, String)> {
-    walk_tree_prefix(source.root(), |node| node.children())
-        .filter_map(SyntaxNode::cast::<Raw<'_>>)
-        .filter(|raw| raw.lang().is_some_and(|lang| lang.get() == "mermaid"))
-        .map(|raw| block(source.id(), raw.lines().map(Text::get).join("\n")))
-        .collect()
+#[derive(Debug, Clone)]
+pub struct Diagram {
+    pub svg: Arc<SvgOutput>,
+    pub image: typst::visualize::ImageElem,
 }
 
-fn block(source: FileId, text: String) -> (FileId, String) {
-    (RootedPath::new(VirtualRoot::Project, source.vpath().with_extension(&format!("{:032x}.svg", hash128(&(source.get(), &text))))).intern(), text)
+#[derive(Debug)]
+pub struct Compiler {
+    renderer: Renderer,
+    request: SvgRequest,
+    cache: RwLock<FxHashMap<Str, Arc<OnceLock<Diagram>>>>,
 }
 
-fn present(files: &FileStore<Files>, main: FileId, id: FileId) -> Result<Vec<(FileId, String)>, FileError> {
-    match id.vpath().extension() {
-        Some("mmd") => files.file(id).and_then(|bytes| Ok(vec![block(id, bytes.as_str()?.to_owned())])),
-        extension if id == main || extension == Some("typ") => files.source(id).map(|source| blocks(&source)),
-        _ => Ok(Vec::new()),
+// --- [RENDERING] -----------------------------------------------------------------------
+
+impl Clone for Compiler {
+    fn clone(&self) -> Self {
+        Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) }
     }
 }
 
-// --- [RENDERING]
+impl Default for Compiler {
+    fn default() -> Self {
+        let renderer = Renderer::new();
+        let request = renderer.default_svg_request();
+        Self::new(renderer, request)
+    }
+}
 
-pub fn svg_request<'family, I>(fonts: &FontStore, families: I, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError>
-where I: IntoIterator<Item = &'family str> {
+impl Compiler {
+    #[must_use]
+    pub fn new(renderer: Renderer, mut request: SvgRequest) -> Self {
+        let pipeline = request.pipeline.take().unwrap_or_default().into_resvg_safe()
+            .with_family_postprocessor(DiagramFamilyId::SANKEY, SankeyLabels);
+        Self { renderer, request: request.with_pipeline(pipeline), cache: RwLock::default() }
+    }
+
+    pub fn render(&self, source: &str, control: &OperationControl) -> Result<Diagram, Arc<RenderError>> {
+        let source = without_bom(source);
+        let render = || self.renderer.render_svg_with(source, self.request.clone(), control.child())
+            .map(|svg| Diagram::new(svg, source, control)).map_err(Arc::new);
+        match control.input_resource_policy() {
+            Some(_) => render(),
+            None => {
+                control.checkpoint().map_err(RenderError::from)?;
+                let existing = self.cache.read().get(source).cloned();
+                let slot = existing.unwrap_or_else(|| self.cache.write().entry(Str::from(source)).or_default().clone());
+                let outcome = match slot.get_or_try_init(|| {
+                    let diagram = render().map_err(Err)?;
+                    let context = diagram.svg.evidence().operation_context();
+                    match (context.clock_source(), context.random_source()) {
+                        (RuntimeValueSource::System, _) | (_, RuntimeValueSource::System) => Err(Ok(diagram)),
+                        _ => Ok(diagram),
+                    }
+                }) {
+                    Ok(diagram) => Ok(diagram.clone()),
+                    Err(uncached) => {
+                        let mut cache = self.cache.write();
+                        (Arc::strong_count(&slot) == 2).then(|| cache.remove(source));
+                        uncached
+                    }
+                };
+                control.checkpoint().map_err(RenderError::from)?;
+                outcome
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn compile<T: Output>(&mut self, project: &Project<impl Storage>, control: &OperationControl) -> Compilation<T> {
+        let session = Session::new(self.clone(), control.clone());
+        let mut current = project.borrowed();
+        session.install(&mut current);
+        let (observed, output) = current.observed::<T>();
+        let placed = match &output {
+            Ok(compiled) => source::placements(compiled.output.introspector()),
+            Err(_) => session.attempts(),
+        };
+        let (evidence, failures): (Vec<_>, Vec<_>) = identify(&observed, placed)
+            .filter_map(|(block, origin)| session.outcome(&origin.text).map(|outcome| {
+                outcome.map(|diagram| (block, diagram.svg)).map_err(|error| (block, origin, error))
+            }))
+            .partition_result();
+        let output = output.map(|mut compiled| {
+            compiled.warnings.extend(failures.iter().map(|(_, origin, error)| diagnostic(&observed, origin, error)));
+            compiled
+        });
+        let errors = failures.into_iter().map(|(block, _, source)| TypstError::Diagram { block, source }).collect();
+        self.cache = RwLock::new(session.retain());
+        Compilation { output: Document::new(project.with_storage(observed.files.clone()), output), evidence, errors }
+    }
+}
+
+pub fn svg_request<'family>(fonts: &FontStore, families: impl IntoIterator<Item = &'family str>, request: SvgRequest, limits: NativeFontLimits, control: &OperationControl) -> Result<SvgRequest, TypstError> {
     let buffers = families
         .into_iter()
         .flat_map(|family| {
@@ -69,110 +147,11 @@ where I: IntoIterator<Item = &'family str> {
         .map(|font| font.data().clone())
         .unique()
         .map(Bytes::into_vec);
-    let environment = NativeFontContext::from_font_bytes(buffers, limits, control).and_then(|context| request.environment.with_native_font_context(context)).map_err(TypstError::NativeFont)?;
-    Ok(SvgRequest { environment, pipeline: Some(request.pipeline.unwrap_or_default().into_resvg_safe()), ..request })
+    let environment = NativeFontContext::from_font_bytes(buffers, limits, control).and_then(|context| request.environment.with_native_font_context(context))?;
+    Ok(SvgRequest { environment, ..request })
 }
 
-#[must_use]
-pub fn svg<D, S>(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, sources: D) -> impl ParallelIterator<Item = (FileId, Result<SvgOutput, RenderError>)>
-where
-    D: IntoParallelIterator<Item = (FileId, S)>,
-    S: AsRef<str>,
-{
-    sources.into_par_iter().map(move |(id, source)| (id, render(renderer, request, control, source.as_ref())))
-}
-
-fn render(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<SvgOutput, RenderError> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    renderer.render_svg_with(source, request.clone(), control.child())
-}
-
-fn render_bytes(renderer: &Renderer, request: &SvgRequest, control: &OperationControl, source: &str) -> Result<(Bytes, RenderEvidence), Arc<RenderError>> {
-    let (svg, evidence) = render(renderer, request, control, source).map_err(Arc::new)?.into_parts();
-    Ok((Bytes::from_string(svg), evidence))
-}
-
-// --- [COMPILATION]
-
-pub fn compile<T, F>(project: &mut Project<F>, renderer: &Renderer, request: &SvgRequest, control: &OperationControl) -> Compilation<T>
-where
-    T: Output,
-    F: DerefMut<Target = FileStore<Files>> + Send + Sync,
-{
-    fn resolve<T>(pass: &mut impl FnMut() -> ControlFlow<T>) -> T {
-        match pass() {
-            ControlFlow::Break(output) => output,
-            ControlFlow::Continue(()) => become resolve(pass),
-        }
-    }
-
-    let module = project.main.get().map(|path| path.with_extension("mermaid.typ")).intern();
-    let mut visited = HashSet::from([module]);
-    project.files.loader_mut().diagrams.clear();
-    let mut diagrams_by_text = BTreeMap::<String, (FileId, OnceLock<Result<(Bytes, RenderEvidence), Arc<RenderError>>>)>::new();
-    let mut evidence = Vec::new();
-    let mut errors = Vec::new();
-
-    let output = resolve(&mut || {
-        let rows = diagrams_by_text.iter().filter_map(|(text, (id, outcome))| match outcome.get() {
-            Some(Ok(_)) => Some((text.as_str(), id.vpath().get_with_slash())),
-            Some(Err(_)) | None => None,
-        });
-        project.revise_files(|files: &mut Files| {
-            files.diagrams.insert(module, module_source(rows));
-        });
-        let output = crate::compilation::compile::<T>(project);
-
-        let sources = project.files.dependencies().1.filter(|&id| visited.insert(id)).collect::<Vec<_>>();
-        let pending = sources
-            .into_iter()
-            .sorted_by_cached_key(|&id| project.name(id))
-            .flat_map(|id| match present(&project.files, project.main, id) {
-                Ok(blocks) => blocks,
-                Err(source) => {
-                    errors.push(TypstError::DiagramSource { path: project.name(id), source });
-                    Vec::new()
-                }
-            })
-            .unique_by(|(id, _)| *id)
-            .collect::<Vec<_>>();
-        pending.iter().for_each(|(id, text)| {
-            diagrams_by_text.entry(text.clone()).or_insert_with(|| (*id, OnceLock::new()));
-        });
-
-        let before = evidence.len();
-        let diagrams = &mut project.files.loader_mut().diagrams;
-        pending
-            .into_par_iter()
-            .map(|(id, text)| {
-                let (_, outcome) = &diagrams_by_text[&text];
-                (id, outcome.get_or_init(|| render_bytes(renderer, request, control, &text)))
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .for_each(|(id, outcome)| match outcome {
-                Ok((svg, report)) => {
-                    diagrams.insert(id, svg.clone());
-                    evidence.push((id, report.clone()));
-                }
-                Err(source) => errors.push(TypstError::Diagram { path: id.vpath().clone(), source: source.clone() }),
-            });
-
-        match evidence.len().cmp(&before) {
-            core::cmp::Ordering::Greater => ControlFlow::Continue(()),
-            _ => ControlFlow::Break(output),
-        }
-    });
-    Compilation { output, evidence, errors }
-}
-
-fn module_source<'source>(rows: impl Iterator<Item = (&'source str, &'source str)>) -> Bytes {
-    let table = rows.format_with("", |(text, path), row| row(&format_args!("({}, {}),", text.repr(), path.repr())));
-    Bytes::from_string(format!(
-        "#let diagrams = ({table}).to-dict()\n\
-         #let mermaid(body, ..options) = {{\n  \
-         show raw.where(lang: \"mermaid\"): it => if it.text in diagrams {{ image(diagrams.at(it.text), alt: it.text, ..options) }} else {{ it }}\n  \
-         body\n\
-         }}\n"
-    ))
+pub fn blocks(source: &typst::syntax::Source) -> impl ExactSizeIterator<Item = (BlockId, Str)> + use<> {
+    let file = source.id();
+    source::snippets(source).map(|(_, text)| text).collect::<Vec<_>>().into_iter().enumerate().map(move |(index, text)| (BlockId { file, index }, text))
 }

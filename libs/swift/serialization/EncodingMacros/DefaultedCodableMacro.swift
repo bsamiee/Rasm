@@ -5,12 +5,6 @@ public import SwiftSyntaxMacros
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
-    private struct Field {
-        let name: TokenSyntax
-        let type: TypeSyntax?
-        let isDefaulted: Bool
-    }
-
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
@@ -21,7 +15,7 @@ public struct DefaultedCodableMacro: ExtensionMacro, Sendable {
         let keys = members.all(EnumDeclSyntax.self).first { unescape($0.name) == "CodingKeys" }
         let declared = keys.map { keys in Set(keys.memberBlock.members.map(\.decl).all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { unescape($0.name) }) }
         let fields = stored.compactMap { binding in
-            binding.pattern.as(IdentifierPatternSyntax.self).map { Field(name: $0.identifier.trimmed, type: binding.typeAnnotation?.type, isDefaulted: binding.initializer != nil) }
+            binding.pattern.as(IdentifierPatternSyntax.self).map { (name: $0.identifier.trimmed, type: binding.typeAnnotation?.type, isDefaulted: binding.initializer != nil) }
         }.filter { field in declared?.contains(unescape(field.name)) ?? true }
         let codingKeys = declared == nil ? ["private enum CodingKeys: Swift::CodingKey {\n\(fields.map { "case \($0.name)" }.joined(separator: "\n"))\n}"] : []
         let reads = fields.filter { !$0.isDefaulted }.map { field in "self.\(field.name) = try fields.decode(forKey: .\(field.name))" }

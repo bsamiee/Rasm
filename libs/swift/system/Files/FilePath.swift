@@ -216,14 +216,15 @@ extension FilePath {
         }
     }
 
-    func followingLinks() throws(Errno) -> FilePath {
-        let links = sequence(first: self) { path in
-            Result { try FileManager.default.destinationOfSymbolicLink(atPath: path.string) }[case: \.success].map { target in path.removingLastComponent().pushing(FilePath(target)) }
+    func followingLinks(remaining: Int = Int(MAXSYMLINKS)) throws(Errno) -> FilePath {
+        let link = Result { () throws(Errno) in
+            try FilePath(capacity: Int(MAXPATHLEN) + 1) { buffer, capacity in unsafe withPlatformString { path in Int32(unsafe readlink(path, &buffer, capacity - 1)) } }
         }
-        let followed = Array(links.prefix(Int(MAXSYMLINKS) + 1))
-        return switch followed.last {
-        case let last? where followed.count <= Int(MAXSYMLINKS): last
-        default: throw .tooManySymbolicLinkLevels
+        return switch link {
+        case .failure(.invalidArgument), .failure(.noSuchFileOrDirectory): self
+        case .failure(let error): throw error
+        case .success(let target) where remaining > 0: try removingLastComponent().pushing(target).followingLinks(remaining: remaining - 1)
+        case .success: throw .tooManySymbolicLinkLevels
         }
     }
 
@@ -255,19 +256,21 @@ extension FilePath {
     private static let copyQueue = DispatchQueue(label: "Files.copy", attributes: .concurrent)
 
     private func copiesTree(to destination: FilePath, _ options: CopyOptions) throws(FileError) -> Bool {
-        switch options.contains(.recursive) {
-        case false: return false
-        case true:
-            let source = try FileError.catching(at: self) { () throws(any Error) -> Stat in try stat(followTargetSymlink: options.followsLinks) }
-            let occupant = try destination.url.status()
-            let folders = destination.ancestors.lazy.map { path in Result { () throws(Errno) -> FilePath in try (path.isEmpty ? "." : path).resolved() } }
-            let folder = folders.compactMap { folder in folder[case: \.success] }.first
-            let isInside = try FileError.catching(at: self) { () throws(any Error) -> Bool? in try folder?.starts(with: resolved()) }
-            switch (source.type, occupant?.type, isInside) {
-            case (.directory, _, true?): throw .system(.invalidArgument, at: destination)
-            case (.directory, _, _): return true
-            case (_, .directory?, _): throw .system(.isDirectory, at: destination)
-            case (_, _, _): return false
+        let type = options.contains(.recursive) ? try FileError.catching(at: self) { try stat(followTargetSymlink: options.followsLinks).type } : nil
+        switch type {
+        case nil: return false
+        case .directory?:
+            let root = try FileError.catching(at: self, resolved)
+            let folders = destination.ancestors.lazy.map { path in Result { () throws(Errno) in try (path.isEmpty ? "." : path).resolved() } }
+            let folder = try FileError.catching(at: destination) { try folders.first { folder in folder != .failure(.noSuchFileOrDirectory) }?.get() }
+            return switch folder {
+            case let folder? where folder.starts(with: root): throw .system(.invalidArgument, at: destination)
+            default: true
+            }
+        case .some:
+            return switch try destination.url.status(followingLinks: !options.contains(.noFollowDestination))?.type {
+            case .directory?: throw .system(.isDirectory, at: destination)
+            default: false
             }
         }
     }
@@ -282,11 +285,9 @@ extension FilePath {
             let keys = Array(CopyOptions.sizeKeys)
             let walk = isTree ? FileManager.default.enumerator(at: try resolved().url, includingPropertiesForKeys: keys, options: [], errorHandler: refuse) : nil
             let entries: AnySequence<URL> = walk.map { walk in AnySequence(walk.lazy.compactMap { entry in entry as? URL }) } ?? AnySequence([url])
-            let sizes = entries.lazy.map { entry in Result { try options.copiedSize(of: entry) } }
-            return try sizes.reduce(into: (bytes: 0, files: 0)) { (totals: inout (bytes: UInt64, files: Int), size: Result<UInt64?, any Error>) in
+            return try entries.reduce((bytes: UInt64.zero, files: 0)) { totals, entry in
                 try Task.checkCancellation()
-                let size = try size.get()
-                totals = (totals.bytes + (size ?? 0), totals.files + (size == nil ? 0 : 1))
+                return try options.copiedSize(of: entry).map { bytes in (totals.bytes + bytes, totals.files + 1) } ?? totals
             }
         }
         return try unreadable.map { unreadable throws(FileError) in try FileError.catching(at: unreadable.file) { throw unreadable.error } } ?? totals

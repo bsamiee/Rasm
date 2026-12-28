@@ -23,6 +23,8 @@ constant uint glyph_look [[function_constant(1)]];
 
 // --- [OUTLINES]
 
+static inline auto glyph_tangent(const float2 along, const float2 chord) -> float2 { return metal::any(along != 0.0F) ? along : chord; }
+
 struct Glyph_vertex {
     float4 position [[position]];
     float2 local;
@@ -72,7 +74,7 @@ struct Glyph_footprint {
         const Quadratic_arc arc{placed(float2(curve.start)), placed(float2(curve.control)), placed(float2(curve.end))};
         const auto grown = [&] {
             const float2 chord = arc.end - arc.start;
-            const auto heading = [&](const float2 along) { return safe_normalize(metal::any(along != 0.0F) ? along : chord); };
+            const auto heading = [&](const float2 along) { return safe_normalize(glyph_tangent(along, chord)); };
             const auto moved = [&](const float2 at, const float2 along) { return Boundary{Boundary::beside(at, along, growth), along}; };
             const Boundary first = moved(arc.start, heading(arc.control - arc.start));
             const Boundary last = moved(arc.end, heading(arc.end - arc.control));
@@ -149,8 +151,9 @@ struct Glyph_nearest {
         const float distance = metal::length_squared(arc.closest(at).offset);
         const float2 from = at - arc.start;
         const float2 to = at - arc.end;
-        const float2 leaving = arc.control - arc.start;
-        const float2 arriving = arc.end - arc.control;
+        const float2 chord = arc.end - arc.start;
+        const float2 leaving = glyph_tangent(arc.control - arc.start, chord);
+        const float2 arriving = glyph_tangent(arc.end - arc.control, chord);
         const float2 sides(wedge(leaving, from), wedge(arriving, to));
         const float2 lines = safe_div(sides * sides, float2(metal::length_squared(leaving), metal::length_squared(arriving)));
         const bool2 past(

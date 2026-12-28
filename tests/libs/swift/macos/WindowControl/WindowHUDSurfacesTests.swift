@@ -10,6 +10,7 @@ internal import Rendering
 internal import SwiftUI
 internal import Tagged
 internal import Testing
+internal import WindowServer
 
 @testable internal import WindowControl
 
@@ -87,31 +88,26 @@ struct WindowHUDSurfacesTests {
         #expect(differences.allSatisfy { difference in abs(difference.min()) < 1e-5 && abs(difference.max()) < 1e-5 })
     }
 
+    private static let move = WindowMove(
+        id: 42, from: CGRect(x: 150, y: 800, width: 300, height: 150), to: CGRect(x: 200, y: 250, width: 100, height: 50), cornerRadii: .uniform(16), opacity: 1)
+
     @Test(arguments: [(overlay_flags.continuous_corners, true), (overlay_flags([.continuous_corners, .reduce_motion]), false)]) func aWindowStaysInPlaceUnderReducedMotion(
         flags: overlay_flags, moves: Bool
-    ) {
-        let proxy = WindowProxyInstanceInput(
-            bounds: CGRect(x: 100, y: 100, width: 800, height: 600), targetBounds: CGRect(x: 480, y: 16, width: 40, height: 40), progress: 0.5, cornerRadii: .uniform(16), flags: flags)
-        expectNoDifference(ProxyAnimationItem(id: 99, proxy: proxy, mode: .genie).transform != .identity, moves)
-    }
+    ) { expectNoDifference(Self.move.transform(at: 0.5, flags: flags) != .identity, moves) }
 
     @Test func aMovingWindowIsPlacedFromTheTopLeftOfItsCanvas() {
-        let proxy = WindowProxyInstanceInput(
-            bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: 0.25, cornerRadii: .uniform(16))
-        let placed = ProxyAnimationItem(id: 42, proxy: proxy).instance(in: CGRect(x: 100, y: 200, width: 1_000, height: 800))
+        let placed = Self.move.instance(in: CGRect(x: 100, y: 200, width: 1_000, height: 800), at: 0.25, direction: .vanish, style: .standard)
         expectNoDifference(placed.bounds, CGRect(x: 50, y: 50, width: 300, height: 150))
         expectNoDifference(placed.targetBounds, CGRect(x: 100, y: 700, width: 100, height: 50))
     }
 
     @Test(arguments: [Float(0), 0.25, 1]) func aWindowAppearsAlongThePathItVanishesBy(progress: Float) {
-        let item = { (direction: ProxyTransitionDirection, progress: Float) in
-            let proxy = WindowProxyInstanceInput(
-                bounds: CGRect(x: 150, y: 800, width: 300, height: 150), targetBounds: CGRect(x: 200, y: 250, width: 100, height: 50), progress: progress, cornerRadii: .uniform(16))
-            return ProxyAnimationItem(id: 42, proxy: proxy, direction: direction)
-        }
-        let (appearing, vanishing) = (item(.appear, progress), item(.vanish, 1 - progress))
-        expectNoDifference(appearing.transform, vanishing.transform)
-        expectNoDifference([appearing.alpha, vanishing.alpha], [progress, progress])
+        let canvas = Self.move.from.union(Self.move.to)
+        let appearing = Self.move.instance(in: canvas, at: progress, direction: .appear, style: .standard)
+        let vanishing = Self.move.instance(in: canvas, at: 1 - progress, direction: .vanish, style: .standard)
+        expectNoDifference(appearing.bounds, vanishing.targetBounds)
+        expectNoDifference(appearing.targetBounds, vanishing.bounds)
+        expectNoDifference([appearing.progress, vanishing.progress], [1 - progress, 1 - progress])
     }
 
     @Test func desktopCaptureNormalizesOnlyIncludedWindowsInsideTheUsableDisplay() {
@@ -155,9 +151,12 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(model, second)
     }
 
-    @Test func aStartShowsTheWindowsThatACrashLeftHiddenAndNoOther() {
-        let hidden = [HiddenWindow(id: 1, pid: 70, alpha: 0.9), HiddenWindow(id: 2, pid: 70, alpha: 1), HiddenWindow(id: 3, pid: 70, alpha: 1)]
-        let owners: [CGWindowID: pid_t] = [1: 70, 2: 71]
-        expectNoDifference(HiddenWindow.standing(hidden) { id in owners[id] }, [hidden[0]])
+    @Test func aStartShowsTheWindowsThatACrashLeftHiddenAndNoOther() throws {
+        let hidden = HiddenWindow(id: 1, pid: 70, alpha: 0.9, connection: 8)
+        let owners: [WindowRecord?] = [
+            WindowRecord(id: 1, ownerPID: 70, bounds: .zero, ownerConnection: 8), WindowRecord(id: 1, ownerPID: 71, bounds: .zero, ownerConnection: 8),
+            WindowRecord(id: 1, ownerPID: 70, bounds: .zero, ownerConnection: 9), nil
+        ]
+        expectNoDifference(try owners.map(hidden.matches), [true, false, false, false])
     }
 }

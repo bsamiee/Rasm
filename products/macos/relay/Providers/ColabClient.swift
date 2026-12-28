@@ -100,10 +100,10 @@ nonisolated struct ColabUsageReport: Sendable {
         _ = try AccountError.combine(outcome, Result { () throws(AccountError) in try AccountError.catching { try staging.remove() } })
     }
 
-    func endLogin(of _: Account, in store: LoginStore) throws(AccountError) {
-        switch store {
-        case .active: _ = try AccountError.catching { try locations.colabActiveFile.remove() }
-        case .saved: break
+    func endLogin(of account: Account, in store: LoginStore) throws(AccountError) {
+        switch (try read(store).hasLoginToRemove(of: account, in: store), store) {
+        case (true, .active): _ = try AccountError.catching { try locations.colabActiveFile.remove() }
+        default: break
         }
     }
 

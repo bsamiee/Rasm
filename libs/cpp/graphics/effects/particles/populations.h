@@ -405,7 +405,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
         return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
     };
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
-        const float2 values = scatter_values(elements, read, at);
+        const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
         const float side = values.x * lattice.scale;
         const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
         return blend_normal_premul(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
@@ -420,7 +420,7 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
             };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
-        return population_fold<Most>(population, view, reach, read, float4(0.0F), near, mean, averaged);
+        return population_fold<Most>(population, view, reach, read, read, float4(0.0F), near, mean, averaged);
     };
     const auto simply = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });

@@ -1,3 +1,4 @@
+import { closeSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
@@ -44,9 +45,16 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 const count = new BigUint64Array(1);
                 yield* checkPosix(call('activate', functions.launch_activate_socket, name), () => functions.launch_activate_socket(name, descriptors, count));
                 using stack = new DisposableStack();
-                return Option.map(Option.liftPredicate(descriptors[0] ?? 0n, Predicate.isTruthy), (pointer): readonly number[] => [...new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT))]);
+                return Option.map(Option.liftPredicate(descriptors[0] ?? 0n, Predicate.isTruthy), (pointer) => new Set(new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT, false))));
             },
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+            (open) => Effect.acquireRelease(open, (owned) => Effect.sync(() => Option.getOrUndefined(owned)?.forEach(closeSync))),
+            Effect.map((descriptors) => Option.map(descriptors, (owned) => owned.values().map((fd) => ({
+                fd,
+                transfer: () => {
+                    owned.delete(fd);
+                },
+            })).toArray())),
         );
         const jobs = Effect.fn('Launchd.jobs')(function* (bundle: string) {
             const plists = yield* files.glob('Contents/Library/Launch{Agents,Daemons}/*.plist', { root: bundle });
@@ -78,7 +86,14 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 Effect.fromOption(() => Ffi.notFoundError(called, 'no bundle info')),
             );
             const info = yield* toInvalidError(decodeInfoPlist(contents.info));
-            const listeners = Array.flatten(Record.values(sockets));
+            const services = yield* Effect.all(Record.map(sockets, (listeners, name) =>
+                Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(
+                    Option.map(flow(Host.hostPortFromInput, Effect.fromResult, toInvalidError)),
+                    Effect.transposeOption,
+                    Effect.map((address) => ({ address, paths: Array.getSomes(listeners.map(Struct.get('path'))), activate: activate(name) })),
+                ),
+            ));
+            const listeners = Record.values(services);
             return {
                 ...info,
                 label,
@@ -87,9 +102,9 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                     Option.filter((seconds) => seconds > 0),
                     Option.map(Duration.seconds),
                 ),
-                address: yield* Array.findFirst(listeners, ({ host, port }) => Option.all({ host, port: Option.filter(port, Predicate.isNumber) })).pipe(Option.map(flow(Host.hostPortFromInput, Effect.fromResult, toInvalidError)), Effect.transposeOption),
-                socketPaths: Array.getSomes(listeners.map(Struct.get('path'))),
-                sockets: yield* Effect.map(Effect.all(Record.map(sockets, (_, name) => activate(name))), Record.getSomes),
+                address: Array.findFirst(listeners, ({ address }) => address),
+                socketPaths: listeners.flatMap(({ paths }) => paths),
+                sockets: services,
                 preferences: cf.preferences(info.identifier),
             };
         });
@@ -122,7 +137,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 const { text } = yield* runProcess(['launchctl', 'kickstart', ...(restart ? ['-k'] : []), '-p', `${domain}/${label}`]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
                 const pid = yield* Effect.mapError(decodePid(text), (cause) => Ffi.invalidError(called, cause));
                 const running = yield* processes.watch(pid).pipe(
-                    Stream.filter(({ executable }) => !Option.contains(executable, '/usr/libexec/xpcproxy')),
+                    Stream.filter(({ executable }) => Option.exists(executable, (path) => path !== '/usr/libexec/xpcproxy')),
                     Stream.runHead,
                 );
                 return yield* Effect.fromOption(running, () => Ffi.notFoundError(called, `${label} ended before it ran its program`));

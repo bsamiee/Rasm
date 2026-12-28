@@ -76,7 +76,7 @@ func gather<Root, each Value>(_ roots: [Root], _ paths: repeat KeyPath<Root, [ea
 - Packs sharing an expansion (`(each A, each B)`) take one length
 - Pass an already typed function over a pack tuple directly to preserve its generic shape, failure, and isolation
 - Build a heterogeneous cache key from its pack before entering `Mutex.withLock`, keeping the pack's type identity when storing type-erased values
-- Value generic parameters take `Int` alone, and a type position refuses arithmetic (`[rows * columns of T]`), `LiteralExpressions` included
+- Value generics accept only `Int`. In types, `LiteralExpressions` folds `[(2 * 3) of T]` to `[6 of T]` but rejects arithmetic on unknown extents
 
 ## [02]-[EXPRESSIONS]
 
@@ -130,6 +130,8 @@ func walk<Node>(from root: Node, children: @escaping (Node) -> [Node]) -> some S
 - Links from outside (symlinks, accessibility children, graphs) can form a cycle, so their walk keeps visited identities or a limit of elements
 - Releasing a long `indirect` chain recurses too and overflows a task's stack, so deep trees store nodes in one array and link by index
 - Use one owned stack for a depth-first sequence, and generate growing results with `map`, `flatMap`, or `joined()`
+- `walk` calls `children` before yielding each node, even when `first(where:)` matches the root
+- For a chain, `sequence(first: root, next: parent).prefix(limit).first(where: matches)` calls `parent` only when the search needs another node
 - `sequence(first:next:)` and `lazy` operators store closures, so a parameter passed to them is `@escaping`
 
 ### [02.2]-[ALGORITHMS]
@@ -181,7 +183,7 @@ struct Version: Equatable, Sendable {
 
 ### [03.1]-[STATES]
 
-Enums hold alternatives with their own fields, and a `~Copyable` struct over a stage parameter refuses a call out of order or a second use at compile time:
+Constrain operations by stage. Make the owner `~Copyable` so a consuming transition prevents reuse of the previous state.
 
 ```swift
 enum Open {}
@@ -208,8 +210,7 @@ extension Batch<Sealed> { consuming func written<Failure: Error>(to sink: ([Stri
 |  [06]   | Rule across fields                     | Struct with a throwing `init` that its decoder calls           |
 |  [07]   | Fields set together or absent together | One optional struct in place of an optional per field          |
 
-- Stage types need `~Copyable`, as a copyable value stays usable after its transition returns
-- Dropping a stage value ahead of its last call compiles with no warning, so a stage proves order and never completion
+- Stages enforce call order. A caller can still discard the owner before the last transition
 - `@CasePathable @dynamicMemberLookup` reads each case as an `Optional` (`load.running`, `load.loaded?.stale`)
 - `value.is(\.idle)` and `value.case` build key paths per call, costing orders of magnitude above a `switch` pattern
 - Match `Result` with a `switch` when its success type is a tuple, including `Void`. Either case-path projection can fail during code generation
@@ -222,7 +223,7 @@ Synthesized `Decodable` assigns stored properties with no call to a declared `in
 
 ```swift
 extension Window: Codable {
-    init(from decoder: any Decoder) throws {
+    init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(lower: fields.decode(Int.self, forKey: .lower), upper: fields.decode(Int.self, forKey: .upper))
     }
@@ -231,12 +232,12 @@ extension Window: Codable {
 enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.RawValue: Codable & Sendable {
     case known(Known), unknown(Known.RawValue)
 
-    init(from decoder: any Decoder) throws {
+    init(from decoder: any Decoder) throws(any Error) {
         let raw = try Known.RawValue(from: decoder)
         self = Known(rawValue: raw).map(Self.known) ?? .unknown(raw)
     }
 
-    func encode(to encoder: any Encoder) throws {
+    func encode(to encoder: any Encoder) throws(any Error) {
         let raw =
             switch self {
             case .known(let value): value.rawValue
@@ -271,7 +272,7 @@ Access pattern selects a collection beyond `Array`, `Dictionary`, and `Set`, and
 | [INDEX] | [ACCESS_PATTERN]              | [COLLECTION]                      | [LIMIT]                                                  |
 | :-----: | :---------------------------- | :-------------------------------- | :------------------------------------------------------- |
 |  [01]   | Uniquely owned, noncopyable   | `UniqueArray`                     | Refuses copies, no `Sequence` members                    |
-|  [02]   | Size fixed at compile time    | `InlineArray<N, T>` (`[N of T]`)  | Copies whole, no `==`, no `Sequence` members             |
+|  [02]   | Size fixed at compile time    | `InlineArray<N, T>` (`[N of T]`)  | Inline storage, borrowing iteration via `Iterable`        |
 |  [03]   | Lookup in insertion order     | `OrderedDictionary`, `OrderedSet` | Removal is O(n), and `==` compares order                 |
 |  [04]   | Elements holding their own ID | `IdentifiedArray`                 | Removal is O(n)                                          |
 |  [05]   | Queue open at both ends       | `Deque`                           | Offers no contiguous storage to C calls                  |
@@ -283,6 +284,7 @@ Access pattern selects a collection beyond `Array`, `Dictionary`, and `Set`, and
 - `IdentifiedArray.append(_:)` ignores an element with a known ID, `updateOrAppend(_:)` replaces it, and changing an ID through `[id:]` traps
 - `OrderedSet.unordered` compares membership where order is incidental
 - `indices.map { array[$0] }` reads an `InlineArray`, and a `borrowing` parameter passes it without its whole copy
+- With `Equatable` elements, `InlineArray` supports direct `==` before its `Equatable` conformance is available to generic code
 - `mapKeyedValues` transforms values with their keys and retains the hash layout. `compactMapKeyedValues` can also discard entries
 
 ## [04]-[ERRORS]
@@ -301,7 +303,7 @@ func firstMatch<Element, Match, E: Error>(
             case .success(.some), .failure: true
             }
         }
-    return try outcome.flatMap { result throws(E) in try result.get() }
+    return try outcome?.get()
 }
 ```
 
@@ -317,17 +319,16 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 | :-----: | :---------------------------------------------------------------------- | :----------------------------------------------------------- |
 |  [01]   | `map { try f($0) }`                                                     | `map(f)`, `map { x throws(E) in try f(x) }`                  |
 |  [02]   | `Result { try f(x) }`                                                   | `Result { () throws(E) in try f(x) }`                        |
-|  [03]   | Throwing right operand of `??`, `&&`, or `\|\|`                         | Optional `switch` or typed throwing ternary                  |
+|  [03]   | Throwing right operand of `??`, `&&`, or `\|\|`                         | Match the left operand and keep the throwing call in one arm |
 |  [04]   | `reduce`, `flatMap`, `compactMap`, `compactMapValues`, `sorted(by:)`    | `map(f)` first when every element needs evaluation           |
 |  [05]   | `first(where:)`, `contains(where:)`, `allSatisfy`, `firstIndex(where:)` | Lazy outcomes for a short-circuit search                     |
-|  [06]   | `removeAll(where:)`, `forEach`                                          | `filter`, `_ = try items.map(effect)` for typed effects      |
+|  [06]   | `items.removeAll(where: remove)` when replacing the array                | `try items.filter { item throws(E) in try !remove(item) }`   |
 |  [07]   | `do` over calls failing with different types                            | `mapError` on each `Result`, or one `do throws(E)` per call  |
 |  [08]   | `async let`, `Task { }`, `withThrowingTaskGroup`                        | Children returning `Result<T, E>` in `withTaskGroup`         |
 |  [09]   | `Task.sleep(for:)`, `Task.checkCancellation()`                          | `catch` throwing a cancellation case of `E`                  |
 |  [10]   | `MainActor.run`, `TaskLocal.withValue`                                  | Direct typed actor call, or a `Result<T, E>` stored in scope |
 
 - Read failure types on overloads. `Optional.flatMap` and `Dictionary.compactMapKeyedValues` preserve typed errors
-- `??`, `&&`, and `||` take a `rethrows` autoclosure, so a throwing right operand converts as `Result { try a ?? b() }.mapError(Failure.init).get()`
 - Errors of modules calling an SDK adopt a protocol whose `init(_ error: any Error)` returns an error already `Self` and classifies any other
 - Libraries add a typed overload where a widening member recurs, never a cast at its call site
 - Widening `throws(E)` to `any Error` keeps each `case let failure as E` compiling, and errors once wrapped as `E` fall to `default`
@@ -406,7 +407,7 @@ enum Upload<Failure: Error>: Sendable {
             case .success: (.idle, nil)
             case .failure(let refused): (.failed(refused), nil)
             }
-        default: (self, nil)
+        case (.sending, .requested), (_, .completed): (self, nil)
         }
     }
 }
@@ -458,7 +459,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 - Locks a cancellation handler takes are released ahead of every `yield` and `resume`, as holding one across them deadlocks under load
 - Actor state can change across an `await`. Re-read state after suspension or match the initiating revision before publishing
 - Work excluding others across an `await` runs from one consumer of an inbox stream, or in a `Task` awaiting the task before it
-- `Task { }` keeps a global actor, and an `actor` instance only where its closure uses `self`, while `Task.immediate` starts on either
+- `Task { }` inherits a global actor or a captured isolated parameter (including `self`). `Task.immediate` inherits isolation even without a capture
 - Task groups accept `@isolated(any)` operations and preserve their isolation. Use `@concurrent` work to leave an actor explicitly
 - `async let` values a scope never reads are cancelled and awaited at its end, which suits a helper bound to a body and loses work meant to finish
 - `withTaskGroup` keeps every finished result until read, so children without a result take `withDiscardingTaskGroup`
@@ -489,7 +490,7 @@ Declarations take the narrowest level that reaches their callers, as each level 
 
 ### [06.2]-[ISOLATION]
 
-Types take the isolation of a `@MainActor` protocol they conform to or a `@MainActor` class they inherit, and every other type on the main actor states the attribute:
+Write `@MainActor` when a type needs main actor isolation and no default, superclass or protocol supplies it.
 
 ```swift
 import Foundation
@@ -506,8 +507,8 @@ struct Inspector: View {
 }
 ```
 
-- Conformances listed in a type's declaration isolate it, and one added in an extension leaves it nonisolated
-- AppKit delegate protocols stay unmarked and isolate their methods, so a class conforming to `NSApplicationDelegate` states `@MainActor`
+- Listing a `@MainActor` protocol on a type can isolate it. Adding the conformance in an extension leaves the type's isolation unchanged
+- `NSApplicationDelegate` isolates individual methods. Conformance alone leaves the class's isolation unchanged
 - `nonisolated` on a type keeps it off the main actor under a `MainActor` target default, where a split target stood
 - `swift format` prints the file default `default nonisolated` as `defaultnonisolated`, which fails to compile, so attributes sit on declarations
 - `default` opening a statement parses as a file default, so an expression statement naming a parameter `default` takes backticks
@@ -536,7 +537,7 @@ public struct Session<Link: Transport>: Sendable {
 - Defaults replace overloads that add a parameter, and a public default expression names public symbols alone
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
 - Overloads differing only in `async` resolve to the `async` one inside every `async` function, so a synchronous call there needs `await`
-- Options some mode refuses stay optional, as a default value hides that a caller stated one and the refusal never comes
+- Put mode-specific inputs in the corresponding enum case and independent options in shared fields
 - Concrete defaults infer types that appear in one parameter and share constraints only with types inferred from the same default
 - Use a constrained initializer to select a default specialization when other arguments also infer its types
 - Group options that share units, invariants, or reuse. Supply defaults where the operation owns the policy

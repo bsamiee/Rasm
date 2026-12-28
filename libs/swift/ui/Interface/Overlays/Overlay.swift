@@ -228,6 +228,7 @@ extension Overlay {
         case dismissed(DismissReason)
         case replaced
         case replacementUnavailable
+        case placementUnavailable
         case timedOut
         case overflowed
         case ownerReleased

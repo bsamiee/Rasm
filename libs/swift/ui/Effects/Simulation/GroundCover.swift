@@ -53,24 +53,23 @@ public import simd
     public var terrainAlignment: Float = 0
     public var taper: SIMD2<Float> = SIMD2(0.76, 0.4)
     public var depthCompare: MTLCompareFunction = .lessEqual
+    public var fragmentsPerPass: Int = 1 << 26
 
     public func passes(
         terrain: any MTLTexture, density: any MTLTexture, clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double, into destination: any MTLTexture, depth: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
-        let state = RenderState(depthStencil: try depthState(on: destination.device))
+        let state = RenderState(depthStencil: try viewportDepthState(on: destination.device, comparing: depthCompare, writes: true))
         let growth = try growth(clipFromWorld: clipFromWorld, camera: camera, time: time)
         let pixels = destination.width * destination.height
         let most = Int(shader_ground_cover.mostMegafragments) << 20
-        let overdraw = Int(growth.record.blades) / max(1, Int(growth.record.rows))
-        try RenderingError.require(pixels * max(1, overdraw) <= most, .capacity(pixels * max(1, overdraw), limit: most))
-        let shares = min(Int(patches.y), max(1, pixels * overdraw / Self.fragmentsPerPass))
-        return (0..<shares).map { share in
-            let first = Int(patches.y) * share / shares
-            let count = Int(patches.y) * (share + 1) / shares - first
-            var record = growth.record
-            record.corner.y += record.area.y * Float(first) / Float(patches.y)
-            record.area.y *= Float(count) / Float(patches.y)
-            record.patches.y = UInt32(count)
+        let columns = 1 + (growth.record.blades - 1) / growth.record.rows
+        let fragments = pixels * Int(columns)
+        try RenderingError.require(fragments <= most, .capacity(fragments, limit: most))
+        let rows = Int(patches.y)
+        let rowsPerPass = max(1, min(fragmentsPerPass, fragments) * rows / fragments)
+        let field = Pass.bindings([terrain, density], buffers: [.value(growth.record), .array(growth.species)])
+        return stride(from: 0, to: rows, by: rowsPerPass).map { first in
+            let count = min(rowsPerPass, rows - first)
             let descriptor = MTL4RenderPassDescriptor.color(destination, load: .load)
             descriptor.depthAttachment.texture = depth
             descriptor.depthAttachment.loadAction = .load
@@ -79,26 +78,15 @@ public import simd
             let blades = Pass.RenderCommand.mesh(
                 .mesh("ground_cover", object: "ground_cover_cull", fragment: "ground_cover_ink", library: .bundle(EffectLibrary.bundle)),
                 .threads(MTLSize(width: Int(patches.x), height: count, depth: 1)), meshThreads: MTLSize(width: bladesPerPatch, height: 1, depth: 1),
-                objectThreads: MTLSize(width: batch / 4, height: 4, depth: 1), sharedBindings: Pass.bindings([terrain, density], buffers: [.value(record), .array(growth.species)]), state: state)
+                objectThreads: MTLSize(width: batch / 4, height: 4, depth: 1), objectBindings: [.buffer(2): .value(UInt32(first))], sharedBindings: field, state: state)
             return .render(descriptor: descriptor, label: "Ground cover") { blades }
-        }
-    }
-
-    private static let fragmentsPerPass = 1 << 26
-
-    private func depthState(on device: any MTLDevice) throws(RenderingError) -> any MTLDepthStencilState {
-        let descriptor = MTLDepthStencilDescriptor()
-        descriptor.depthCompareFunction = depthCompare
-        descriptor.isDepthWriteEnabled = true
-        return switch device.makeDepthStencilState(descriptor: descriptor) {
-        case let state?: state
-        case nil: throw .unavailable(.depthStencilState)
         }
     }
 
     private func growth(clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double) throws(RenderingError) -> (record: shader_ground_cover, species: [shader_ground_species]) {
         let weighted = species.filter { $0.weight > 0 }
-        let weights = Array(weighted.map { Double($0.weight) }.reductions(0, +).dropFirst())
+        try RenderingError.require(UInt32(exactly: weighted.count) != nil, .capacity(weighted.count, limit: Int(UInt32.max)))
+        let weights = weighted.reductions(0.0) { sum, plant in sum + Double(plant.weight) }.dropFirst()
         let wavelength = gusts.wavelength ?? max(clumpSize, species.lazy.map(\.height.upperBound).max() ?? 0)
         let moment = time.truncatingRemainder(dividingBy: 1_024)
         let origin = (gusts.advection ?? SIMD2(wind.x, wind.z)) * Float(moment)
@@ -111,17 +99,16 @@ public import simd
         let shares = [swayFloor, farThinning, terrainAlignment, clustering, taper.x].allSatisfy { 0...1 ~= $0 } && 0...taper.x ~= taper.y
         let isPlanted =
             !weighted.isEmpty && species.allSatisfy(\.isValid) && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(shader_ground_cover.mostPatches)
-            && 1...shader_ground_cover.groupCapacity ~= bladesPerPatch && !cover.readsPicture
+            && 1...shader_ground_cover.groupCapacity ~= bladesPerPatch && fragmentsPerPass > 0 && !cover.readsPicture
         try RenderingError.require(finite && positive && shares && isPlanted, .parameters)
         let total = weights.last ?? 1
         let traits = zip(weighted, weights).map { item, cumulative in item.record(cumulativeWeight: Float(cumulative / total)) }
         let aspect = Double(worldBoundsXZ.w) * Double(patches.x) / (Double(worldBoundsXZ.z) * Double(patches.y))
         let rows = Int(min(Double(bladesPerPatch), max(1, (Double(bladesPerPatch) * aspect).squareRoot().rounded())))
         let record = shader_ground_cover(
-            cover: cover.record(at: moment), clip: clipFromWorld, corner: SIMD2(worldBoundsXZ.x, worldBoundsXZ.y), area: SIMD2(worldBoundsXZ.z, worldBoundsXZ.w),
-            eye: .init(x: camera.x, y: camera.y, z: camera.z), detail_distance: lodDistance, wind: wind, gust_origin: origin, patches: patches, blades: UInt32(bladesPerPatch),
-            species: UInt32(traits.count), rows: UInt32(rows), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning, gust_wavelength: wavelength, gust_phase: phase,
-            terrain_alignment: terrainAlignment, taper: taper, clustering: clustering, distant_width: distantWidth,
+            cover: cover.record(at: moment), clip: clipFromWorld, corner: worldBoundsXZ.lowHalf, area: worldBoundsXZ.highHalf, eye: .init(camera), detail_distance: lodDistance, wind: wind,
+            gust_origin: origin, patches: patches, blades: UInt32(bladesPerPatch), species: UInt32(traits.count), rows: UInt32(rows), seed: seed, clump: clumpSize, sway: swayFloor,
+            thinning: farThinning, gust_wavelength: wavelength, gust_phase: phase, terrain_alignment: terrainAlignment, taper: taper, clustering: clustering, distant_width: distantWidth,
             reach: weighted.lazy.map { plant in plant.reach(in: simd_length(wind), distantWidth: distantWidth) }.max() ?? 0)
         return (record, traits)
     }

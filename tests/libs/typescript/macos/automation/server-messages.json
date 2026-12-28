@@ -7,9 +7,18 @@
         { "method": "watch", "params": { "instance": "42@1700000000", "mode": "active" } },
         { "method": "release", "params": { "instance": "42@1700000000" } },
         { "method": "interface", "params": { "instance": "42@1700000000", "scope": { "_tag": "rows", "ref": 3, "from": 0, "count": 25 }, "known": { "build": "2026.1", "containers": ["win:0/toolbar:0"], "labels": ["Save"] } } },
+        { "method": "query", "params": { "instance": "42@1700000000", "query": { "root": { "_tag": "window", "id": 317 }, "candidates": { "_tag": "root" }, "attributes": ["AXChildren"], "offset": 4, "limit": 6, "maxArrayCount": 2, "arrayOffsets": { "AXChildren": 8 } } } },
+        {
+            "method": "query",
+            "params": {
+                "instance": "42@1700000001",
+                "query": { "root": { "_tag": "point", "at": [18, 42], "window": 101 }, "inspection": { "attributes": ["AXParent", "AXIndex", "AXValue"], "relationships": ["AXChildren"], "maxArrayCount": 3, "arrayOffsets": { "AXChildren": 2 }, "details": ["actionDescriptions", "parameterizedAttributes"], "xml": "unprotected" } }
+            }
+        },
         { "method": "intern", "params": { "instance": "42@1700000000", "locators": ["[{\"key\":{\"identifier\":{\"value\":\"toolbar\"}},\"role\":\"AXWindow\"}]", "[{\"key\":{\"label\":{\"value\":\"saveas\"}},\"role\":\"AXMenuItem\"}]"] } },
         { "method": "installationsOpening", "params": { "document": "file:///tmp/notes.txt" } },
-        { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/notes.txt"], "arguments": ["--clean"], "environment": { "LANG": "en_US.UTF-8" }, "new": true, "openParameters": { "mode": "readOnly" } } },
+        { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/notes.txt"], "arguments": ["--clean"], "environment": { "LANG": "en_US.UTF-8" }, "new": true, "openParameters": { "mode": "readOnly" }, "activate": false, "within": 2450 } },
+        { "method": "launch", "params": { "url": "file:///System/Applications/TextEdit.app", "documents": ["file:///tmp/outline.rtf"], "arguments": [], "environment": {}, "new": false, "openParameters": { "mode": "editing" }, "instance": "42@1700000001", "activate": true, "within": 3650 } },
         {
             "method": "act",
             "params": {
@@ -18,6 +27,7 @@
                     { "_tag": "key", "key": "k", "modifiers": ["command"], "hold": 120, "count": 1, "from": "accessibility" },
                     { "_tag": "pointer", "pointer": [12.5, 48, 0.75, 0.1, -0.2], "path": [[20, 50, 0.5, 0, 0]], "button": "left", "modifiers": [], "windows": [101], "from": "window" },
                     { "_tag": "press", "at": 7, "action": "AXPress", "to": "Updated", "range": { "location": 0, "length": 4 }, "from": "accessibility" },
+                    { "_tag": "press", "at": 11, "to": { "date": "2001-01-01T00:00:00Z" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "text", "value": "copied" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "styled", "value": "copied", "html": "<b>copied</b>" } },
                     { "_tag": "press", "at": 12, "to": { "_tag": "files", "urls": ["file:///Users/jane/a.png"] } },
@@ -25,15 +35,15 @@
                     { "_tag": "hold", "modifiers": ["shift"], "hold": 250 }
                 ],
                 "record": { "source": { "_tag": "windows", "numbers": [101] }, "longestSide": 1280, "keyFrameLimit": 4 },
-                "observe": ["files", "pixels"],
+                "observe": ["files", "pixels", "pasteboard"],
                 "through": "window",
                 "batch": "independent"
             }
         },
         { "method": "activate", "params": { "instance": "42@1700000000" } },
         { "method": "quit", "params": { "instance": "42@1700000000", "mode": "discarding", "within": 5000 } },
-        { "method": "dictionary", "params": { "url": "file:///System/Applications/Finder.app" } },
-        { "method": "execute", "params": { "instance": "42@1700000000", "arguments": { "direct": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" }, "flag": true, "target": { "_tag": "file", "url": "file:///tmp/notes.txt" } } } },
+        { "method": "dictionary", "params": { "url": "file:///System/Applications/TextEdit.app", "instance": "42@1700000001", "prompting": true, "within": 1250 } },
+        { "method": "execute", "params": { "instance": "42@1700000001", "command": "aevtodoc", "arguments": { "direct": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" }, "flag": true, "target": { "_tag": "file", "url": "file:///tmp/notes.txt" } }, "within": 2750 } },
         {
             "method": "capture",
             "params": {
@@ -87,7 +97,6 @@
                         "multipleInstancesProhibited": false,
                         "quarantine": { "type": "LSQuarantineTypeWebDownload", "agentName": "Safari", "timeStamp": "2026-04-01T12:00:00.000Z" },
                         "claim": { "prefixes": ["com.apple."], "server": "AutomationServer", "scope": "all" },
-                        "appIntents": [{ "identifier": "OpenDocument", "title": "Open Document", "openAppWhenRun": true, "parameters": [{ "name": "file", "isOptional": false }] }],
                         "unreadable": [
                             { "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "/Applications/Ghost.app absent" },
                             { "_tag": "ApplicationError", "reason": "alreadyRunning", "values": [], "message": "TextEdit already running" }
@@ -105,6 +114,37 @@
                     { "_tag": "ApplicationError", "reason": "system", "values": ["ENOENT"], "message": "/tmp/app system ENOENT" },
                     { "_tag": "ApplicationError", "reason": "foundation", "values": ["NSCocoaErrorDomain"], "message": "/tmp/app foundation NSCocoaErrorDomain" }
                 ]
+            }
+        },
+        {
+            "method": "installation",
+            "result": {
+                "url": "file:///System/Applications/TextEdit.app",
+                "identifier": "com.apple.TextEdit",
+                "name": "TextEdit",
+                "activationPolicy": "regular",
+                "appIntents": [
+                    { "identifier": "OpenDocument", "title": "Open Document", "openAppWhenRun": true, "supportedModes": ["immediate", "deferred"], "parameters": [{ "name": "file", "isOptional": false }] },
+                    { "identifier": "InspectDocument", "supportedModes": [], "parameters": [] }
+                ]
+            }
+        },
+        {
+            "method": "installationsOpening",
+            "result": {
+                "installations": [
+                    { "url": "file:///System/Applications/TextEdit.app", "identifier": "com.apple.TextEdit", "name": "TextEdit", "activationPolicy": "regular" },
+                    { "url": "file:///Applications/Canvas.app/", "identifier": "example.canvas", "name": "Canvas", "activationPolicy": "regular" }
+                ],
+                "default": "file:///Applications/Canvas.app/",
+                "unreadable": []
+            }
+        },
+        {
+            "method": "installationsOpening",
+            "result": {
+                "installations": [{ "url": "file:///System/Applications/TextEdit.app", "identifier": "com.apple.TextEdit", "name": "TextEdit", "activationPolicy": "regular" }],
+                "unreadable": [{ "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "absent" }]
             }
         },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["public.utf8-plain-text"], "accessBehavior": "ask", "detectedPatterns": ["url"], "contentType": "public.utf8-plain-text", "content": { "_tag": "text", "value": "copied" } } },
@@ -138,7 +178,7 @@
                             ],
                             "onScreen": true,
                             "minimized": true,
-                            "spaces": [{ "id": 1, "type": 0, "shown": true, "display": "550E8400-E29B-41D4-A716-446655440000" }],
+                            "spaces": [{ "id": "18446744073709551615", "type": 0, "shown": true, "display": "550E8400-E29B-41D4-A716-446655440000" }],
                             "container": 1,
                             "kind": "window",
                             "document": "file:///tmp/Untitled.txt",
@@ -147,6 +187,9 @@
                         }
                     ],
                     "statusItems": 2,
+                    "statusItemFailure": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" },
+                    "windowFailure": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "refused" },
+                    "inputFailure": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "absent" },
                     "usage": {
                         "cause": "writing",
                         "duration": 1000,
@@ -277,7 +320,6 @@
                                 "label": { "text": "Save", "source": "value" },
                                 "shortcut": { "key": "s", "modifiers": ["command"] },
                                 "enabled": true,
-                                "actions": ["AXPress"],
                                 "children": [{ "_tag": "option", "ref": 3, "label": "Fast", "help": "Fast save" }]
                             },
                             { "_tag": "control", "ref": 4, "locator": "win:0/slider:quality", "kind": "number", "value": { "_tag": "real", "value": 0.5 }, "valueDescription": "Medium", "orientation": "horizontal" },
@@ -299,9 +341,52 @@
                 }
             }
         },
+        {
+            "method": "query",
+            "result": {
+                "matches": [],
+                "visited": 2,
+                "limits": ["results", "array"],
+                "inspection": {
+                    "root": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 0 },
+                    "unbound": 2,
+                    "xml": "<hierarchy root=\"0\" visited=\"2\"/>",
+                    "nodes": [
+                        {
+                            "reference": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 0 },
+                            "depth": 0,
+                            "source": "element",
+                            "limits": ["array"],
+                            "attributes": [
+                                { "name": "AXParent", "observation": { "_tag": "value", "value": { "_tag": "unresolved" } } },
+                                { "name": "AXIndex", "observation": { "_tag": "value", "value": { "_tag": "integer", "value": "9223372036854775807" } } },
+                                { "name": "AXValue", "observation": { "_tag": "value", "value": { "_tag": "attributedText", "value": { "text": "Visit", "runs": [{ "range": [0, 5], "attributes": { "AXAttachment": { "_tag": "unresolved" }, "AXDetails": { "_tag": "truncated" } } }] } } } }
+                            ],
+                            "edges": [
+                                { "name": "AXChildren", "count": 10, "offset": 2, "nextOffset": 5, "observation": { "_tag": "value", "value": { "_tag": "list", "values": [{ "_tag": "element", "id": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 } }, { "_tag": "unresolved" }, { "_tag": "malformed" }] } } }
+                            ],
+                            "actions": [
+                                { "identifier": "AXPress", "description": null },
+                                { "identifier": "AXShowMenu", "description": { "$error": { "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" } } }
+                            ],
+                            "parameterizedAttributes": { "$error": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "refused" } }
+                        },
+                        {
+                            "reference": { "session": "550E8400-E29B-41D4-A716-446655440000", "slot": 1 },
+                            "depth": 1,
+                            "source": "recovered",
+                            "limits": [],
+                            "attributes": [{ "name": "AXValue", "observation": { "_tag": "malformed" } }],
+                            "edges": []
+                        }
+                    ]
+                }
+            }
+        },
         { "method": "intern", "result": [1, 2, 7] },
         { "method": "launch", "result": { "_tag": "launched", "instance": "42@1700000000", "identifier": "com.apple.TextEdit", "created": true, "replacedOnDisk": false } },
         { "method": "launch", "result": { "_tag": "state", "state": { "_tag": "running", "active": true, "status": { "_tag": "responding" }, "windows": [] } } },
+        { "method": "launch", "result": { "_tag": "activated", "activation": { "_tag": "foreground" } } },
         { "method": "launch", "result": { "_tag": "opened", "reply": { "_tag": "date", "date": "2026-04-01T12:34:56.789Z" } } },
         { "method": "launch", "result": { "_tag": "failed", "failure": { "_tag": "AutomationError", "reason": "notOpen", "values": ["Preview"], "message": "open not open Preview" } } },
         {
@@ -311,7 +396,9 @@
                     {
                         "proof": "change",
                         "route": { "_tag": "window", "number": 101 },
-                        "tried": [{ "route": "focused", "failure": { "_tag": "AutomationError", "reason": "readBack", "values": [], "message": "value read back" } }],
+                        "inputDelivery": { "posted": 2, "processReceipt": false, "receivedEvent": 1, "uncertain": true },
+                        "tried": [{ "route": "accessibility", "failure": { "_tag": "AutomationError", "reason": "readBack", "values": [], "message": "read back" } }],
+                        "observationFailure": { "_tag": "AutomationError", "reason": "unansweredMayHaveRun", "values": [], "message": "unanswered may have run" },
                         "activation": { "_tag": "restored", "back": true },
                         "popUps": [{ "window": 202, "closed": true }],
                         "scrolled": { "horizontal": 0, "vertical": 0.5, "rows": 25, "showing": [{ "index": 0, "label": "Row 0" }] },
@@ -323,19 +410,34 @@
                             { "invariant": "keyWindow", "repaired": false }
                         ]
                     },
-                    { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "step 2 no change seen" } }
+                    { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "no change seen", "recoverySuggestion": "No interface change was observed after posting the input. Press the element by reference or use the application’s scripting interface." } },
+                    {
+                        "proof": "delivered",
+                        "route": { "_tag": "window", "number": 101 },
+                        "inputDelivery": { "posted": 2, "processReceipt": true, "receivedEvent": 2, "uncertain": false },
+                        "tried": [],
+                        "popUps": [],
+                        "disturbed": []
+                    },
+                    { "$error": { "_tag": "AutomationError", "reason": "cancelled", "values": [], "message": "cancelled" } },
+                    { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
+                    { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
+                    { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
+                    { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] },
+                    { "proof": "skipped", "blockedBy": 3, "tried": [], "popUps": [], "disturbed": [] }
                 ],
                 "state": { "_tag": "running", "active": true, "status": { "_tag": "launching" }, "windows": [] },
                 "written": ["file:///tmp/saved.txt"],
-                "pasteboard": { "$error": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "pasteboard refused" } },
-                "frames": [],
-                "released": [{ "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "key unanswered" }]
+                "pasteboard": { "$error": { "_tag": "AutomationError", "reason": "refused", "values": [], "message": "refused" } },
+                "pasteboardChange": { "before": 6, "after": 7, "attribution": "unknown" },
+                "frames": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "disabled" } },
+                "released": [{ "_tag": "AutomationError", "reason": "unanswered", "values": [], "message": "unanswered" }]
             }
         },
         { "method": "activate", "result": { "_tag": "background" } },
         { "method": "activate", "result": { "_tag": "foreground" } },
         { "method": "activate", "result": { "_tag": "restored", "back": false } },
-        { "method": "quit", "result": { "state": { "_tag": "exited", "termination": { "_tag": "status", "status": 0, "detail": ["memory"], "reportPending": false } }, "released": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "session absent" } } },
+        { "method": "quit", "result": { "state": { "_tag": "exited", "termination": { "_tag": "status", "status": 0, "detail": ["memory"] } }, "released": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "session absent" } } },
         {
             "method": "dictionary",
             "result": {
@@ -345,6 +447,7 @@
                 "value-type": [],
                 "enumeration": [],
                 "command": [{ "name": "open", "code": "aevtodoc", "parameters": [{ "name": "direct", "code": "----", "types": ["file"], "list": true, "enumerators": [] }], "result": { "types": ["document"], "list": false } }],
+                "scriptCandidates": [{ "name": "do script", "code": "miscdosc", "parameters": [{ "name": "direct", "code": "----", "types": ["text"], "list": false, "optional": true, "enumerators": [] }] }],
                 "open": { "name": "open", "code": "aevtodoc", "parameters": [{ "name": "direct", "code": "----", "types": ["file"], "list": true, "enumerators": [] }] }
             }
         },
@@ -464,7 +567,7 @@
     ],
     "pushes": [
         { "_tag": "installations", "installations": [], "unreadable": [] },
-        { "_tag": "instances", "read": [] },
+        { "_tag": "instances", "read": [{ "identifier": "com.apple.TextEdit", "url": "file:///System/Applications/TextEdit.app", "instance": "42@1700000000", "state": { "_tag": "running", "active": false, "status": { "_tag": "responding" }, "windows": [] }, "listeningPorts": [] }] },
         { "_tag": "instances", "read": { "$error": { "_tag": "AutomationError", "reason": "notOnConsole", "values": [], "message": "instances not on console" } } },
         {
             "_tag": "observed",
@@ -495,6 +598,8 @@
                 "values": { "win:0/chk:1": true }
             }
         },
+        { "_tag": "session", "read": { "onConsole": true, "locked": false, "asleep": false } },
+        { "_tag": "session", "read": { "onConsole": true, "locked": false, "asleep": false, "secureInput": {} } },
         { "_tag": "session", "read": { "onConsole": false, "locked": true, "asleep": true, "secureInput": { "frontmostWhenEnabled": 4242 } } },
         { "_tag": "session", "read": { "$error": { "_tag": "AutomationError", "reason": "screenLocked", "values": [], "message": "session screen locked" } } },
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 1, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "started", "identifier": "com.apple.TextEdit", "name": "TextEdit", "url": "file:///System/Applications/TextEdit.app" } } },
@@ -518,8 +623,8 @@
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 11, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "announced", "text": "Saved", "priority": "high" } } },
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 12, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "reported", "report": { "url": "file:///Library/Logs/DiagnosticReports/TextEdit.ips", "kind": "spin", "date": "2026-04-01T12:34:56.789Z", "pid": 42 } } } },
         { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 13, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "sampled", "report": "file:///tmp/sample.txt" } } },
-        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 14, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "exited", "termination": { "_tag": "unread", "failure": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "exit absent" }, "reportPending": false } } } },
-        { "_tag": "changed", "read": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "events disabled" } } }
+        { "_tag": "changed", "read": { "instance": "42@1700000000", "sequence": 14, "at": "2026-04-01T12:34:56.789Z", "change": { "_tag": "exited", "termination": { "_tag": "unread", "failure": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "absent" }, "reportPending": true } } } },
+        { "_tag": "changed", "read": { "$error": { "_tag": "AutomationError", "reason": "disabled", "values": [], "message": "disabled" } } }
     ],
     "failures": [
         { "_tag": "AutomationError", "reason": "unresponsive", "values": ["2.0 seconds"], "message": "application unresponsive 2.0 seconds" },

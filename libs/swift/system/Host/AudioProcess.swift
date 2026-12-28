@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreAudio
 public import Darwin
@@ -26,11 +25,11 @@ extension AudioProcess {
     }
 
     public static func changes() -> some AsyncSequence<Result<[Self], HostError>, Never> & Sendable {
-        let changes = AudioHardwareSystem.changes(of: PropertyAddress(kAudioHardwarePropertyProcessObjectList)) {
+        AudioHardwareSystem.changes(of: PropertyAddress(kAudioHardwarePropertyProcessObjectList), query: .audioProcesses) { () throws(HostError) in
             let running = [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput].map { selector in PropertyAddress(selector) }
-            let processes = Result { () throws(HostError) in try processes() }[case: \.success] ?? []
-            return Dictionary(processes.map { process in (process.id, running) }) { first, _ in first }
+            return try Dictionary(processes().lazy.map { process in (process.id, running) }) { first, _ in first }
+        } read: { () throws(HostError) in
+            try all
         }
-        return chain([()].async, changes).map { _ in Result { () throws(HostError) in try all } }.removeDuplicates()
     }
 }

@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { wave_count_limit = 64, pole_count_limit = 8 };
+enum { wave_count_limit = 64, pole_count_limit = 8, liquify_most_strokes = 1U << 16U };
 
 #ifdef __METAL_VERSION__
 constexpr constant float relief_slope_gain = 8.0F;

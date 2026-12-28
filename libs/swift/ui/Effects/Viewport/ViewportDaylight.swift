@@ -7,16 +7,10 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ViewportAcceleration: Sendable {
-    public let structure: any MTLAccelerationStructure
+@MemberwiseInit(.public) public struct ViewportAcceleration: Sendable {
+    @Init(label: "instance") public let structure: any MTLAccelerationStructure
     public let dependencies: [any MTLAllocation]
-    public let includesCurves: Bool
-
-    public init(instance structure: any MTLAccelerationStructure, dependencies: [any MTLAllocation], includesCurves: Bool = false) {
-        self.structure = structure
-        self.dependencies = dependencies
-        self.includesCurves = includesCurves
-    }
+    @Init(default: false) public let includesCurves: Bool
 
     fileprivate var argument: Pass.Argument { .accelerationStructure(structure, accesses: dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }) }
 }
@@ -117,15 +111,22 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
         _ pass: (Range<Int>, (any MTLTexture)?, any MTLTexture) throws(RenderingError) -> Pass
     ) async throws(RenderingError) -> SubmissionBudget {
         try RenderingError.require(budget.ceiling <= 2 * Self.raysPerPass, .capacity(budget.ceiling, limit: 2 * Self.raysPerPass))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target.pixelFormat, width: target.width, height: target.height, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-        let partial = try target.device.texture(descriptor, label: label)
         return try await ring.submit(units: rays, within: budget, label: label) { graph, range throws(RenderingError) in
-            let middle = range.lowerBound + range.count / 2
-            let first = try pass(range.lowerBound..<middle, range.lowerBound == 0 ? previous : target, partial)
-            let second = try pass(middle..<range.upperBound, partial, target)
-            try graph.encode([first, second], label: label)
+            let source: (any MTLTexture)?
+            switch (range.lowerBound, range.count) {
+            case (0, ...Self.raysPerPass) where previous.map({ StorageIdentity.overlaps($0, target) }) != true:
+                return try graph.encode(pass(range, previous, target), label: label)
+            case (0, _): source = previous
+            default: source = target
+            }
+            let partial = try graph.effectTexture(like: target, label: label)
+            let middle = range.upperBound - range.count / 2
+            let first = try pass(range.lowerBound..<middle, source, partial)
+            let remaining = switch middle {
+            case range.upperBound: try ImagePresentation.copy(partial, into: target)
+            default: [try pass(middle..<range.upperBound, partial, target)]
+            }
+            try graph.encode([first] + remaining, label: label)
         }
     }
 
@@ -133,7 +134,7 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
         try checkAccumulation(positions.count, target, previous: previous, format: .r32Float)
         return try shader_sunlight(tracing: rays.reaching(scene), count: UInt32(positions.count)).pass(
             into: target, reading: surface.textures, masks: [previous].compactMap(\.self), constants: [0: .bool(previous != nil), 1: .bool(measure == .energy)],
-            arguments: [scene.argument, .array(positions.isEmpty ? [shader_sun_position()] : Array(positions))])
+            arguments: [scene.argument, .array(Array(positions))])
     }
 
     private func pass(_ samples: Range<Int>, measure: SkyMeasure, into target: any MTLTexture, adding previous: (any MTLTexture)?) throws(RenderingError) -> Pass {
@@ -151,9 +152,7 @@ extension shader_daylight_ramp: ViewportRecord { public static let function = "v
 
     private func checkAccumulation(_ rays: Int, _ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat) throws(RenderingError) {
         try RenderingError.require(rays <= Self.raysPerPass, .capacity(rays, limit: Self.raysPerPass))
-        switch [target, previous].compactMap(\.self).first(where: { $0.pixelFormat != format }) {
-        case let other?: throw .unmet(.pixelFormat(other.pixelFormat))
-        case nil: ()
-        }
+        try target.requireFormat(in: [format])
+        try previous?.requireFormat(in: [format])
     }
 }

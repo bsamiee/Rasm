@@ -5,13 +5,11 @@ internal import Testing
 
 @testable internal import Interface
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Result {
-    var refusal: Failure? {
+extension Result<Void, NavigationError> {
+    var refusal: NavigationError? {
         switch self {
         case .success: nil
-        case .failure(let failure): failure
+        case .failure(let error): error
         }
     }
 }
@@ -45,15 +43,18 @@ struct NavigationRoutesTests {
             input: Gen.int(in: -4...4).array(of: 1...20),
             perform: { steps in
                 let routes = NavigationRoutes<Int>()
-                var (visited, depth) = ([Int](), 0)
-                steps.enumerated().forEach { page, step in
-                    let result = step == 0 ? routes.push(page) : routes.step(step < 0 ? .back : .forward, by: abs(step))
-                    visited = step == 0 ? Array(visited.prefix(depth)) + [page] : visited
-                    let next = depth + (step == 0 ? 1 : step)
-                    let isReached = (0...visited.count).contains(next)
-                    depth = isReached ? next : depth
-                    expectNoDifference(result.refusal, isReached ? nil : .historyEnded)
+                _ = steps.enumerated().reduce((visited: [Int](), depth: 0)) { history, move in
+                    let (page, step) = move
+                    let (result, visited, target): (Result<Void, NavigationError>, [Int], Int) =
+                        switch step {
+                        case 0: (routes.push(page), Array(history.visited.prefix(history.depth)) + [page], history.depth + 1)
+                        case ..<0: (routes.step(.back, by: -step), history.visited, history.depth + step)
+                        default: (routes.step(.forward, by: step), history.visited, history.depth + step)
+                        }
+                    let (depth, refusal): (Int, NavigationError?) = (0...visited.count).contains(target) ? (target, nil) : (history.depth, .historyEnded)
+                    expectNoDifference(result.refusal, refusal)
                     expectNoDifference(routes.plan.path, Array(visited.prefix(depth)))
+                    return (visited, depth)
                 }
             }, sourceLocation: #Testing::sourceLocation)
     }

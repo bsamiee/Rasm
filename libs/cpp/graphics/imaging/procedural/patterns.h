@@ -250,17 +250,20 @@ struct Polygon_lattice {
 
 // --- [COLOR_FIELDS]
 
-template <typename Site, typename Color>
-static inline auto color_field_shade(const float2 uv, const float2 aspect, const float falloff, const float hue, const float grain, const uint count, const Site site, const Color color) -> float4 {
+template <bool Clip = true, typename Site, typename Color>
+static inline auto color_field_shade(const float2 uv, const float2 aspect, const float falloff, const float hue, const float grain, const uint count, const Site site, const Color lab) -> float4 {
     const auto added = [=](const uint index, const Color_sum held) {
-        const float4 polar = color(index);
         const float distance = metal::length_squared((uv - site(index)) * aspect);
         const float nearest = metal::min(held.nearest, distance);
         const float2 kept = metal::fast::exp(-falloff * (float2(held.nearest, distance) - nearest));
-        return Color_sum{held.moments * kept.x + kept.y * polar.w * float4(polar.x, polar.y * bearing(polar.z), 1.0F), held.weight * kept.x + kept.y, nearest};
+        return Color_sum{held.moments * kept.x + premultiply(lab(index), kept.y), held.weight * kept.x + kept.y, nearest};
     };
     const Color_sum sum = fold(Steps<color_field_points>(count), Color_sum{float4(0.0F), 0.0F, MAXFLOAT}, added);
     const float opacity = sum.moments.w;
-    return opacity > 0.0F ? float4(metal::max(oklab_to_rgb(float3(sum.moments.x, rotation(hue) * sum.moments.yz) / opacity) + grain, 0.0F), opacity / sum.weight) : float4(0.0F);
+    const auto mixed = [&] {
+        const float3 rgb = oklab_to_rgb(float3(sum.moments.x, rotation(hue) * sum.moments.yz) / opacity) + grain;
+        return float4(Clip ? metal::max(rgb, 0.0F) : rgb, opacity / sum.weight);
+    };
+    return opacity > 0.0F ? mixed() : float4(0.0F);
 }
 #endif

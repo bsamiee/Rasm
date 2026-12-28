@@ -27,7 +27,7 @@ const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum:
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const Pen = [Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])] as const;
-const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), ...Pen]);
+const Sample = Schema.Union([InterfaceElement.Point, ...Pen]);
 const isPen = Schema.is(Schema.Union(Pen));
 const isSample = Schema.is(Sample);
 const pacingChecks = [
@@ -64,10 +64,9 @@ const pointerInput = <Position extends Schema.Top>(position: Position) =>
 
 const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
 const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
-const Target = Schema.Union([InterfaceElement.Ref, InterfaceQuery.ElementReference]);
 const copiedFields = { text: { value: Schema.String }, styled: { value: Schema.String, html: Schema.String }, files: { urls: Schema.NonEmptyArray(Schema.URL) }, image: { data: Schema.Uint8Array } };
 const Copied = Schema.TaggedUnion(copiedFields);
-const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...pacing, from };
+const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(InterfaceQuery.Target), ...pacing, from };
 const Step = Schema.Union([
     Schema.TaggedStruct('key', keyFields).check(
         ...pacingChecks,
@@ -76,8 +75,8 @@ const Step = Schema.Union([
             expected: 'multi-character text without hold, edge, command, or control',
         }),
     ),
-    pointerInput(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([InterfaceElement.Scalar, Copied])), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
+    pointerInput(Schema.Union([InterfaceQuery.Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
+    Schema.TaggedStruct('press', { at: InterfaceQuery.Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([InterfaceElement.Scalar, Copied])), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
         Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
     ),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: Milliseconds }),
@@ -85,15 +84,21 @@ const Step = Schema.Union([
 
 // --- [OUTCOMES]
 
-const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: InterfaceElement.WindowNumber }, focused: { number: InterfaceElement.WindowNumber } });
+const Route = Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, accessibility: {}, ...Struct.Record(['window', 'focused'], { number: InterfaceElement.WindowNumber }) });
 const StepOutcome = Schema.Struct({
     proof: Schema.Literals(['accepted', 'change', 'value', 'scrollLimit', 'delivered', 'posted', 'unanswered', 'exit', 'unchanged', 'skipped']).annotate({
         description: 'Accepted records action acknowledgement. Delivered records process receipt. Posted records the send. Change and value report observed results. Unanswered means the expected result could not be established.',
     }),
     frame: Schema.optionalKey(InterfaceElement.Frame),
     route: Schema.optionalKey(Route),
-    inputDelivery: Schema.optionalKey(Schema.Struct({ posted: Schema.Natural, processReceipt: Schema.Boolean }).annotate({ description: 'Posted event count and receipt from the target process, independent of the observed result.' })),
+    inputDelivery: Schema.optionalKey(Schema.Struct({
+        posted: Schema.Natural,
+        processReceipt: Schema.Boolean,
+        receivedEvent: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))).annotate({ description: 'Highest observed event number in the input sequence, starting at one.' }),
+        uncertain: Schema.Boolean,
+    }).annotate({ description: 'Posted event count, receipt of the final event and remaining uncertainty, independent of the observed result.' })),
     tried: omitDefault(Schema.Array(Schema.Struct({ route: RouteKind, failure: AutomationError.Json })), []),
+    observationFailure: Schema.optionalKey(AutomationError.Json),
     activation: Schema.optionalKey(Instance.ActivationState),
     popUps: omitDefault(Schema.Array(Schema.Struct({ window: InterfaceElement.WindowNumber, closed: Schema.Boolean })), []),
     scrolled: Schema.optionalKey(Schema.Struct({ horizontal: Schema.optionalKey(Schema.Finite), vertical: Schema.optionalKey(Schema.Finite), rows: Schema.optionalKey(Schema.Int), showing: Schema.Array(Schema.Struct({ index: Schema.Int, label: Schema.optionalKey(Schema.String) })) })),
@@ -149,7 +154,7 @@ class Action extends Schema.Opaque<Action>()(
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         pasteboardChange: Schema.optionalKey(Schema.Struct({ before: Schema.Int, after: Schema.Int, attribution: Schema.Literal('unknown') })),
         frames: Schema.optionalKey(Capture.Image.pipe(Schema.Array, AutomationError.Result)),
-        released: omitDefault(Schema.Array(AutomationError.Json), []),
+        released: Schema.Array(AutomationError.Json).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
     });
     static readonly Pasteboard = Pasteboard;
     static readonly Copied = Copied;
@@ -157,7 +162,6 @@ class Action extends Schema.Opaque<Action>()(
     static readonly RouteKind = RouteKind;
     static readonly Step = Step;
     static readonly StepOutcome = StepOutcome;
-    static readonly Target = Target;
     static readonly WrittenFiles = WrittenFiles;
 }
 

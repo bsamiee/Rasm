@@ -1,5 +1,5 @@
+#include "graphics/effects/marks.h"
 #include "graphics/effects/viewport_operations.h"
-#include "graphics/shading/fields.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,14 +8,6 @@ struct Splat_ellipse {
     float2 minor;
     float coverage;
 };
-
-struct Splat_projection {
-    float4 clip;
-    float4 axes;
-    float4 color;
-};
-
-static_assert(sizeof(Splat_projection) == 48U);
 
 struct Splat_vertex {
     float4 position [[position]];
@@ -75,7 +67,7 @@ static inline auto spherical_color(const device packed_half3* const coefficients
     const device shader_splat* splats [[buffer(1)]],
     const constant shader_splat_view& settings [[buffer(2)]],
     const device packed_half3* harmonics [[buffer(3)]],
-    device Splat_projection* projections [[buffer(4)]],
+    device shader_splat_projection* projections [[buffer(4)]],
     device metal::atomic_uint* draw [[buffer(5)]],
     const uint index [[thread_position_in_grid]]) {
     const viewport::View view = viewport::View::from(settings.camera);
@@ -113,11 +105,11 @@ static inline auto spherical_color(const device packed_half3* const coefficients
 [[vertex]] Splat_vertex viewport_splat_vertex(const uint index [[vertex_id]],
     const uint instance [[instance_id]],
     const constant shader_splat_view& settings [[buffer(0)]],
-    const device Splat_projection* projections [[buffer(1)]],
+    const device shader_splat_projection* projections [[buffer(1)]],
     const device uint2* order [[buffer(2)]]) {
-    const device Splat_projection& splat = projections[order[instance].y];
+    const device shader_splat_projection& splat = projections[order[instance].y];
     const float rest = metal::exp(-0.5F * settings.support * settings.support);
-    const float2 corner = float2(float(index & 1U), float((index >> 1U) & 1U)) * 2.0F - 1.0F;
+    const float2 corner = 2.0F * quad_corner(index) - 1.0F;
     return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings.support * corner, float4(splat.color.rgb, splat.color.a / (1.0F - rest)), rest};
 }
 

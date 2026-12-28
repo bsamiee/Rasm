@@ -22,8 +22,6 @@ public struct GPU: CaseResource {
     private static let limit = Duration.seconds(3)
     private static let commands = Watchdog(limit: limit)
 
-    public static let isSharedByCases = true
-
     public let device: any MTLDevice
     public let queue: any MTL4CommandQueue
 

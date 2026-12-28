@@ -2,12 +2,9 @@
 
 extension Sequence<UInt8> {
     public func hexEncodedString(uppercase: Bool = false) -> String {
-        let digits = Array((uppercase ? "0123456789ABCDEF" : "0123456789abcdef").utf8)
-        let text = Array(self).reduce(into: [UInt8]()) { text, byte in
-            text.append(digits[Int(byte >> 4)])
-            text.append(digits[Int(byte & 0x0F)])
-        }
-        return String(decoding: text, as: UTF8.self)
+        let alphabet = uppercase ? "0123456789ABCDEF" : "0123456789abcdef"
+        let digits = alphabet.utf8Span.span
+        return String(decoding: flatMap { byte in [digits[Int(byte >> 4)], digits[Int(byte & 0x0F)]] }, as: UTF8.self)
     }
 }
 

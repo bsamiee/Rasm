@@ -36,11 +36,14 @@ public struct FileIconRules: Equatable, Sendable {
     public func artwork(for type: UTType, named name: String? = nil, isExpanded: Bool = false) -> Artwork? {
         let state: KeyPath<Folder, Artwork> = isExpanded ? \.expanded : \.collapsed
         let name = name?.lowercased() ?? ""
-        let matching = types.keys.filter { type.conforms(to: $0) }
-        let nearest = matching.filter { candidate in !matching.contains { $0 != candidate && $0.conforms(to: candidate) } }.min { first, second in first.identifier < second.identifier }
         let isFolder = type.conforms(to: .directory) && !type.conforms(to: .package)
         let (named, general) = isFolder ? (folders[name]?[keyPath: state], defaultFolder?[keyPath: state]) : (filenames[name], nil)
-        return named ?? nearest.flatMap { types[$0] } ?? general
+        var inherited: Artwork? {
+            let matching = types.keys.filter(type.isSubtype(of:))
+            let nearest = matching.lazy.filter { candidate in !matching.contains(where: candidate.isSupertype(of:)) }.min { first, second in first.identifier < second.identifier }
+            return nearest.flatMap { types[$0] }
+        }
+        return named ?? types[type] ?? inherited ?? general
     }
 }
 
@@ -94,7 +97,7 @@ public enum SymbolSource: Equatable, Sendable {
         switch self {
         case .artwork(let artwork): return artwork
         case .contentType(let type, let isExpanded): return rules.artwork(for: type, isExpanded: isExpanded) ?? .image(Image(nsImage: NSWorkspace.shared.icon(for: type)))
-        case .file(let url, .preview, _): return await thumbnail(of: url, [.icon, .lowQualityThumbnail, .thumbnail])
+        case .file(let url, .preview, _): return await thumbnail(of: url, .all)
         case .file(let url, .icon, let isExpanded):
             let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
             switch rules.artwork(for: type ?? Self.namedType(of: url), named: url.lastPathComponent, isExpanded: isExpanded) {

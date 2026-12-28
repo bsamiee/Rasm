@@ -1,8 +1,9 @@
 internal import Concurrency
+internal import CoreGraphics
 internal import Dispatch
 internal import Encoding
-internal import MacOSSPI
 internal import MemberwiseInit
+internal import Privacy
 @unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
 
@@ -16,37 +17,57 @@ public final class CaptureTurns: Sendable {
         public var pause: ClosedRange<Duration> = .seconds(30) ... .seconds(600)
     }
 
+    private enum Phase {
+        case permission(Deferred<Void, WindowServerError>)
+        case capture(Deferred<Void, WindowServerError>)
+        case overdue
+    }
+
+    private struct Reply {
+        let recipients: [Deferred<Void, WindowServerError>]
+        let outcome: Result<Void, WindowServerError>
+
+        func send() { recipients.forEach { recipient in recipient.resolve(with: outcome) } }
+    }
+
     private struct State {
         var policy: Policy
         var turns: [Deferred<Void, WindowServerError>] = []
-        var isOverdue = false
+        var phase: Phase?
         var checkedAt: Duration?
-        var pause: Duration?
-        var resumesAt = Duration.zero
+        var cooldown: (duration: Duration, until: Duration)?
 
         func refusal(at now: Duration) -> WindowServerError? {
-            switch (resumesAt - now, isOverdue) {
-            case (let rest, _) where rest > .zero: .circuitOpen(retryAfter: rest)
-            case (_, true): .circuitOpen(retryAfter: policy.pause.lowerBound)
-            case (_, false): nil
+            switch (cooldown.map { $0.until - now }, phase) {
+            case (let rest?, _) where rest > .zero: .circuitOpen(retryAfter: rest)
+            case (_, .overdue?): .circuitOpen(retryAfter: policy.pause.lowerBound)
+            default: nil
             }
         }
 
-        mutating func interrupt(_ turn: Deferred<Void, WindowServerError>, at now: Duration) -> [Deferred<Void, WindowServerError>] {
-            switch turns.first === turn && !isOverdue {
-            case false: return []
-            case true:
-                let next = pause.map { last in min(last * 2, policy.pause.upperBound) } ?? policy.pause.lowerBound
-                let waiting = Array(turns.dropFirst())
-                (turns, isOverdue, checkedAt, pause, resumesAt) = ([turn], true, nil, next, now + next)
-                return waiting
+        mutating func interrupt(_ pending: Deferred<Void, WindowServerError>, at now: Duration) -> Reply? {
+            let waiting: [Deferred<Void, WindowServerError>]
+            switch phase {
+            case .permission(let answer)? where answer === pending: waiting = [answer] + turns.dropFirst()
+            case .capture(let turn)? where turn === pending: waiting = Array(turns.dropFirst())
+            default: return nil
             }
+            let next = cooldown.map { last in min(last.duration * 2, policy.pause.upperBound) } ?? policy.pause.lowerBound
+            turns.removeSubrange(1...)
+            (phase, checkedAt, cooldown) = (.overdue, nil, (next, now + next))
+            return Reply(recipients: waiting, outcome: .failure(.circuitOpen(retryAfter: next)))
         }
 
         mutating func leave(_ turn: Deferred<Void, WindowServerError>) -> Deferred<Void, WindowServerError>? {
-            isOverdue = isOverdue && turns.first !== turn
-            turns.removeAll { queued in queued === turn }
-            return turns.first
+            switch turns.first {
+            case let holder? where holder === turn:
+                phase = nil
+                turns.removeFirst()
+                return turns.first
+            default:
+                turns.removeAll { queued in queued === turn }
+                return nil
+            }
         }
     }
 
@@ -55,14 +76,14 @@ public final class CaptureTurns: Sendable {
     private let check: @Sendable () -> Void
     private let checks = DispatchSerialQueue(label: String(reflecting: CaptureTurns.self))
     private let elapsed: @Sendable () -> Duration
-    private let sleep: @Sendable (Duration) async throws(any Error) -> Void
+    private let sleepUntil: @Sendable (Duration) async throws(any Error) -> Void
     private let state: Mutex<State>
 
     public init(policy: Policy = Policy(), clock: some Clock<Duration> = SuspendingClock(), check: (@Sendable () -> Void)? = nil) {
         let start = clock.now
-        self.check = check ?? Self.askForPermission
+        self.check = check ?? { _ = CGPreflightScreenCaptureAccess() }
         elapsed = { start.duration(to: clock.now) }
-        sleep = { duration in try await clock.sleep(for: duration) }
+        sleepUntil = { deadline in try await clock.sleep(until: start.advanced(by: deadline), tolerance: nil) }
         state = Mutex(State(policy: policy))
     }
 
@@ -72,37 +93,31 @@ public final class CaptureTurns: Sendable {
     }
 
     public func take<Value>(_ capture: () async throws(WindowServerError) -> Value) async throws(WindowServerError) -> Value {
-        let turn = Deferred<Void, WindowServerError>()
-        let (refusal, holder) = state.withLock { held in
-            let refusal = held.refusal(at: elapsed())
-            held.turns += refusal == nil ? [turn] : []
-            return (refusal, held.turns.first)
+        let turn = try await acquire(requiringAccess: false)
+        let deadline = state.withLock { held in
+            held.phase = .capture(turn)
+            return elapsed() + held.policy.slowCapture
         }
-        switch refusal {
-        case let refusal?: throw refusal
-        case nil: holder?.resolve()
-        }
-        switch await turn.outcome() {
-        case .success?: try await confirm(turn)
-        case .failure(let refusal)?: throw refusal
-        case nil:
-            leave(turn)
-            throw .cancelled
-        }
-        let (started, limit) = (elapsed(), policy.slowCapture)
-        let watch = watch(turn, for: limit) { _ in }
+        let watch = watch(turn, until: deadline)
+        defer { watch.cancel() }
         let outcome = await Result(catching: capture)
-        watch.cancel()
-        switch (outcome, elapsed() - started < limit) {
-        case (.success, _), (.failure, true): state.withLock { held in (held.pause, held.resumesAt) = (nil, .zero) }
-        case (.failure, false): interrupt(turn)
+        let now = elapsed()
+        let (refusal, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
+            switch outcome {
+            case .failure where now >= deadline:
+                let refusal = held.interrupt(turn, at: now)
+                return (refusal, held.leave(turn))
+            case .success, .failure:
+                held.cooldown = nil
+                return (nil, held.leave(turn))
+            }
         }
-        leave(turn)
+        refusal?.send()
+        following?.resolve()
         return try outcome.get()
     }
 
     public func shareableContent(excludingDesktopWindows: Bool = false, onScreenWindowsOnly: Bool = false) async throws(WindowServerError) -> SCShareableContent {
-        try WindowServerError.checkCancellation()
         let content = await Result { () async throws(WindowServerError) -> SCShareableContent in
             try await take { () async throws(WindowServerError) -> SCShareableContent in
                 try await WindowServerError.catching { try await SCShareableContent.excludingDesktopWindows(excludingDesktopWindows, onScreenWindowsOnly: onScreenWindowsOnly) }
@@ -114,29 +129,67 @@ public final class CaptureTurns: Sendable {
 
     // --- [PERMISSION]
 
-    private static func askForPermission() { if #_hasSymbol(TCCAccessPreflight) { _ = tcc_service_identifier.screen_capture.name.map { service in TCCAccessPreflight(service, nil) } } }
+    package func requireAccess() async throws(WindowServerError) { leave(try await acquire(requiringAccess: true)) }
 
-    private func ask(for turn: Deferred<Void, WindowServerError>, since started: Duration, within limit: Duration) async -> Result<Void, WindowServerError>? {
+    private func ask(for turn: Deferred<Void, WindowServerError>, until deadline: Duration, requiringAccess: Bool) async -> Result<Void, WindowServerError>? {
         let answer = Deferred<Void, WindowServerError>()
-        let watch = watch(turn, for: limit) { refusal in answer.resolve(with: .failure(refusal)) }
+        state.withLock { held in held.phase = .permission(answer) }
+        let watch = watch(answer, until: deadline)
         checks.async { [self] in
-            check()
-            watch.cancel()
+            defer { watch.cancel() }
+            let outcome: Result<Void, WindowServerError> =
+                switch requiringAccess {
+                case true: Permission.screenCapture.missing.map { .failure(.privacy($0)) } ?? .success(())
+                case false: .success(check())
+                }
             let now = elapsed()
-            let outcome: Result<Void, WindowServerError> = now - started < limit ? .success(()) : .failure(interrupt(turn))
-            switch (outcome, answer.resolve(with: outcome)) {
-            case (.success, true): state.withLock { held in held.checkedAt = now }
-            case (.success, false), (.failure, _): leave(turn)
+            let (reply, following) = state.withLock { held -> (Reply?, Deferred<Void, WindowServerError>?) in
+                switch held.phase {
+                case .permission(let pending)? where pending === answer && now < deadline:
+                    (held.phase, held.checkedAt) = (nil, now)
+                    return (Reply(recipients: [answer], outcome: outcome), nil)
+                default:
+                    let refusal = held.interrupt(answer, at: now)
+                    return (refusal, held.leave(turn))
+                }
             }
+            reply?.send()
+            following?.resolve()
         }
         return await withTaskCancellationShield(operation: { await answer.outcome() })
     }
 
-    private func confirm(_ turn: Deferred<Void, WindowServerError>) async throws(WindowServerError) {
+    private func acquire(requiringAccess: Bool) async throws(WindowServerError) -> Deferred<Void, WindowServerError> {
+        try WindowServerError.checkCancellation()
+        let turn = Deferred<Void, WindowServerError>()
+        try state.withLock { held throws(WindowServerError) -> Deferred<Void, WindowServerError>? in
+            switch held.refusal(at: elapsed()) {
+            case let refusal?: throw refusal
+            case nil:
+                held.turns.append(turn)
+                return held.turns.count == 1 ? turn : nil
+            }
+        }?.resolve()
+        switch await turn.outcome() {
+        case .success?: ()
+        case .failure(let refusal)?: throw refusal
+        case nil:
+            leave(turn)
+            throw .cancelled
+        }
         let started = elapsed()
-        let (limit, isFresh) = state.withLock { held in (held.policy.slowCheck, held.checkedAt.map { at in started - at < held.policy.checkLifetime } == true) }
-        switch isFresh ? .success(()) : await ask(for: turn, since: started, within: limit) {
-        case .success? where !Task.isCancelled: ()
+        let (deadline, isFresh) = state.withLock { held in (started + held.policy.slowCheck, held.checkedAt.map { at in started - at < held.policy.checkLifetime } == true) }
+        let answer: Result<Void, WindowServerError>? =
+            switch (Task.isCancelled, isFresh && !requiringAccess) {
+            case (true, _): nil
+            case (false, true): .success(())
+            case (false, false): await ask(for: turn, until: deadline, requiringAccess: requiringAccess)
+            }
+        switch answer {
+        case .success? where !Task.isCancelled: return turn
+        case .failure(.privacy(let missing))?:
+            leave(turn)
+            throw .privacy(missing)
         case .failure(let refusal)?: throw refusal
         case .success?, nil:
             leave(turn)
@@ -146,23 +199,13 @@ public final class CaptureTurns: Sendable {
 
     // --- [TURNS]
 
-    private func watch(_ turn: Deferred<Void, WindowServerError>, for limit: Duration, overdue: @escaping @Sendable (WindowServerError) -> Void) -> Task<Void, Never> {
+    private func watch(_ pending: Deferred<Void, WindowServerError>, until deadline: Duration) -> Task<Void, Never> {
         Task { [self] in
-            switch await Result(catching: { () async throws(any Error) in try await sleep(limit) }) {
-            case .success where !Task.isCancelled: overdue(interrupt(turn))
-            case .success, .failure: ()
-            }
+            do {
+                try await sleepUntil(deadline)
+                state.withLock { held in held.interrupt(pending, at: elapsed()) }?.send()
+            } catch { () }
         }
-    }
-
-    @discardableResult private func interrupt(_ turn: Deferred<Void, WindowServerError>) -> WindowServerError {
-        let now = elapsed()
-        let (waiting, refusal) = state.withLock { held in
-            let waiting = held.interrupt(turn, at: now)
-            return (waiting, WindowServerError.circuitOpen(retryAfter: held.resumesAt - now))
-        }
-        waiting.forEach { turn in turn.resolve(with: .failure(refusal)) }
-        return refusal
     }
 
     private func leave(_ turn: Deferred<Void, WindowServerError>) { state.withLock { held in held.leave(turn) }?.resolve() }

@@ -34,12 +34,14 @@ nonisolated struct RefreshSchedule: Sendable {
 
     func usageSpacing(at now: Date) -> Duration { menu.isVisible ? .seconds(60) : spacing(at: now) }
 
-    func next(resets: [Date], signInEnds: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
-        func wait(for dates: [Date]) -> Duration? { dates.filter { date in date > now }.min().map { date in .seconds(date.timeIntervalSince(now) + 1) } }
+    func next(resets: [Date], retryAt: Date? = nil, changes: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
+        func wait(for dates: [Date]) -> Duration? { dates.lazy.filter { $0 > now }.min().map { .seconds($0.timeIntervalSince(now) + 1) } }
         let spacing = spacing(at: now)
         let rest = readAt.map { read in min(spacing, max(.zero, spacing - .seconds(now.timeIntervalSince(read)))) } ?? spacing
-        let read = canRefresh ? [isOverdue ? .zero : rest, wait(for: resets)].compactMap(\.self).min() : nil
-        return [read.map { wait in (wait, true) }, wait(for: signInEnds).map { wait in (wait, false) }].compactMap(\.self).min { lhs, rhs in lhs.wait < rhs.wait }
+        let retry = retryAt.map { date in Duration.seconds(max(0, date.timeIntervalSince(now))) } ?? rest
+        let read = isOverdue ? .zero : min(rest, wait(for: resets) ?? rest, retry)
+        let turns: [(wait: Duration, reads: Bool)?] = [(read, true), wait(for: changes).map { ($0, false) }]
+        return turns.compactMap(\.self).filter { !$0.reads || canRefresh }.min { lhs, rhs in lhs.wait < rhs.wait }
     }
 
     private func spacing(at now: Date) -> Duration {

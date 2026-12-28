@@ -128,7 +128,7 @@ pub fn improves<const SIDE: Side>(quote: &Quote<SIDE>, best: &Quote<SIDE>) -> bo
 - Fields less visible than their struct and `#[non_exhaustive]` types take `adt_const_params`
 - Reference fields (`&'static str`) take `unsized_const_params` beside `adt_const_params`
 - Kinds holding data of their own are one struct per kind in a type parameter's position
-- `const FLAG: bool` read as a branch (`if FLAG`) is a `ConstParamTy` enum read by `match`, and one read as a value (`x.unwrap_or(FLAG)`) stays `bool`
+- Use a const parameter when the choice determines a type or specializes a kernel. If every specialization runs the same algorithm, bind its ordering, units, or coefficients once and pass those values to the shared body
 
 ## [06]-[CONST_EVALUATION]
 

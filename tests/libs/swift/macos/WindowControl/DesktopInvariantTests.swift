@@ -17,14 +17,14 @@ internal import WindowServer
 
 private struct Screen {
     var desktop: DesktopState
-    var opacity: [WindowSnapshot.ID: Float] = [:]
+    var opacity: [WindowSnapshot.ID: (creationRank: Int, alpha: Float)] = [:]
     var isMissionControlActive = false
 
     mutating func perform(_ event: DesktopEvent) {
         isMissionControlActive = event == .windowServer(.missionControlChanged(active: true)) || isMissionControlActive && event != .windowServer(.missionControlChanged(active: false))
         desktop.reduce(event).forEach { effect in
             switch effect {
-            case .setWindowAlpha(let id, let alpha): opacity[id] = alpha
+            case .setWindowAlpha(let id, _, _, let rank, let alpha): opacity[id] = (rank, alpha)
             case .parkWindow(let id, _, _): desktop.managed[id, default: ManagedWindow()].isParked = true
             case .unparkWindow(let id, _): desktop.managed[id]?.isParked = false
             default: ()
@@ -47,7 +47,10 @@ private func window(_ id: Int, step: Int = 0) -> WindowSnapshot {
 }
 
 private func drag(_ phase: GesturePhase, _ id: Int, at x: Int, kind: DragKind) -> DesktopEvent {
-    .input(.dragHover(DesktopFixtures.hover(WindowSnapshot.ID(rawValue: CGWindowID(id)), at: CGPoint(x: 100 * id + 20 + x, y: 120), phase: phase, kind: kind, isModifierDrag: true)))
+    let source = window(id)
+    let origin = CGPoint(x: source.frame.minX + 20, y: 120)
+    let grip = DragGrip(window: WindowRecord(id: source.id.rawValue, ownerPID: source.pid, bounds: source.frame), origin: origin, kind: kind, isModifierDrag: true)
+    return .input(.dragHover(DragHoverEvent(grip: grip, cursor: CGPoint(x: origin.x + CGFloat(x), y: origin.y), phase: phase)))
 }
 
 private func trigger(_ phase: GesturePhase, at x: Int) -> DesktopEvent {
@@ -125,7 +128,9 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
             input: Self.actions,
             perform: { actions in
                 play(actions) { screen, _ in
-                    let faded = screen.opacity.filter { id, alpha in screen.desktop.windows[id].map { window in window.opacity != alpha } == true }
+                    let faded = screen.opacity.filter { id, applied in
+                        screen.desktop.windows[id].map { window in window.creationRank == applied.creationRank && window.opacity != applied.alpha } == true
+                    }
                     #expect(screen.desktop.interactionMode.is(\.dragging) || faded.isEmpty)
                 }
             }, sourceLocation: #Testing::sourceLocation)

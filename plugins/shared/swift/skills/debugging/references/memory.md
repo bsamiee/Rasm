@@ -4,9 +4,9 @@ Covers memory a Swift process keeps: cycles nothing reaches, objects something s
 
 ## [01]-[READINGS]
 
-`leaks <pid>`, `heap -q -s -H <pid>`, and `footprint <pid>` together decide which cause holds:
+Compare `leaks <pid>`, `heap -q -s -H <pid>` and `footprint <pid>` to choose what to inspect.
 
-| [INDEX] | [LEAKS]                       | [HEAP]                                | [CAUSE]                                                         |
+| [INDEX] | [LEAKS]                       | [HEAP]                                | [POSSIBLE_CAUSE]                                                |
 | :-----: | :---------------------------- | :------------------------------------ | :-------------------------------------------------------------- |
 |  [01]   | `ROOT CYCLE: <Class>`         | Class counted                         | Strong references in a loop that nothing outside reaches        |
 |  [02]   | `ROOT LEAK: <Class>`, no loop | Class counted                         | Closure stored on an object it captures, or lone `passRetained` |
@@ -17,11 +17,11 @@ Covers memory a Swift process keeps: cycles nothing reaches, objects something s
 
 - Pools drain once per run loop turn or work item, so work calling Objective-C many times inside one wraps each step in `autoreleasepool { }`
 - `IOAccelerator (graphics)` in `footprint` counts Metal buffers and textures, whose small wrapper objects are all `heap` shows
-- Breakpoint on `<Type>.deinit` that stays unhit proves an object outlived its scope before any graph is read
+- When a `<Type>.deinit` breakpoint stays silent, locate surviving instances in the heap and trace their owners
 
 ## [02]-[LEAKS]
 
-Programs that end give continuous integration a leak check, as each leak turns the exit status to 1:
+For a short-lived process, capture allocations through exit.
 
 ```bash
 MallocStackLogging=1 leaks --quiet --atExit -- <binary> <args>
@@ -30,7 +30,7 @@ MallocStackLogging=1 leaks --quiet --atExit -- <binary> <args>
 - Blocks list an allocation stack, then its loop (`__strong next --> CYCLE BACK TO <Node 0x...>`), and one property named there becomes `weak`
 - Closures name no property, so a `ROOT LEAK` takes its allocation stack, then a search of closures assigned to that object
 - Programs that never exit keep `--atExit` waiting, so a server takes `leaks <pid>` after its operation
-- `0 leaks` proves that something reaches each object and nothing about whether it is still needed
+- `leaks` conservatively treats possible pointers as references. A zero count can miss leaks and says nothing about unwanted retention
 
 ## [03]-[HELD_OBJECTS]
 
@@ -48,9 +48,8 @@ leaks --quiet --traceTree=<address> <pid>
 |  [03]   | `<Closure context 0x...>`                      | Escaping closure, its owner one line further down                  |
 |  [04]   | `Region <binary> __DATA`, `'static <name>'`    | Static or global property of that name                             |
 
-- `Task` created in a method holds `self` until it ends, and iterating a stream that never finishes never ends
-- Unwrapping `self` once ahead of iterating a stream holds the object for the whole iteration in spite of `[weak self]`, so each element unwraps it
-- `AsyncStream.makeStream(of:bufferingPolicy:)` with `.bufferingNewest(1)` fits readers of current state, and a late reader then sees no stale element
+- Tasks retain strong captures. For an unbounded stream, unwrap a weak owner per element and release it before awaiting the next
+- Use `.bufferingNewest(1)` with `AsyncStream.makeStream(of:bufferingPolicy:)` when the reader needs only the latest buffered state
 
 ## [04]-[GROWTH]
 
@@ -64,7 +63,7 @@ malloc_history <dir>/after.memgraph -callTree -invert '<Class>'
 ```
 
 1. Run the operation once before the first graph, so caches it fills do not count
-2. Run it a known number of times between graphs, as a class that grew by a multiple of that number belongs to it
+2. Repeat the operation a known number of times between graphs and look for classes whose counts grow in proportion
 3. Read classes of `heap --diffFrom` by added bytes, where `_ContiguousArrayStorage<Element>` is an array's buffer and its owner a class beside it
 4. Read the program line that allocates that class from `malloc_history`, then what keeps it from `--traceTree`
 

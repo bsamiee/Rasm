@@ -29,6 +29,17 @@ nonisolated struct RateLimitKind: Codable, CustomStringConvertible, Hashable, Se
 
     var description: String { name() }
 
+    var identifier: String {
+        let bucket =
+            switch scope {
+            case .account: "account"
+            case .model(let name): "model.\(name)"
+            case .metered(let id): "metered.\(id)"
+            case .spendControl(let id): ["spendControl", id].compactMap(\.self).joined(separator: ".")
+            }
+        return "\(bucket).\(minutes.map(String.init) ?? "").\(isSecondary)"
+    }
+
     func name(of named: String? = nil) -> String {
         let subject: String? =
             switch scope {
@@ -81,9 +92,9 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Identifiable, Sendable {
 
     var name: String { kind.name(of: bucketName) }
     var id: RateLimitKind { kind }
-    var fraction: Double { percent / 100 }
+    var fraction: Double { percent / Self.validPercent.upperBound }
     func hasReset(at now: Date) -> Bool { resetsAt.map { reset in reset <= now } ?? false }
-    func blocks(at now: Date) -> Bool { !hasReset(at: now) && percent >= 100 }
+    func blocks(at now: Date) -> Bool { !hasReset(at: now) && percent >= Self.validPercent.upperBound }
 
     fileprivate static func moreRestrictive(_ lhs: Self, _ rhs: Self, at now: Date) -> Self {
         switch (lhs.hasReset(at: now), rhs.hasReset(at: now)) {
@@ -184,6 +195,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     var unlimitedSpend: UnlimitedSpend?
     var balance: CreditBalance?
     private(set) var retainedRestriction: Restriction?
+    private(set) var reportedWindowCount: Int?
 
     var reportedRestriction: Restriction? { Restriction.allCases.first { restriction in blocks[restriction] == true } }
 
@@ -192,7 +204,13 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         return windows.lazy.filter(isCurrent).compactMap(\.resetsAt).filter { reset in reset > read }.min()
     }
 
-    func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt }
+    func isCurrent(_ window: RateLimitWindow) -> Bool { window.observedAt == observedAt && (windows.index(id: window.kind) ?? windows.count) < (reportedWindowCount ?? windows.count) }
+
+    func isCurrent(_ window: RateLimitWindow, at now: Date) -> Bool { isCurrent(window) && !window.hasReset(at: now) }
+
+    func currentWindows(at now: Date) -> [RateLimitWindow] { displayedWindows(at: now).filter { window in isCurrent(window, at: now) } }
+
+    func usedFraction(at now: Date) -> Double? { currentWindows(at: now).lazy.map(\.fraction).max() }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
         let long = windows.lazy.filter { window in isCurrent(window) && window.kind.isWeeklyOrLonger == true }.map { window in (window.kind.scope, !window.hasReset(at: now)) }
@@ -215,8 +233,19 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     func retainingWindows(from previous: Self?) -> Self {
         var retaining = self
         retaining.windows.append(contentsOf: previous?.windows.filter { window in windows[id: window.kind] == nil && (unlimitedSpend == nil || window.kind.scope != .spendControl(nil)) } ?? [])
-        retaining.retainedRestriction = reportedRestriction == nil ? (previous?.reportedRestriction ?? previous?.retainedRestriction).flatMap { earlier in lifts(earlier) ? nil : earlier } : nil
+        retaining.reportedWindowCount = retaining.windows.count == windows.count ? reportedWindowCount : reportedWindowCount ?? windows.count
+        retaining.retainedRestriction =
+            switch previous?.reportedRestriction ?? previous?.retainedRestriction {
+            case let earlier? where reportedRestriction == nil && !lifts(earlier): earlier
+            default: nil
+            }
         return retaining
+    }
+
+    func updating(blocks: [Restriction: Bool], unlimitedSpend: UnlimitedSpend?) -> Self {
+        let spend = unlimitedSpend ?? (blocks[.spendControl] == true ? nil : self.unlimitedSpend)
+        let reported = windows.filter { window in isCurrent(window) && (spend == nil || window.kind.scope != .spendControl(nil)) }
+        return Self(windows: reported, observedAt: observedAt, signInExpiresAt: signInExpiresAt, blocks: blocks, unlimitedSpend: spend, balance: balance).retainingWindows(from: self)
     }
 
     private func lifts(_ earlier: Restriction) -> Bool {

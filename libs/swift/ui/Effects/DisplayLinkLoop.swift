@@ -39,12 +39,7 @@ final class DisplayLinkLoop: Thread {
             }
         }
 
-        func drain() -> [Command] {
-            state.withLock { current in
-                defer { current.commands = [] }
-                return current.commands
-            }
-        }
+        func drain() -> [Command] { state.withLock { exchange(&$0.commands, with: []) } }
     }
 
     @MainActor static let interface = DisplayLinkLoop(on: CFRunLoopGetMain())
@@ -105,12 +100,12 @@ final class DisplayLinkLoop: Thread {
             }
         }
         let source = unsafe CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context)
-        source.map { source in
+        return source.map { source in
             CFRunLoopAddSource(runLoop, source, CFRunLoopMode.commonModes)
             mailbox.setWakeup((runLoop, source))
             CFRunLoopSourceSignal(source)
+            return source
         }
-        return source
     }
 
     private func drain() {

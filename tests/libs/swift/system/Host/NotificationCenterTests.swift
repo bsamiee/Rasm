@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Foundation
 internal import Host
@@ -26,8 +27,8 @@ struct NotificationCenterTests {
             [1, 2].forEach { number in center.post(Announced<Source>(number: number), subject: source) }
         }
         center.post(Settled<Source>(), subject: source)
-        let read = await numbers.prefix(2).reduce(into: []) { read, number in read.append(number) }
+        let read = await Array(numbers.prefix(2))
         expectNoDifference(read, [1, 2])
-        await settled.prefix(1).reduce(()) { _, _ in }
+        _ = await settled.first { _ in true }
     }
 }

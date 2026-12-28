@@ -59,10 +59,10 @@ struct Color_field {
         const auto position = [points](const uint index) { return float2(points[index].position); };
         const auto color = [&](const uint index) {
             const float4 straight = at.ink(index);
-            return float4(polar_lab(rgb_to_oklab(straight.rgb), record.layer.hue), straight.a);
+            return float4(rgb_to_oklab(straight.rgb), straight.a);
         };
         const float noise = record.layer.grain > 0.0F ? record.layer.grain * grain_of(at, seeded(record.layer.seed)) : 0.0F;
-        return color_field_shade(at.uv(), at.extent() / at.side(), record.layer.falloff, record.layer.hue, noise, metal::min(record.points, uint(shader_most_color_points)), position, color);
+        return color_field_shade<false>(at.uv(), at.extent() / at.side(), record.layer.falloff, record.layer.hue, noise, metal::min(record.points, uint(shader_most_color_points)), position, color);
     }
 };
 
@@ -327,7 +327,7 @@ struct Backdrop {
     output.write(half4(half(metal::max(strap.x, strap.y) * girih.record.relief), 0.0H, 0.0H, 1.0H), pixel);
 }
 
-INSTANTIATE_EFFECT("color_field", half4, Backdrop<Color_field>);
+INSTANTIATE_IMAGE_EFFECT("color_field", half4, Backdrop<Color_field>);
 INSTANTIATE_IMAGE_EFFECT("girih", half4, Backdrop<Girih>);
 INSTANTIATE_IMAGE_EFFECT("studio", half4, Backdrop<Studio>);
 INSTANTIATE_IMAGE_EFFECT("aurora", half4, Backdrop<Aurora>);

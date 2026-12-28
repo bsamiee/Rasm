@@ -103,7 +103,7 @@ private struct HeldChild: ~Copyable {
     }
 
     @Test(arguments: 5...9) func readsTheOneArgumentOfAProgramThatHidesItsOwn(length: Int) throws {
-        let path = Array(repeatElement(UInt8(ascii: "p"), count: length))
+        let path = Array(repeating: UInt8(ascii: "p"), count: length)
         let area = withUnsafeBytes(of: Int32(1)) { count in unsafe Array(count) } + path + [0, 0] + path + [0]
         expectNoDifference(try ProcessInstance.parseInvocation(from: area), .init(arguments: [String(decoding: path, as: UTF8.self)], environment: nil))
     }
@@ -217,7 +217,7 @@ private struct HeldChild: ~Copyable {
         expectNoDifference(abandoned, .failure(.canceled))
         try child.signal(SIGKILL)
         let ended = await exit.value
-        withExtendedLifetime(held) {}
+        extendLifetime(held)
         expectNoDifference(ended, .success(.exited(.signaled(SIGKILL), detail: [])))
     }
 

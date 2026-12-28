@@ -30,7 +30,7 @@ public enum RenderedImageTransition: Sendable {
         public var seed: UInt32 = 1
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            let samples = UInt32(min(max(1, taps), 256))
+            let samples = UInt32(min(max(1, taps), Int(shader_transition_limit.taps.rawValue)))
             let envelope = 4 * CGFloat(pair.progress) * (1 - CGFloat(pair.progress))
             let footprint = envelope * max(0, radius) * (.pi / CGFloat(samples)).squareRoot()
             var record = shader_camera_transition()
@@ -52,10 +52,8 @@ public enum RenderedImageTransition: Sendable {
         public var maximumTravel: CGFloat = 0.4
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
-            var record = shader_morph_transition()
-            (record.frame.taps, record.frame.shutter.interval) = (1, 1)
-            (record.consistency, record.strength) = (Float(max(0.0001, consistency)), transitionProgress(strength))
-            record.longest = Float(max(0.0002, maximumTravel))
+            let record = shader_morph_transition(
+                frame: pair.frame, consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), longest: Float(max(0.0002, maximumTravel)), reserved: 0)
             try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (forward, backward, confidence))
         }
     }
@@ -69,9 +67,7 @@ public enum RenderedImageTransition: Sendable {
 
         public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
             let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * pair.budget.sampleScale)))
-            var record = shader_parallax_transition()
-            (record.frame.taps, record.frame.shutter.interval) = (1, 1)
-            (record.distance, record.angle, record.steps) = (Float(max(0, strength)), Float(direction.radians), UInt32(samples))
+            let record = shader_parallax_transition(frame: pair.frame, distance: Float(max(0, strength)), angle: Float(direction.radians), steps: UInt32(samples), reserved: 0)
             try encodePair(record, frame: pair.frame, from: pair.source, to: pair.destination, into: pair.output, graph: &graph, maps: (from, to, nil))
         }
     }

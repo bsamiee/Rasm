@@ -25,11 +25,10 @@ struct Gauge {
     }
 
     auto ticked(const float2 local, const float turn) const -> Mark {
-        const float distance = metal::length(local);
-        const float2 radial = safe_normalize(local);
-        const float across = (metal::fract(turn * float(held.ticks) + 0.5F) - 0.5F) * math_tau * held.radius / float(held.ticks);
-        const float outward = distance - held.radius - 0.5F * (held.width + held.tick_length);
-        return Mark::of(rounded_box(0.5F * float2(held.tick_width, held.tick_length), 0.0F), float2(across, outward)).turned(metal::float2x2(float2(-radial.y, radial.x), radial));
+        const float ticks = float(held.ticks);
+        const auto frame = rotation(math_tau * (held.start + metal::round(turn * ticks) / ticks));
+        const float2 point = local * frame - float2(held.radius + 0.5F * (held.width + held.tick_length), 0.0F);
+        return Mark::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
     }
 
     auto operator()(const Site at) const -> half4 {
@@ -41,11 +40,14 @@ struct Gauge {
             const Mark none{INFINITY, 0.0F, float2(0.0F)};
             const Mark outer = sweep.x > 0.0F ? arc(local, turn, held.radius, sweep.x) : none;
             const Mark inner = sweep.y > 0.0F ? arc(local, turn, held.inner_radius, sweep.y) : none;
-            const Mark active = inner.distance < outer.distance ? inner : outer;
-            const float seam = metal::min((0.5F * held.width + at.pixel) / metal::max(math_tau * held.radius, at.pixel), 0.5F);
+            const bool second = inner.distance < outer.distance;
+            const Mark active = second ? inner : outer;
+            const float radius = second ? held.inner_radius : held.radius;
+            const float turns = second ? sweep.y : sweep.x;
+            const float seam = metal::min((0.5F * held.width + at.pixel) / metal::max(math_tau * radius, at.pixel), 0.5F);
             const float whole = metal::mix(1.0F, turn, metal::smoothstep(0.0F, seam, turn));
-            const float partly = metal::select(metal::min(turn, sweep.x), 0.0F, turn > 0.5F * (1.0F + sweep.x));
-            const float place = inner.distance < outer.distance ? 1.0F + metal::min(turn, sweep.y) : sweep.x >= 1.0F ? whole : partly;
+            const float partly = metal::select(metal::min(turn, turns), 0.0F, turn > 0.5F * (1.0F + turns));
+            const float place = float(second) + (turns >= 1.0F ? whole : partly);
             const float glow = held.glow_radius > 0.0F ? held.glow_opacity * metal::exp2(-held.glow_falloff * metal::max(active.distance, 0.0F) / held.glow_radius) : 0.0F;
             const float4 lit = Color_ramp{at.colors + 2, held.colors}(place / metal::max(held.progress, 1.0F)) * metal::max(active.area(pixel), sweep.x > 0.0F ? glow : 0.0F);
             const float4 ticks = held.ticks > 0U ? float4(at.colors[1]) * ticked(local, turn).area(pixel) : float4(0.0F);

@@ -8,24 +8,13 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private enum ReliefMap: String, CaseIterable, Sendable {
-    case height
-    case encodedNormal
-
-    func map(device: any MTLDevice, resolution: Resolution) throws(RenderingError) -> any MTLTexture {
-        switch self {
-        case .height: try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-        case .encodedNormal: try worldNormalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-        }
-    }
-
-    var relief: FinishingEffect.LineEngraving.Relief {
-        switch self {
-        case .height: .height
-        case .encodedNormal: .encodedNormal
-        }
-    }
-}
+private let reliefMaps: [(name: String, relief: FinishingEffect.LineEngraving.Relief, texture: @Sendable (any MTLDevice, Int, Int, UInt32) throws(RenderingError) -> any MTLTexture)] = [
+    ("height", .height, scalarR16Texture),
+    (
+        "encodedNormal", .encodedNormal,
+        { device, width, height, frame throws(RenderingError) in try normalTexture(device: device, width: width, height: height, frame: frame) { normal in (normal + 1) * 0.5 } }
+    )
+]
 
 private let engraving = FinishingEffect.LineEngraving(spacing: 6, bend: 0.4, ink: .black, paper: .white)
 
@@ -114,22 +103,21 @@ internal enum FinishingSuite {
         }
 
         gainChannels.forEach { name, channels in
+            let map = FinishingEffect.GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
             registerMetalWorkload("FinishingGainMap.encode", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let map = FinishingEffect.GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
                 let session = ComputeEffectSession(device: surfaces.device)
-                return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
                     try map.encode(
-                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, image: frame == 0 ? surfaces.naturalB : surfaces.naturalA, destination: surfaces.output,
-                        context: EffectContext(headroom: 2), budget: .full, session: session, into: &graph)
+                        source: surfaces.natural[frame], image: surfaces.natural[1 - frame], destination: surfaces.output, context: EffectContext(headroom: 2), budget: .full, session: session,
+                        into: &graph)
                 }
             }
 
             registerMetalWorkload("FinishingGainMap.encodeGain", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let map = FinishingEffect.GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
-                return WorkloadDescriptor(label: "Finishing.gainEncode", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try map.encodeGain(standard: frame == 0 ? surfaces.naturalA : surfaces.naturalB, hdr: frame == 0 ? surfaces.naturalB : surfaces.naturalA, to: surfaces.output, into: &graph)
+                return WorkloadDescriptor(label: "Finishing.gainEncode", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
+                    try map.encodeGain(standard: surfaces.natural[frame], hdr: surfaces.natural[1 - frame], to: surfaces.output, into: &graph)
                 }
             }
         }
@@ -139,32 +127,31 @@ internal enum FinishingSuite {
             let protection = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
             let antialiasing = FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24)
             let session = ComputeEffectSession(device: surfaces.device)
-            return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [protection]) { frame, graph throws(RenderingError) in
-                try antialiasing.encode(
-                    source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, image: protection, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+            return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, inputs: surfaces.natural + [protection]) { frame, graph throws(RenderingError) in
+                try antialiasing.encode(source: surfaces.natural[frame], image: protection, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
             }
         }
 
-        ReliefMap.allCases.forEach { kind in
-            registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": kind.rawValue, "resolution": resolution.label]) { () async throws(RenderingError) in
+        reliefMaps.forEach { name, relief, texture in
+            registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let map = try kind.map(device: surfaces.device, resolution: resolution)
-                let engraving = engraving.with { engraving in engraving.relief = kind.relief }
+                let map = try texture(surfaces.device, resolution.width, resolution.height, 0)
+                let engraving = engraving.with { $0.relief = relief }
                 let session = ComputeEffectSession(device: surfaces.device)
-                return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [map]) { frame, graph throws(RenderingError) in
-                    try engraving.encode(
-                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, image: map, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, inputs: surfaces.natural + [map]) { frame, graph throws(RenderingError) in
+                    try engraving.encode(source: surfaces.natural[frame], image: map, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
                 }
             }
         }
 
         [16, 32].forEach { lattice in
-            registerMetalWorkload("ColorMatch.fit", tags: ["rounds": "8", "lattice": "\(lattice)", "resolution": resolution.label]) { () async throws(RenderingError) in
+            let fit = ColorMatch.Fit(rounds: 8, size: lattice)
+            registerMetalWorkload("ColorMatch.fit", tags: ["rounds": "\(fit.rounds)", "lattice": "\(fit.size)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    let source = frame == 0 ? surfaces.naturalA : surfaces.naturalB
-                    let reference = frame == 0 ? surfaces.naturalB : surfaces.naturalA
-                    let (match, passes) = try ColorMatch.fit(source: source, references: [reference], by: .init(rounds: 8, size: lattice))
+                return WorkloadDescriptor(label: "Finishing.colorMatch", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
+                    let source = surfaces.natural[frame]
+                    let reference = surfaces.natural[1 - frame]
+                    let (match, passes) = try ColorMatch.fit(source: source, references: [reference], by: fit)
                     try graph.encode(passes + match.passes(from: source, into: surfaces.output))
                 }
             }

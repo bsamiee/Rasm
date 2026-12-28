@@ -32,7 +32,7 @@ extern "C" {
     size_t count = 0;
     if (thread_get_state(thread, ARM_THREAD_STATE64, (thread_state_t)&state, &words) == KERN_SUCCESS) {
         const size_t frame_size = 2 * sizeof(uintptr_t);
-        const uintptr_t caller = arm_thread_state64_get_lr(state) & MACH_VM_ADDRESS_MASK;
+        uintptr_t caller = arm_thread_state64_get_lr(state) & MACH_VM_ADDRESS_MASK;
         uintptr_t lowest = arm_thread_state64_get_sp(state) & MACH_VM_ADDRESS_MASK;
         uintptr_t frame = arm_thread_state64_get_fp(state) & MACH_VM_ADDRESS_MASK;
         addresses[count++] = arm_thread_state64_get_pc(state) & MACH_VM_ADDRESS_MASK;
@@ -47,9 +47,10 @@ extern "C" {
             if (address == 0) {
                 break;
             }
-            if (count != 2 || address != caller) {
+            if (address != caller) {
                 addresses[count++] = address;
             }
+            caller = 0;
         }
     }
     thread_resume2(token);

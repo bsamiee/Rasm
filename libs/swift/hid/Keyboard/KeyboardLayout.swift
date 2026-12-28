@@ -18,8 +18,8 @@ public struct KeyboardLayout: Equatable, Sendable {
         case installed(id: String)
 
         @MainActor fileprivate var inputs: [TISInputSource] {
-            let selected = unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
-            let ascii = unsafe TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()
+            var selected: TISInputSource? { unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() }
+            var ascii: TISInputSource? { unsafe TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() }
             return switch self {
             case .selected: [selected].compactMap(\.self)
             case .asciiCapable: [ascii].compactMap(\.self)
@@ -101,7 +101,12 @@ public struct KeyboardLayout: Equatable, Sendable {
         let command = CGEventFlags.maskCommand.layoutState
         let (plain, commanded) = (Self.legends(on: map, 0), Self.legends(on: map, command))
         let typing = Dictionary(grouping: plain, by: \.value)
-        let positions = commanded.filter { key, text in text != plain[key] }.compactMapValues { text in typing[text].flatMap { keys in keys.count == 1 ? keys[0].key : nil } }
+        let positions = commanded.compactMapKeyedValues { key, text -> CGKeyCode? in
+            switch typing[text] {
+            case let keys? where text != plain[key] && keys.count == 1: keys.first?.key
+            default: nil
+            }
+        }
         let states = [[.maskShift], [.maskAlternate], [.maskShift, .maskAlternate]].map { (held: CGEventFlags) in command | held.layoutState }
         (self.map, moves) = (map, Dictionary(uniqueKeysWithValues: states.map { state in (state, positions.filter { key, _ in map.read(key, state) == map.read(key, command) }) }))
         (standard, self.command) = (Self.strokes(on: map, 0, moving: moves), Self.strokes(on: map, command, moving: moves))
@@ -112,7 +117,10 @@ public struct KeyboardLayout: Equatable, Sendable {
     }
 
     private static func strokes(on map: Map, _ layer: UInt32, moving moves: [UInt32: [CGKeyCode: CGKeyCode]]) -> [Character: [Stroke]] {
-        let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in (flags: CGEventFlags(held.map(\.key.flag)), state: layer | CGEventFlags(held.map(\.flag)).layoutState) }
+        let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { held in
+            let flags = CGEventFlags(held.map(\.key.flag))
+            return (flags: flags, state: layer | flags.layoutState)
+        }
         let inputs = product(columns, keys).map { column, key in (stroke: Stroke(code: key, flags: column.flags), read: map.input(for: key, column.state, moving: moves)) }
         let levels = sequence(state: (open: [(state: UInt32.zero, strokes: [Stroke]())], seen: Set<UInt32>())) { walk -> [(typed: Translation, strokes: [Stroke])]? in
             let hits = walk.open.flatMap { prefix in
@@ -149,11 +157,11 @@ public struct KeyboardLayout: Equatable, Sendable {
 
     public func strokes(typing character: Character, holding modifiers: Set<Modifier> = []) -> [Stroke]? {
         let held = CGEventFlags(modifiers.map(\.key.flag))
-        return strokes(for: character, holding: modifiers) { _ in true }?.reduce(into: (deadKey: DeadKey?.none, strokes: [Stroke]())) { typing, stroke in
+        return strokes(for: character, holding: modifiers) { _ in true }?.reductions((deadKey: DeadKey?.none, stroke: Stroke?.none)) { previous, stroke in
             let flags = stroke.flags.union(held)
-            let typed = translate(stroke.code, flags: flags, after: typing.deadKey)
-            typing = (typed?.deadKey, typing.strokes + [Stroke(code: stroke.code, flags: flags, text: typed?.stroke)])
-        }.strokes
+            let typed = translate(stroke.code, flags: flags, after: previous.deadKey)
+            return (typed?.deadKey, Stroke(code: stroke.code, flags: flags, text: typed?.stroke))
+        }.compactMap(\.stroke)
     }
 
     func stroke(forShortcut character: Character, holding modifiers: Set<Modifier>) -> Stroke? { strokes(for: character, holding: modifiers) { strokes in strokes.count == 1 }?.first }
@@ -183,10 +191,14 @@ public struct KeyboardLayout: Equatable, Sendable {
         }
     }
 
-    public static func inputSourceChanges(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> some AsyncSequence<Self?, Never> & Sendable {
+    static var inputSourceNotifications: some AsyncSequence<Void, Never> & Sendable {
         let names = [kTISNotifySelectedKeyboardInputSourceChanged, kTISNotifyEnabledKeyboardInputSourcesChanged].compactMap(\.self).map { name in Notification.Name(name as String) }
         let changes = DistributedNotificationCenter.notifications(named: Set(names)) { _ in () }
-        return chain([()].async, changes).map { @MainActor @Sendable _ in current(from: source, keyboardType: keyboardType) }.removeDuplicates()
+        return chain([()].async, changes)
+    }
+
+    public static func inputSourceChanges(from source: Source = .selected, keyboardType: CGEventSourceKeyboardType? = nil) -> some AsyncSequence<Self?, Never> & Sendable {
+        inputSourceNotifications.map { @MainActor @Sendable _ in current(from: source, keyboardType: keyboardType) }.removeDuplicates()
     }
 }
 
@@ -203,7 +215,9 @@ extension TISInputSource {
     }
 
     fileprivate subscript<Value: AnyObject>(property key: CFString) -> Value? {
-        unsafe TISGetInputSourceProperty(self, key).map { (pointer: UnsafeMutableRawPointer) in unsafe Unmanaged<Value>.fromOpaque(pointer).takeUnretainedValue() }
+        withExtendedLifetime(self) { input in
+            unsafe TISGetInputSourceProperty(input, key).map { (pointer: UnsafeMutableRawPointer) in unsafe Unmanaged<Value>.fromOpaque(pointer).takeUnretainedValue() }
+        }
     }
 }
 

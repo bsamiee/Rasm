@@ -47,9 +47,10 @@ public struct Lockfile: Sendable {
     private static func holding<Value: Sendable, Failure: Error>(
         _ lockfiles: [Self], within limit: Duration, clock: some Clock<Duration>, wallClock: @escaping @Sendable () -> Date, _ body: @escaping @Sendable () async throws(Failure) -> Value
     ) async throws(FileError) -> (outcome: Result<Value, Failure>, released: FileError?) {
-        let ordered = Dictionary(lockfiles.map { lockfile in (lockfile.path.string, lockfile) }) { first, _ in first }.sorted { first, second in first.key < second.key }.map(\.value)
+        let byPath = [String: Self](lockfiles.lazy.map { lockfile in (lockfile.path.string, lockfile) }) { first, _ in first }
+        let ordered = byPath.sorted { first, second in first.key < second.key }.map(\.value)
         let holder = try await acquire(ordered, until: clock.now.advanced(by: limit), clock: clock, wallClock: wallClock)
-        let renewals = Task { await holder.heartbeat(every: ordered.map(\.policy.renewal).min(), clock: clock) }
+        let renewals = Task { await holder.heartbeat(every: ordered.lazy.map(\.policy.renewal).min(), clock: clock) }
         let outcome = await Result { () async throws(FileError) in
             try await Task.race(
                 { () async throws(FileError) in
@@ -101,11 +102,11 @@ public struct Lockfile: Sendable {
 
     fileprivate static func release(_ locks: [Lock]) -> FileError? {
         FileError(
-            locks.reversed().compactMap { lock in
-                do throws(FileError) {
-                    try lock.release()
-                    return nil
-                } catch { return error }
+            locks.reversed().compactMap { lock -> FileError? in
+                switch Result(catching: lock.release) {
+                case .success: nil
+                case .failure(let error): error
+                }
             })
     }
 }
@@ -201,7 +202,7 @@ private actor Holder {
                 locks[index] = try locks[index].updated()
                 return nil
             } catch { return error }
-        }.first
+        }.first { _ in true }
     }
 
     func takeLocks() -> [Lock] { exchange(&locks, with: []) }

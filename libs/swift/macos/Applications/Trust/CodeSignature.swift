@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreFoundation
 internal import CryptoKit
 public import Encoding
@@ -49,20 +50,11 @@ public struct CodeSignature: Equatable, Sendable {
 
         public init(values: [String: JSONValue]) { self.values = values }
 
-        public func bool(_ key: String) -> Bool? { values[key].map(Self.parts(of:))?.flag }
+        public func bool(_ key: String) -> Bool? { values[key]?[case: \.bool] }
 
-        public func string(_ key: String) -> String? { values[key].map(Self.parts(of:))?.text }
+        public func string(_ key: String) -> String? { values[key]?[case: \.string] }
 
-        public func strings(_ key: String) -> [String]? { values[key].map(Self.parts(of:))?.items?.compactMap { item in Self.parts(of: item).text } }
-
-        private static func parts(of value: JSONValue) -> (flag: Bool?, text: String?, items: [JSONValue]?) {
-            switch value {
-            case .bool(let flag): (flag, nil, nil)
-            case .string(let text): (nil, text, nil)
-            case .array(let items): (nil, nil, items)
-            case .null, .integer, .unsignedInteger, .number, .object: (nil, nil, nil)
-            }
-        }
+        public func strings(_ key: String) -> [String]? { values[key]?[case: \.array]?.compactMap { $0[case: \.string] } }
     }
 
     public let identifier: String

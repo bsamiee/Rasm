@@ -200,11 +200,10 @@ extension metal_tiled_parameters: ImageKernel {
 extension Cloud_picture {
     public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let sources = [noise.scale_x, noise.scale_y] + (bend_reach == 0 ? [] : [bend.scale_x, bend.scale_y])
-        let absorption = [extinction.x, extinction.y, extinction.z]
+        let parameters = [extinction.x, extinction.y, extinction.z, bend_reach, contrast, shadow, bank, threshold_offset, self.cover.value, self.cover.least]
         try RenderingError.require(
-            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && absorption.allSatisfy(\.isFinite) && bend_reach.isFinite
-                && contrast.isFinite && contrast >= 0 && (0...1).contains(absorbed) && shadow.isFinite && bank.isFinite && bank >= 0 && self.cover.value.isFinite && self.cover.least.isFinite,
-            .parameters)
+            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && contrast >= 0
+                && (0...1).contains(absorbed) && bank >= 0, .parameters)
         return [try ImageGPU.pass(self, function: "cloud_picture", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])]
     }
 }

@@ -35,12 +35,7 @@ extension NavigationPlan {
 private struct SavedRoute<Route: Decodable>: Decodable {
     let route: Route?
 
-    init(from decoder: any Decoder) throws(any Error) {
-        switch Result(catching: { try Route(from: decoder) }) {
-        case .success(let known): route = known
-        case .failure: route = nil
-        }
-    }
+    init(from decoder: any Decoder) { route = try? Route(from: decoder) }
 }
 
 struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
@@ -78,7 +73,7 @@ struct NavigationHistory<Value: Equatable & Sendable>: Equatable, Sendable {
     private var state = State()
     private(set) weak var parent: NavigationPage?
     @ObservationIgnored private(set) lazy var root = NavigationPage(in: self)
-    @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored fileprivate private(set) var owner: UUID?
     @ObservationIgnored private(set) var hasNavigated = false
     private let presents: @MainActor (Route) -> Bool
 
@@ -203,6 +198,7 @@ extension NavigationRoutes: NavigationStackModel {
         case owner:
             parent?.remove(self)
             parent = nil
+            self.owner = nil
         default: break
         }
     }
@@ -226,7 +222,9 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
 
     public var body: some View {
         let (renderedPath, renderedSheet) = (routes.entries, routes.presented)
-        let isMounted: @MainActor () -> Bool = { [weak mount, weak routes, weak parent] in mount != nil && routes?.parent === parent }
+        let site = NavigationMount.Site(model: ObjectIdentifier(routes), parent: parent.map(ObjectIdentifier.init))
+        let owner = mount.site == site ? mount.id : UUID()
+        let isMounted: @MainActor () -> Bool = { [weak mount, weak routes] in mount?.id == owner && routes?.owner == owner && routes?.parent.map(ObjectIdentifier.init) == site.parent }
         let path = Binding(
             get: { routes.entries }, set: { updated, transaction in withTransaction(transaction) { routes.replacePath(updated, from: isMounted() ? renderedPath : nil, presenting: renderedSheet) } })
         let sheet = Binding<NavigationRoutes<Route>.Entry?>(
@@ -244,55 +242,55 @@ public struct RoutedStack<Route: Hashable & Sendable, Root: View, Destination: V
             }
         }.swipeNavigation(canStep: { direction in isMounted() && routes.canStep(direction) }, step: { direction in routes.step(direction) }).sheet(item: sheet) { entry in
             destination(entry.route).environment(\.navigationPage, entry.page).interactiveDismissDisabled(entry.page.isHeld)
-        }.onChange(of: parent.map(ObjectIdentifier.init), initial: true) {
-            routes.attach(to: parent, by: mount.id)
-            mount.stack = routes
+        }.id(site).onChange(of: site, initial: true) {
+            mount.stack?.detach(from: mount.id)
+            routes.attach(to: parent, by: owner)
+            (mount.stack, mount.site, mount.id) = (routes, site, owner)
         }
     }
 }
 
 @MainActor private final class NavigationMount {
-    let id = UUID()
+    struct Site: Hashable {
+        let model: ObjectIdentifier
+        let parent: ObjectIdentifier?
+    }
+
+    var site: Site?
+    var id = UUID()
     weak var stack: (any NavigationStackModel)?
 
     isolated deinit { stack?.detach(from: id) }
 }
 
 private struct NavigationRestoration<Route: Hashable & Codable & Sendable>: ViewModifier {
+    private struct Snapshot: Equatable {
+        let model: ObjectIdentifier
+        let plan: NavigationPlan<Route>
+    }
+
     let routes: NavigationRoutes<Route>
     @Binding var saved: Data?
     let admitting: @MainActor (Route) -> Bool
 
-    @State private var settled: NavigationPlan<Route>?
+    @State private var settled: Snapshot?
+
+    private var snapshot: Snapshot { Snapshot(model: ObjectIdentifier(routes), plan: routes.plan) }
 
     func body(content: Content) -> some View {
-        content.onChange(of: routes.plan, initial: true) { _, plan in
+        content.onChange(of: snapshot, initial: true) { _, current in
             switch settled {
-            case nil where !routes.hasNavigated:
-                switch saved.flatMap(decode) {
+            case current: break
+            case _ where settled?.model != current.model && !routes.hasNavigated:
+                switch saved.flatMap({ try? JSONDecoder().decode(NavigationPlan<Route>.self, from: $0) }) {
                 case let restored?: routes.open(restored.keeping(admitting))
                 case nil: break
                 }
-                settled = routes.plan
-            case let kept? where kept == plan: break
-            case .some, nil:
-                settled = plan
-                saved = encode(plan) ?? saved
+                settled = snapshot
+            default:
+                settled = current
+                saved = (try? JSONEncoder().encode(current.plan)) ?? saved
             }
-        }
-    }
-
-    private func decode(_ data: Data) -> NavigationPlan<Route>? {
-        switch Result(catching: { try JSONDecoder().decode(NavigationPlan<Route>.self, from: data) }) {
-        case .success(let plan): plan
-        case .failure: nil
-        }
-    }
-
-    private func encode(_ plan: NavigationPlan<Route>) -> Data? {
-        switch Result(catching: { try JSONEncoder().encode(plan) }) {
-        case .success(let data): data
-        case .failure: nil
         }
     }
 }

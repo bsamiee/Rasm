@@ -16,10 +16,8 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
 
 public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public static var defaultClosedScale: CGFloat { Motion().scaleFadeFactor }
-    private static var defaultOpenDuration: TimeInterval { Motion().panelOpenDuration }
-    private static var defaultCloseDuration: TimeInterval { Motion().panelCloseDuration }
 
-    public static let standard = Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, closedScale: defaultClosedScale, curve: .easeOut)
+    public static let standard = resolved(for: .system)
 
     public static let reduced = resolved(for: .reduced)
 
@@ -30,7 +28,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
     public let closedScale: CGFloat
     public let curve: UnitCurve
 
-    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Motion().scaleFadeFactor, curve: UnitCurve = .easeOut) {
+    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Self.defaultClosedScale, curve: UnitCurve = Motion().decelerateCurve) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
         self.closeDuration = closeDuration.isFinite ? max(0, closeDuration) : 0
         self.closedScale = closedScale.positiveFinite ?? Self.defaultClosedScale
@@ -43,7 +41,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         case .reduced:
             Self(
                 openDuration: min(configuration?.openDuration ?? scale.reducedDuration, scale.reducedDuration),
-                closeDuration: min(configuration?.closeDuration ?? scale.reducedDuration, scale.reducedDuration), closedScale: 1, curve: scale.decelerateCurve)
+                closeDuration: min(configuration?.closeDuration ?? scale.reducedDuration, scale.reducedDuration), closedScale: 1, curve: configuration?.curve ?? scale.decelerateCurve)
         case .disabled: .instant
         }
     }
@@ -57,15 +55,19 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 }
 
 extension SurfaceTransitionConfiguration {
-    func sample(phase: SurfaceTransitionPhase, progress: Double) -> SurfaceTransitionSample {
+    func sample(phase: SurfaceTransitionPhase, progress: Double, from interruption: SurfaceTransitionSample? = nil) -> SurfaceTransitionSample {
+        let visible = SurfaceTransitionSample(opacity: 1, scale: 1)
+        let hidden = SurfaceTransitionSample(opacity: 0, scale: closedScale)
+        let (start, end) = phase == .opening ? (hidden, visible) : (visible, hidden)
+        let initial = interruption ?? start
         let fraction = curve.value(at: min(max(progress, 0), 1))
-        let opacity = phase == .opening ? fraction : 1 - fraction
-        return SurfaceTransitionSample(opacity: opacity, scale: closedScale.addingProduct(1 - closedScale, CGFloat(opacity)))
+        let opacity = initial.opacity.addingProduct(end.opacity - initial.opacity, fraction)
+        return SurfaceTransitionSample(opacity: min(max(opacity, 0), 1), scale: initial.scale.addingProduct(end.scale - initial.scale, CGFloat(fraction)))
     }
 }
 
 @MainActor final class SurfaceTransitionAnimator {
-    private struct Transition {
+    @MainActor private struct Transition {
         let id: UUID
         weak var window: NSWindow?
         weak var layer: CALayer?
@@ -74,127 +76,93 @@ extension SurfaceTransitionConfiguration {
         let anchorAtTop: Bool
         let final: SurfaceTransitionSample
         let onComplete: (@MainActor () -> Void)?
-        var dynamicsState: SecondOrderDynamics.State<AnimatablePair<Double, Double>>
-        var scale: CGFloat
+        var sample: SurfaceTransitionSample
+
+        func apply() {
+            layer?.apply(transform, scale: sample.scale, anchorAtTop: anchorAtTop)
+            window?.alphaValue = sample.opacity
+        }
+
+        func stop() {
+            pacer.stop()
+            layer?.apply(transform)
+        }
+
+        func finish() {
+            stop()
+            window?.alphaValue = final.opacity
+            onComplete?()
+        }
     }
 
     private var active: Transition?
 
     isolated deinit { cancel() }
 
-    func stage(_ window: NSWindow, for configuration: SurfaceTransitionConfiguration) {
-        switch active?.window {
-        case let current? where current === window: break
-        default: window.alphaValue = configuration.openDuration > 0 ? 0 : 1
-        }
+    func stage(_ window: NSWindow?, for configuration: SurfaceTransitionConfiguration) {
+        let staged = active?.window === window ? nil : window
+        staged?.alphaValue = configuration.openDuration > 0 ? 0 : 1
     }
 
     func animate(
         window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, activity: RenderActivity = .active, anchorAtTop: Bool = false,
         onComplete: (@MainActor () -> Void)? = nil
     ) {
-        let interruption = window.flatMap { window in active.flatMap { current in current.window === window ? current.dynamicsState : nil } }
+        let interruption = active?.window === window ? active?.sample : nil
         cancel()
 
         let duration = configuration.duration(for: phase)
         let final = configuration.sample(phase: phase, progress: 1)
 
-        switch (window, duration > 0 && !activity.isPaused ? window.flatMap { $0.screen ?? NSScreen.main } : nil) {
-        case (let window?, let screen?):
-            let initialSample =
-                interruption.map { previous in SurfaceTransitionSample(opacity: min(max(previous.position.first, 0), 1), scale: CGFloat(max(0.01, previous.position.second))) }
-                ?? configuration.sample(phase: phase, progress: 0)
+        switch (window, window.flatMap { $0.screen ?? NSScreen.main }) {
+        case (let window?, let screen?) where duration > 0 && !activity.isPaused:
+            let initial = interruption ?? configuration.sample(phase: phase, progress: 0)
             let start = CACurrentMediaTime()
-            let target = AnimatablePair(final.opacity, Double(final.scale))
-            let initialPosition = AnimatablePair(initialSample.opacity, Double(initialSample.scale))
-            let initialVelocity = interruption?.velocity ?? .zero
-            let dynamics = SecondOrderDynamics(frequency: max(1, 0.9 / duration), damping: 1) ?? .snappy
-            let initialState = SecondOrderDynamics.State(position: initialPosition, velocity: initialVelocity, at: start, target: target)
             let id = UUID()
             let content = window.contentView
             content?.wantsLayer = true
             let layer = content?.layer
-            let transform = layer?.transform ?? CATransform3DIdentity
-            let pacer = FramePacer { [weak self, weak window] tick in
-                switch (self, window) {
-                case (let animator?, let window?) where animator.active?.id == id:
-                    let current = animator.active?.dynamicsState ?? initialState
-                    let next = dynamics.sample(target: target, at: tick.targetTimestamp, from: current)
-                    let clampedOpacity = min(max(next.position.first, 0), 1)
-                    let clampedScale = CGFloat(max(0.01, next.position.second))
-                    animator.active?.dynamicsState = next
-                    animator.apply(SurfaceTransitionSample(opacity: clampedOpacity, scale: clampedScale), to: window)
-                    let finished = next.isAtRest || (tick.targetTimestamp - start) >= max(duration * 2.5, 0.05)
-                    switch finished ? Optional(onComplete) : nil {
-                    case let completion?:
-                        animator.cancel()
-                        window.alphaValue = min(max(final.opacity, 0), 1)
-                        completion?()
-                    case nil: break
-                    }
-                case (let animator?, nil) where animator.active?.id == id: animator.cancel()
+            let pacer = FramePacer(activity: activity) { [weak self] tick in
+                let progress = (tick.targetTimestamp - start) / duration
+                switch (self?.active?.id, self?.active?.window) {
+                case (id?, nil): self?.cancel()
+                case (id?, .some) where progress >= 1: self?.active.take()?.finish()
+                case (id?, .some):
+                    self?.active?.sample = configuration.sample(phase: phase, progress: progress, from: initial)
+                    self?.active?.apply()
                 default: break
                 }
             }
-            pacer.activity = activity
             active = Transition(
-                id: id, window: window, layer: layer, transform: transform, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete, dynamicsState: initialState,
-                scale: initialSample.scale)
-            apply(initialSample, to: window)
+                id: id, window: window, layer: layer, transform: layer?.transform ?? CATransform3DIdentity, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete,
+                sample: initial)
             pacer.attach(to: screen)
-
+            active?.apply()
         default:
             window?.alphaValue = final.opacity
             onComplete?()
         }
     }
 
-    private func apply(_ sample: SurfaceTransitionSample, to window: NSWindow) {
-        window.alphaValue = min(max(sample.opacity, 0), 1)
-        active?.scale = sample.scale
-        switch (active, active?.layer) {
-        case (let transition?, let layer?):
-            let correction = transition.anchorAtTop ? 1 - sample.scale : 0
-            let top: CGFloat = layer.isGeometryFlipped ? 0 : 1
-            let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width * correction
-            let y = (top - layer.anchorPoint.y) * layer.bounds.height * correction
-            let offset = CATransform3DTranslate(transition.transform, x, y, 0)
-            Self.applyTransform(CATransform3DScale(offset, sample.scale, sample.scale, 1), to: layer)
-        default: break
-        }
-    }
-
-    private static func applyTransform(_ transform: CATransform3D, to layer: CALayer?) {
-        switch layer {
-        case let layer?:
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.transform = transform
-            CATransaction.commit()
-        case nil: break
-        }
-    }
-
     func updateActivity(_ activity: RenderActivity) {
-        switch (active, activity) {
-        case (let transition?, .paused):
-            let window = transition.window
-            let final = transition.final
-            let completion = transition.onComplete
-            cancel()
-            window?.alphaValue = min(max(final.opacity, 0), 1)
-            completion?()
-        case (let transition?, _): transition.pacer.activity = activity
-        case (nil, _): break
+        switch activity {
+        case .paused: active.take()?.finish()
+        case .active, .throttled: active?.pacer.activity = activity
         }
     }
 
-    func cancel() {
-        switch active.take() {
-        case let transition?:
-            transition.pacer.stop()
-            Self.applyTransform(transition.transform, to: transition.layer)
-        case nil: break
-        }
+    func cancel() { active.take()?.stop() }
+}
+
+extension CALayer {
+    @MainActor fileprivate func apply(_ base: CATransform3D, scale: CGFloat = 1, anchorAtTop: Bool = false) {
+        let correction = anchorAtTop ? 1 - scale : 0
+        let top: CGFloat = isGeometryFlipped ? 0 : 1
+        let x = (0.5 - anchorPoint.x) * bounds.width * correction
+        let y = (top - anchorPoint.y) * bounds.height * correction
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        transform = CATransform3DScale(CATransform3DTranslate(base, x, y, 0), scale, scale, 1)
+        CATransaction.commit()
     }
 }

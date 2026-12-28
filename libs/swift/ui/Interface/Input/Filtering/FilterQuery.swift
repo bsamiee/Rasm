@@ -1,3 +1,4 @@
+private import Algorithms
 public import CasePaths
 public import Foundation
 public import IdentifiedCollections
@@ -85,7 +86,7 @@ public import Search
 
     var acceptsMissingValue: Bool {
         switch self {
-        case .text(let text): text.relation == .isEmpty || text.relation == .doesNotContain
+        case .text(let text): text.text.isEmpty || text.relation == .isEmpty || text.relation == .doesNotContain
         case .number(let number): number.relation == .notEqual
         case .date(let date): date.relation == .notEqual
         case .choice(let choice): choice.excludes || choice.options.isEmpty
@@ -211,7 +212,10 @@ public struct FilterQuery<FieldID: Hashable & Sendable>: Hashable, Sendable {
 
     public func predicate<Record>(over fields: some Sequence<FilterField<Record, FieldID>>, calendar: Calendar = .current, now: Date = .now) -> Predicate<Record> {
         let active = criteria.filter(\.isEnabled)
-        let clauses = active.map { criterion in fields.first { $0.id == criterion.fieldID }?.predicate(criterion.condition, calendar, now) ?? .false }
+        let requested = Set(active.lazy.map(\.fieldID))
+        let matches = fields.lazy.filter { requested.contains($0.id) }.uniqued(on: \.id).prefix(requested.count)
+        let index = IdentifiedArray(uniqueElements: matches)
+        let clauses = active.map { criterion in index[id: criterion.fieldID]?.predicate(criterion.condition, calendar, now) ?? .false }
         return switch conjunction {
         case .any where !clauses.isEmpty: Predicate(any: clauses)
         case .any, .all: Predicate(all: clauses)

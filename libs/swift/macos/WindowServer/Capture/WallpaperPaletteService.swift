@@ -7,7 +7,6 @@ internal import Encoding
 internal import Foundation
 internal import ImageIO
 internal import MemberwiseInit
-internal import Privacy
 public import Rendering
 internal import Synchronization
 internal import Tagged
@@ -43,28 +42,26 @@ internal import Tagged
         self.init(
             currentInstant: { .now },
             read: { display throws(WindowServerError) in
-                let pictured: ImagePalette? =
+                let pictured: Result<ImagePalette?, RenderingError> =
                     switch await Self.picture(on: display) {
                     case let file? where Self.isStill(file):
-                        switch await Result(catching: { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, queue: capture.imagingQueue) }) {
-                        case .success(let palette): palette
-                        case .failure: nil
-                        }
-                    case .some, nil: nil
+                        await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, queue: capture.imagingQueue) }
+                    case .some, nil: .success(nil)
                     }
-                switch (pictured, Permission.screenCapture.missing) {
-                case (let palette?, _): return (nil, palette)
-                case (nil, let missing?): throw WindowServerError.privacy(missing)
-                case (nil, nil):
-                    let shot = try await capture.captureWallpaper(over: display?.bounds ?? Display.ID.main.bounds)
-                    let palette: ImagePalette? =
-                        switch shot {
-                        case let shot?:
-                            try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: capture.imagingQueue?.ciContext) }
-                        case nil: nil
-                        }
-                    return (shot?.windowID, palette)
+                switch pictured {
+                case .success(let palette?): return (nil, palette)
+                case .failure(.cancelled): throw .cancelled
+                case .success(nil), .failure: try WindowServerError.checkCancellation()
                 }
+                try await capture.turns.requireAccess()
+                let shot = try await capture.captureWallpaper(over: display?.bounds ?? Display.ID.main.bounds)
+                let palette: ImagePalette? =
+                    switch shot {
+                    case let shot?:
+                        try await WindowServerError.catching { try await ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: capture.imagingQueue?.ciContext) }
+                    case nil: nil
+                    }
+                return (shot?.windowID, palette)
             })
     }
 
@@ -104,9 +101,10 @@ internal import Tagged
             switch change {
             case .activeSpaceChanged: true
             case .window(let id, .created), .window(let id, .shown), .window(let id, .titleChanged), .window(let id, .addedToSpace):
-                state.withLock(\.isRequested) && (try? connection.window(id: id, reading: .title))?.wallpaperRank != nil
-            case .window(let id, .destroyed), .window(let id, .hidden), .window(let id, .removedFromSpace): state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
-            case .window(_, .moved), .window(_, .resized), .window(_, .reordered), .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: false
+                state.withLock(\.isRequested) && (try? connection.window(id: id, reading: []))?.isWallpaper == true
+            case .window(let id, .destroyed), .window(let id, .hidden), .window(let id, .removedFromSpace), .window(let id, .moved), .window(let id, .resized), .window(let id, .reordered):
+                state.withLock { held in held.samples.values.contains { sample in sample.windowID == id } }
+            case .application, .frontmostApplicationChanged, .missionControlChanged, .secureInputChanged: false
             }
         switch isOutdated {
         case true: invalidate()
@@ -128,29 +126,23 @@ extension ImagePalette.Swatch {
 
 extension CaptureService {
     @concurrent public func captureWallpaper(over area: CGRect? = nil) async throws(WindowServerError) -> CapturedWindowFrame? {
-        let windows = try connection.windows(reading: .title)
-        let ranked = windows.compactMap { window -> (record: WindowRecord, rank: Int, area: CGFloat)? in
+        let windows = try connection.windows(reading: [])
+        let ranked = windows.lazy.filter(\.isWallpaper).compactMap { window -> (record: WindowRecord, rank: (Int, Int, CGFloat))? in
             let shared = area.map(window.bounds.intersection) ?? window.bounds
-            return shared.isFiniteNonEmpty ? window.wallpaperRank.map { rank in (window, rank, shared.width * shared.height) } : nil
+            return shared.isFiniteNonEmpty ? (window, (window.isOrderedIn ? 1 : 0, window.tags.contains(.desktopPicture) ? 1 : 0, shared.width * shared.height)) : nil
         }
-        let wallpaper = ranked.max { lhs, rhs in (lhs.rank, lhs.record.isOrderedIn ? 1 : 0, lhs.area) < (rhs.rank, rhs.record.isOrderedIn ? 1 : 0, rhs.area) }?.record
-        return switch wallpaper {
+        return switch ranked.max(by: { lhs, rhs in lhs.rank < rhs.rank })?.record {
         case let window?:
             try await captureWindow(
-                window.id, region: area.map(window.bounds.intersection), options: CaptureOptions(scale: 1), catalog: Catalog(windows: windows, screen: nil), ownerPID: window.ownerPID)
+                window.id, region: area.map(window.bounds.intersection), options: CaptureOptions(scale: 1), catalog: Catalog(windows: windows), ownerPID: window.ownerPID)
         case nil: nil
         }
     }
 }
 
 extension WindowRecord {
-    fileprivate var wallpaperRank: Int? {
+    fileprivate var isWallpaper: Bool {
         let desktopLevel = CGWindowLevelForKey(.desktopWindow)
-        return switch self {
-        case _ where tags.contains(.desktopPicture): 2
-        case _ where title?.hasPrefix("Wallpaper") == true || title == "Desktop Picture": 1
-        case _ where level == desktopLevel || level == desktopLevel + 1: 0
-        default: nil
-        }
+        return tags.contains(.desktopPicture) || level == desktopLevel || level == desktopLevel + 1
     }
 }

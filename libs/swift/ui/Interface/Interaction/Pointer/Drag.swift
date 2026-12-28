@@ -8,7 +8,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Drag: Equatable, Sendable {
-    public enum Phase: Equatable, Hashable, Sendable {
+    public enum Phase: Hashable, Sendable {
         case idle
         case pending
         case active
@@ -16,7 +16,7 @@ public struct Drag: Equatable, Sendable {
         case cancelled
     }
 
-    public enum AxisLock: Equatable, Hashable, Sendable {
+    public enum AxisLock: Hashable, Sendable {
         case free
         case horizontal
         case vertical
@@ -178,13 +178,9 @@ public struct Drag: Equatable, Sendable {
     }
 
     private func resolveAxis(movement: CGVector, distance: CGFloat) -> Axis? {
-        switch (lockedAxis, configuration.axisLock) {
-        case (let axis?, _): axis
-        case (nil, .free): nil
-        case (nil, .horizontal): .horizontal
-        case (nil, .vertical): .vertical
-        case (nil, .dominant(let threshold)) where distance > 0 && distance >= (threshold.isFinite ? max(0, threshold) : 0): abs(movement.dx) >= abs(movement.dy) ? .horizontal : .vertical
-        case (nil, .dominant): nil
+        switch configuration.axisLock {
+        case .dominant(let threshold) where lockedAxis == nil && distance > 0 && distance >= (threshold.nonnegativeFinite ?? 0): abs(movement.dx) >= abs(movement.dy) ? .horizontal : .vertical
+        case .free, .horizontal, .vertical, .dominant: lockedAxis
         }
     }
 
@@ -251,11 +247,7 @@ extension Drag {
                             default: return false
                             }
                         }
-                        switch drag.receive(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags))) {
-                        case let transition?: onTransition(transition, nil)
-                        case nil: break
-                        }
-                        return true
+                        return dispatch(.began(location: point, timestamp: event.timestamp, modifiers: EventModifiers(appKitFlags: event.modifierFlags)))
                     case .some: return false
                     }
                 } ?? false
@@ -267,17 +259,7 @@ extension Drag {
             switch (capture, capture?.view, capture?.window) {
             case (let capture?, let view?, let window?) where window === event.window && window === (unsafe view.window):
                 let update = Event(event, for: drag.configuration.button, location: point(for: event, in: view, mode: capture.coordinateMode), since: startTimestamp, mouseNumber: capture.mouseNumber)
-                return update.flatMap { drag.receive($0) }.map { transition in
-                    let reason: ReleaseReason? =
-                        switch transition.phase {
-                        case .ended: .ended
-                        case .cancelled: .cancelled
-                        case .active, .idle, .pending: nil
-                        }
-                    reason.map { _ in teardown() }
-                    capture.onTransition(transition, reason)
-                    return true
-                } ?? false
+                return update.map { dispatch($0) } ?? false
             default: return false
             }
         }
@@ -292,23 +274,22 @@ extension Drag {
             return point.flatMap { candidate in candidate.isFinite ? candidate : nil }
         }
 
-        public func cancel(reason: ReleaseReason = .cancelled) {
-            switch capture {
-            case let capture?:
-                let transition = drag.receive(.cancelled)
-                teardown()
-                switch transition {
-                case let transition?: capture.onTransition(transition, reason)
-                case nil: break
-                }
-            case nil: break
-            }
-        }
+        public func cancel(reason: ReleaseReason = .cancelled) { dispatch(.cancelled, cancellation: reason) }
 
-        private func teardown() {
-            capture = nil
-            interruption = nil
-            drag.reset()
+        @discardableResult private func dispatch(_ event: Event, cancellation: ReleaseReason = .cancelled) -> Bool {
+            switch (capture, drag.receive(event)) {
+            case (let active?, let transition?):
+                switch transition.phase {
+                case .ended, .cancelled:
+                    capture = nil
+                    interruption = nil
+                    drag.reset()
+                    active.onTransition(transition, transition.phase == .ended ? .ended : cancellation)
+                case .active, .idle, .pending: active.onTransition(transition, nil)
+                }
+                return true
+            default: return false
+            }
         }
     }
 }
@@ -323,12 +304,7 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
         isolated deinit { activeChannel?.update(nil, from: source) }
 
         func receive(_ contact: Contact, isLast: Bool, configuration: Drag.Configuration, isLocal: Bool, channel: SurfaceInteractionChannel?, onTransition: @MainActor (Drag.Transition) -> Void) {
-            func emit(_ event: Drag.Event) {
-                switch drag.receive(event, hasRecognized: true) {
-                case let transition?: report(transition, at: contact.localLocation, channel: channel, onTransition: onTransition)
-                case nil: ()
-                }
-            }
+            func emit(_ event: Drag.Event) { report(drag.receive(event, hasRecognized: true), at: contact.localLocation, channel: channel, onTransition: onTransition) }
             switch drag.phase {
             case .idle, .cancelled, .ended:
                 drag = Drag(configuration: configuration)
@@ -346,26 +322,27 @@ private struct PointerDragModifier<Space: CoordinateSpaceProtocol>: ViewModifier
         func cancel(onTransition: @MainActor (Drag.Transition) -> Void) {
             let transition = drag.receive(.cancelled)
             drag.reset()
-            switch transition {
-            case let transition?: report(transition, at: nil, channel: nil, onTransition: onTransition)
-            case nil: ()
-            }
+            report(transition, at: nil, channel: nil, onTransition: onTransition)
         }
 
-        private func report(_ transition: Drag.Transition, at location: CGPoint?, channel: SurfaceInteractionChannel?, onTransition: @MainActor (Drag.Transition) -> Void) {
-            let contribution: SurfaceInteraction? =
-                switch (transition.phase, transition.sample, location) {
-                case (.active, let sample?, let location?): SurfaceInteraction(phase: .dragging, normalizedLocation: location.normalized(in: boundsSize), velocity: sample.velocity)
-                default: nil
+        private func report(_ transition: Drag.Transition?, at location: CGPoint?, channel: SurfaceInteractionChannel?, onTransition: @MainActor (Drag.Transition) -> Void) {
+            switch transition {
+            case let transition?:
+                let contribution: SurfaceInteraction? =
+                    switch (transition.phase, transition.sample, location) {
+                    case (.active, let sample?, let location?): SurfaceInteraction(phase: .dragging, normalizedLocation: location.normalized(in: boundsSize), velocity: sample.velocity)
+                    default: nil
+                    }
+                let destination = contribution == nil ? nil : channel
+                switch activeChannel {
+                case let previous? where previous !== destination: previous.update(nil, from: source)
+                case .some, nil: ()
                 }
-            let destination = contribution == nil ? nil : channel
-            switch activeChannel {
-            case let previous? where previous !== destination: previous.update(nil, from: source)
-            case .some, nil: ()
+                activeChannel = destination
+                destination?.update(contribution, from: source)
+                onTransition(transition)
+            case nil: break
             }
-            activeChannel = destination
-            destination?.update(contribution, from: source)
-            onTransition(transition)
         }
     }
 

@@ -29,7 +29,7 @@ public struct ShardTransition: Equatable, Sendable {
             let (source, destination, output) = (pair.source, pair.destination, pair.output)
             let device = graph.commandQueue.device
             try RenderingError.require(self.device === device, .sameDevice)
-            let overlaps = ([source] + [destination].compactMap { $0 }).contains { StorageIdentity.overlaps($0, output) }
+            let overlaps = StorageIdentity.overlaps(source, output) || destination.map { StorageIdentity.overlaps($0, output) } == true
             let target = try overlaps ? graph.effectTexture(like: output, label: "Shatter.Picture") : output
             switch (pair.progress, pieces.isEmpty) {
             case (0, _), (1, _), (_, true):
@@ -123,7 +123,7 @@ public struct ShardTransition: Equatable, Sendable {
         let renderer = try Renderer.shared(for: device)
         _ = try await renderer.run([placement], bundle: EffectLibrary.bundle)
         let draws = (0..<count).map { index in unsafe UnsafeRawPointer(points.contents()).load(fromByteOffset: index * MemoryLayout<SIMD4<Float>>.stride, as: SIMD4<Float>.self) }.filter { $0.x >= 0 }
-            .uniqued(on: { SIMD2($0.x, $0.y) })
+            .uniqued(on: \.lowHalf)
         return Prepared(settings: self, device: device, pieces: broken(draws))
     }
 
@@ -152,7 +152,7 @@ public struct ShardTransition: Equatable, Sendable {
     private func broken(_ draws: [SIMD4<Float>]) -> [Prepared.Piece] {
         let center = SIMD2(Double(transitionProgress(impact.x)), Double(transitionProgress(impact.y)))
         let sites = draws.map { point in
-            let ray = SIMD2(Double(point.x), Double(point.y)) - center
+            let ray = SIMD2<Double>(point.lowHalf) - center
             return center + ray * (1 - concentration * (1 - min(1, hypot(ray.x, ray.y))))
         }
         let boundary: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)]
@@ -160,8 +160,8 @@ public struct ShardTransition: Equatable, Sendable {
             let polygon = sites.enumerated().reduce(boundary) { held, candidate in candidate.offset == index ? held : Self.clip(held, on: site, awayFrom: candidate.element) }
             let moments = chain(polygon, polygon.prefix(1)).adjacentPairs().reduce(SIMD3<Double>.zero) { total, edge in
                 let (start, end) = edge
-                let weight = start.x * end.y - start.y * end.x
-                return total + SIMD3((start.x + end.x) * weight, (start.y + end.y) * weight, 3 * weight)
+                let weight = simd_cross(start, end).z
+                return total + SIMD3((start + end) * weight, 3 * weight)
             }
             let pivot = SIMD2<Float>(moments.z > 0 ? SIMD2(moments.x, moments.y) / moments.z : site)
             let travel = site - center
@@ -179,8 +179,8 @@ public struct ShardTransition: Equatable, Sendable {
     }
 
     private func shard(_ piece: Prepared.Piece, scale: SIMD2<Float>, side: Float) -> (shard: shader_shard, pose: shader_shard_pose) {
-        let corners: [SIMD2<Float>] = piece.outline.map { (point: SIMD2<Float>) -> SIMD2<Float> in (point - 0.5) * scale }
         let home = (piece.center - 0.5) * scale
+        let outline = piece.outline.map { point in (point - 0.5) * scale - home }
         let left: Float = 1 - piece.delay
         let angle = Float(spin.radians)
         let turn: Float = piece.spin * (angle.isFinite ? angle : 0) / left
@@ -188,31 +188,30 @@ public struct ShardTransition: Equatable, Sendable {
         let weight = Float(gravity)
         let pull: Float = weight.isFinite ? max(0, weight) : 0
         var shard = shader_shard()
-        let outline = Data(elements: corners.map { (corner: SIMD2<Float>) -> SIMD2<Float> in corner - home })
-        withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: outline) }
+        withUnsafeMutableBytes(of: &shard.outline) { bytes in outline.withUnsafeBytes { source in unsafe bytes.copyMemory(from: source) } }
         shard.home = home
-        shard.radius = corners.map { (corner: SIMD2<Float>) -> Float in simd_distance(corner, home) }.max() ?? 0
+        shard.radius = outline.lazy.map { simd_length($0) }.max() ?? 0
         shard.release = piece.delay
         shard.fall = 2 * pull / (side * left * left)
-        shard.corners = UInt32(corners.count)
+        shard.corners = UInt32(outline.count)
         shard.rim = piece.rim
-        var pose = shader_shard_pose()
-        pose.position = packed_float3(x: home.x, y: home.y, z: 0)
-        pose.velocity = packed_float3(x: velocity.x, y: velocity.y, z: 0)
-        pose.spin = packed_float3(x: 0, y: max(0, tilt) * turn, z: turn)
-        pose.attitude = SIMD4(0, 0, 0, 1)
+        let pose = shader_shard_pose(position: .init(SIMD3(home, 0)), velocity: .init(SIMD3(velocity, 0)), spin: .init(x: 0, y: max(0, tilt) * turn, z: turn), attitude: SIMD4(0, 0, 0, 1))
         return (shard, pose)
     }
 
     private static func clip(_ vertices: [SIMD2<Double>], on site: SIMD2<Double>, awayFrom neighbor: SIMD2<Double>) -> [SIMD2<Double>] {
         let normal = neighbor - site
         let center = (site + neighbor) / 2
-        let distances = chain(vertices, vertices.prefix(1)).lazy.map { point in (point, simd_dot(point - center, normal)) }
+        let distances = chain(vertices, vertices.prefix(1)).map { point in (point: point, distance: simd_dot(point - center, normal)) }
         return distances.adjacentPairs().flatMap { first, second -> [SIMD2<Double>] in
-            let (start, a) = first
-            let (end, b) = second
-            let crossing = (a <= 0) != (b <= 0) ? start + (end - start) * (a / (a - b)) : nil
-            return [crossing, b <= 0 ? end : nil].compactMap(\.self)
+            let (a, b) = (first.distance, second.distance)
+            let crossing = { first.point + (second.point - first.point) * (a / (a - b)) }
+            switch (a, b) {
+            case (..<0, _) where b > 0: return [crossing()]
+            case (_, ..<0) where a > 0: return [crossing(), second.point]
+            case (_, ...0): return [second.point]
+            default: return []
+            }
         }
     }
 }

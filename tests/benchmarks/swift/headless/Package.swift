@@ -8,7 +8,7 @@ let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relati
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 let suites: [(name: String, products: [String], resources: [Resource], exclude: [String])] = [
-    ("AppearanceBenchmarks", ["Color"], [], []), ("ConcurrencyRPCBenchmarks", ["Concurrency", "JSONRPC"], [], []),
+    ("AppearanceBenchmarks", ["Color"], [], []), ("ConcurrencyRPCBenchmarks", ["Concurrency", "Files", "JSONRPC"], [], []),
     ("DataBenchmarks", ["Containers", "Encoding", "Search"], [.copy("Fixtures/session.jsonl")], ["Fixtures/record-session.sh"]), ("InterfaceBenchmarks", ["Canvas", "Interface"], [], []),
     ("WindowLayoutBenchmarks", ["Desktop"], [], [])
 ]

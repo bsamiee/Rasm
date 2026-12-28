@@ -9,7 +9,7 @@ Behavior that is an engine's answer (a query, a migration, a protocol exchange) 
 - `testcontainers-modules` images default to the module's pinned tag or `latest`, and `ImageExt::with_tag` sets the release production runs
 - Code driving an engine itself (a Docker client, a supervisor) starts it through its own driver, as testcontainers would test a second client
 - Servers `<crate>` builds take a listener from `TcpListener::bind(("127.0.0.1", 0))` whole, as a port read and bound again races other tests
-- Tests join the server, its shutdown completed by the client, and a real client at `local_addr()` under one `timeout`, then compare answers once
+- Connect a real client to `local_addr()`, drive the exchange, signal shutdown, and join the server under a deadline. Preserve both the exchange failure and the server's exit result
 
 Docker hosts resolve from the first source set, and a Docker context sets none:
 - `testcontainers` reads `tc.host`, `DOCKER_HOST`, `docker.host`, then known socket paths, its properties file under feature `properties-config`
@@ -17,9 +17,9 @@ Docker hosts resolve from the first source set, and a Docker context sets none:
 - Engines publishing ports at an address their socket does not name take `TESTCONTAINERS_HOST_OVERRIDE=<host>`
 
 Cases against a real service share its daemon with every other run:
-- Objects a case creates (a database, a bucket, a container, a unit) take a name from `NEXTEST_TEST_NAME` mapped into the engine's identifier grammar
-- Names past the engine's length limit end in a hash of the whole name, as truncation (PostgreSQL at 63 bytes) merges 2 tests into one object
-- Cases reading every object on a daemon refuse to start while foreign objects exist, and run alone through `threads-required`
+- Scope created objects to the run's namespace. Form readable names from the case name and a run identifier, then map them into the engine's identifier grammar
+- Reserve space within a length limit for a digest of the full name. A shared prefix can otherwise collide after truncation
+- Cases reading all objects use their own engine instance. `threads-required` schedules work inside one nextest invocation and leaves other invocations independent
 
 ## [02]-[WIRE_DOUBLES]
 
@@ -56,9 +56,8 @@ async fn advertised_quota_in_a_decimal_unit_is_refused_by_its_unit() -> Result<(
 
 `tokio_test::io::Builder` scripts a byte peer for a protocol with no server crate:
 - Steps run in order, a write differing from its step panics naming the mock, and a read or write step left unrun panics at drop
-- Cases ending before their script runs out (a deadline, a refusal) take a `duplex` peer in its place
+- Use `build_with_handle` to supply more scripted reads after a specific poll. Use `duplex` when the peer's behavior depends on what it reads or the script may stop early
 - `wait` sleeps on tokio's clock, and a paused test moves past it at once
-- Peers answering by rule from what they read take a double over `tokio::io::duplex`, as a `Builder` script runs one fixed sequence
 
 ## [03]-[FAKES]
 
@@ -120,13 +119,13 @@ async fn silent_peer_is_refused_at_the_deadline() {
 
 `line` reads one line under a deadline and a byte limit, and `Instant` is `tokio::time::Instant`:
 - `start_paused = true` fails to compile under `flavor = "multi_thread"`, and needs tokio's `test-util` feature
-- Paused time jumps to the next timer once every task idles, and `timeout` and `sleep` finish at once with `elapsed()` equal to the deadline
-- Use `tokio::time::advance(<step>)` for checks between deadlines. Await the timed task before checking its effects
+- Paused time auto-advances to the next timer when all tasks are idle. Await the timed operation with auto-advance to let timers fire in order
+- Use `tokio::time::advance(<step>)` to jump the clock, for example to model a stall. The jump can make multiple timers ready together, and the runtime may still need to poll tasks before their effects become visible
 - Absence holds exactly: a `timeout` on a channel that never answers ends once every task idles, and the test asserts nothing arrived
 - Peers under a paused clock are in memory (`duplex`, `Builder`), as answers from a real socket or child process lose to a timer the clock jumps to
 - `std::time::Instant` and `SystemTime` keep real time, and a running `spawn_blocking` task holds the paused clock still
 - Doubles holding a call open signal entry and await release on `tokio::sync::Notify`, `Semaphore`, or `oneshot`, and tests order tasks with no sleep
-- `futures::FutureExt::now_or_never` polls a future once, for a test that a step completes with no wait
+- `futures::FutureExt::now_or_never` polls a future once for a readiness claim. A pending owned future is dropped, so retain the future for a wakeup claim
 
 ## [05]-[EVENTS]
 

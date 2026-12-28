@@ -25,7 +25,7 @@ enum HoverWarmth: Equatable, Sendable {
     func dwell(_ dwell: HoverDwell, at now: ContinuousClock.Instant) -> HoverDwell {
         switch self {
         case .cooling(let end) where now >= end: dwell
-        case .open, .cooling: HoverDwell(enterDelay: .zero, exitDelay: dwell.exitDelay)
+        case .open, .cooling: HoverDwell(exitDelay: dwell.exitDelay)
         case .cold: dwell
         }
     }
@@ -44,7 +44,7 @@ enum HoverWarmth: Equatable, Sendable {
     }
 
     public var grace: Duration
-    fileprivate var warmth = HoverWarmth.cold
+    private var warmth = HoverWarmth.cold
 
     public init(grace: Duration = .milliseconds(400)) { self.grace = grace }
 

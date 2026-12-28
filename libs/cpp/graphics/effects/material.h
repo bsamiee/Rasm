@@ -18,6 +18,13 @@ typedef struct shader_finish_light {
     simd_float4 color;
 } shader_finish_light;
 
+typedef enum shader_tile_map : uint32_t {
+    shader_tile_map_color = 0U,
+    shader_tile_map_opaque = 1U,
+    shader_tile_map_encoded_normal = 2U,
+    shader_tile_map_signed_normal = 3U
+} shader_tile_map;
+
 typedef struct shader_world_texture {
     simd_float4 origin;
     float tile;

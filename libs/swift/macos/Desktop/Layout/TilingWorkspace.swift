@@ -117,7 +117,10 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
 
     public func cyclingStack(containing id: WindowID, offset: Int) -> Self {
         root?.stack(holding: id).flatMap { stack in
-            stack.active.flatMap(stack.members.firstIndex(of:)).map { index in focusing(stack.members[((index + offset) % stack.members.count + stack.members.count) % stack.members.count]) }
+            stack.active.flatMap(stack.members.firstIndex(of:)).map { index in
+                let count = stack.members.count
+                return focusing(stack.members[(index + offset % count + count) % count])
+            }
         } ?? self
     }
 

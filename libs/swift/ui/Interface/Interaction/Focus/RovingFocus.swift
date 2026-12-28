@@ -4,12 +4,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RovingBoundary: Equatable, Hashable, Sendable {
+public enum RovingBoundary: Hashable, Sendable {
     case clamp
     case wrap
 }
 
-public enum RovingDelta: Equatable, Hashable, Sendable {
+public enum RovingDelta: Hashable, Sendable {
     case up
     case down
     case left
@@ -73,9 +73,15 @@ public enum RovingFocus: Sendable {
 
     // --- [ONE_DIMENSIONAL]
 
-    public static func step<ID: Equatable>(in eligible: [ID], current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
-        let origin = current.flatMap { eligible.firstIndex(of: $0) }
-        return origin.map { origin in eligible[index(advancing: origin, count: eligible.count, by: offset, boundary: boundary)] } ?? (offset < 0 ? eligible.last : eligible.first)
+    public static func step<ID: Equatable>(in eligible: some RandomAccessCollection<ID>, current: ID?, offset: Int, boundary: RovingBoundary = .clamp) -> ID? {
+        switch current.flatMap(eligible.firstIndex(of:)) {
+        case let origin?:
+            let start = eligible.distance(from: eligible.startIndex, to: origin)
+            let destination = index(advancing: start, count: eligible.count, by: offset, boundary: boundary)
+            return eligible[eligible.index(eligible.startIndex, offsetBy: destination)]
+        case nil where offset < 0: return eligible.last
+        case nil: return eligible.first
+        }
     }
 
     public static func reconcile<ID: Hashable>(in eligible: [ID], current: ID?, previousOrder: [ID] = []) -> ID? {

@@ -6,7 +6,7 @@ private import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SystemSymbol: Hashable, Sendable {
-    private static let known = Mutex<[String: Bool]>([:])
+    private static let known = Mutex<Set<String>>([])
 
     public let name: String
     public let variableValue: Double?
@@ -21,23 +21,14 @@ public struct SystemSymbol: Hashable, Sendable {
     public var spokenName: String? { image?.accessibilityDescription }
 
     public var isAvailable: Bool {
-        Self.known.withLock { known in
-            let isAvailable = known[name] ?? (NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
-            known[name] = isAvailable
-            return isAvailable
-        }
+        Self.known.withLock { $0.contains(name) } || NSImage(systemSymbolName: name, accessibilityDescription: nil).map { _ in Self.known.withLock { $0.insert(name) } } != nil
     }
 
     var image: NSImage? {
         variableValue.flatMap { NSImage(systemSymbolName: name, variableValue: $0, accessibilityDescription: nil) } ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
 
-    var resolved: Artwork {
-        switch fallback {
-        case let fallback? where !isAvailable: .image(Image(fallback))
-        case .some, nil: .symbol(isAvailable ? self : Self("questionmark.square.dashed"))
-        }
-    }
+    var resolved: Artwork { isAvailable ? .symbol(self) : fallback.map { .image(Image($0)) } ?? .symbol(Self("questionmark.square.dashed")) }
 }
 
 public enum Artwork: Equatable, Sendable {

@@ -72,11 +72,9 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
 
     public var body: some View {
         Group {
-            switch (layout, prefersStackedText) {
-            case (.vertical(let placement), false): timeline(timePlacement: placement)
-            case (.vertical, true): timeline(timePlacement: .below)
-            case (.horizontal, true): timeline(timePlacement: .below)
-            case (.horizontal, false):
+            switch prefersStackedText ? StepProgressLayout.vertical() : layout {
+            case .vertical(let placement): timeline(timePlacement: placement)
+            case .horizontal:
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 0) { ForEach(steps.enumerated(), id: \.element.id) { offset, step in column(step, offset: offset) } }
                     markers
@@ -90,10 +88,11 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
         VStack(spacing: theme.spacing.xs) {
             HStack(spacing: metrics.connectorGap ?? theme.spacing.xs) {
                 ForEach(steps.enumerated(), id: \.element.id) { offset, step in
+                    let state = status(step)
                     offset == 0
                         ? nil
                         : Rectangle().fill(theme.colors[connection(at: offset - 1)]).frame(minWidth: theme.spacing.sm, maxWidth: .infinity).frame(height: connectorThickness).accessibilityHidden(true)
-                    mark(status(step), for: step).accessibilityHidden(false).accessibilityRepresentation { content(step).accessibilityValue(readout(of: status(step), at: offset)) }
+                    mark(state, for: step).accessibilityHidden(false).accessibilityRepresentation { content(step).accessibilityValue(readout(of: state, at: offset)) }
                 }
             }
             steps.first { status($0) == .current }.map { content($0).font(theme.typography.caption).accessibilityHidden(true) }
@@ -107,20 +106,17 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     private func row(_ step: Steps.Element, timePlacement: StepTimePlacement, offset: Int) -> some View {
         let state = status(step)
         let (spacing, inset) = (theme.spacing.item, theme.spacing.xs)
-        let timeWidth: CGFloat? =
+        let stacked = AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs))
+        let (layout, timeWidth, stampWidth, stampAlignment): (AnyLayout, CGFloat?, CGFloat?, Alignment) =
             switch timePlacement {
-            case .leading(let width) where width.isFinite && width > 0: width
-            case .leading, .below, .inline: nil
+            case .inline: (AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm)), nil, .infinity, .trailing)
+            case .leading(let width): (stacked, width.positiveFinite, nil, .leading)
+            case .below: (stacked, nil, nil, .leading)
             }
 
         return HStack(alignment: .top, spacing: spacing) {
             timeWidth.map { width in ZStack { stamp(step) }.frame(width: width, alignment: .trailing) }
             mark(state, for: step)
-            let (layout, stampWidth, stampAlignment): (AnyLayout, CGFloat?, Alignment) =
-                switch timePlacement {
-                case .inline: (AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm)), .infinity, .trailing)
-                case .leading, .below: (AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs)), nil, .leading)
-                }
             layout {
                 content(step)
                 timeWidth == nil ? stamp(step)?.frame(maxWidth: stampWidth, alignment: stampAlignment) : nil

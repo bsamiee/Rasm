@@ -12,7 +12,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { main } from '@rasm/process/main.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
+import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema, Stream } from 'effect';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -43,20 +43,23 @@ main()(
                 const [path, { identifier }, toolSpecs, { identify, logs }] = yield* Effect.all([Path.Path, Cli, Applications.toolSpecs, AdobeInstallation]);
                 const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools] });
                 const plugins = yield* makeLinkedPlugins(links, identifier);
-                const pluginTools = Upstream.peers(links.changes, {
-                    label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
-                    events: ({ client }) => client.events(),
-                });
+                const pluginTools = Stream.unwrap(Effect.map(Applications.bind, (bind) => {
+                    const attach = Function.memoize((source: Upstream<UxpPeer>) => bind(source, plugins.owner(source.peer)));
+                    return Upstream.peers(links.changes, {
+                        label: ({ identity }: Effect.Success<typeof links.current>[number]) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`,
+                        events: ({ client }) => client.events(),
+                    }).pipe(Stream.map(Array.map(attach)));
+                }));
                 const upstreams = Layer.unwrap(Effect.map(Applications.route, (route) => Upstream.layer([pluginTools, ApplicationMcpServers.upstreams], { route })));
                 const automation = AutomationToolkit.layer({
                     identify,
                     descriptions: {
                         applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
                         view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
-                        diagnostics: 'an Adobe application adds its UXP log lines',
+                        diagnostics: 'an Adobe application adds UXP log lines from its release folder to native process diagnostics',
                     },
                     script: {
-                        description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,
+                        description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or via a supported script command as InDesign UXP, Acrobat JavaScript, or ExtendScript. Failures include the body line when available. Discovery, compilation and execution share the within budget. When delivery is uncertain, inspect the target before repeating a change. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs.`,
                         run: yield* makeScriptRunner(plugins),
                     },
                     render: Effect.fnUntraced(function* (application, id) {
@@ -65,10 +68,16 @@ main()(
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
                     logFolders: (application) => Effect.map(logs(application), Option.toArray),
-                    source: (application) =>
+                    source: (application, watched) =>
                         Effect.map(
-                            plugins.find(application, InterfaceRpcs),
-                            Option.map(({ client }) => ({ describe: (payload) => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)), operate: client.operate })),
+                            plugins.lookup({ application, watched }, InterfaceRpcs),
+                            ({ peer }) => Option.map(peer, ({ identity, client }) => {
+                                const owner = plugins.owner(identity, watched.instance);
+                                return {
+                                    describe: (payload) => Effect.andThen(owner, () => Effect.map(Effect.all([client.describe(payload), toolSpecs(application)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools))),
+                                    operate: (payload) => Effect.andThen(owner, () => client.operate(payload)),
+                                };
+                            }),
                         ),
                 });
                 return Layer.merge(upstreams, Declarations.resources).pipe(Layer.provideMerge(automation));

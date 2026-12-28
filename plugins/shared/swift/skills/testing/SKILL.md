@@ -199,7 +199,7 @@ State machines take a list of events and compare the state after each in one exp
 ```
 
 - Expectations standing between events all fail after the first wrong state, and none shows which event led there
-- Effects of each step compare as `zip(states, events).map { $0.next(on: $1).effects } == [[.schedule], [.cancel], []]`, an event with none included
+- For `(state: Self, effects: [Effect])`, scan once. Compare all states and every step’s effects after the seed, including empty lists
 - `arguments: State.allCases, Event.allCases` runs every pair, for a rule every pair keeps (a closed state accepts no event)
 
 ## [05]-[COUNTS]
@@ -220,7 +220,7 @@ Functions taking a closure let a test count its calls and hold an algorithm to i
 
 - Sizes lie far apart, as a linear search passes a bound tested at 10 elements alone
 - Bounds come from the algorithm (one probe per halving), where a count copied from a run fails on each harmless change
-- Copies show in the same way: a key type with a counting `==` or `hash(into:)` counts what a collection does to it
+- Count calls to a key’s `==` and `hash(into:)` to measure comparisons and hashes
 
 ## [06]-[ASYNC]
 
@@ -228,16 +228,28 @@ Streams a test fills and finishes fix what asynchronous code reads and in which 
 
 ```swift
 @Test func cancellationClosesTheSource() async {
-    let closed = Mutex(false), (source, feed) = AsyncStream<Int>.makeStream()
-    feed.onTermination = { _ in closed.withLock { $0 = true } }
-    let reader = Task.immediate { await latest(of: source) }
+    let closed = Mutex(false), (started, start) = AsyncStream<Void>.makeStream()
+    let pending = AsyncStream<Int>.makeStream().stream
+    let source = AsyncStream<Int>(unfolding: {
+        start.yield()
+        return await pending.first { _ in true }
+    }, onCancel: { closed.withLock { $0 = true } })
+    let reader = Task {
+        defer { start.finish() }
+        return await latest(of: source)
+    }
+    let registered = await started.contains { _ in true }
     reader.cancel()
-    #expect(await reader.value == nil)
+    let result = await reader.value
+    #expect(registered)
+    #expect(result == nil)
     #expect(closed.withLock(\.self) == true)
 }
 ```
 
-- `Task.immediate { }` in a nonisolated test runs its body to the first suspension before returning, which registers one sleep or one `next()`
+- On a compatible executor, `Task.immediate` runs to the first actual suspension. An executor hop can precede registration
+- When cancellation must follow registration, wait for the dependency to report that it registered the operation
+- An unfolding stream installs its cancellation handler before invoking the producer, so the producer can report that ordering
 - `AsyncStream` buffers from its creation, so a test yields and finishes its source first, then compares the whole output, absent values included
 - `AsyncStream<Never>.makeStream().stream` stands for a dependency that never answers, as reading it ends on cancellation alone
 - Cancellation also arrives before a task starts, which `group.cancelAll()` ahead of `group.addTask` arranges, and after it finished
@@ -245,10 +257,10 @@ Streams a test fills and finishes fix what asynchronous code reads and in which 
 - `withObservationTracking(_:onChange:)` calls `onChange` once and before the write, which proves what a read depends on and never its new value
 - `confirmation(expectedCount: 3) { seen in visit(tree) { _ in seen() } }` counts callbacks made before its body returns
 - Callbacks arriving later yield into an `AsyncStream` a test reads, as a continuation nobody resumes outlasts cancellation and `.timeLimit`
-- `weak let reference = owner` beside a cleared `owner` proves no task or stream captured it, through `#expect(reference == nil)`
+- Keep a `weak var reference = owner`, drop the owner and use `#expect(reference == nil)` to observe release at that point
 - Services stand in `async let` beside their client, which cancels and awaits them as a test returns, and drops an error no `await` reads
 - Services that can fail run in one throwing group with their client, which takes the first end, as a client waits on a dead one to its time limit
-- `Task` cancelled in `defer` is not awaited, so it can still write to a folder its fixture removes
+- In async `defer`, cancel outstanding work and await its result before releasing the fixture
 - Functions reading a date take it as a value (`at now: Date`), and one suite tests the deadline a second before and at its limit
 - Locale, time zone, and calendar come from the machine, so functions take them and a test passes `en_US_POSIX` and a fixed zone
 
@@ -337,12 +349,11 @@ Output phrases name their cause:
 |  [07]   | `No test cases found.`                    | Arguments came back empty                  | Test the list                              |
 |  [08]   | `Known issue was not recorded`            | Defect is fixed                            | Remove `withKnownIssue`                    |
 |  [09]   | `An API was misused`                      | XCTest assertion in a `@Test`              | `#expect`                                  |
-|  [10]   | Green alone, red in a whole run           | Shared state                               | `--no-parallel`                            |
+|  [10]   | Green alone, red in a whole run           | Possible order or overlap sensitivity      | `--no-parallel`, trace shared resources    |
 
 - `-only-testing` takes Swift Testing identifiers with parentheses and labels (`readsAPort(text:expected:)`), and XCTest ones with neither
-- `TASK_MEGA_YIELD_COUNT=0` drops tasks `TestClock` and `ImmediateClock` await, minutes on a loaded machine, and registered sleeps still wake
-- Green under `--no-parallel` means tests overlap on one value, and red means an earlier test left a value behind
-- Filters OR together, so an AND of tags takes one run per tag, and `id:<regex>` matches a name holding `tag:` as text
+- `TASK_MEGA_YIELD_COUNT=0` skips the yields in `TestClock` and `ImmediateClock`. Wait for sleep registration before advancing time
+- Include filters select their union. For a tag intersection, select the test identifiers common to all tags with `id:<regex>`
 - `--coverage-format html` writes a report a person reads, `json` and `lcov` feed scripts, and `-Xcov` passes a flag on to `llvm-cov`
 - `--event-stream-output-path <file>` writes each event as JSON lines, issue metadata included, which a job reads in place of console text
 - Coverage prints the start of each region no test reached, which is a branch missing its case, and a region reached is no proof of a check

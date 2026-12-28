@@ -168,7 +168,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         default:
             let evicted = slabs[expired].map(\.buffer)
             let (registered, beforeActive) = expired.ranges.reduce((0, 0)) { counts, range in
-                (counts.0 + max(0, min(range.upperBound, registeredSlabCount) - range.lowerBound), counts.1 + max(0, min(range.upperBound, activeIndex) - range.lowerBound))
+                (counts.0 + range.clamped(to: 0..<registeredSlabCount).count, counts.1 + range.clamped(to: 0..<activeIndex).count)
             }
             registeredSlabCount -= registered
             activeIndex -= beforeActive

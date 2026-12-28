@@ -1,3 +1,5 @@
+internal import Algorithms
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct History<Value: Equatable>: Equatable {
@@ -40,10 +42,10 @@ public struct History<Value: Equatable>: Equatable {
 
     public func mapping(_ transform: (Value) -> Value) -> Self {
         var mapped = Self(transform(current), limit: limit)
-        let latest = mapped.current
+        let latest = CollectionOfOne(mapped.current)
         func steps(_ values: [Value]) -> [Value] {
-            let mapped = values.map(transform)
-            return zip(mapped, mapped.dropFirst() + [latest]).filter { value, next in value != next }.map { value, _ in value }
+            let pairs = chain(values.map(transform), latest).adjacentPairs()
+            return pairs.lazy.filter { $0.0 != $0.1 }.map(\.0)
         }
         mapped.past = steps(past)
         mapped.future = steps(future)

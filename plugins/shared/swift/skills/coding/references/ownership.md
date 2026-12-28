@@ -7,10 +7,10 @@ Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span` and span
 Standard library `UniqueBox<T>` and `UniqueArray<T>` own unique heap allocations without copy-on-write checks, while `Span<T>`, `RawSpan`, `MutableRawSpan`, `OutputSpan<T>`, and `UTF8Span` replace `UnsafeBufferPointer` with bounds-checked borrowed views:
 
 ```swift
-func serialized(_ counts: [UInt16]) -> Data {
-    withTemporaryAllocation(byteCount: counts.count * 2, alignment: 1) { (out: inout OutputRawSpan) in
+func withBigEndianBytes<Output: ~Copyable>(_ counts: [UInt16], _ body: (RawSpan) -> Output) -> Output {
+    withTemporaryAllocation(byteCount: counts.span.bytes.byteCount, alignment: MemoryLayout<UInt16>.alignment) { out in
         counts.forEach { out.append($0, as: UInt16.self, .bigEndian) }
-        return out.bytes.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        return body(out.bytes)
     }
 }
 
@@ -20,14 +20,17 @@ func isASCII(_ bytes: Span<UInt8>) -> Bool { (try? UTF8Span(validating: bytes))?
 - `UniqueBox` payloads make a `~Copyable` enum recursive (`case node(UniqueBox<Tree>, UniqueBox<Tree>)`), as it refuses `indirect`
 - `BasicContainers` adds fixed-capacity `RigidArray<T>` and its own `UniqueArray`, which shadows the standard library type in a file importing it
 - `OutputSpan.finalize(for:)` ends a span over a raw buffer and returns its initialized count, which the buffer's owner deinitializes
-- `RawSpan.load(fromByteOffset:as:_:)` reads `ConvertibleFromBytes` values at any alignment, with `.littleEndian` or `.bigEndian` fixing byte order
-- `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads other `BitwiseCopyable` structs under `unsafe` markers
-- `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` and `OutputRawSpan.append(_:as:_:)` write `ConvertibleToBytes` values in a stated byte order
-- `withTemporaryAllocation` takes stack memory up to 1024 bytes at 16-byte alignment, and heap memory past either limit
-- `Span(ofOne: value)`, `MutableSpan(ofOne: &value)`, `RawSpan(bytesOf: value)`, and `MutableRawSpan(bytesOf: &value)` view one value with no `unsafe`
-- Single-value spans replace `withUnsafeBytes(of:)`, `withUnsafeMutableBytes(of:)`, `withUnsafePointer(to:)`, `withUnsafeMutablePointer(to:)`
-- `MutableSpan.updateAll(copying:)`, `updateSubrange(_:copying:)`, and `updateElements(startingAt:copyingAll:)` copy a run where an element loop stood
-- `updateAll(moving:)` and `updateSubrange(_:moving:)` drain an `OutputSpan`, which moves `~Copyable` elements in place of copying them
+- `RawSpan.load(fromByteOffset:as:)` reads `ConvertibleFromBytes` values at any alignment
+- Use `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` for other `BitwiseCopyable` types only when the bytes encode a valid value
+- Safe `MutableRawSpan.storeBytes` and `OutputRawSpan.append` require `ConvertibleToBytes & BitwiseCopyable`
+- Loads, stores and appends with explicit byte order (`.littleEndian` or `.bigEndian`) also require `FixedWidthInteger`
+- `withTemporaryAllocation` lends an empty output span and releases its storage on exit. Size and alignment determine stack or heap allocation
+- Lend one value to Swift consumers with `Span(ofOne: value)` or `MutableSpan(ofOne: &value)`
+- `RawSpan(bytesOf: value)` requires `ConvertibleToBytes`. `MutableRawSpan(bytesOf: &value)` also requires `ConvertibleFromBytes`
+- `MutableSpan.updateAll(copying:)` and `updateSubrange(_:copying:)` require equal source and destination counts
+- `updateElements(startingAt:copyingAll:)` requires room for the whole source from the starting index
+- `updateElements(startingAt: &index, copyingFrom: &iterator)` stops at capacity or exhaustion. Resume with the same iterator
+- `updateAll(moving:)` and `updateSubrange(_:moving:)` drain an `OutputSpan` of the same count, including `~Copyable` elements
 - `Hasher.combine(bytes:)` takes a `RawSpan`, so hashing bytes needs no `withUnsafeBytes`
 
 ## [02]-[CUSTOM_NONESCAPABLE_LIFETIMES]

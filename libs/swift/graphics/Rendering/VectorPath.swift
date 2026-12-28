@@ -20,11 +20,13 @@ extension VectorSegment {
     }
 
     var controls: [SIMD2<Float>] {
-        switch self {
-        case .line(let start, let end): [start, start + (end - start) / 3, end + (start - end) / 3, end]
-        case .quadratic(let start, let control, let end): [start, start + (control - start) * (2 / 3), end + (control - end) * (2 / 3), end]
-        case .cubic(let start, let first, let second, let end): [start, first, second, end]
-        }
+        let curve: vector_curve =
+            switch self {
+            case .line(let start, let end): .init(from: start, to: end)
+            case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
+            case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
+            }
+        return [curve.start, curve.start_control, curve.end_control, curve.end]
     }
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {

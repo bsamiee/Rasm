@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -128,10 +129,10 @@ public import ShadingLayout
 
     private func halo(_ light: any MTLTexture, _ format: Film_format) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let halvings = min(max(0, Int((Self.longestTexel / format.pixel).exponent)), Int.bitWidth - 1 - min(light.width, light.height).leadingZeroBitCount)
-        let levels = try (0..<halvings).map { $0 + 1 }.map { level throws(RenderingError) in
+        let levels = try (1..<(halvings + 1)).map { level throws(RenderingError) in
             try ImageGPU.surface(light, width: max(1, light.width >> level), height: max(1, light.height >> level), format: light.pixelFormat)
         }
-        let reductions = zip([light] + levels, levels).map { finer, coarse in ImageGPU.kernel("film_reduction", into: coarse, reading: [finer]) }
+        let reductions = chain(CollectionOfOne(light), levels).adjacentPairs().map { finer, coarse in ImageGPU.kernel("film_reduction", into: coarse, reading: [finer]) }
         let smallest = levels.last ?? light
         let halo = try ImageGPU.surface(smallest, format: light.pixelFormat)
         let coarse = Film_format(pixel: format.pixel * Float(light.width) / Float(smallest.width), stage: format.stage)
@@ -151,7 +152,7 @@ extension Film_damage {
     func requireDrawable(_ marks: [Film_marks]) throws(RenderingError) {
         let (populations, crowd) = (Int(Film_damage_limit.film_damage_limit_populations.rawValue), Float(Film_damage_limit.film_damage_limit_crowd.rawValue))
         try RenderingError.require(marks.count <= populations, .capacity(marks.count, limit: populations))
-        let most = marks.map { $0.crowd(in: self) }.max() ?? 0
+        let most = marks.lazy.map { $0.crowd(in: self) }.max() ?? 0
         try RenderingError.require(most.isFinite && most <= crowd, .capacity(most.isFinite ? Int(min(most.rounded(.up), 1e9)) : .max, limit: Int(crowd)))
     }
 }

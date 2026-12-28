@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
@@ -11,12 +12,12 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@MainActor struct SwitcherThumbnailsTests {
+@Suite(.timeLimit(.minutes(1))) @MainActor struct SwitcherThumbnailsTests {
     private static let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)]
 
     private func request(_ window: WindowSnapshot, _ quality: SwitcherThumbnail.Quality) throws -> SwitcherThumbnail {
         let source = SwitcherThumbnail.Source(window, scale: 2)
-        return try #require(SwitcherThumbnail(source: source, isVisible: true, box: CGSize(width: 80, height: 60), at: 2, quality: quality, configuration: SwitcherConfiguration()))
+        return try #require(SwitcherThumbnail(source: source, box: CGSize(width: 80, height: 60), at: 2, quality: quality, configuration: SwitcherConfiguration()))
     }
 
     private func demand(_ requests: [SwitcherThumbnail]) -> SwitcherThumbnailDemand {
@@ -32,14 +33,7 @@ internal import Testing
         }
     }
 
-    private func width(of window: WindowSnapshot, in thumbnails: SwitcherThumbnails) -> Int? {
-        switch thumbnails.picture(of: SwitcherCandidate.window(window).target, .tile).outcome {
-        case .captured(let image)?: image.width
-        case .noFrame?, .noPermission?, nil: nil
-        }
-    }
-
-    @Test(.timeLimit(.minutes(1))) func aCaptureUnderWayIsShownThoughTheSelectionMovedOn() async throws {
+    @Test func aCaptureUnderWayIsShownThoughTheSelectionMovedOn() async throws {
         let (captures, capture) = Call<SwitcherThumbnail, SwitcherThumbnails.Outcome>.held()
         let thumbnails = SwitcherThumbnails()
         let tiles = try Self.windows.map { window in try request(window, .tile) }
@@ -51,11 +45,11 @@ internal import Testing
         first.answer(.captured(try CGImage.drawn(width: 2, height: 2)))
         _ = try #require(await calls.next(isolation: #isolation))
 
-        expectNoDifference(width(of: Self.windows[0], in: thumbnails), 2)
+        expectNoDifference(thumbnails.picture(of: SwitcherCandidate.window(Self.windows[0]).target, .tile).outcome?[case: \.captured]?.width, 2)
         thumbnails.reset(session: 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func onlyTheWindowTheSelectionRestsOnIsPreviewed() async throws {
+    @Test func onlyTheWindowTheSelectionRestsOnIsPreviewed() async throws {
         let (pauses, pause) = Call<Duration, Void>.held()
         let (captures, capture) = Call<SwitcherThumbnail, SwitcherThumbnails.Outcome>.held()
         let thumbnails = SwitcherThumbnails(clock: HeldClock(pause: pause))
@@ -72,7 +66,7 @@ internal import Testing
         thumbnails.reset(session: 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theWindowsAreListedOnceForAllTheirPictures() async throws {
+    @Test func theWindowsAreListedOnceForAllTheirPictures() async throws {
         let (captures, capture) = Call<SwitcherThumbnail, SwitcherThumbnails.Outcome>.held()
         let thumbnails = SwitcherThumbnails()
         let listings = Atomic(0)
@@ -87,7 +81,7 @@ internal import Testing
         thumbnails.reset(session: 1)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRenewedPictureTakesThePlaceOfTheOldOne() async throws {
+    @Test func aRenewedPictureTakesThePlaceOfTheOldOne() async throws {
         let (captures, capture) = Call<SwitcherThumbnail, SwitcherThumbnails.Outcome>.held()
         let thumbnails = SwitcherThumbnails()
         var calls = captures.makeAsyncIterator()
@@ -102,7 +96,7 @@ internal import Testing
         try #require(await calls.next(isolation: #isolation)).answer(.captured(new))
         _ = try #require(await calls.next(isolation: #isolation))
 
-        expectNoDifference(width(of: renamed, in: thumbnails), 3)
+        expectNoDifference(thumbnails.picture(of: SwitcherCandidate.window(renamed).target, .tile).outcome?[case: \.captured]?.width, 3)
         thumbnails.reset(session: 1)
     }
 }

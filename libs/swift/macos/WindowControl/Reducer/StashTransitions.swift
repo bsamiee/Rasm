@@ -24,10 +24,7 @@ extension DesktopState {
         let destination = resolveWindow(for: target).flatMap { window in (displays.outermost(toward: edge, from: window.displayID) ?? display(for: window)).map { display in (window, display) } }
         return destination.map { (window: WindowSnapshot, display: Display) -> [DesktopEffect] in
             switch self.display(for: window).flatMap({ source in activeSpaceByDisplay[source.uuid] }) {
-            case let space? where space != window.spaceID:
-                managed[window.id, default: ManagedWindow()].pendingEdge = edge
-                return []
-            case .some, nil:
+            case window.spaceID where window.nativeMembershipConfirmed:
                 let evicted = stash.stash(
                     StashedWindow(id: window.id, edge: edge, restoredFrame: stash[id: window.id]?.restoredFrame ?? window.frame, displayID: display.id), in: display.usableBounds,
                     policy: policy.stash.geometry)
@@ -35,6 +32,9 @@ extension DesktopState {
                 managed[window.id]?.releaseFrame = nil
                 ([window.id] + evicted.ids).forEach { id in managed[id]?.awaitsReveal = false }
                 return release(evicted.restoredFrames, parking: window.id)
+            default:
+                managed[window.id, default: ManagedWindow()].pendingEdge = edge
+                return []
             }
         } ?? []
     }
@@ -67,7 +67,9 @@ extension DesktopState {
     mutating func restoreDeferredStash() -> [DesktopEffect] {
         let active = Set(activeSpaceByDisplay.values)
         let writes = settle(releaseFrames, animates: true, within: active)
-        let replay = managed.compactMapValues(\.pendingEdge).sorted { lhs, rhs in lhs.key < rhs.key }.filter { id, _ in windows[id].map { window in active.contains(window.spaceID) } == true }
+        let replay = managed.compactMapValues(\.pendingEdge).filter { id, _ in windows[id].map { window in window.nativeMembershipConfirmed && active.contains(window.spaceID) } == true }.sorted {
+            lhs, rhs in lhs.key < rhs.key
+        }
         let restashed = replay.flatMap { id, edge in stashWindow(.window(id: id), at: edge) }
         return written(writes) + restashed
     }
@@ -81,9 +83,8 @@ extension DesktopState {
 
     private mutating func settle(_ frames: [WindowSnapshot.ID: CGRect], animates: Bool, within spaces: Set<Tagged<Space, UInt64>>?) -> [FrameWriteRequest?] {
         let (due, waiting) = frames.sorted { lhs, rhs in lhs.key < rhs.key }.partitioned { id, _ in
-            switch (windows[id]?.spaceID, spaces) {
-            case (let windowSpace?, let active?) where !active.isEmpty: !active.contains(windowSpace)
-            case (_?, _?): false
+            switch (windows[id], spaces) {
+            case (let window?, let active?): !window.nativeMembershipConfirmed || !active.contains(window.spaceID)
             case (nil, _), (_, nil): false
             }
         }

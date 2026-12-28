@@ -27,7 +27,7 @@ public struct EffectContext: Equatable, Sendable {
         let displayP3: SIMD4<Float>
 
         init(_ color: Color.ResolvedHDR) {
-            sRGB = SIMD4(color.linearRed, color.linearGreen, color.linearBlue, color.opacity)
+            sRGB = color.linearRGBA
             let rgb = SIMD3(Double(color.linearRed), Double(color.linearGreen), Double(color.linearBlue))
             displayP3 = SIMD4(SIMD3<Float>(Gamut.sRGB.convert(rgb, to: .displayP3)), color.opacity)
         }
@@ -137,10 +137,10 @@ public struct EffectContext: Equatable, Sendable {
         let resolvedAppearance = environment.resolvedAppearance
         let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
         let resolved = { (color: Color) in ResolvedColor(color.resolvedHDR(in: environment)) }
-        let authored = Dictionary(uniqueKeysWithValues: authoredColors.map { color in (color, resolved(color)) })
+        let authored = Dictionary(uniqueKeysWithValues: authoredColors.lazy.map { color in (color, resolved(color)) })
         self.init(
             interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), appearance: resolvedAppearance, pixelLength: pixel,
-            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, headroom: 1, colors: colors.map { color in resolved(color).displayP3 },
+            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, headroom: 1, colors: colors.map { (authored[$0] ?? resolved($0)).displayP3 },
             resolvedColors: authored)
     }
 
@@ -171,16 +171,7 @@ public struct EffectContext: Equatable, Sendable {
             frameTiming: frameTiming ?? self.frameTiming, headroom: headroom ?? self.headroom, colors: colors, resolvedColors: resolvedColors)
     }
 
-    internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> {
-        switch resolvedColors[color] {
-        case let cached?: cached.sRGB
-        case nil:
-            {
-                let resolved = color.resolvedHDR(in: appearance.environmentValues)
-                return SIMD4(resolved.linearRed, resolved.linearGreen, resolved.linearBlue, resolved.opacity)
-            }()
-        }
-    }
+    internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }
 
     public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)).displayP3 }
 
@@ -201,15 +192,12 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     internal static func convertLinearDisplayP3(_ rgba: SIMD4<Float>, to destination: PixelColorSpace) -> SIMD4<Float> {
-        let gamut: Gamut =
-            switch destination.displayEncoding {
-            case .linear_display_p3, .display_p3: .displayP3
-            case .linear_srgb, .srgb: .sRGB
-            case .linear_bt2020: .rec2020
-            }
+        let gamut = destination.gamut
         let input = SIMD3(Double(rgba.x), Double(rgba.y), Double(rgba.z))
         let linear = Gamut.displayP3.convert(input, to: gamut)
         let output = destination == destination.linear ? linear : gamut.encode(linear)
         return SIMD4(SIMD3<Float>(output), rgba.w)
     }
 }
+
+extension Color.ResolvedHDR { fileprivate var linearRGBA: SIMD4<Float> { SIMD4(linearRed, linearGreen, linearBlue, opacity) } }

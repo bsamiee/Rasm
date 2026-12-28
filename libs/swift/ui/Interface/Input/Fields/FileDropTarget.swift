@@ -48,18 +48,10 @@ public struct FileDropZone<Content: View>: View {
     @FocusState private var isFocused: Bool
 
     public init(policy: FileDropPolicy = FileDropPolicy(), isInteractive: Bool = true, onDrop: @escaping @MainActor ([URL]) -> Bool, @ContentBuilder content: @escaping (_ isTargeted: Bool) -> Content)
-    {
-        self.policy = policy
-        self.isInteractive = isInteractive
-        self.onDrop = onDrop
-        prompt = .custom(content)
-    }
+    { self.init(policy: policy, isInteractive: isInteractive, onDrop: onDrop, prompt: .custom(content)) }
 
     private init(policy: FileDropPolicy, isInteractive: Bool, onDrop: @escaping @MainActor ([URL]) -> Bool, prompt: Prompt) {
-        self.policy = policy
-        self.isInteractive = isInteractive
-        self.onDrop = onDrop
-        self.prompt = prompt
+        (self.policy, self.isInteractive, self.onDrop, self.prompt) = (policy, isInteractive, onDrop, prompt)
     }
 
     public var body: some View {

@@ -19,7 +19,7 @@ struct NotchIsland<Content: View>: View {
     private var animation: Animation? {
         let resolved = SurfaceTransitionConfiguration.resolved(for: motionPolicy, scale: theme.motion, configuration: transition)
         let duration = behavior.stage == .closed ? resolved.closeDuration : resolved.openDuration
-        return motionPolicy == .system && duration > 0 ? .spring(response: min(1, duration / 0.9), dampingFraction: 0.96) : nil
+        return motionPolicy == .system && duration > 0 ? .timingCurve(resolved.curve, duration: duration) : nil
     }
 
     private var message: Overlay.Presentation? {
@@ -38,7 +38,7 @@ struct NotchIsland<Content: View>: View {
         let outline = NotchOutline(region: region, shape: shape)
         let ground = AdaptiveColor(scene.style.compactFill)
         let radii = RectangleCornerRadii(bottomLeading: scene.style.bottomCornerRadius, bottomTrailing: scene.style.bottomCornerRadius)
-        let isHidden = stage == .closed && behavior.hidesStrip
+        let isHidden = !behavior.envelope.isFiniteNonEmpty || (stage == .closed && behavior.hidesStrip)
         Group(subviews: content.environment(\.layoutDirection, direction).grounded(on: ground).containerCornerRadii(radii)) { parts in
             ZStack(alignment: .topLeading) {
                 NotchShadow(scene: scene, shape: shape).frame(width: region.width, height: region.height).offset(x: region.minX, y: region.minY).opacity(stage == .closed ? 0 : 1)

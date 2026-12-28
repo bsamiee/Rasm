@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_particle_most_stages = 3 };
+enum { shader_particle_most_stages = 3, ribbon_lanes = 32U, ribbon_segments = ribbon_lanes - 3U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,6 +107,16 @@ typedef struct shader_image_particle_motion {
     uint32_t seed;
 } shader_image_particle_motion;
 
+typedef struct shader_image_particle {
+    simd_float4 point;
+    simd_float4 ink;
+} shader_image_particle;
+
+typedef struct shader_ribbon_sample {
+    simd_float4 point;
+    simd_float4 side;
+} shader_ribbon_sample;
+
 typedef struct shader_ribbon_domain {
     simd_float4 minimum;
     simd_float4 extent;
@@ -128,6 +138,8 @@ static_assert(sizeof(shader_particle_state) == 32U && alignof(shader_particle_st
 static_assert(sizeof(shader_particle_flock) == 32U && alignof(shader_particle_flock) == 8U);
 static_assert(sizeof(shader_image_placement) == 32U && alignof(shader_image_placement) == 16U);
 static_assert(sizeof(shader_image_particle_motion) == 28U && alignof(shader_image_particle_motion) == 4U);
+static_assert(sizeof(shader_image_particle) == 32U && alignof(shader_image_particle) == 16U);
+static_assert(sizeof(shader_ribbon_sample) == 32U && alignof(shader_ribbon_sample) == 16U);
 static_assert(sizeof(shader_ribbon_domain) == 48U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 64U && alignof(shader_ribbon_style) == 16U);
 

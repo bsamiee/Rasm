@@ -67,13 +67,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
     }
 
     @ContentBuilder private var interactiveCard: some View {
-        let pointerStyle: PointerStyle? =
-            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, action != nil) {
-            case (true, true, true, _): .grabActive
-            case (true, true, false, _): .grabIdle
-            case (true, false, _, true): .link
-            default: nil
-            }
+        let pointerStyle = PointerStyle.interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: action != nil, canDrag: onDrag != nil, isDragging: isDragging)
         let interactive = card.onHoverIntent { admitted in isHovered = admitted }.pointerStyle(pointerStyle).pointerDrag(
             dragConfiguration ?? Drag.Configuration(minimumDistance: graphStyle.node.dragMinimumDistance, cancelsOnEscape: true), isEnabled: isEnabled && onDrag != nil,
             onTransition: { transition in

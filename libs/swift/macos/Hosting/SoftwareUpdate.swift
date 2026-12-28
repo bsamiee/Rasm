@@ -70,16 +70,16 @@ public struct SoftwareUpdate: Service {
             let application = NSApplication.shared
             let candidate: NSApplication.ActivationPolicy? = configuration.promotesAccessoryPolicyForUpdates && driverWillShow ? application.activationPolicy() : nil
             switch candidate {
+            case .accessory where !application.setActivationPolicy(.regular):
+                logger.warning("Could not promote the application activation policy for a software update", error: HostingError.activationRefused(.regular))
             case .accessory:
-                do throws(HostingError) {
-                    try activate(.regular)
-                    restore = .accessory
-                    let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
-                    switch label {
-                    case let label?: (badge, application.dockTile.badgeLabel) = ((update, label), label)
-                    case nil: break
-                    }
-                } catch { logger.warning("Could not promote the application activation policy for a software update", error: error) }
+                restore = .accessory
+                switch badge {
+                case nil where !state.userInitiated && application.dockTile.badgeLabel == nil:
+                    let label = 1.formatted()
+                    (badge, application.dockTile.badgeLabel) = ((update, label), label)
+                default: break
+                }
             case .regular, .prohibited, nil: break
             @unknown default: break
             }
@@ -94,23 +94,19 @@ public struct SoftwareUpdate: Service {
 
         func standardUserDriverWillFinishUpdateSession() {
             dismissBadge()
-            switch exchange(&restore, with: nil) {
-            case let policy? where NSApplication.shared.activationPolicy() == .regular:
-                do throws(HostingError) { try activate(policy) } catch { logger.warning("Could not restore the application activation policy after showing a software update", error: error) }
+            let application = NSApplication.shared
+            switch restore.take() {
+            case let policy? where application.activationPolicy() == .regular && !application.setActivationPolicy(policy):
+                logger.warning("Could not restore the application activation policy after showing a software update", error: HostingError.activationRefused(policy))
             default: break
             }
         }
 
         private func dismissBadge() {
             let tile = NSApplication.shared.dockTile
-            exchange(&badge, with: nil).flatMap { badge in tile.badgeLabel == badge.label ? tile : nil }?.badgeLabel = nil
-        }
-
-        private func activate(_ policy: NSApplication.ActivationPolicy) throws(HostingError) {
-            let refusal: HostingError? = NSApplication.shared.setActivationPolicy(policy) ? nil : HostingError.activationRefused(policy)
-            switch refusal {
-            case nil: ()
-            case let error?: throw error
+            switch badge.take() {
+            case let badge? where tile.badgeLabel == badge.label: tile.badgeLabel = nil
+            default: break
             }
         }
     }
@@ -124,7 +120,7 @@ public struct SoftwareUpdate: Service {
         (self.bundle, self.configuration, self.logger, self.configure) = (bundle, configuration, logger, configure)
     }
 
-    public static var automatic: Self { Self(bundle: .main, configuration: .automatic, logger: nil, configure: { _ in }) }
+    public static var automatic: Self { Self(configuration: .automatic) }
 
     static func failure(_ error: any Error) -> (any Error)? {
         let answers: [SUError] = [.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
@@ -142,12 +138,7 @@ public struct SoftwareUpdate: Service {
         }
         configure(updater)
         let eligible = configuration.startsWithoutFeed || updater.feedURL != nil ? updater : nil
-        let report: (@MainActor () -> Void)? =
-            switch Result(catching: { () throws(HostingError) in try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() } }) {
-            case .success: nil
-            case .failure(let failure): { logger.error("Software update service could not start", error: failure) }
-            }
-        report?()
+        do throws(HostingError) { _ = try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() } } catch { logger.error("Software update service could not start", error: error) }
         try await HostingError.catching { try await gracefulShutdown() }
     }
 }

@@ -1,13 +1,14 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/procedural.h"
 #include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/fields.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool radiance_merges [[function_constant(0)]];
 constant bool radiance_half_storage [[function_constant(1)]];
-constexpr constant uint radiance_most_cells = 1U << 15U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +21,10 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     const float extent,
     const float falloff,
     const float start) -> float4 {
-    const uint2 size(scene.get_width(), scene.get_height());
+    const uint2 size = texture_extent(scene);
+    constexpr uint reduction = shader_radiance_reduction_bits;
+    const uint mips = metal::is_null_texture(occupied) ? 0U : occupied.get_num_mip_levels();
+    const Steps<1U + pyramid_tile_levels / reduction> scales((mips + reduction - 1U) / reduction);
     const float2 speed = metal::max(metal::abs(direction), 0x1p-24F);
     const float2 inverse = 1.0F / speed;
     const bool2 positive = direction > 0.0F;
@@ -43,8 +47,12 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
         const float4 ray = held.ray;
         const float4 material = scene.read(uint2(cell));
         const float alpha = metal::saturate(material.a);
-        const auto vacant = [&](const uint shift) { return occupied.read(edge_texels, cell >> int(shift), int2(0), shift - 2U).r == 0.0F; };
-        const int mask = alpha == 0.0F && !metal::is_null_texture(occupied) ? (vacant(8U) ? 255 : vacant(6U) ? 63 : vacant(4U) ? 15 : vacant(2U) ? 3 : 0) : 0;
+        const auto skip = [&](const uint index, const int) {
+            const uint shift = (scales.count - index) * reduction;
+            const float present = occupied.read(edge_texels, cell >> int(shift), int2(0), shift - reduction).r;
+            return present == 0.0F ? int((1U << shift) - 1U) : 0;
+        };
+        const int mask = alpha == 0.0F ? fold(scales, 0, skip, [](const int found) { return found == 0; }) : 0;
         const int2 remaining = metal::select(cell, ~cell, positive) & mask;
         const float2 boundary = metal::fma(float2(remaining), inverse, next);
         const float end = metal::min3(boundary.x, boundary.y, extent);
@@ -72,12 +80,12 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     const auto active = [&](const Crossing held) { return held.t < extent && held.ray.a > 0.0001F && metal::all(uint2(held.cell) < size); };
     const float4 empty(0.0F, 0.0F, 0.0F, 1.0F);
     const bool inside = metal::all(origin >= 0.0F) && metal::all(origin < float2(size));
-    return inside ? fold(Steps<radiance_most_cells>(size.x + size.y), Crossing{int2(metal::floor(origin)), crossings, 0.0F, empty}, trace, active).ray : empty;
+    return inside ? fold(Steps<2U * pixel_maximum_texture_side>(size.x + size.y), Crossing{int2(metal::floor(origin)), crossings, 0.0F, empty}, trace, active).ray : empty;
 }
 
 static inline auto cone_average(const metal::texture2d<float, metal::access::sample> atlas, const uint side, const uint first, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 probes = float2(uint2(atlas.get_width(), atlas.get_height()) / side);
+    const float2 probes = float2(texture_extent(atlas) / side);
     const float2 within = metal::clamp(uv * probes, 0.5F, probes - 0.5F);
     const auto sample = [&](const uint ray) { return atlas.sample(linear, float2(ray % side, ray / side) * probes + within); };
     return 0.25F * (sample(first) + sample(first + 1U) + sample(first + 2U) + sample(first + 3U));
@@ -85,9 +93,9 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, required_threads_per_threadgroup(pyramids::tile_threads, pyramids::tile_threads, 1)]] void field_radiance_occupancy(
-    const metal::array<metal::texture2d<float, metal::access::write>, 2U * pyramids::tile_levels + 1U> levels [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(13)]],
+[[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void field_radiance_occupancy(
+    const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(pyramid_level_slots)]],
     coherent(device) device Pyramid_scratch* const scratch [[buffer(0)]],
     threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
@@ -106,14 +114,14 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
     constant float& falloff [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const uint side = 2U << level;
-    const uint2 probes = uint2(output.get_width(), output.get_height()) / side;
+    const uint2 probes = texture_extent(output) / side;
     const uint2 tile = gid / probes;
     const uint ray = tile.x + tile.y * side;
     const float2 direction = bearing((float(ray) + 0.5F) * (math_tau / float(side * side)));
-    const float2 uv = (float2(gid % probes) + 0.5F) / float2(probes);
+    const float2 uv = shading::sample_position(gid % probes) / float2(probes);
     const float scale = float(1U << (2U * level));
     const float start = base_interval * (scale - 1.0F) / 3.0F;
-    const float4 near = trace_segment(scene, occupied, uv * float2(scene.get_width(), scene.get_height()) + direction * start, direction, base_interval * scale, falloff, start);
+    const float4 near = trace_segment(scene, occupied, uv * float2(texture_extent(scene)) + direction * start, direction, base_interval * scale, falloff, start);
     const auto merged = [&] { return merge_segments(near, cone_average(upper, side * 2U, 4U * ray, uv)); };
     const float4 result = is_function_constant_defined(radiance_merges) && radiance_merges && near.a > 0.0F ? merged() : near;
     constexpr float maximum_half = float(HALF_MAX);
@@ -122,7 +130,7 @@ static inline auto cone_average(const metal::texture2d<float, metal::access::sam
 
 [[kernel]] void field_radiance_resolve(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> base [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-    const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float2 uv = shading::sample_position(gid) / float2(texture_extent(output));
     const float4 radiance = cone_average(base, 2U, 0U, uv);
     output.write(float4(radiance.rgb, 1.0F - radiance.a), gid);
 }

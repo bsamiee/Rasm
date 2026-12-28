@@ -14,8 +14,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+PRESET float airy_zero = 3.83170597F;
+
 #ifdef __METAL_VERSION__
-constexpr constant float airy_zero = 3.83170597F;
 constexpr constant float eye_core_degrees = 0.02F;
 constexpr constant float eye_core = 0.384F * 2.61e+6F;
 constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);

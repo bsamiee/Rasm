@@ -114,7 +114,7 @@ public struct NoticeBanner: View {
             case .overlay: (.panel, overlay.map { context in { @MainActor in context.dismiss() } }, overlay.map { context in { @MainActor in context.dismissUnlessReplaced() } })
             }
 
-        let icon = notice.image?.accessibilityHidden(true) ?? traits.role.status.symbol.map { Image(systemName: $0).accessibilityHidden(true) }
+        let icon = (notice.image ?? traits.role.status.symbol.map(Image.init(systemName:)))?.accessibilityHidden(true)
         let title = reading(.heading) {
             Text(notice.title).font(fonts.headline).foregroundStyle(colors.primary).accessibilityLabel(Text("\(Text(traits.label)): \(Text(notice.title))", bundle: .module)).accessibilityAddTraits(
                 .isHeader)
@@ -127,7 +127,7 @@ public struct NoticeBanner: View {
             }
         }
         let actions = LayoutThatFits(in: .horizontal, HStackLayout(spacing: spacing), VStackLayout(alignment: .leading, spacing: spacing)) {
-            ForEach(Array(notice.actions.enumerated()), id: \.offset) { offset, action in
+            ForEach(notice.actions.enumerated(), id: \.offset) { offset, action in
                 reading(.action(offset)) {
                     Button(action.title, role: action.role) {
                         action.perform()

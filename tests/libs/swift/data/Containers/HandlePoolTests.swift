@@ -25,29 +25,44 @@ struct HandlePoolTests {
         await propertyCheck(
             input: operations,
             perform: { operations in
-                var pool = HandlePool<Token>(capacity: 5)
+                let capacity = 5
+                var pool = HandlePool<Token>(capacity: capacity)
                 var issued: [HandlePool<Token>.Handle] = []
                 var held: [HandlePool<Token>.Handle: Int] = [:]
                 operations.forEach { operation in
+                    let full = held.count == capacity
                     switch operation {
                     case .insert(let number):
-                        let handle = try? pool.insert(Token(number: number))
-                        expectNoDifference(handle == nil, held.count == 5)
-                        handle.map { handle in
+                        do throws(HandlePoolError) {
+                            let handle = try pool.insert(Token(number: number))
+                            #expect(!full)
                             issued.append(handle)
                             held[handle] = number
+                        } catch {
+                            #expect(full)
+                            expectNoDifference(error, .capacityExhausted(limit: capacity))
                         }
-                    case .refuse: _ = try? pool.insert { (_: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in throw .capacityExhausted(limit: 0) }
+                    case .refuse:
+                        #expect(throws: HandlePoolError.capacityExhausted(limit: full ? capacity : 0)) {
+                            try pool.insert { (_: HandlePool<Token>.Handle) throws(HandlePoolError) -> Token in throw .capacityExhausted(limit: 0) }
+                        }
                     case .take(let age):
-                        issued.dropLast(age).last.map { handle in
-                            let taken = try? pool.take(handle).number
-                            expectNoDifference(taken, held.removeValue(forKey: handle))
-                        }
+                        let handle = issued.dropLast(age).last
+                        let taken = handle.flatMap { handle in try? pool.take(handle).number }
+                        expectNoDifference(taken, handle.flatMap { handle in held.removeValue(forKey: handle) })
                     case .double(let age):
-                        issued.dropLast(age).last.map { handle in
-                            _ = try? pool.mutate(handle) { token in token.number *= 2 }
-                            held[handle] = held[handle].map { number in number * 2 }
+                        let handle = issued.dropLast(age).last
+                        let doubled = handle.flatMap { handle in
+                            try? pool.mutate(handle) { token in
+                                token.number &*= 2
+                                return token.number
+                            }
                         }
+                        let expected = handle.flatMap { handle in
+                            held[handle]? &*= 2
+                            return held[handle]
+                        }
+                        expectNoDifference(doubled, expected)
                     }
                 }
                 expectNoDifference(issued.map { handle in try? pool.read(handle) { token in token.number } }, issued.map { handle in held[handle] })
@@ -57,14 +72,13 @@ struct HandlePoolTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func aFullPoolNamesItsLimit() throws {
+    @Test func aFullPoolNamesItsLimit() throws(HandlePoolError) {
         var pool = HandlePool<Int>(capacity: 1)
         _ = try pool.insert(4)
-        let failure = #expect(throws: HandlePoolError.self) { _ = try pool.insert(5) }
-        expectNoDifference(failure, .capacityExhausted(limit: 1))
+        #expect(throws: HandlePoolError.capacityExhausted(limit: 1)) { try pool.insert(5) }
     }
 
-    @Test func refusesAHandleOfAnotherPool() throws {
+    @Test func refusesAHandleOfAnotherPool() throws(HandlePoolError) {
         var first = HandlePool<Token>()
         var second = HandlePool<Token>()
         let handle = try first.insert(Token(number: 1))
@@ -75,7 +89,7 @@ struct HandlePoolTests {
         expectNoDifference(second.count, 1)
     }
 
-    @Test func buildsAValueKnowingItsHandle() throws {
+    @Test func buildsAValueKnowingItsHandle() throws(HandlePoolError) {
         var numbers = HandlePool<Int>()
         var seen: HandlePool<Int>.Handle?
         let handle = try numbers.insert { (handle: HandlePool<Int>.Handle) throws(HandlePoolError) -> Int in

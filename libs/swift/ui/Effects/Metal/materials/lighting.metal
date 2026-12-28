@@ -95,7 +95,7 @@ struct Rim_light {
         const auto rimmed = [&] {
             const float2 fall = -central_difference([&](const float2 offset) { return float(at.tap(offset).a); }, float2(0.0F), record.width);
             const float rim = metal::saturate(metal::dot(fall, record.facing));
-            return lit_surface(at.site.encoding, center, at.site.light(0U) * (rim * record.intensity));
+            return lit_surface(at.site.encoding, center, at.site.linear(at.site.colors[0U]).rgb * (rim * record.intensity));
         };
         return center.a < 1e-4H ? center : rimmed();
     }

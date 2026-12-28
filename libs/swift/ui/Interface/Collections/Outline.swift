@@ -42,59 +42,65 @@ public struct Outline<Item: Identifiable> where Item.ID: Sendable {
 
     public var rows: [Row] { entries.values.elements }
 
-    public var isFlat: Bool { branches.keys.allSatisfy { $0 == nil } }
+    var ids: OrderedSet<Item.ID> { entries.keys }
+
+    public var isFlat: Bool { children(of: nil).count == entries.count }
 
     public subscript(id: Item.ID) -> Row? { entries[id] }
 
     public func children(of parent: Item.ID?) -> [Item.ID] { branches[parent] ?? [] }
 
-    public func ancestors(of id: Item.ID) -> some Sequence<Item.ID> {
-        sequence(state: entries[id]?.parent) { next in
-            next.map { parent in
-                next = entries[parent]?.parent
-                return parent
-            }
-        }
-    }
+    public func ancestors(of id: Item.ID) -> some Sequence<Item.ID> { sequence(first: id) { entries[$0]?.parent }.dropFirst() }
 
     public func includingAncestors(of matches: Set<Item.ID>) -> Set<Item.ID> {
         Set(matches.reduce(TreeSet(matches)) { included, id in included.union(ancestors(of: id).prefix { !included.contains($0) }) })
     }
 
     public func visible(expanded: Set<Item.ID>) -> [Row] {
-        Array(
-            sequence(state: children(of: nil).reversed()) { pending in
-                pending.popLast().flatMap { entries[$0] }.map { row in
-                    pending.append(contentsOf: expanded.contains(row.id) ? children(of: row.id).reversed() : [])
-                    return row
-                }
-            })
+        isFlat
+            ? rows
+            : Array(
+                sequence(state: children(of: nil).reversed()) { pending in
+                    pending.popLast().flatMap { entries[$0] }.map { row in
+                        pending.append(contentsOf: expanded.contains(row.id) ? children(of: row.id).reversed() : [])
+                        return row
+                    }
+                })
     }
 
     func sections(of rows: [Row], titled title: (Item) -> LocalizedStringResource?) -> [(title: LocalizedStringResource?, rows: ArraySlice<Row>)] {
-        rows.chunked { previous, next in
-            let root = ancestors(of: previous.id).reduce(previous.id) { _, ancestor in ancestor }
-            return next.depth > 0 || title(next.item) == entries[root].flatMap { row in title(row.item) }
-        }.map { rows in (rows.first.flatMap { root in title(root.item) }, rows) }
+        func rootTitle(of row: Row) -> LocalizedStringResource? {
+            let root = ancestors(of: row.id).reduce(row.id) { _, ancestor in ancestor }
+            return entries[root].flatMap { title($0.item) }
+        }
+        return rows.chunked { previous, next in next.depth > 0 || title(next.item) == rootTitle(of: previous) }.map { rows in (rows.first.flatMap { title($0.item) }, rows) }
     }
 
     // --- [NAVIGATION]
 
     public func stepping(_ delta: RovingDelta, from current: Item.ID?, expanded: Set<Item.ID>, where isReachable: (Item) -> Bool = { _ in true }) -> (current: Item.ID?, expanded: Set<Item.ID>) {
-        let reachable = visible(expanded: expanded).filter { row in row.isBranch || isReachable(row.item) }.map(\.id)
-        let branch = current.flatMap { entries[$0] }.flatMap { row in row.isBranch ? row.id : nil }
+        stepping(delta, from: current, expanded: expanded, among: reachable(in: visible(expanded: expanded), where: isReachable))
+    }
+
+    func reachable(in rows: [Row], where isReachable: (Item) -> Bool) -> OrderedSet<Item.ID> {
+        OrderedSet(uncheckedUniqueElements: rows.compactMap { row in row.isBranch || isReachable(row.item) ? row.id : nil })
+    }
+
+    func stepping(_ delta: RovingDelta, from current: Item.ID?, expanded: Set<Item.ID>, among reachable: OrderedSet<Item.ID>) -> (current: Item.ID?, expanded: Set<Item.ID>) {
+        let row = current.flatMap(reachable.firstIndex(of:)).flatMap { entries[reachable[$0]] }
+        let branch = row.flatMap { $0.isBranch ? $0.id : nil }
         return switch (delta, branch) {
         case (.right, let id?) where !expanded.contains(id): (id, expanded.union([id]))
         case (.right, let id?): (children(of: id).first(where: reachable.contains) ?? id, expanded)
         case (.left, let id?) where expanded.contains(id): (id, expanded.subtracting([id]))
-        case (.left, _): (current.flatMap { entries[$0]?.parent } ?? current, expanded)
-        case (.right, nil): (current, expanded)
+        case (.left, _): (row?.parent ?? row?.id, expanded)
+        case (.right, nil): (row?.id, expanded)
         case (.home, _): (reachable.first, expanded)
         case (.end, _): (reachable.last, expanded)
         case (.up, _): (RovingFocus.step(in: reachable, current: current, offset: -1), expanded)
         case (.down, _): (RovingFocus.step(in: reachable, current: current, offset: 1), expanded)
-        case (.pageUp(let count), _): (RovingFocus.step(in: reachable, current: current, offset: -count), expanded)
-        case (.pageDown(let count), _): (RovingFocus.step(in: reachable, current: current, offset: count), expanded)
+        case (.pageUp(let count), _): (RovingFocus.step(in: reachable, current: current, offset: -max(0, count)), expanded)
+        case (.pageDown(let count), _): (RovingFocus.step(in: reachable, current: current, offset: max(0, count)), expanded)
         }
     }
 

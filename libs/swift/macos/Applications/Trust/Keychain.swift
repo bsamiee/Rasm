@@ -157,9 +157,8 @@ extension Keychain {
             case .synchronized(let group, _): [kSecAttrSynchronizable: true, kSecAttrAccessGroup: group]
             case .fileBased: [:]
             }
-        return [scope.attributes, [kSecAttrAccount: account, kSecUseAuthenticationContext: context], keychain].reduce(into: [:]) { query, part in
-            query.merge(part.compactMapValues(\.self)) { _, value in value }
-        }
+        let item: [CFString: Any?] = [kSecAttrAccount: account, kSecUseAuthenticationContext: context]
+        return scope.attributes.merging(item) { _, value in value }.merging(keychain) { _, value in value }.compactMapValues(\.self)
     }
 
     func protection() throws(ApplicationError) -> [CFString: Any] {

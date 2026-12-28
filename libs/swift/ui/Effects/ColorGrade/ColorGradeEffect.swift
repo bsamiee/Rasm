@@ -78,7 +78,7 @@ public enum ColorGradeEffect: Sendable {
 
         public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
             let rows = [red, green, blue, master].map { points in
-                let knots = points.filter { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }.uniqued(on: \.x).sorted { lhs, rhs in lhs.x < rhs.x }
+                let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
                 return [SIMD4(Float(knots.count), 0, 0, 0)] + knots.map { SIMD4($0, 0) }
             }
             let record = Rgb_curve_parameters(curves: .init(), style: .stated(.grading_style_code_video, saturationScale: 1), preserve_hue: min(max(preserveHue, 0), 1))
@@ -96,11 +96,10 @@ public enum ColorGradeEffect: Sendable {
         public var extended: Bool = false
 
         public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
-            let (minimum, maximum) = (cube.minimum, cube.maximum)
             let (tone, color, extended, cube) = (min(max(keptTone, 0), 1), min(max(keptColor, 0), 1), extended, cube)
             let record = Cube_parameters(
-                interpolation: cube.interpolation, size: UInt32(cube.size), domain_minimum: .init(x: minimum.x, y: minimum.y, z: minimum.z),
-                domain_maximum: .init(x: maximum.x, y: maximum.y, z: maximum.z), lattice: .init(), volume: .init(), kept_tone: tone, kept_color: color, extended: extended ? 1 : 0, reserved: 0)
+                interpolation: cube.interpolation, size: UInt32(cube.size), domain_minimum: .init(cube.minimum), domain_maximum: .init(cube.maximum), lattice: .init(), volume: .init(),
+                kept_tone: tone, kept_color: color, extended: extended ? 1 : 0, reserved: 0)
             let table = ColorDrawing.Table(texels: cube.bytes, width: cube.size * cube.size, height: cube.size)
             return ColorDrawing(
                 "cube", in: space,
@@ -175,14 +174,13 @@ public enum ColorGradeEffect: Sendable {
         public var range: ClosedRange<Float> = -9...6
 
         private var tone: Local_tone {
-            let weights = Gamut.sRGB.luminanceWeights
             let spacing = edge > .ulpOfOne ? edge : .ulpOfOne
             let references = min(max(2, ((range.upperBound - range.lowerBound) / spacing).rounded(.up) + 1), 64)
             return Local_tone(
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2,
+                luminance: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2,
                 detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)), edge: spacing, noise: max(noise, 0), first_reference: range.lowerBound,
                 reference_spacing: (range.upperBound - range.lowerBound) / (references - 1), references: UInt32(references), gain: held(clarity, -1...2), coarsest: 0, measured_air: 0, veil_level: 0,
-                veil_power: 1, haze: .init(air: .init(x: 1, y: 1, z: 1), strength: 0, minimum_transmission: 1, air_tolerance: 0))
+                veil_power: 1, haze: .init(air: .init(.one), strength: 0, minimum_transmission: 1, air_tolerance: 0))
         }
 
         public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
@@ -197,7 +195,7 @@ public enum ColorGradeEffect: Sendable {
             var local = ImageLocalTone(gains: Array(repeating: held(clarity, -1...2), count: levels))
             (local.edge, local.noise, local.range) = (max(edge, .ulpOfOne), max(noise, 0), range)
             local.detail = SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1))
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 try local.passes(from: input, into: output)
             }
         }
@@ -221,14 +219,13 @@ public enum ColorGradeEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tintColor) }
 
         public func drawing(in _: CGSize, context: EffectContext) -> ColorDrawing {
-            let weights = Gamut.sRGB.luminanceWeights
             let light = tintColor.map(context.resolveLinearSRGB) ?? .zero
             let share = tintColor == nil ? 0 : held(tintAmount, 0...1)
             let open: Float = 128
             let within = Hue_weight_parameters(
                 center: .init(x: Float(targetHue) + 1 / 6, y: chroma.upperBound + open / 2, z: 0.5), width: .init(x: Float(width.radians / (2 * .pi)), y: open, z: open),
                 softness: .init(x: Float(softness.radians / (2 * .pi)), y: chroma.upperBound - chroma.lowerBound, z: 0), style: .stated(.grading_style_code_linear, saturationScale: 1.4),
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z))
+                luminance: .init(Gamut.sRGB.luminanceWeights))
             let record = Hue_range_parameters(
                 within: within, shift: Float(hueShift.radians / (2 * .pi)), saturation: 1 + held(saturationShift, -1...2), gain: exp2(Float(luminanceShift)),
                 tint: SIMD4(light.x, light.y, light.z, share), isolated: isolated ? 1 : 0)
@@ -256,10 +253,9 @@ public enum ColorGradeEffect: Sendable {
         }
 
         public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing {
-            let weights = Gamut.sRGB.luminanceWeights
             let span = lightness.upperBound - lightness.lowerBound
             let record = Ramp_parameters(
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z), offset: offset, darkest: lightness.lowerBound, lightest: lightness.upperBound, colors: .init(), opacity: .init())
+                luminance: .init(Gamut.sRGB.luminanceWeights), offset: offset, darkest: lightness.lowerBound, lightest: lightness.upperBound, colors: .init(), opacity: .init())
             let (ramp, opacity) = (ColorDrawing.Table([colors]), ColorDrawing.Table([colors.map { color in SIMD4(repeating: color.w) }]))
             let step = ColorDrawing.Step(record, tables: [ramp, opacity]) { device throws(RenderingError) in
                 .ramp(record, colors: try EffectLibrary.table(ramp, on: device), opacity: try EffectLibrary.table(opacity, on: device))
@@ -329,11 +325,10 @@ public enum ColorGradeEffect: Sendable {
 
         public func drawing(in _: CGSize, context: EffectContext) -> ColorDrawing {
             let screen = context.resolveLinearSRGB(keyColor)
-            let weights = Gamut.sRGB.luminanceWeights
             let record = Chroma_key(
                 screen: .init(x: screen.x, y: screen.y, z: screen.z), strength: held(strength, 0...1), width: held(tolerance, 0...1), softness: held(softness, 0...1), chroma_onset: chroma.lowerBound,
                 chroma_full: chroma.upperBound, spill: held(spill, 0...1), spill_width: held(spillWidth, 0...1), spill_softness: held(spillSoftness, 0...1),
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z))
+                luminance: .init(Gamut.sRGB.luminanceWeights))
             return ColorDrawing(Chroma_key.function, in: .linear, steps: [.init(record)])
         }
     }
@@ -354,14 +349,13 @@ public enum ColorGradeEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(foreground, background) }
 
         private func matte(in context: EffectContext) -> Threshold_matte {
-            let weights = Gamut.sRGB.luminanceWeights
             let light = { (color: SIMD4<Float>) in
                 let linear = EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB)
                 return SIMD4(linear.x * linear.w, linear.y * linear.w, linear.z * linear.w, linear.w)
             }
             return Threshold_matte(
                 foreground: light(context.resolveColor(foreground, fallback: \.primaryInk)), background: background.map { color in light(context.resolveRGBA(color)) } ?? .zero,
-                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(x: weights.x, y: weights.y, z: weights.z))
+                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(Gamut.sRGB.luminanceWeights))
         }
 
         private var radius: Float { Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0 }
@@ -385,7 +379,7 @@ public enum ColorGradeEffect: Sendable {
                 try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).encode(source: source, destination: destination, context: context, session: session, into: &graph)
             case .edgeContour:
                 let edges = Edge_matte(matte: matte, reach: radius)
-                try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+                try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
                     [Pass("edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .rendering)]
                 }
             }
@@ -417,10 +411,9 @@ extension Grading_style_parameters {
 
 extension Primary_parameters {
     fileprivate init(gain: SIMD3<Float>, gamma: Float) {
-        let weights = Gamut.sRGB.luminanceWeights
         let scale = SIMD3(powf(max(gain.x, 0), 1 / gamma), powf(max(gain.y, 0), 1 / gamma), powf(max(gain.z, 0), 1 / gamma))
-        self.init(
-            offset: .init(repeating: 0), anchor: 0, scale: .init(x: scale.x, y: scale.y, z: scale.z), black: 0, white: 1, power: .init(repeating: gamma),
-            luminance: .init(x: weights.x, y: weights.y, z: weights.z), saturation: 1, vibrance: 0, clamp_black: -.infinity, clamp_white: .infinity, lift: .init(repeating: 0), preserve_hue: 0)
+        self = .neutral
+        self.scale = .init(scale)
+        power = .init(repeating: gamma)
     }
 }

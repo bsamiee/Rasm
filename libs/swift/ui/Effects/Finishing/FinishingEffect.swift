@@ -57,7 +57,7 @@ public enum FinishingEffect: Sendable {
         }
 
         private func record(weight: Float) -> Gain_decode {
-            let lanes: (SIMD3<Float>) -> packed_float3 = { value in channels == .rgb ? .init(x: value.x, y: value.y, z: value.z) : .init(x: value.x, y: value.x, z: value.x) }
+            let lanes: (SIMD3<Float>) -> packed_float3 = { value in .init(channels == .rgb ? value : SIMD3(repeating: value.x)) }
             return Gain_decode(
                 minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset), weight: weight,
                 channels: channels == .rgb ? 3 : 1)
@@ -79,7 +79,7 @@ public enum FinishingEffect: Sendable {
             try refuseFault()
             try RenderingError.require(image != nil, .requiredInput)
             let settings = record(weight: weight(on: context.headroom))
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
                 [Pass("gain_decode", bindings: Pass.bindings([output, input, image], buffers: [.value(settings)]), library: .rendering)]
             }
         }
@@ -90,8 +90,7 @@ public enum FinishingEffect: Sendable {
             let map = record(weight: 0)
             let weights = channels == .rgb ? .zero : Gamut.sRGB.luminanceWeights
             let settings = Gain_encode(
-                minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standard_offset: map.standard_offset, alternate_offset: map.alternate_offset,
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z))
+                minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standard_offset: map.standard_offset, alternate_offset: map.alternate_offset, luminance: .init(weights))
             try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .rendering)], into: &graph)
         }
 
@@ -128,7 +127,7 @@ public enum FinishingEffect: Sendable {
             let envelope = cutProgress.map { progress in sin(.pi * min(max(progress, 0), 1)) } ?? 1
             let turn = (context.time * max(rate, 0)).truncatingRemainder(dividingBy: 2 * .pi)
             return Light_leak(
-                color: .init(x: light.x, y: light.y, z: light.z), exposure: strength.held(from: 0, or: 0) * Float(envelope).held(from: 0, or: 1), peak: peak.held(from: 0, or: 2),
+                color: .init(light), exposure: strength.held(from: 0, or: 0) * Float(envelope).held(from: 0, or: 1), peak: peak.held(from: 0, or: 2),
                 transmission: min(transmission.held(from: 0, or: 0.29), 1), angle: angle.turned, place: place.held(from: -4, or: 0), scatter: scatter.held(from: 0, or: 1),
                 width: width.held(from: 0, or: 0.35), distance: distance.held(from: 0.0001, or: 0.05), reach: reach.held(from: 0.0001, or: 0.3), variation: min(variation.held(from: 0, or: 0.6), 1),
                 drift: drift.held(from: 0, or: 0.2), time: Float(turn), seed: seed, openings: UInt32(openings))
@@ -143,7 +142,7 @@ public enum FinishingEffect: Sendable {
         ) throws(RenderingError) {
             let light = EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: context.destination.stored(in: source.pixelFormat).linear)
             let record = record(in: context, color: SIMD3(light.x, light.y, light.z) * light.w)
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
                 [Pass("light_leak", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
             }
         }
@@ -172,9 +171,8 @@ public enum FinishingEffect: Sendable {
         public var protection: Image? = nil
 
         private func record(budget: EffectBudget, encoded: Bool) -> Antialias {
-            let weights = Gamut.sRGB.luminanceWeights
-            return Antialias(
-                luminance: .init(x: weights.x, y: weights.y, z: weights.z), threshold: min(threshold.held(from: 0, or: 0.06), 1), search: UInt32(max(1, Double(searchLength) * budget.sampleScale)),
+            Antialias(
+                luminance: .init(Gamut.sRGB.luminanceWeights), threshold: min(threshold.held(from: 0, or: 0.06), 1), search: UInt32(max(1, Double(searchLength) * budget.sampleScale)),
                 encoded: encoded ? 1 : 0)
         }
 
@@ -242,7 +240,7 @@ public enum FinishingEffect: Sendable {
             let record = record(isBent: image != nil)
             let space = context.destination.stored(in: source.pixelFormat).linear
             let palette = try EffectLibrary.table(.init([[ink, paper].map { color in EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: space) }]), on: graph.commandQueue.device)
-            try EffectLibrary.filter(Self.self, source: source, image: nil, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
                 [Pass("engraving", bindings: Pass.bindings([output, input, palette, image], buffers: [.value(record)]), library: .rendering)]
             }
         }

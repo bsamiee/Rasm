@@ -62,32 +62,43 @@ private struct ScrollPrefetch<Cursor: Hashable & Sendable, Page, Failure: Error>
     let apply: @MainActor (Cursor, Result<Page, Failure>) -> Void
 
     @Environment(\.layoutDirection) private var direction
-    @State private var held: Cursor?
+    @State private var attempt: (id: UUID, cursor: Cursor)?
     @State private var isNear = false
 
-    private var loading: Binding<Cursor?> { shared ?? $held }
-
     func body(content: Content) -> some View {
-        let wanted = isNear || loading.wrappedValue == next ? next : nil
+        let loading = shared.map(\.wrappedValue) ?? attempt?.cursor
+        let wanted = isNear || loading == next ? next : nil
         content.onScrollGeometryChange(for: Bool.self) { [edges, screens, direction] geometry in
             Edge.allCases.contains { edge in edges.contains(Edge.Set(edge)) && geometry.isNear(edge, within: screens, layoutDirection: direction) }
         } action: { _, near in
             isNear = near
         }.task(id: wanted) {
-            switch wanted {
-            case let cursor?: await fetch(cursor)
-            case nil: ()
+            switch (Task.isCancelled, wanted) {
+            case (false, let cursor?): await fetch(cursor)
+            case (false, nil): finish()
+            case (true, _): break
             }
-        }
+        }.onDisappear(perform: finish)
     }
 
     private func fetch(_ cursor: Cursor) async {
-        loading.wrappedValue = cursor
+        let id = UUID()
+        attempt = (id, cursor)
+        shared?.wrappedValue = cursor
         let page = await Result { () async throws(Failure) in try await load(cursor) }
-        loading.wrappedValue = loading.wrappedValue == cursor ? nil : loading.wrappedValue
-        switch Task.isCancelled {
-        case true: ()
-        case false: apply(cursor, page)
+        switch attempt?.id {
+        case id where !Task.isCancelled:
+            finish()
+            apply(cursor, page)
+        case id: finish()
+        default: break
+        }
+    }
+
+    private func finish() {
+        switch (attempt.take(), shared) {
+        case (let ended?, let loading?) where loading.wrappedValue == ended.cursor: loading.wrappedValue = nil
+        default: break
         }
     }
 }
@@ -98,12 +109,10 @@ private struct FittedScrollHeightLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
         switch subviews.first {
         case let subview?:
-            let width = proposal.width
+            let width = proposal.width?.nonnegativeFinite
             let ideal = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            let resolvedWidth = width ?? (ideal.width.isFinite ? ideal.width : 0)
-            let resolvedIdeal = ideal.height.isFinite ? max(0, ideal.height) : 0
-            let limit = [maxHeight, proposal.height].compactMap { value in value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }.min()
-            return CGSize(width: max(0, resolvedWidth), height: limit.map { min(resolvedIdeal, $0) } ?? resolvedIdeal)
+            let height = min(ideal.height.nonnegativeFinite ?? 0, maxHeight?.nonnegativeFinite ?? .infinity, proposal.height?.nonnegativeFinite ?? .infinity)
+            return CGSize(width: width ?? ideal.width.nonnegativeFinite ?? 0, height: height)
         case nil: return .zero
         }
     }

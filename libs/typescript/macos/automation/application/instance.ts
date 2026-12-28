@@ -68,7 +68,7 @@ const Window = Schema.Struct({
     frame: InterfaceElement.Frame,
     onScreen: Schema.Boolean,
     minimized: omitDefault(Schema.Boolean, false),
-    spaces: omitDefault(Schema.Array(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
+    spaces: omitDefault(Schema.Array(Schema.Struct({ id: InterfaceElement.Unsigned, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })), []),
     container: Schema.optionalKey(InterfaceElement.Ref),
     kind: Schema.optionalKey(InterfaceElement.cases.container.fields.kind),
     document: Schema.optionalKey(Schema.String),
@@ -89,13 +89,19 @@ const State = Schema.TaggedUnion({
         usage: Schema.optionalKey(AutomationError.Result(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...usageFields, end: ResourceUsage }))),
         windows: Schema.Array(Window),
         statusItems: Schema.optionalKey(AutomationError.Result(Schema.Natural)),
+        ...Struct.Record(['windowFailure', 'inputFailure', 'statusItemFailure'], Schema.optionalKey(AutomationError.Json)),
     },
     failed: { failure: AutomationError.Json },
     exited: { termination: Termination },
 });
+const isStarted = Schema.is(InterfaceElement.Unsigned);
+const process = Schema.String.check(Schema.makeFilter((identity) => {
+    const [pid, started] = identity.split('@');
+    return /^[1-9]\d{0,9}@\d{1,20}$/v.test(identity) && Number(pid) <= 2 ** 31 - 1 && isStarted(started);
+}, { expected: 'process ID and start generation separated by @' })).pipe(Schema.brand('ProcessInstance'));
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
-        instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/v)).pipe(Schema.brand('ProcessInstance')),
+        instance: process,
         identifier: Schema.String,
         name: Schema.optionalKey(Schema.String),
         url: Schema.URL,

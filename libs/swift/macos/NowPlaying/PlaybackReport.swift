@@ -68,7 +68,8 @@ extension Playback {
 
         private struct Seek: Sendable {
             let date: Date
-            let origin: Position?
+            var origin: Position?
+            var isPending = true
         }
 
         private let maximumSampleAge: Duration
@@ -109,7 +110,7 @@ extension Playback.Report {
         switch event {
         case .message(let message): (message.isPartial ? self : Self(maximumSampleAge: maximumSampleAge, seekSettlingTime: seekSettlingTime)).merging(message, at: now)
         case .seek(let seconds): placed(at: Playback.Position(seconds: seconds, date: now, rate: speed), by: Seek(date: now, origin: position))
-        case .seekRefused(let date) where seek?.date == date && position?.date == date: placed(at: seek?.origin, by: nil)
+        case .seekRefused(let date) where seek?.date == date && seek?.isPending == true: placed(at: seek?.origin, by: nil)
         case .seekRefused: self
         }
     }
@@ -129,26 +130,31 @@ extension Playback.Report {
         report.album = message.album ?? album
         report.artwork = message.artwork ?? artwork
         report.duration = message.duration ?? duration
-        report.elapsed = message.elapsed ?? elapsed
         report.rate = message.rate ?? rate
         report.isPlaying = message.isPlaying ?? isPlaying
-        return report.placed(at: report.reached(at: now, sampledAt: message.date.flatMap(\.self) ?? message.elapsed.map { _ in now }), by: seek)
-    }
-
-    private func reached(at now: Date, sampledAt date: Date?) -> Playback.Position? {
-        elapsed.flatMap { elapsed in
-            let sample = date.map { date in Playback.Position(seconds: elapsed, date: date, rate: speed) }
-            let carried = position.map { held in held.rate == speed ? held : Playback.Position(seconds: held.seconds(at: now), date: now, rate: speed) }
-            return switch (sample, position) {
-            case (let sample?, let held?) where !supersedes(sample, held, at: now): carried
-            case (_, _): sample ?? carried
-            }
+        let speed = report.speed
+        let date = message.date.flatMap(\.self) ?? message.elapsed.map { _ in now }
+        let measured = message.elapsed ?? (seek?.isPending == true ? nil : elapsed)
+        let sample = measured.flatMap { elapsed in date.map { date in Playback.Position(seconds: elapsed, date: date, rate: speed) } }
+        func carried(_ held: Playback.Position) -> Playback.Position { held.rate == speed ? held : Playback.Position(seconds: held.seconds(at: now), date: now, rate: speed) }
+        switch (message.elapsed, sample) {
+        case (.some(nil), _):
+            report.elapsed = nil
+            return report.placed(at: nil, by: nil)
+        case (_, let sample?) where position.map({ held in supersedes(sample, held, at: now) }) ?? true:
+            report.elapsed = sample.seconds
+            report.position = sample
+            report.seek?.isPending = false
+        default:
+            report.position = position.map(carried)
+            report.seek?.origin = seek?.origin.map(carried)
         }
+        return report
     }
 
     private func supersedes(_ sample: Playback.Position, _ held: Playback.Position, at now: Date) -> Bool {
         let isCurrent = abs(now.timeIntervalSince(sample.date)) <= maximumSampleAge / .seconds(1)
-        let isLater = sample.date >= held.date || held.date == seek?.date
+        let isLater = sample.date >= held.date || seek?.isPending == true
         let precedesSeek = seek.map { seek in sample.date < seek.date && now.timeIntervalSince(seek.date) < seekSettlingTime / .seconds(1) } ?? false
         return !precedesSeek && (isCurrent || (isLater && sample.rate == held.rate))
     }

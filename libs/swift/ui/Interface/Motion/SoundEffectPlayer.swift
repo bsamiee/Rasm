@@ -18,10 +18,10 @@ public struct SoundSamples: Hashable, Sendable {
     public let sampleRate: Double
 
     public init?(samples: [Float], sampleRate: Double) {
-        switch sampleRate {
-        case 0... where sampleRate > 0 && sampleRate.isFinite && !samples.isEmpty && samples.allSatisfy(\.isFinite):
+        switch sampleRate.positiveFinite {
+        case let rate? where !samples.isEmpty && samples.allSatisfy(\.isFinite):
             self.samples = samples
-            self.sampleRate = sampleRate
+            self.sampleRate = rate
         default: return nil
         }
     }
@@ -53,7 +53,7 @@ public actor SoundEffectPlayer {
     private let playsInterfaceSounds: @Sendable () -> Bool
     private var voices: [Voice] = []
     private var playbackSequence: UInt64 = 0
-    private var buffers: BoundedCache<SoundSource, AVReadOnlyAudioPCMBuffer>?
+    private var buffers: BoundedCache<SoundSource, AVReadOnlyAudioPCMBuffer>
 
     public init(
         poolSize: Int = 8, maximumDuration: Duration = .seconds(10), maximumCacheCount: Int = 32,
@@ -65,7 +65,7 @@ public actor SoundEffectPlayer {
         poolCapacity = max(1, poolSize)
         self.maximumDuration = max(.zero, maximumDuration)
         self.playsInterfaceSounds = playsInterfaceSounds
-        buffers = maximumCacheCount > 0 ? BoundedCache(capacity: maximumCacheCount) : nil
+        buffers = BoundedCache(capacity: maximumCacheCount)
     }
 
     isolated deinit { stopAll() }
@@ -107,13 +107,7 @@ public actor SoundEffectPlayer {
     }
 
     private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
-        switch buffers?[source] {
-        case let buffer?: return buffer
-        case nil:
-            let buffer = try readBuffer(for: source)
-            buffers?[source] = buffer
-            return buffer
-        }
+        try buffers.value(forKey: source) { () throws(InterfaceError) in try readBuffer(for: source) }
     }
 
     private func readBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
@@ -189,7 +183,7 @@ public actor SoundEffectPlayer {
         engine.stop()
     }
 
-    public func clearCache() { buffers?.removeAll() }
+    public func clearCache() { buffers.removeAll() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

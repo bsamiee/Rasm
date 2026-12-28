@@ -1,12 +1,14 @@
+internal import AccessibilityControl
 internal import Algorithms
 internal import AppKit
 internal import CasePathsCore
-internal import CoreGraphics
+public import CoreGraphics
+internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 internal import RegexBuilder
-internal import WindowServer
+public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,9 +29,9 @@ public struct InterfaceTree: Encodable, Sendable {
             case labels
         }
 
-        let build: String?
-        let containers: Set<Locator>
-        let labels: Set<String>
+        public let build: String?
+        public let containers: Set<Locator>
+        public let labels: Set<String>
 
         public init(build: String? = nil, containers: Set<Locator> = [], labels: Set<String> = []) { (self.build, self.containers, self.labels) = (build, Set(containers.map(\.stored)), labels) }
 
@@ -38,13 +40,13 @@ public struct InterfaceTree: Encodable, Sendable {
             let keys = try fields.decode([String].self, forKey: .containers)
             self = try Self(
                 build: fields.decodeIfPresent(String.self, forKey: .build), containers: Set(keys.compactMap { key in Result { try Locator(text: key) }[case: \.success] }),
-                labels: fields.decode(Set<String>.self, forKey: .labels))
+                labels: fields.decodeIfPresent(Set<String>.self, forKey: .labels) ?? [])
         }
     }
 
-    struct Pointer: Encodable, Sendable {
-        let cursor: DesktopCursor.Shape?
-        let draggingFrame: CGRect?
+    public struct Pointer: Encodable, Sendable {
+        public let cursor: DesktopCursor.Shape?
+        public let draggingFrame: CGRect?
     }
 
     private enum Node: Encodable, Sendable {
@@ -54,20 +56,19 @@ public struct InterfaceTree: Encodable, Sendable {
 
         init(_ container: Container, nested: [Int: [Container]]) {
             let (top, cells) = Self.nest(container.controls, ref: \.ref, parent: \.parent)
-            let runs: [Self] = top.chunked { _, next in next.kind == .row }.flatMap { (run: ArraySlice<Control>) -> [Self] in
-                run[run.startIndex].kind == .collection ? [Self(run[run.startIndex], cells: cells, rows: run.dropFirst())] : run.map { control in Self(control, cells: cells) }
-            }
-            self = .container(container, children: runs + (nested[container.ref] ?? []).map { child in Self(child, nested: nested) })
+            let controls = top.map { Self($0, cells: cells) }
+            self = .container(container, children: controls + (nested[container.ref] ?? []).map { child in Self(child, nested: nested) })
         }
 
-        init(_ control: Control, cells: [Int: [Control]], rows: ArraySlice<Control> = []) {
-            self = .control(control, children: (control.options ?? []).map(Self.option) + chain(cells[control.ref] ?? [], rows).map { child in Self(child, cells: cells) })
+        init(_ control: Control, cells: [Int: [Control]]) {
+            self = .control(control, children: (control.options ?? []).map(Self.option) + (cells[control.ref] ?? []).map { child in Self(child, cells: cells) })
         }
 
         static func nest<Item>(_ items: [Item], ref: KeyPath<Item, Int>, parent: KeyPath<Item, Int?>) -> (top: [Item], inner: [Int: [Item]]) {
-            let refs = Set(items.map { item in item[keyPath: ref] })
-            let (top, inner) = items.partitioned { item in item[keyPath: parent].map { parent in parent != item[keyPath: ref] && refs.contains(parent) } == true }
-            return (top, Dictionary(grouping: inner) { item in item[keyPath: parent] ?? item[keyPath: ref] })
+            let unique: [Int: Int] = Dictionary(items.indices.map { (items[$0][keyPath: ref], Optional($0)) }) { _, _ in nil }.compactMapValues(\.self)
+            let parents = unique.compactMapValues { items[$0][keyPath: parent] }.rooted
+            let (top, inner) = items.partitioned { item in parents[item[keyPath: ref]].map(unique.keys.contains) == true }
+            return (top, Dictionary(grouping: inner) { item in parents[item[keyPath: ref]] ?? item[keyPath: ref] })
         }
 
         func encode(to encoder: any Encoder) throws(any Error) {
@@ -96,7 +97,7 @@ public struct InterfaceTree: Encodable, Sendable {
     public let containers: [Container]
     let located: [Int: ElementID]
     var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-    var pointer: Pointer?
+    public internal(set) var pointer: Pointer?
 
     public var controls: [Control] { containers.flatMap(\.controls) }
 
@@ -112,34 +113,36 @@ public struct InterfaceTree: Encodable, Sendable {
 extension InterfaceTree {
     init(
         _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, account: [(name: String, owner: URL)] = Locator.PrivateNames.account, pointer: Pointer? = nil,
-        windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int
+        windowFrameTolerance: CGFloat = SessionPolicy().windowFrameMatchTolerance, ref intern: (Locator) -> Int
     ) {
-        let read: [ElementID: AccessibilityElement<ElementID>] = snapshot.elements.keyed(by: \.id) { _, first, _ in first }
+        let lost = Set(snapshot.elements.lazy.filter(\.invalidated).map(\.id))
+        let samples = snapshot.elements.filter { !lost.contains($0.id) }
+        let read: [ElementID: ElementSnapshot<ElementID>] = samples.keyed(by: \.id) { _, first, next in next.hidesValue ? next : first }
         let (_, hosts, uncovered) = snapshot.coverage(within: windowFrameTolerance)
         let slot = { (window: CGWindowID, offset: Int) in ElementID(rawValue: ~((Int(window) << (Int.bitWidth - CGWindowID.bitWidth - 1)) + offset)) }
         let placed = { (frame: CGRect, values: [NSAccessibility.Attribute: AttributeValue<ElementID>?]) -> [NSAccessibility.Attribute: AttributeValue<ElementID>] in
             values.compactMapValues(\.self).merging([.position: .point(value: frame.origin), .size: .size(value: frame.size)]) { stated, _ in stated }
         }
-        let regions: [(head: AccessibilityElement<ElementID>, members: [(element: AccessibilityElement<ElementID>, line: RecognizedText?)], hosted: Bool)] = uncovered.map { row, menu in
-            let members: [(element: AccessibilityElement<ElementID>, line: RecognizedText?)] =
+        let regions: [(head: ElementSnapshot<ElementID>, members: [(element: ElementSnapshot<ElementID>, line: RecognizedText?)], hosted: Bool)] = uncovered.map { row, menu in
+            let members: [(element: ElementSnapshot<ElementID>, line: RecognizedText?)] =
                 menu
                 ? (snapshot.recognized[row.number] ?? []).filter { line in !line.trailing }.sorted { first, second in (first.frame.minY, first.frame.minX) < (second.frame.minY, second.frame.minX) }
                     .enumerated().map { offset, line in
                         let values = placed(line.frame, [.role: .text(value: NSAccessibility.Role.menuItem.rawValue), .enabled: .bool(value: line.enabled)])
-                        return (AccessibilityElement<ElementID>(id: slot(row.number, offset + 1), values: values, window: row.number), line)
-                    } : [(AccessibilityElement<ElementID>(id: slot(row.number, 1), values: placed(row.frame, [:]), window: row.number), nil)]
+                        return (ElementSnapshot<ElementID>(id: slot(row.number, offset + 1), values: values, window: row.number), line)
+                    } : [(ElementSnapshot<ElementID>(id: slot(row.number, 1), values: placed(row.frame, [:]), window: row.number), nil)]
             let listing: AttributeValue<ElementID> = .list(values: members.map { member in .element(id: member.element.id) })
-            let host: AccessibilityElement<ElementID>? = hosts[row.number].flatMap { id in read[id] }
-            let head: AccessibilityElement<ElementID> =
+            let host: ElementSnapshot<ElementID>? = hosts[row.number].flatMap { id in read[id] }
+            let head: ElementSnapshot<ElementID> =
                 host.map { host in host.merging([.children: listing]) }
-                ?? AccessibilityElement<ElementID>(
+                ?? ElementSnapshot<ElementID>(
                     id: slot(row.number, 0),
                     values: placed(
                         row.frame, [.role: .text(value: (menu ? NSAccessibility.Role.menu : .window).rawValue), .title: row.title.map(AttributeValue<ElementID>.text(value:)), .children: listing]),
                     window: row.number)
             return (head, members, host != nil)
         }
-        let held = read.merging(regions.flatMap { region -> [AccessibilityElement<ElementID>] in [region.head] + region.members.map(\.element) }.keyed(by: \.id)) { _, drawn in drawn }
+        let held = read.merging(regions.flatMap { region -> [ElementSnapshot<ElementID>] in [region.head] + region.members.map(\.element) }.keyed(by: \.id)) { _, drawn in drawn }
         let synthesized = Set(regions.flatMap { region in (region.hosted ? [] : [region.head.id]) + region.members.map(\.element.id) })
         let heads = Set(regions.map(\.head.id))
         let roots = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
@@ -147,8 +150,8 @@ extension InterfaceTree {
         let recognized: [ElementID: RecognizedText] = Dictionary(regions.flatMap { region in region.members.compactMap { member in member.line.map { line in (member.element.id, line) } } }) {
             first, _ in first
         }
-        let named = { (element: AccessibilityElement<ElementID>) in element.label(recognized: recognized[element.id]) }
-        let names = Locator.PrivateNames(documents: OrderedSet(snapshot.documents + snapshot.elements.compactMap { element in element.text(.document).flatMap(URL.init(string:)) }), account: account)
+        let named = { (element: ElementSnapshot<ElementID>) in element.label(recognized: recognized[element.id]) }
+        let names = Locator.PrivateNames(documents: OrderedSet(snapshot.documents + samples.compactMap(\.document)), account: account)
         let traversed: [(id: ElementID, via: ElementID?)] = Swift.sequence(state: (pending: starts.reversed().map { root in (id: root, via: ElementID?.none) }, seen: Set<ElementID>())) {
             state -> (id: ElementID, via: ElementID?)?? in
             state.pending.popLast().map { next in
@@ -159,13 +162,16 @@ extension InterfaceTree {
                 return fresh ? next : nil
             }
         }.compactMap(\.self)
-        let parents: [ElementID: ElementID] = held.compactMapValues { element in
+        let routes = Dictionary(uniqueKeysWithValues: traversed.compactMap { entry in entry.via.map { (entry.id, $0) } })
+        let proposed: [ElementID: ElementID] = held.compactMapValues { element in
             let direct = element.values[.parent]?.element.flatMap { parent in held[parent].flatMap { parent in parent.role == .application ? nil : parent.id } }
             let host =
                 element.role == .sheet || element.role == .popover || element.role == .drawer
                 ? element.values[.window]?.element.flatMap { window in window != element.id ? held[window]?.id : nil } : nil
             return direct ?? host
-        }.merging(traversed.compactMap { entry in entry.via.map { via in (entry.id, via) } }) { stated, _ in stated }
+        }.merging(routes) { stated, _ in stated }
+        let valid = proposed.rooted
+        let parents = valid.merging(routes) { stated, _ in stated }
         let ancestry = { (id: ElementID) in Swift.sequence(first: id) { child in parents[child] }.prefix(held.count) }
         let kinds: [ElementID: Container.Kind] = held.compactMapValues { element in element.containerKind(root: roots.contains(element.id), in: snapshot) }
         let lineage: [ElementID: (owner: ElementID?, inner: [ElementID])] = held.mapValues { element in
@@ -174,37 +180,53 @@ extension InterfaceTree {
             return (owner, chain.prefix { scope in scope != owner })
         }
         let owners = { (id: ElementID) in Swift.sequence(first: id) { scope in lineage[scope]?.owner }.prefix(held.count) }
-        let scoped: [(element: AccessibilityElement<ElementID>, kind: Container.Kind)] = traversed.compactMap { entry in
+        let scoped: [(element: ElementSnapshot<ElementID>, kind: Container.Kind)] = traversed.compactMap { entry in
             held[entry.id].flatMap { element in kinds[entry.id].map { kind in (element, kind) } }
         }
-        let ancestorScopes: [AccessibilityElement<ElementID>] = OrderedSet(scoped.flatMap { item in owners(item.element.id).dropFirst() }).compactMap { id in held[id] }
+        let ancestorScopes: [ElementSnapshot<ElementID>] = OrderedSet(scoped.flatMap { item in owners(item.element.id).dropFirst() }).compactMap { id in held[id] }
+        let anchors = snapshot.anchors.filter { id, anchor in
+            let owner = lineage[id]?.owner
+            let role = held[id]?.role
+            switch (role, anchor.locator.steps.last?.role, owner) {
+            case (_, nil, _): return false
+            case (let role?, let prior?, _) where prior != .element(role): return false
+            case (.window, _, _) where held[id]?.window.map({ anchor.window != nil && anchor.window != $0 }) == true: return false
+            case (_, _, let owner?): return snapshot.anchors[owner]?.locator.steps.elementsEqual(anchor.locator.steps.dropLast()) == true
+            default: return true
+            }
+        }
         let (regularScopes, barScopes) = (scoped.map(\.element) + ancestorScopes).uniqued(on: \.id).partitioned { element in lineage[element.id]?.owner == nil && snapshot.bars[element.id] != nil }
-        let families: [[AccessibilityElement<ElementID>]] =
-            Array(Dictionary(grouping: regularScopes) { (element: AccessibilityElement<ElementID>) -> ElementID? in lineage[element.id]?.owner }.values) + (barScopes.isEmpty ? [] : [barScopes])
+        let regularFamilies = Dictionary(grouping: regularScopes) { element in lineage[element.id]?.owner }
+        let families = Array(regularFamilies.values) + [barScopes].filter { !$0.isEmpty }
         let steps: [ElementID: Locator.Step] = Dictionary(
-            uniqueKeysWithValues: families.flatMap { (siblings: [AccessibilityElement<ElementID>]) -> Zip2Sequence<[ElementID], [Locator.Step]> in
-                let (unanchored, anchored) = siblings.partitioned { element in snapshot.anchors[element.id] != nil }
-                let reserved = Set(anchored.compactMap { element in snapshot.anchors[element.id]?.locator.steps.last })
-                let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = unanchored.map { (element: AccessibilityElement<ElementID>) in
+            uniqueKeysWithValues: families.flatMap { (siblings: [ElementSnapshot<ElementID>]) -> Zip2Sequence<[ElementID], [Locator.Step]> in
+                let (unanchored, anchored) = siblings.partitioned { anchors[$0.id] != nil }
+                let reserved = Set(anchored.compactMap { anchors[$0.id]?.locator.steps.last })
+                let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = unanchored.map { (element: ElementSnapshot<ElementID>) in
                     element.identify(by: named(element), reached: snapshot.bars[element.id], withholding: names)
                 }
                 return zip(unanchored.map(\.id), Locator.Step.distinguish(identities, reserved: reserved))
             })
         let locatorOf = { (id: ElementID) -> Locator in
-            let trail: [ElementID] = Array(owners(id))
-            let anchored = trail.firstIndex { scope in snapshot.anchors[scope] != nil }
-            let base: [Locator.Step] = anchored.flatMap { index in snapshot.anchors[trail[index]]?.locator.steps } ?? []
-            let suffix: [ElementID] = anchored.map { index in Array(trail[..<index].reversed()) } ?? trail.reversed()
-            return Locator(steps: base + suffix.compactMap { scope in steps[scope] })
+            let trail = Array(owners(id))
+            let base = trail.last.flatMap { anchors[$0]?.locator.steps ?? steps[$0].map { [$0] } } ?? []
+            let suffix = trail.dropLast().reversed().compactMap { steps[$0] ?? anchors[$0]?.locator.steps.last }
+            return Locator(steps: base + suffix)
         }
-        let scopes: OrderedDictionary<ElementID, (element: AccessibilityElement<ElementID>, kind: Container.Kind, locator: Locator, ref: Int)> = OrderedDictionary(
+        let scopes: OrderedDictionary<ElementID, (element: ElementSnapshot<ElementID>, kind: Container.Kind, locator: Locator, ref: Int)> = OrderedDictionary(
             uniqueKeysWithValues: scoped.map { element, kind in
                 let locator = locatorOf(element.id)
                 return (element.id, (element: element, kind: kind, locator: locator, ref: intern(locator)))
             })
         let ancestorRefs: [ElementID: Int] = Dictionary(uniqueKeysWithValues: ancestorScopes.filter { scope in scopes[scope.id] == nil }.map { scope in (scope.id, intern(locatorOf(scope.id))) })
-        let contents: [AccessibilityElement<ElementID>] = traversed.compactMap { entry in kinds[entry.id] == nil ? held[entry.id] : nil }
-        let titles = Set(snapshot.elements.compactMap { element in element.values[.titleUIElement]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
+        let contents = Array(traversed.lazy.filter { kinds[$0.id] == nil }.compactMap { held[$0.id] })
+        let titles = Set(traversed.compactMap { entry -> ElementID? in
+            let owner = scopes[entry.id]?.element.id ?? lineage[entry.id]?.owner
+            return switch held[entry.id]?.values[.titleUIElement]?.element {
+            case let title? where title != entry.id && title != parents[entry.id] && lineage[title]?.owner == owner: title
+            default: nil
+            }
+        })
         let operable = contents.filter { member in !titles.contains(member.id) }
         let unit = Regex {
             ZeroOrMore(.whitespace)
@@ -212,25 +234,34 @@ extension InterfaceTree {
             ZeroOrMore(.whitespace)
             CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
         }
-        let measured = Set(operable.filter { member in member.text(.value)?.prefixMatch(of: unit) != nil }.map(\.id))
-        let sections: [ElementID: String] = Dictionary(snapshot.elements.flatMap(\.sections).compactMap { section in section.description.isEmpty ? nil : (section.object, section.description) }) {
-            first, _ in first
-        }
+        let measured = Set(operable.filter { $0.contentValue?.string?.prefixMatch(of: unit) != nil }.map(\.id))
+        let sections: [ElementID: String] = Dictionary(samples.flatMap(\.sections).compactMap { section -> (ElementID, String)? in
+            switch (section.object, section.description) {
+            case (let object?, let name?) where !name.isEmpty: (object, name)
+            default: nil
+            }
+        }) { first, _ in first }
         let own: [ElementID: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in member.controlKind(measured: measured.contains(member.id), recognized: recognized[member.id]).map { kind in (member.id, kind) } })
-        let lists: [ElementID: [ElementID]] = Dictionary(
-            uniqueKeysWithValues: operable.filter { member in own[member.id] == .collection }.map { list in (list.id, list.members(in: held, paging: snapshot.page)) })
-        let indexed: [ElementID: Int] = Dictionary(lists.flatMap { list, members -> [(ElementID, Int)] in held[list]?.indices(of: members, in: held) ?? [] }) { first, _ in first }
-        let classes = own.merging(lists.values.joined().map { item in (item, held[item]?.position == nil ? own[item] ?? .row : .row) }) { _, row in row }
-        let shownTabs = Set(operable.filter { member in member.role == .tabGroup }.compactMap { group in group.values[.value]?.element })
+        let enclosing = lineage.compactMapValues { path in path.inner.first { own[$0] == .collection } }
+        let lists = operable.filter { own[$0.id] == .collection }.map { list in
+            let columns = Set(list.values[.columns]?.elements ?? [])
+            let members = list.members(in: held, paging: snapshot.page).filter { id in
+                enclosing[id] == list.id && own[id] != .collection && held[id]?.role != .column && !columns.contains(id)
+            }
+            return (list: list, members: members)
+        }
+        let indexed: [ElementID: Int] = Dictionary(lists.flatMap { list, members in list.indices(of: members, in: held, paging: snapshot.page) }) { first, _ in first }
+        let classes = own.merging(lists.flatMap(\.members).map { item in (item, held[item]?.position == nil ? own[item] ?? .row : .row) }) { _, row in row }
+        let shownTabs = Set(operable.filter { $0.role == .tabGroup }.compactMap { $0.contentValue?.element })
         let separators = Set(operable.filter { member in member.role == .menuItem && member.flag(.enabled) == false && member.elementChildren.isEmpty && named(member) == nil }.map(\.id))
         let separated = Set(
             Set(separators.compactMap { separator in parents[separator] }).flatMap { menu in
                 (held[menu]?.elementChildren ?? []).adjacentPairs().compactMap { before, after in separators.contains(before) ? after : nil }
             })
-        let placements: [(element: AccessibilityElement<ElementID>, inner: [ElementID], parent: ElementID?, consumer: ElementID?)] = operable.map { member in
+        let placements: [(element: ElementSnapshot<ElementID>, inner: [ElementID], parent: ElementID?, consumer: ElementID?)] = operable.map { member in
             let inner = lineage[member.id]?.inner ?? []
-            let parent = classes[member.id] == .row && inner.first.flatMap { scope in classes[scope] } == .collection ? inner.first : inner.first { scope in classes[scope] == .row }
+            let parent = inner.first { classes[$0] == .row || classes[$0] == .collection }
             let staticLabel = member.role == .staticText && own[member.id] == .label
             let consumer = inner.first { scope in
                 classes[scope] == .measure || (classes[scope] == .choice && (held[scope]?.role == .popUpButton || held[scope]?.role == .comboBox)) || held[scope]?.role == .scrollBar
@@ -238,38 +269,42 @@ extension InterfaceTree {
             }
             return (member, inner, parent, consumer)
         }
-        let beneath = Dictionary(grouping: placements, by: \.parent)
-        let inside = Dictionary(grouping: placements, by: \.consumer)
-        let webLabel = { (placed: (element: AccessibilityElement<ElementID>, inner: [ElementID], parent: ElementID?, consumer: ElementID?)) -> Bool in
-            classes[placed.element.id] == .label && lineage[placed.element.id]?.owner.flatMap { owner in scopes[owner]?.kind } == .web
+        let (independent, consumed) = placements.partitioned { $0.consumer != nil }
+        let beneath = Dictionary(grouping: placements, by: \.parent).mapValues { $0.map(\.element) }
+        let inside = Dictionary(grouping: consumed, by: \.consumer).mapValues { $0.map(\.element) }
+        let classified: [(element: ElementSnapshot<ElementID>, inner: [ElementID], parent: ElementID?, kind: Control.Kind)] = independent.compactMap { placed in
+            let owner = lineage[placed.element.id]?.owner.flatMap { kinds[$0] }
+            return switch classes[placed.element.id] {
+            case nil: nil
+            case .label? where owner == .web: nil
+            case let kind?: (placed.element, placed.inner, placed.parent, kind)
+            }
         }
-        let classified = placements.compactMap { placed in
-            placed.consumer == nil && !webLabel(placed) ? classes[placed.element.id].map { kind in (element: placed.element, inner: placed.inner, parent: placed.parent, kind: kind) } : nil
-        }
-        let candidates: [AccessibilityElement<ElementID>] = classified.filter(\.element.statesSelection).map(\.element)
-        let grouped: [ElementID: [AccessibilityElement<ElementID>]] = Dictionary(grouping: candidates) { element in parents[element.id] ?? element.id }
-        let sets: [[AccessibilityElement<ElementID>]] = grouped.values.flatMap { siblings -> [[AccessibilityElement<ElementID>]] in
-            let selectable: [AccessibilityElement<ElementID>] = siblings.filter { element in element.role == .radioButton || element.subrole == .segment }
+        let candidates: [ElementSnapshot<ElementID>] = classified.filter(\.element.statesSelection).map(\.element)
+        let grouped: [ElementID: [ElementSnapshot<ElementID>]] = Dictionary(grouping: candidates) { element in parents[element.id] ?? element.id }
+        let sets: [[ElementSnapshot<ElementID>]] = grouped.values.flatMap { siblings -> [[ElementSnapshot<ElementID>]] in
+            let selectable: [ElementSnapshot<ElementID>] = siblings.filter { element in element.role == .radioButton || element.subrole == .segment }
             return selectable.chunked { first, next in first.role == next.role && first.subrole == next.subrole }.filter { run in run.count >= 2 }.map(Array.init)
         }
         let leaders = Dictionary(sets.compactMap { set in set.first.map { leader in (leader.id, set) } }) { first, _ in first }
         let followers = Set(sets.flatMap { set in set.dropFirst().map(\.id) })
         let entries = classified.filter { entry in !followers.contains(entry.element.id) }.compactMap { element, inner, parent, kind in
+            let caption = named(element) ?? element.caption(in: held)
+            let child: Control.Label? = inside[element.id]?.firstNonNil { $0.labelled(.value) }
             let label: Control.Label? =
                 switch kind {
-                case .label: element.labelled(.value) ?? named(element)
-                case .row: element.rowLabel(over: (beneath[element.id] ?? []).map(\.element), in: held)
-                case .action, .toggle, .item:
-                    (named(element) ?? element.caption(in: held)) ?? ((inside[element.id] ?? []).firstNonNil { child in child.element.labelled(.value) } as Control.Label?)
-                        ?? (element.labelled(.value) ?? element.labelled(.roleDescription))
+                case .label: element.labelled(.value) ?? caption
+                case .row: element.rowLabel(over: beneath[element.id] ?? [], in: held)
+                case .action, .toggle, .item: (caption ?? child) ?? (element.labelled(.value) ?? element.labelled(.roleDescription))
                 case .choice, .collection, .number, .measure, .text, .color, .date, .region:
-                    named(element) ?? element.caption(in: held) ?? element.labelled(element.role == .staticText ? .value : .roleDescription)
+                    caption ?? element.labelled(element.role == .staticText ? .value : .roleDescription)
                 }
-            let set: [AccessibilityElement<ElementID>]? = leaders[element.id]
+            let set: [ElementSnapshot<ElementID>]? = leaders[element.id]
             return kind == .label && label == nil ? nil : (element: element, inner: inner, parent: parent, kind: set.map { _ in Control.Kind.choice } ?? kind, set: set, label: label)
         }
-        let addressed = OrderedDictionary(grouping: entries) { entry in lineage[entry.element.id]?.owner ?? entry.element.id }.flatMap { owner, group in
-            let container = scopes[owner]?.locator ?? Locator(steps: [])
+        let assigned = entries.compactMap { entry in lineage[entry.element.id]?.owner.flatMap { owner in scopes[owner].map { (entry: entry, owner: owner, container: $0.locator) } } }
+        let addressed = OrderedDictionary(grouping: assigned, by: \.owner).flatMap { owner, members in
+            let group = members.map(\.entry)
             let keyed = group.map { entry in
                 entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text) }.map { key in Locator.Step(role: .element(entry.element.role ?? .unknown), key: key) }
             }
@@ -280,63 +315,77 @@ extension InterfaceTree {
                     return entry.element.identify(
                         by: section.flatMap { section in entry.label.map { label in Control.Label(text: "\(section) \(label.text)", source: label.source) } } ?? entry.label, withholding: names)
                 })
-            return zip(group, distinct.map(container.appending)).map { entry, locator in (owner: owner, entry: entry, locator: locator, ref: intern(locator)) }
+            return zip(members, distinct).map { member, step in
+                let locator = member.container.appending(step)
+                return (owner: owner, entry: member.entry, locator: locator, ref: intern(locator))
+            }
         }
         let refs = Dictionary(scopes.map { id, scope in (id, scope.ref) } + ancestorRefs.map { id, ref in (id, ref) } + addressed.map { address in (address.entry.element.id, address.ref) }) {
             first, _ in first
         }
-        let focus = { (element: AccessibilityElement<ElementID>) -> Bool? in element.flag(.focused) == true || snapshot.focused == element.id ? true : nil }
-        let runs = { (element: AccessibilityElement<ElementID>) -> [Control.Run<Int>]? in snapshot.runs[element.id]?.map { run in run.referring(to: refs, in: held) } }
+        let focus = { (element: ElementSnapshot<ElementID>) -> Bool? in
+            switch (element.flag(.focused), snapshot.focused == element.id) {
+            case (true?, _), (_, true): true
+            default: nil
+            }
+        }
+        let runs = snapshot.runs.filter { id, _ in held[id]?.hidesValue == false }.mapValues { lines in lines.map { $0.referring(to: refs, in: held) } }
         let built: [(owner: ElementID, control: Control, located: [(ref: Int, element: ElementID)])] = addressed.map { owner, entry, locator, ref in
             let element = entry.element
             let role = element.role ?? .unknown
-            let characters: Int? = element.values[.numberOfCharacters]?.index
-            let (item, row, counted, total): (AccessibilityElement<ElementID>?, AccessibilityElement<ElementID>?, Int?, Int?) =
+            let content = element.hidesValue ? nil : element
+            let related = { (attribute: NSAccessibility.Attribute) -> Int? in
+                switch element.values[attribute]?.element {
+                case let id? where id != element.id && lineage[id]?.owner == owner && enclosing[id] == enclosing[element.id]: refs[id]
+                default: nil
+                }
+            }
+            let characters = content?.values[.numberOfCharacters]?.index
+            let (item, row, counted, total): (ElementSnapshot<ElementID>?, ElementSnapshot<ElementID>?, Int?, Int?) =
                 switch entry.kind {
                 case .item: (element, nil, nil, nil)
                 case .row: (nil, element, nil, nil)
                 case .text: (nil, nil, characters, nil)
-                case .collection: (nil, nil, nil, element.rows ?? (role == .list ? element.children.count : lists[element.id]?.count))
+                case .collection: (nil, nil, nil, element.totalRows)
                 case .action, .toggle, .choice, .number, .measure, .color, .date, .region, .label: (nil, nil, nil, nil)
                 }
-            let children = element.elementChildren.compactMap { child in held[child] }
+            let children = OrderedSet(element.elementChildren).compactMap { held[$0] }
+            let components: [ElementSnapshot<ElementID>] = inside[element.id] ?? []
             let opened = children.firstIndex { child in child.role == .menu }.map { (index: Int) -> (ref: Int, element: ElementID) in
                 let identities = children.map { child in child.identify(by: named(child), withholding: names) }
                 return (ref: intern(locator.appending(Locator.Step.distinguish(identities)[index])), element: children[index].id)
             }
-            let offered: [AccessibilityElement<ElementID>] =
+            let offered: [ElementSnapshot<ElementID>] =
                 switch (entry.set, role) {
                 case (let members?, _): members
                 case (nil, .tabGroup): element.tabs(in: held)
                 case (nil, .radioGroup): children
-                case (nil, .popUpButton), (nil, .comboBox):
-                    (inside[element.id] ?? []).map(\.element).filter { option in option.elementChildren.isEmpty && option.role != .button && option.optionText(recognized: recognized[option.id]) != nil
-                    }
+                case (nil, .popUpButton), (nil, .comboBox): components.filter { $0.elementChildren.isEmpty && $0.role != .button }
                 case (nil, _): []
                 }
             let listed = offered.map { option in (element: option, text: option.optionText(recognized: recognized[option.id])) }
-            let optionRefs = Locator.Step.distinguish(
+            let optionSteps = Locator.Step.distinguish(
                 listed.map { option in
-                    (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: names) }.map { key in [key] } ?? [])
-                }
-            ).map { step in intern(locator.appending(step)) }
-            let options = zip(listed, optionRefs).compactMap { option, ref in option.text.map { text in Control.Option(label: text, ref: ref, help: option.element.text(.help)) } }
+                    (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: names) }.map { [$0] } ?? [])
+                })
+            let choices = zip(listed, optionSteps).compactMap { option, step in
+                option.text.map { text in (option: Control.Option(label: text, ref: intern(locator.appending(step)), help: option.element.text(.help)), element: option.element.id) }
+            }
+            let options = choices.map(\.option)
             let chosen =
-                listed.first { option in option.element.statesSelection && (option.element.values[.value]?.number == 1 || option.element.flag(.selected) == true) }
-                ?? (role == .popUpButton ? element.text(.value).flatMap { text in listed.first { option in option.text == text } } : nil)
+                listed.first { option in option.element.statesSelection && (option.element.contentValue?.number == 1 || option.element.flag(.selected) == true) }
+                ?? (role == .popUpButton ? element.contentValue?.string.flatMap { text in listed.first { option in option.text == text } } : nil)
             let scroll: Control.Scroll? = parents[element.id].flatMap { parent in held[parent]?.scroll(in: held) }
             let stated: AttributeValue<Int>? = element.visibleValue(scrollable: scroll?.verticalScrollBar != nil || scroll?.horizontalScrollBar != nil).flatMap { value in
-                value.elements.isEmpty ? value.compactMap { id in refs[id] } : nil
+                value.references.isEmpty ? value.compactMap { _ in nil } : nil
             }
-            let isProtected = element.subrole == .secureTextField || element.flag(.containsProtectedContent) == true
             let value: AttributeValue<Int>? =
-                switch (entry.kind, isProtected) {
-                case (_, true): nil
-                case (.toggle, _): stated ?? .bool(value: false)
+                switch (entry.kind, content) {
+                case (_, nil): nil
                 case (.choice, _): chosen?.text.map(AttributeValue<Int>.text(value:)) ?? stated
-                case (.measure, _): stated ?? (inside[element.id] ?? []).firstNonNil { unit in unit.element.text(.value) }.map(AttributeValue<Int>.text(value:))
-                case (.action, _), (.collection, _), (.row, _), (.number, _), (.text, _), (.color, _), (.date, _), (.item, _), (.region, _), (.label, _):
-                    entry.kind.traits.holdsValueAttribute ? stated : nil
+                case (.measure, _): stated ?? components.firstNonNil { member -> AttributeValue<Int>? in member.contentValue?.string.map(AttributeValue<Int>.text(value:)) }
+                case _ where entry.kind.traits.holdsValueAttribute: stated
+                default: nil
                 }
             let mark = item?.text(.menuItemMarkChar)
             let attributed: Control.Evidence?? = element.flag(.selected).map { selected in selected ? .attribute : nil }
@@ -351,87 +400,102 @@ extension InterfaceTree {
             let unstated = entry.kind.traits.defaultActions.union([NSAccessibility.Action.raise, .scrollToVisibleAction] + (opensMenu ? [] : [.showMenu]))
             let actions = element.actions.filter { action in !unstated.contains(action) }.map { action in element.descriptions[action] ?? action.rawValue }
             let expandable = opensMenu || element.values[.linkedUIElements]?.elements.isEmpty == false || row != nil || role == .disclosureTriangle
-            let disclosable = beneath[element.id]?.contains { cell in cell.element.role == .disclosureTriangle } == true
+            let disclosable = beneath[element.id]?.contains { $0.role == .disclosureTriangle } == true
             let disclosed: Bool? = row?.flag(.disclosing).flatMap { open in open || disclosable ? open : nil }
-            let frames = (entry.set ?? [element]).compactMap { shown in
+            let frames: [CGRect] = (entry.set ?? [element]).compactMap { shown in
                 let areas = ancestry(shown.id).dropFirst().compactMap { scope in held[scope] }.filter { scope in scope.role == .scrollArea }.compactMap(\.frame)
-                return shown.frame.map { frame in areas.reduce(frame) { cut, area in cut.intersection(area) } }.flatMap { visible in visible.isEmpty ? nil : visible }
-            }
+                return shown.frame.map { frame in areas.reduce(frame) { cut, area in cut.intersection(area) } }
+            }.filter(\.isFiniteNonEmpty)
             let labels = (element.values[.userInputLabels]?.list?.compactMap(\.text) ?? []).filter { text in !text.isEmpty && text != entry.label?.text }
+            let path = chain([element.id], entry.inner)
             let presentation = Control.Presentation(
-                label: entry.label, labels: labels.isEmpty ? nil : labels, section: ancestry(element.id).prefix { scope in scope != entry.parent }.firstNonNil { scope in sections[scope] },
+                label: entry.label, labels: labels.isEmpty ? nil : labels, section: path.prefix { $0 != entry.parent }.firstNonNil { sections[$0] },
                 help: entry.set == nil ? element.text(.help) : nil, frame: frames.reduce(CGRect?.none) { bound, frame in bound?.union(frame) ?? frame })
-            let spoken: String? = isProtected ? nil : element.text(.valueDescription).flatMap { text in text.isEmpty || text == value?.text ? nil : text }
+            let spoken: String? = content?.text(.valueDescription).flatMap { text in text.isEmpty || text == value?.text ? nil : text }
             let interaction = Control.Interaction(
-                value: value, valueDescription: spoken, composing: isProtected ? nil : element.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected,
-                options: options.isEmpty ? nil : options, range: [Control.Kind.number, .measure].contains(entry.kind) ? element.valueRange : nil, orientation: element.orientation, opens: opened?.ref,
+                value: value, valueDescription: spoken, composing: content?.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected,
+                options: options.isEmpty ? nil : options, range: [Control.Kind.number, .measure].contains(entry.kind) ? content?.valueRange : nil, orientation: element.orientation, opens: opened?.ref,
                 opensPopup: element.opensPopup ? true : nil, popup: element.text(.popupValue).flatMap(Control.Popup.init(rawValue:)), expanded: expandable ? element.flag(.expanded) ?? disclosed : nil,
                 actions: actions.isEmpty ? nil : actions, alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
                 invalid: element.text(.invalid).flatMap(Control.Invalid.init(rawValue:)), required: element.flag(.required) == true ? true : nil,
                 current: element.text(.ariaCurrent).flatMap(Control.Current.init(rawValue:)))
-            let column = ([element] + entry.inner.compactMap { scope in held[scope] }).filter { scope in scope.role == .cell }.firstNonNil { cell -> String? in
-                let table = ancestry(cell.id).dropFirst().firstNonNil { scope in held[scope]?.values[.columns]?.elements }
-                let header: AccessibilityElement<ElementID>? =
-                    switch (table, cell.values[.columnIndexRange]?.range) {
-                    case (let columns?, let range?) where columns.indices.contains(range.location): held[columns[range.location]]?.values[.header]?.element.flatMap { header in held[header] }
-                    case (.some, .some), (nil, _), (_, nil): nil
+            let table = enclosing[element.id] ?? entry.inner.first { held[$0]?.values[.columns]?.list != nil }
+            let cell = path.prefix { $0 != table }.first { held[$0]?.role == .cell }.flatMap { held[$0] }
+            let column = cell.flatMap { cell -> String? in
+                let columns: ElementSnapshot<ElementID>.Field? = table.flatMap { held[$0]?.observations.first { $0.name == .columns } }
+                let header: ElementID? =
+                    switch (columns, cell.values[.columnIndexRange]?.characterRange) {
+                    case (let field?, let range?) where !range.isEmpty && (0...range.lowerBound).contains(field.offset) && range.lowerBound < (field.count ?? NSNotFound):
+                        field.observation.projected?.list?.dropFirst(range.lowerBound - field.offset).first?.element.flatMap { held[$0]?.values[.header]?.element }
+                    default: nil
                     }
-                return header.flatMap(named)?.text ?? cell.text(.header)
+                let title = (header ?? cell.values[.header]?.element).flatMap { held[$0] }
+                return title?.cellLabel(in: held)?.text ?? cell.text(.header)
             }
             let collection = Control.Collection(
-                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { row in row.values[.index]?.index ?? indexed[row.id] }, parent: entry.parent.flatMap { parent in refs[parent] },
-                disclosedBy: element.values[.disclosedByRow]?.element.flatMap { disclosing in refs[disclosing] }, total: total, sort: element.sort, column: column, scroll: scroll)
-            let editable = [Control.Kind.text, .measure, .date].contains(entry.kind) || (entry.kind == .choice && role == .comboBox)
-            let ranges =
-                editable
-                ? (element.values[.selectedTextRanges]?.list ?? element.values[.selectedTextRange].map { range in [range] } ?? []).compactMap(\.range).compactMap { range -> Control.TextRange? in
-                    let (location, limit) = (max(0, range.location), characters ?? .max)
-                    return location <= limit ? Control.TextRange(location: location, length: min(max(0, range.length), limit - location)) : nil
-                } : []
+                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { $0.values[.index]?.index ?? $0.position ?? indexed[$0.id] },
+                parent: entry.parent.flatMap { refs[$0] }, disclosedBy: related(.disclosedByRow), total: total, sort: element.sort, column: column, scroll: scroll)
+            let editable: ElementSnapshot<ElementID>? =
+                switch entry.kind {
+                case .text, .measure, .date: content
+                case .choice where role == .comboBox: content
+                default: nil
+                }
+            let selections = editable?.values[.selectedTextRanges]?.list ?? editable?.values[.selectedTextRange].map { [$0] } ?? []
+            let ranges = selections.compactMap(\.characterRange).filter { $0.upperBound <= (characters ?? NSNotFound) }.map { Control.TextRange(location: $0.lowerBound, length: $0.count) }
             let text = Control.Text(
                 placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.isEmpty ? nil : ranges, numberOfCharacters: counted,
-                insertionPointLineNumber: editable ? element.values[.insertionPointLineNumber]?.index : nil, runs: isProtected ? nil : runs(element))
+                insertionPointLineNumber: editable?.values[.insertionPointLineNumber]?.index, runs: runs[element.id])
             let menu = Control.Menu(
-                mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil,
-                alternate: element.values[.menuItemPrimaryUIElement]?.element.flatMap { primary in primary == element.id ? nil : refs[primary] })
+                mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil, alternate: related(.menuItemPrimaryUIElement))
             let control = Control(
                 ref: ref, locator: locator, kind: entry.kind, role: role, subrole: element.subrole, presentation: presentation, interaction: interaction, menu: menu, collection: collection, text: text
             )
-            return (
-                owner: owner, control: control,
-                located: [(ref: ref, element: element.id)] + zip(optionRefs, listed).map { ref, option in (ref: ref, element: option.element.id) } + (opened.map { opened in [opened] } ?? [])
-            )
+            return (owner: owner, control: control, located: [(ref: ref, element: element.id)] + choices.map { (ref: $0.option.ref, element: $0.element) } + (opened.map { [$0] } ?? []))
         }
-        let claimed = titles.union(placements.filter { placed in placed.consumer != nil || (classes[placed.element.id] != nil && !webLabel(placed)) }.map(\.element.id))
+        let claimed = titles.union(consumed.map(\.element.id)).union(classified.map(\.element.id))
         let owned: [ElementID: [Control]] = Dictionary(grouping: built, by: \.owner).mapValues { controls in controls.map(\.control) }
-        let truncated = Set(snapshot.truncated)
+        let broken = samples.lazy.filter { sample in
+            sample.children(paging: snapshot.page).contains { child in lost.contains(child) || (routes[child] != sample.id && ancestry(sample.id).contains(child)) }
+        }
+        let truncated = snapshot.incomplete.union(broken.map(\.id)).union(Set(proposed.keys).subtracting(valid.keys))
         let rows: [CGWindowID: InstanceState.Window] = snapshot.windows.keyed(by: \.number)
-        let members: [ElementID?: [AccessibilityElement<ElementID>]] = Dictionary(grouping: contents) { element in lineage[element.id]?.owner }
+        let members: [ElementID?: [ElementSnapshot<ElementID>]] = Dictionary(grouping: contents) { element in lineage[element.id]?.owner }
         let assembled: [Container] = scopes.values.map { element, kind, locator, ref in
-            let inner: [AccessibilityElement<ElementID>] = members[element.id] ?? []
-            let frame: CGRect? = element.frame.flatMap { frame in frame.isEmpty ? nil : frame }
-            let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window ?? snapshot.anchors[scope]?.window }
+            let inner: [ElementSnapshot<ElementID>] = members[element.id] ?? []
+            let frame: CGRect? = element.frame.flatMap { frame in frame.isFiniteNonEmpty ? frame : nil }
+            let anchor = anchors[element.id]
+            let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window ?? anchors[scope]?.window }
             let window = snapshot.window(of: element, within: windowFrameTolerance) ?? owning
+            let parent: Int? =
+                switch lineage[element.id]?.owner.flatMap({ refs[$0] }) ?? anchor?.parent {
+                case ref?: nil
+                case let parent: parent
+                }
             let row: InstanceState.Window? = window.flatMap { number in rows[number] }
             let modal: Bool = element.flag(.modal) == true || kind == .sheet
-            let button = { (attribute: NSAccessibility.Attribute) -> Int? in
-                (element.values[attribute]?.element ?? Self.filePanelButtons[attribute].flatMap { identifier in inner.first { member in member.text(.identifier) == identifier }?.id }).flatMap { id in
-                    refs[id]
+            let partial = truncated.contains(element.id) || inner.contains { truncated.contains($0.id) }
+            let candidates = inner.lazy.filter { $0.role == .button }.compactMap { button in button.text(.identifier).map { ($0, Optional(button.id)) } }
+            let answers: [String: ElementID] = Dictionary(candidates) { _, _ in nil }.compactMapValues(\.self)
+            let button = { (attribute: NSAccessibility.Attribute) -> ElementID? in
+                switch (element.observations.first { $0.name == attribute }?.observation, partial) {
+                case (.value(.element(let id))?, _) where lineage[id]?.owner == element.id && kinds[id] == nil: id
+                case (.refused(.noValue)?, false), (.refused(.attributeUnsupported)?, false), (nil, false): Self.filePanelButtons[attribute].flatMap { answers[$0] }
+                default: nil
                 }
             }
-            let buttons: [Int] = [NSAccessibility.Attribute.closeButton, .minimizeButton, .zoomButton, .fullScreenButton].compactMap(button)
+            let close = button(.closeButton)
+            let buttons = [close, button(.minimizeButton), button(.zoomButton), button(.fullScreenButton)].compactMap(\.self).compactMap { refs[$0] }
             return Container(
-                ref: ref, locator: locator, kind: kind,
-                title: kind == .menu ? snapshot.anchors[element.id]?.title ?? named(element)?.text : named(element)?.text ?? snapshot.anchors[element.id]?.title, help: element.text(.help),
-                document: element.text(.document).flatMap(URL.init(string:)), edited: element.values[.closeButton]?.element.flatMap { close in held[close]?.flag(.edited) },
-                fullScreen: element.flag(.fullScreen), minimized: element.flag(.minimized) ?? row?.minimized, loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number,
-                window: window, frame: frame, layer: row?.layer, closed: kind == .menu && (frame == nil || (!snapshot.windows.isEmpty && row?.onScreen != true)), modal: modal,
-                prompting: modal && (kind.isPrompting || frame != nil), focused: focus(element),
-                parent: lineage[element.id]?.owner.flatMap { owner in refs[owner] } ?? snapshot.anchors[element.id]?.parent, default: button(.defaultButton), cancel: button(.cancelButton),
-                close: button(.closeButton), windowButtons: buttons.isEmpty ? nil : buttons,
-                text: inner.filter { member in member.role == .staticText && member.worded && !claimed.contains(member.id) }.compactMap { member in member.text(.value) }, runs: runs(element),
-                truncated: truncated.contains(element.id) || inner.contains { member in truncated.contains(member.id) }, opaque: heads.contains(element.id) && kind != .menu,
-                controls: owned[element.id] ?? [])
+                ref: ref, locator: locator, kind: kind, title: kind == .menu ? anchor?.title ?? named(element)?.text : named(element)?.text ?? anchor?.title, help: element.text(.help),
+                document: element.document, edited: close.flatMap { held[$0]?.flag(.edited) }, fullScreen: element.flag(.fullScreen),
+                minimized: element.flag(.minimized) ?? row?.minimized, loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number, window: window, frame: frame,
+                layer: row?.layer, closed: kind == .menu && (frame == nil || (!snapshot.windows.isEmpty && row?.onScreen != true)), modal: modal,
+                prompting: modal && (kind.isPrompting || frame != nil), focused: focus(element), parent: parent,
+                default: button(.defaultButton).flatMap { refs[$0] }, cancel: button(.cancelButton).flatMap { refs[$0] },
+                close: close.flatMap { refs[$0] }, windowButtons: buttons.isEmpty ? nil : buttons,
+                text: inner.filter { member in member.role == .staticText && member.worded && !claimed.contains(member.id) }.compactMap { $0.contentValue?.string }, runs: runs[element.id],
+                truncated: partial, opaque: heads.contains(element.id) && kind != .menu, controls: owned[element.id] ?? [])
         }
         let (addressable, drawn) = (scopes.map { id, scope in (ref: scope.ref, element: id) } + built.flatMap(\.located)).partitioned { entry in synthesized.contains(entry.element) }
         self.init(
@@ -444,5 +508,16 @@ extension InterfaceTree {
                     }
                 }
             ) { first, _ in first }, pointer: pointer)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Dictionary where Key == Value {
+    fileprivate var rooted: Self {
+        let children = [Key: [Self.Element]](grouping: self, by: \.value)
+        let first = children.keys.filter { self[$0] == nil }.flatMap { children[$0] ?? [] }
+        let levels = Swift.sequence(first: first) { level in level.flatMap { children[$0.key] ?? [] } }
+        return Self(uniqueKeysWithValues: levels.lazy.prefix { !$0.isEmpty }.joined().map { ($0.key, $0.value) })
     }
 }

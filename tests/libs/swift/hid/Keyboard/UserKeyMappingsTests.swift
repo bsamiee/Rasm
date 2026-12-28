@@ -27,7 +27,7 @@ struct UserKeyMappingsTests {
     private let mapped = [entry(0x7_0000_0039, 0x7_0000_0029), entry(0x7_0000_00E4, 0x7_0000_006E)]
 
     @Test func replacesTheEntriesOfAChangedKeyAlone() throws {
-        let edited = try UserKeyMappings.entries(mapped, applying: [capsLock: .init(expected: [escape], replacement: [f18])])
+        let edited = try UserKeyMappings.entries(mapped, applying: [capsLock: .init(expected: [escape], replacement: [f18])]).edited
         expectNoDifference(edited, [entry(0x7_0000_00E4, 0x7_0000_006E), entry(0x7_0000_0039, 0x7_0000_006D)])
     }
 

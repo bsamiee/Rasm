@@ -61,11 +61,12 @@ const RemoteDependency = Schema.Struct({
     location: Schema.Struct({ remote: NxWorkspace.listOf(Schema.Struct({ urlString: Schema.String })) }),
     requirement: Schema.Struct({ range: NxWorkspace.listOf(Schema.Struct({ lowerBound: Schema.SemVerFromString, upperBound: Schema.SemVerFromString })), exact: NxWorkspace.listOf(Schema.SemVerFromString) }),
 });
+const PlatformVersions = NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String }));
 const Dumped = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.String,
         defaultSettings: Settings,
-        platforms: NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String })),
+        platforms: PlatformVersions,
         ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }) })),
         dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey), sourceControl: NxWorkspace.listOf(RemoteDependency) })),
@@ -85,12 +86,15 @@ const Dumped = Schema.fromJsonString(
     }),
 );
 const decodeRemotes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ sourceControl: NxWorkspace.listOf(RemoteDependency) })) })));
-const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
+const decodePlatforms = Schema.decodeEffect(Schema.Struct({ platforms: PlatformVersions }).pipe(Schema.fromJsonString));
+const decodeTargetInfo = Schema.decodeEffect(Schema.Struct({ compilerVersion: Schema.NonEmptyString, paths: Schema.Struct({ runtimeResourcePath: Schema.NonEmptyString }), target: Schema.Struct({ unversionedTriple: Schema.NonEmptyString }) }).pipe(Schema.fromJsonString));
 const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parseRelease = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
+const macOSVersion = ({ platforms }: { readonly platforms: typeof PlatformVersions.Type }) => Array.findFirst(platforms, ({ platformName }) => platformName === 'macos').pipe(Option.map(Struct.get('version')));
+const deploymentArguments = (hostTriple: Option.Option<string>, version: Option.Option<string>) => Option.toArray(Option.all([hostTriple.pipe(Option.filter((triple) => triple.endsWith('-apple-macosx') || triple.endsWith('-apple-macos'))), version])).flatMap(([host, minimum]) => ['--triple', `${host}${minimum}`]);
 const withTimeLimit =
     (subject: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -107,7 +111,7 @@ const inspectToolchain = Effect.gen(function* () {
     const targetInfo = yield* Effect.option(toolchainPaths.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
     const installedPaths = Array.dedupe([...toolchainPaths, ...Option.toArray(targetInfo).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
     const version = Option.map(targetInfo, Struct.get('compilerVersion'));
-    return { installed: installedPaths, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)) };
+    return { installed: installedPaths, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)), hostTriple: Option.map(targetInfo, ({ target }) => target.unversionedTriple) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
 const compilerFlags = (language: 'c' | 'cxx', flags: readonly string[], fallback?: string | null) => {
@@ -128,6 +132,14 @@ const SwiftPackage = {
     home: { variable: 'HOME', links: ['Library/Caches/org.swift.swiftpm'], copies: ['Library/org.swift.swiftpm/configuration/*.json'] },
     manifestGlobs,
     scratchPath,
+    readDeployment: Effect.fnUntraced(function* ({ cwd, scratch, environment }: { readonly cwd: string; readonly scratch: string; readonly environment: Record.ReadonlyRecord<string, string> }) {
+        const options = { cwd, env: environment };
+        const [manifest, { compilerVersion, target }] = yield* Effect.all(
+            [runDeveloperTool(['swift', 'package', '--scratch-path', scratch, 'dump-package'], options).pipe(Effect.flatMap(({ stdout }) => decodePlatforms(stdout))), runDeveloperTool(['swift', '-print-target-info'], options).pipe(Effect.flatMap(({ stdout }) => decodeTargetInfo(stdout)))],
+            UNBOUNDED,
+        );
+        return { toolchain: compilerVersion, args: deploymentArguments(Option.some(target.unversionedTriple), macOSVersion(manifest)) };
+    }),
     remoteDependencies: (folder: string, { cwd, scratch }: { readonly cwd: string; readonly scratch: string }) =>
         runDeveloperTool(['swift', 'package', '--package-path', folder, '--scratch-path', scratch, 'dump-package'], { cwd }).pipe(
             Effect.flatMap(({ stdout }) => decodeRemotes(stdout)),
@@ -136,7 +148,7 @@ const SwiftPackage = {
     binPath,
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
-        const { installed, executables, compiler } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
+        const { installed, executables, compiler, hostTriple } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
         const texts = new Map(yield* Effect.forEach(installed.length === 0 ? [] : manifests, (file) => Effect.map(Effect.result(fs.readFileString(resolve(workspaceRoot, file))), (text) => [file, text] as const), UNBOUNDED));
         const refusals = new Map(
             texts.entries().map(([file, text]) => {
@@ -194,7 +206,8 @@ const SwiftPackage = {
                     .filter(NxWorkspace.isContained);
                 const publishedGlobs = (yield* Effect.forEach(manifest, (manifestPath) => Effect.map(NxWorkspace.decodeFile(PublishedFiles, manifestPath, { root: workspaceRoot }), ({ files }) => files.map((entry) => Glob.make(posix.join(posix.dirname(manifestPath), entry)))))).flat();
                 const single = dump.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
-                const deployment = dump.platforms.filter(({ platformName }) => platformName === 'macos').map(({ version }) => `-mmacosx-version-min=${version}`);
+                const version = macOSVersion(dump);
+                const deployment = Option.toArray(version).map((minimum) => `-mmacosx-version-min=${minimum}`);
                 const searchPathsOf = (flags: readonly string[]) => Array.dedupe(flags.filter((flag) => flag.startsWith('-I') && flag.length > 2).map((flag) => flag.slice(2)));
                 const headerInputs = (paths: readonly string[]) => paths.filter(NxWorkspace.isWorkspacePath).map((dir) => NxWorkspace.fileset(dir, '**/*.{h,hh,hpp,hxx,inl,ipp,modulemap,apinotes,tpp}'));
                 const hasBenchmarks = dump.targets.some(({ pluginUsages }) => pluginUsages?.some(({ plugin }) => plugin?.[0] === BENCHMARK_PLUGIN));
@@ -329,6 +342,7 @@ const SwiftPackage = {
                     name: dump.name,
                     hasBenchmarks,
                     hasRemoteDependencies: remotes.length > 0,
+                    deploymentArguments: hasBenchmarks ? deploymentArguments(hostTriple, version) : [],
                     products: products.map((product) => ({ ...product, isPublished: publishedGlobs.some((glob) => Glob.match(glob, posix.join(binPath(scratchPath(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),

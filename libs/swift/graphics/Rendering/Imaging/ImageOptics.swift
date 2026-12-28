@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
@@ -64,10 +65,10 @@ public struct DefocusLevels: Sendable {
             descriptor.usage = [.shaderRead, .shaderWrite]
             return try texture(descriptor)
         }
-        let levels = (0..<count).map { index in index + 1 }
+        let levels = 1..<(count + 1)
         colors = try levels.map { level throws(RenderingError) in try surface(level, .rgba16Float) }
         radii = try levels.map { level throws(RenderingError) in try surface(level, .r32Float) }
-        depths = try (hasDepth ? levels : []).map { level throws(RenderingError) in try surface(level, .r32Float) }
+        depths = try levels.prefix(hasDepth ? count : 0).map { level throws(RenderingError) in try surface(level, .r32Float) }
         let selected = levels.suffix(isUniform ? 1 : 2)
         gathered = try selected.map { level throws(RenderingError) in try surface(level, .rgba16Float) }
         near = try (signedRadii ? selected.first : nil).map { level throws(RenderingError) in try surface(level, .rgba16Float) }
@@ -117,7 +118,7 @@ public enum ImageOptics: Sendable {
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + 1) / 2, (size.1 + 1) / 2) }.dropFirst().prefix(levels)
         let precision: MTLPixelFormat = source.pixelFormat == .rgba32Float || target.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
         let pyramid = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.0, height: size.1, format: precision) })
-        let downsample = zip(pyramid, pyramid.dropFirst()).enumerated().map { index, level in
+        let downsample = pyramid.adjacentPairs().enumerated().map { index, level in
             ImageGPU.kernel("bloom_downsample", into: level.1, reading: [level.0], buffers: [.value(Bloom_downsample(weighted: index < outlierSuppressionLevels ? 1 : 0))])
         }
         switch pyramid.count {

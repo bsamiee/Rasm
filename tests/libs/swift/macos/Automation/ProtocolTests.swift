@@ -1,20 +1,18 @@
+internal import AccessibilityControl
 internal import AppKit
+internal import Applications
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
+internal import Desktop
 internal import Encoding
 internal import Foundation
-internal import Host
-internal import Keyboard
 internal import Search
-internal import Tagged
 internal import TestSupport
 internal import Testing
-internal import WindowServer
 
-@testable internal import Applications
 @testable internal import Automation
-@testable internal import Desktop
 @testable internal import JSONRPC
 @testable internal import Processes
 
@@ -29,24 +27,16 @@ private func read<Value: Decodable>(_: Value.Type, _ text: String) throws -> Val
 
 private func assertDecodedRequest(_ method: String, _ request: AutomationRequest) {
     switch (method, request) {
-    case ("subscribe", .subscribe): break
-    case ("installations", .installations(name: "Finder")): break
-    case ("installation", .installation): break
-    case ("pasteboard", .pasteboard(content: true)): break
-    case ("watch", .watch(_, mode: .active)): break
-    case ("release", .release): break
-    case ("interface", .interface(_, scope: .rows(ref: 3, from: 0, count: 25), known: .some)): break
+    case ("subscribe", .subscribe), ("installations", .installations(name: "Finder")), ("installation", .installation), ("pasteboard", .pasteboard(content: true)), ("watch", .watch(_, mode: .active)),
+        ("release", .release), ("interface", .interface(_, scope: .rows(ref: 3, from: 0, count: 25), known: .some)), ("installationsOpening", .installationsOpening), ("activate", .activate),
+        ("dictionary", .dictionary), ("screen", .screen(longestSide: .some)), ("capture", .capture(_, .region, longestSide: .some, mode: .still)),
+        ("capture", .capture(_, .element(ref: .control(9)), longestSide: nil, mode: .recording)):
+        break
     case ("intern", .intern(_, locators: let locators)): expectNoDifference(locators.count, 2)
-    case ("installationsOpening", .installationsOpening): break
     case ("launch", .launch(_, documents: let documents, _, _, new: true, _)): expectNoDifference(documents.count, 1)
     case ("act", .act(_, steps: _, record: .some, observe: let observe?, through: .window, batch: .independent)): expectNoDifference(observe, [.files, .pixels])
-    case ("activate", .activate): break
     case ("quit", .quit(_, mode: .discarding, within: let limit?)): expectNoDifference(limit.duration, .seconds(5))
-    case ("dictionary", .dictionary): break
-    case ("execute", .execute(_, arguments: let arguments)): expectNoDifference(arguments["flag"] != nil, true)
-    case ("capture", .capture(_, _, longestSide: .some, mode: .still)): break
-    case ("capture", .capture(_, _, longestSide: nil, mode: .recording)): break
-    case ("screen", .screen(longestSide: .some)): break
+    case ("execute", .execute(_, arguments: let arguments)): expectNoDifference(arguments["flag"]?.bool, true)
     case ("scale", .scale(image: let bytes, longestSide: let side)):
         expectNoDifference(bytes, Data([1, 2, 3, 4]))
         expectNoDifference(side.rawValue, 512)
@@ -57,28 +47,15 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Named: Decodable { let method: String }
-
 private struct RecordedMessages: Decodable {
     static let recorded = Result { try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(Bundle.module.url(forResource: "server-messages", withExtension: "json")))) }
 
     let requests: [[String: JSONValue]]
     let pushes: [[String: JSONValue]]
     let failures: [[String: JSONValue]]
-
-    var lines: [String] {
-        get throws {
-            try requests.map { request in
-                String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(request.merging(["jsonrpc": .string("2.0"), "id": .string("recorded")]) { _, stated in stated }), as: UTF8.self)
-            } + [#"{"jsonrpc":"2.0","id":"without-params","method":"subscribe"}"#]
-        }
-    }
 }
 
-private enum WireFixture {
-    static let appleEventDate = "2026-04-01T12:34:56.789Z"
-    static let date = Date(timeIntervalSince1970: 1_775_046_896.789)
-}
+private let eventDate = Date(timeIntervalSince1970: 1_775_046_896.789)
 
 private let changes: [InstanceEvent.Change] = [
     .started(identifier: "com.apple.TextEdit", name: "TextEdit", url: URL(filePath: "/System/Applications/TextEdit.app", directoryHint: .notDirectory)),
@@ -87,7 +64,7 @@ private let changes: [InstanceEvent.Change] = [
         container: 1, kind: .prompt, title: "Password", text: ["Enter password"], answers: [.init(ref: 2, label: "Unlock")], default: 2, cancel: 3, close: 4, secure: .init(ref: 5, label: "Password"),
         activation: .foreground), .consenting(granted: true), .focused(control: 2, kind: .text), .value(control: 2, kind: .text, value: .text(value: "hello")),
     .selection(control: 3, kind: .choice, evidence: .marked), .hidden(hidden: true), .status(status: .responding), .announced(text: "Saved", priority: .high),
-    .reported(report: CrashReport(url: URL(filePath: "/Library/Logs/DiagnosticReports/TextEdit.ips", directoryHint: .notDirectory), kind: .spin, date: WireFixture.date, pid: 42)),
+    .reported(report: CrashReport(url: URL(filePath: "/Library/Logs/DiagnosticReports/TextEdit.ips", directoryHint: .notDirectory), kind: .spin, date: eventDate, pid: 42)),
     .sampled(report: URL(filePath: "/tmp/sample.txt", directoryHint: .notDirectory))
 ]
 
@@ -98,16 +75,16 @@ struct ProtocolTests {
     // --- [REQUESTS]
 
     @Test func readsEachScopeTypeScriptWritesByTag() throws {
-        let scopes: [InterfaceTree.ReadScope] = try read(
+        let scopes = try read(
             [InterfaceTree.ReadScope].self,
             #"[{"_tag":"application"},{"_tag":"container","ref":4},{"_tag":"menu","ref":6},{"_tag":"rows","ref":8,"from":20,"count":10},{"_tag":"text","ref":5},{"_tag":"menus"}]"#)
-        expectNoDifference(scopes.map(String.init(describing:)), ["application", "container(ref: 4)", "menu(ref: 6)", "rows(ref: 8, from: 20, count: 10)", "text(ref: 5)", "menus"])
+        #expect(diff(scopes, [.application, .container(ref: 4), .menu(ref: 6), .rows(ref: 8, from: 20, count: 10), .text(ref: 5), .menus]) == nil)
     }
 
     @Test func readsEachCaptureSourceTypeScriptWritesByTag() throws {
         expectNoDifference(
             try read([Capture.Source].self, #"[{"_tag":"windows","numbers":[12,13]},{"_tag":"element","ref":5},{"_tag":"region","frame":[[10,20],[300,200]]}]"#),
-            [.windows(numbers: [12, 13]), .element(ref: 5), .region(frame: CGRect(x: 10, y: 20, width: 300, height: 200))])
+            [.windows(numbers: [12, 13]), .element(ref: .control(5)), .region(frame: CGRect(x: 10, y: 20, width: 300, height: 200))])
     }
 
     @Test(arguments: [#"{"_tag":"window","ref":4}"#, #"{"container":{"ref":4}}"#]) func refusesScopeWithNoTagNamingCase(text: String) {
@@ -120,12 +97,11 @@ struct ProtocolTests {
             (#"{"_tag":"press","at":4,"range":{"location":2,"length":5}}"#, .select(.characters(2..<7))),
             (#"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#, .replace(.characters(2..<7), with: "hi"))
         ] as [(String, ActionStep.Action)]) func aPressSetsSelectsOrReplacesByWhatItStates(text: String, action: ActionStep.Action) throws
-    { expectNoDifference(String(customDumping: try read(ActionStep.self, text).action), String(customDumping: action)) }
-
-    @Test func aStepActsOnAControlByItsNumberOrByTheReferenceAQueryAnswered() throws {
-        let named: [ElementReference] = [.control(4), .bound(ElementReference.Slot(session: UUID(), slot: 3))]
-        let targets: [ElementReference?] = try named.map { reference in try read(ActionStep.self, #"{"_tag":"press","at":\#(written(reference))}"#).target }
-        expectNoDifference(targets, named)
+    {
+        let step = try read(ActionStep.self, text)
+        expectNoDifference(step.target, .control(4))
+        expectNoDifference(try JSONValue(encoding: step.target), .integer(4))
+        #expect(diff(step.action, action) == nil)
     }
 
     @Test(arguments: [#"{"_tag":"press","at":4,"action":"AXRaise"}"#, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":7}"#, #"{"_tag":"hold","modifiers":[],"hold":100}"#])
@@ -145,24 +121,23 @@ struct ProtocolTests {
         (#"{"_tag":"image","data":"AQIDBA=="}"#, .image(data: Data([1, 2, 3, 4]))), (#"{"_tag":"styled","html":"<b>copied</b>","value":"copied"}"#, .styled(value: "copied", html: "<b>copied</b>"))
     ]) func readsAndWritesContentOfTheClipboardAlike(text: String, content: Automation::Pasteboard.Content) throws {
         let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text)}"#)
-        let copied: Automation::Pasteboard.Content? =
-            switch step.action {
-            case .copy(let content): content
-            default: nil
-            }
-        expectNoDifference(copied, content)
+        #expect(diff(step.action, .copy(content)) == nil)
         expectNoDifference(try written(content), text)
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"to":\#(text),"range":"copied"}"#) }
     }
 
-    @Test(arguments: try RecordedMessages.recorded.get().lines) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
-        let (decoded, request) = AsyncStream<AutomationRequest>.makeStream()
-        try await Server(on: .messages([Data(raw.utf8)].async, write: { _ in }), onDrop: { failure in Issue.record(failure) }) { (received: AutomationRequest) in
-            request.yield(received)
-            return .value(nil)
-        }.run()
-        request.finish()
-        assertDecodedRequest(try JSONDecoder().decode(Named.self, from: Data(raw.utf8)).method, try #require(await decoded.first { _ in true }, "\(raw) did not decode"))
+    @Test(arguments: try RecordedMessages.recorded.get().requests + [["method": .string("subscribe")]]) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(
+        raw: [String: JSONValue]
+    ) async throws {
+        let method = try #require(raw["method"]?.string)
+        let message = try JSONEncoder.wire.encode(Message.call(id: .string("recorded"), method: method, params: raw["params"]))
+        try await confirmation("Decoded \(method)") { decoded in
+            try await Server(on: .messages([message].async, write: { _ in }), onDrop: { failure in Issue.record(failure) }) { (request: AutomationRequest) in
+                decoded()
+                assertDecodedRequest(method, request)
+                return .value(nil)
+            }.run()
+        }
     }
 
     // --- [RESPONSES]
@@ -194,7 +169,7 @@ struct ProtocolTests {
 
     @Test func writesEachInstanceEventAsTheClientReadsIt() throws {
         let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
-        let events: [InstanceEvent] = changes.enumerated().map { index, change in InstanceEvent(instance: process, sequence: index + 1, at: WireFixture.date, change: change) }
+        let events: [InstanceEvent] = changes.enumerated().map { index, change in InstanceEvent(instance: process, sequence: index + 1, at: eventDate, change: change) }
         let recorded: [JSONValue] = try RecordedMessages.recorded.get().pushes.filter { push in push["_tag"] == .string("changed") }.compactMap { push in push["read"] }
         expectNoDifference(try JSONDecoder().decode([JSONValue].self, from: JSONEncoder.wire.encode(events)), Array(recorded.prefix(events.count)))
     }
@@ -256,10 +231,8 @@ struct ProtocolTests {
             "message": .string("undelivered window covered Dock, focused refused"),
             "cause": .object(["_tag": .string("AutomationError"), "reason": .string("covered"), "values": .array([.string("Dock")]), "message": .string("covered Dock")])
         ])
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(error)), expected)
-        expectNoDifference(try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error))), expected)
+        expectNoDifference(try JSONValue(encoding: error), expected)
+        expectNoDifference(try JSONValue(encoding: EncodedError(error)), expected)
     }
 
     @Test func aFailedSearchReachesTheClientAsTheSearchErrorItReads() throws {
@@ -269,29 +242,19 @@ struct ProtocolTests {
         ]
         let recorded = try RecordedMessages.recorded.get().failures.filter { failure in failure["_tag"] == .string("SearchError") }
         let wrapped = searches.map { search in EncodedError(AutomationError.unmatched(search)) }
-        expectNoDifference(try JSONDecoder().decode([[String: JSONValue]].self, from: JSONEncoder().encode(wrapped)), recorded)
+        expectNoDifference(try JSONValue(encoding: wrapped), .array(recorded.map(JSONValue.object)))
     }
 
     @Test func encodesOrderedAutomationFailuresAndProtocolScalars() throws {
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-
         let refused = AutomationError.refused
         let absent = AutomationError.absent
         let expectedRefused: JSONValue = .object(["_tag": .string("AutomationError"), "reason": .string("refused"), "message": .string("refused"), "values": .array([])])
         let expectedAbsent: JSONValue = .object(["_tag": .string("AutomationError"), "reason": .string("absent"), "message": .string("absent"), "values": .array([])])
 
         let multiple = MultiCauseError(causes: [refused, absent])
-        let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(multiple)))
-        expectNoDifference(fields["cause"], expectedRefused)
-
-        let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
-        expectNoDifference(resultOk, .integer(7))
-        let errBox = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(absent))))
-        expectNoDifference(errBox, .object(["$error": expectedAbsent]))
-
-        let encodedAE = try decoder.decode(JSONValue.self, from: encoder.encode(AppleEventValue.date(Date(WireFixture.appleEventDate, strategy: .iso8601))))
-        let expectedAE: JSONValue = .object(["_tag": .string("date"), "date": .string(WireFixture.appleEventDate)])
-        expectNoDifference(encodedAE, expectedAE)
+        expectNoDifference(try JSONValue(encoding: EncodedError(multiple))["cause"], expectedRefused)
+        expectNoDifference(try JSONValue(encoding: EncodedResult(Result<Int, AutomationError>.success(7))), .integer(7))
+        expectNoDifference(try JSONValue(encoding: EncodedResult(Result<Int, AutomationError>.failure(absent))), .object(["$error": expectedAbsent]))
+        expectNoDifference(try JSONValue(encoding: AppleEventValue.date(eventDate)), .object(["_tag": .string("date"), "date": .string("2026-04-01T12:34:56.789Z")]))
     }
 }

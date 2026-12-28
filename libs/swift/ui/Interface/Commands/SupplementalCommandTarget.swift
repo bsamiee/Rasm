@@ -36,14 +36,7 @@ private final class SupplementalCommandTarget: NSResponder {
 
     isolated deinit { close() }
 
-    static func mounted(in window: NSWindow) -> SupplementalCommandTarget {
-        Self.windows.object(forKey: window)
-            ?? {
-                let host = SupplementalCommandTarget(window: window)
-                Self.windows.setObject(host, forKey: window)
-                return host
-            }()
-    }
+    static func mounted(in window: NSWindow) -> SupplementalCommandTarget { window.registered(in: windows, creating: Self.init(window:)) }
 
     func register(_ registration: Registration) {
         registration.view.map { view in

@@ -3,12 +3,16 @@
 #include "graphics/effects/illumination.h"
 #include "graphics/effects/material.h"
 #include "graphics/effects/transitions.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { overlay_standard_falloff_extent = 3, overlay_most_merged_zones = 128, overlay_most_taps = 64 };
+enum { overlay_standard_glow_extent = 3, overlay_minimum_segments = 3, overlay_most_taps = 64 };
+enum { overlay_proxy_mode_index, overlay_proxy_texture_index };
+
+static inline float overlay_shadow_reach(const float feather) { return sdf_shadow_feather(feather) * shader_shadow_deviations; }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,7 +133,7 @@ typedef struct overlay_radial_menu_uniforms {
     float entry_scale;
     uint32_t ring_index;
     uint32_t max_visited_ring;
-    uint32_t segment_count;
+    uint32_t segment_count PARAMETER(parameter_unit_one, overlay_minimum_segments, UINT32_MAX, "Segments around the menu");
     float ripple_amplitude;
     float ripple_width PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of a step a ripple covers to each side");
     float tick_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the line between two steps");
@@ -149,7 +153,7 @@ typedef struct overlay_zone_pass_uniforms {
     float accent PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the accent color a zone at rest shows, 0 to show it only in active ones");
     float halo_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the line around an active zone");
     uint32_t zone_offset;
-    uint32_t zone_count PARAMETER(parameter_unit_one, 0U, overlay_most_merged_zones, "Zones drawn from the offset, or merged into one field");
+    uint32_t zone_count MEANING("Zones in the bound slice starting at zone_offset, drawn separately or merged into one field");
 } overlay_zone_pass_uniforms;
 
 typedef struct overlay_zone_instance {

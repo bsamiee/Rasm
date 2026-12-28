@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
@@ -66,15 +67,13 @@ public struct MenuBarClearance: Hashable, Sendable {
         @Init(default: nil) public let serialNumber: UInt32?
     }
 
-    public struct SystemTiling: Codable, Hashable, OptionSet, Sendable {
+    @MemberwiseInit(.public) public struct SystemTiling: Codable, Hashable, OptionSet, Sendable {
         public static let edges = Self(rawValue: 1 << 0)
         public static let top = Self(rawValue: 1 << 1)
         public static let optionKey = Self(rawValue: 1 << 2)
         public static let missionControlAtTop = Self(rawValue: 1 << 3)
 
         public let rawValue: Int
-
-        public init(rawValue: Int) { self.rawValue = rawValue }
     }
 
     public enum Change: Sendable {
@@ -127,8 +126,7 @@ public struct MenuBarClearance: Hashable, Sendable {
         public var center: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
     }
 
-    fileprivate static let systemDefaults = Mutex(
-        (windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock"), spaces: UserDefaults(suiteName: "com.apple.spaces")))
+    fileprivate static let systemDefaults = Mutex((windowManager: UserDefaults(suiteName: "com.apple.WindowManager"), dock: UserDefaults(suiteName: "com.apple.dock")))
     private static let reconfiguration = Broadcast<Void>()
 
     public let configuration: Configuration
@@ -162,15 +160,15 @@ public struct MenuBarClearance: Hashable, Sendable {
         _ call: DesktopError.Call, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
     ) throws(DesktopError) -> [ID] {
         var count: UInt32 = 0
-        let capacity = try unsafe query(0, nil, &count).checked(call) { count == .max ? count : count + 1 }
+        let capacity = try unsafe query(0, nil, &count).checked(call) { UInt32(clamping: Int(count) + 1) }
         let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
             var matched: UInt32 = 0
             written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
         }
-        return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
-        case (let complete?, _): complete.map(ID.init(rawValue:))
-        case (nil, let remaining?): try unsafe listed(call, retries: remaining, query)
-        case (nil, nil): throw .size(call, expected: Int(count), read: ids.count)
+        return switch ids.count {
+        case ..<Int(capacity): ids.map(ID.init(rawValue:))
+        case _ where retries > 0: try unsafe listed(call, retries: retries - 1, query)
+        default: throw .size(call, expected: Int(count), read: ids.count)
         }
     }
 
@@ -183,11 +181,18 @@ public struct MenuBarClearance: Hashable, Sendable {
     public static func apply(_ changes: [Change], lasting scope: CGConfigureOption = .forAppOnly) throws(DesktopError) {
         var opened: CGDisplayConfigRef?
         let transaction = try unsafe CGBeginDisplayConfiguration(&opened).checked(.beginConfiguration) { unsafe opened }
-        do throws(DesktopError) { _ = try changes.map { change throws(DesktopError) in try unsafe change.configure(in: transaction) } } catch {
+        let failure = changes.firstNonNil { change -> DesktopError? in
+            do throws(DesktopError) {
+                try unsafe change.configure(in: transaction)
+                return nil
+            } catch { return error }
+        }
+        switch failure {
+        case let error?:
             _ = unsafe CGCancelDisplayConfiguration(transaction)
             throw error
+        case nil: try unsafe CGCompleteDisplayConfiguration(transaction, scope).checked(.completeConfiguration) {}
         }
-        try unsafe CGCompleteDisplayConfiguration(transaction, scope).checked(.completeConfiguration) {}
     }
 
     public static func reconfigurations() throws(DesktopError) -> AsyncStream<Void> {
@@ -304,7 +309,10 @@ extension NSScreen {
         displayID.flatMap { id in
             let safe = safeAreaInsets
             let (stageManagerEdge, systemTiling) = Display.systemDefaults.withLock { domains in
-                (domains.windowManager?.stageManagerEdge(besideDock: domains.dock), Display.SystemTiling(windowManager: domains.windowManager, dock: domains.dock, spaces: domains.spaces))
+                (
+                    domains.windowManager?.stageManagerEdge(besideDock: domains.dock),
+                    Display.SystemTiling(windowManager: domains.windowManager, dock: domains.dock, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                )
             }
             return Display.Configuration(reading: id, refreshInterval: minimumRefreshInterval > 0 ? .seconds(minimumRefreshInterval) : nil).display(
                 named: localizedName, frame: frame, visibleFrame: visibleFrame, safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right),
@@ -315,30 +323,29 @@ extension NSScreen {
 }
 
 extension Display.SystemTiling {
-    package init(windowManager: UserDefaults?, dock: UserDefaults?, spaces: UserDefaults?) {
+    package init(windowManager: UserDefaults?, dock: UserDefaults?, separateSpaces: Bool) {
         let answers: [(option: Self, isOn: Bool?)] = [
             (.edges, windowManager?.tilesAtEdges), (.top, windowManager?.tilesAtTop), (.optionKey, windowManager?.tilesWithOptionKey), (.missionControlAtTop, dock?.opensMissionControlAtTop)
         ]
         let active = Self(answers.compactMap { answer in answer.isOn == false ? nil : answer.option })
-        self = spaces?.object(forKey: "spans-displays") as? Bool == true ? active.intersection(.missionControlAtTop) : active
+        self = separateSpaces ? active : active.intersection(.missionControlAtTop)
     }
 }
 
 extension UserDefaults {
-    @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: "GloballyEnabled") }
-    @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: "AutoHide") }
-    @objc(EnableTilingByEdgeDrag) fileprivate dynamic var tilesAtEdges: Bool { object(forKey: "EnableTilingByEdgeDrag") as? Bool ?? true }
-    @objc(EnableTopTilingByEdgeDrag) fileprivate dynamic var tilesAtTop: Bool { object(forKey: "EnableTopTilingByEdgeDrag") as? Bool ?? true }
-    @objc(EnableTilingOptionAccelerator) fileprivate dynamic var tilesWithOptionKey: Bool { object(forKey: "EnableTilingOptionAccelerator") as? Bool ?? true }
-    @objc(enterMissionControlByTopWindowDrag) fileprivate dynamic var opensMissionControlAtTop: Bool { object(forKey: "enterMissionControlByTopWindowDrag") as? Bool ?? true }
+    @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: #keyPath(UserDefaults.stageManagerIsOn)) }
+    @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: #keyPath(UserDefaults.stageManagerHidesStrip)) }
+    @objc(EnableTilingByEdgeDrag) fileprivate dynamic var tilesAtEdges: Bool { object(forKey: #keyPath(UserDefaults.tilesAtEdges)) as? Bool ?? true }
+    @objc(EnableTopTilingByEdgeDrag) fileprivate dynamic var tilesAtTop: Bool { object(forKey: #keyPath(UserDefaults.tilesAtTop)) as? Bool ?? true }
+    @objc(EnableTilingOptionAccelerator) fileprivate dynamic var tilesWithOptionKey: Bool { object(forKey: #keyPath(UserDefaults.tilesWithOptionKey)) as? Bool ?? true }
+    @objc(enterMissionControlByTopWindowDrag) fileprivate dynamic var opensMissionControlAtTop: Bool { object(forKey: #keyPath(UserDefaults.opensMissionControlAtTop)) as? Bool ?? true }
 
     fileprivate func stageManagerEdge(besideDock dock: UserDefaults?) -> Direction? {
-        switch (stageManagerIsOn && !stageManagerHidesStrip, dock?.string(forKey: "orientation"), Locale.preferredLocales.first?.language.characterDirection) {
-        case (false, _, _): nil
-        case (true, "left", _): .right
-        case (true, "right", _): .left
-        case (true, _, .rightToLeft): .right
-        case (true, _, _): .left
+        let edge = dock?.string(forKey: "orientation").flatMap(Direction.init(rawValue:))
+        return switch (stageManagerIsOn && !stageManagerHidesStrip, edge) {
+        case (false, _): nil
+        case (true, let edge?) where edge.axis == .horizontal: edge.opposite
+        case (true, _): Locale.preferredLocales.first?.language.characterDirection == .rightToLeft ? .right : .left
         }
     }
 }

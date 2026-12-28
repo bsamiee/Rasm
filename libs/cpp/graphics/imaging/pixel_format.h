@@ -1,5 +1,7 @@
 #pragma once
 
+enum { pixel_maximum_texture_side = 32768 };
+
 #ifdef __OBJC__
 #import <Metal/MTLBlitCommandEncoder.h>
 #import <Metal/MTLDataType.h>

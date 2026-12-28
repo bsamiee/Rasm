@@ -63,7 +63,7 @@ public struct GraphPort<ID: Hashable & Sendable, Kind: Hashable & Sendable>: Equ
         self.direction = direction
         self.kind = kind
         self.cardinality = cardinality
-        self.offsetFraction = offsetFraction.flatMap { value in value.isFinite ? min(max(0, value), 1) : nil }
+        self.offsetFraction = offsetFraction.flatMap { value in value.isFinite ? value[within: 0...1] : nil }
         self.tangent = tangent?.unit
         self.title = title
     }
@@ -100,7 +100,7 @@ public struct GraphPortGeometry: Equatable, Hashable, Sendable {
 
 private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
     enum Entry {
-        case location(Anchor<CGPoint>, Edge)
+        case location(Anchor<CGPoint>, Edge, CGVector?)
         case duplicate
     }
 
@@ -161,13 +161,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         let active = selected || isConnected || isHighlighted || isHovered || isDragging
         let fillColor = active ? theme.colors.accent : theme.colors.surface
         let borderColor = active ? theme.colors.accent : theme.colors.border
-        let pointerStyle: PointerStyle? =
-            switch (isEnabled && !suppressesPointerHover, onDrag != nil, isDragging, activation != nil) {
-            case (true, true, true, _): .grabActive
-            case (true, true, false, _): .grabIdle
-            case (true, false, _, true): .link
-            default: nil
-            }
+        let pointerStyle = PointerStyle.interactive(isEnabled: isEnabled && !suppressesPointerHover, canActivate: activation != nil, canDrag: onDrag != nil, isDragging: isDragging)
         let glyph = Circle().fill(fillColor).frame(width: diameter, height: diameter).hairlineBorder(
             borderColor, in: Circle(), widthMultiplier: active ? portStyle.activeBorderWidthMultiplier : portStyle.borderWidthMultiplier
         ).scaleEffect((isHovered || isDragging) && isEnabled ? portStyle.hoverScaleFactor : 1.0).contentShape(Circle().inset(by: -portStyle.hitTargetOutset)).onHoverIntent { admitted in
@@ -178,9 +172,9 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
-            .escape
-        ) {
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in
+            [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)]
+        }.onKeyPress(.escape) {
             switch pending {
             case let pending? where pending.wrappedValue != nil:
                 pending.wrappedValue = nil
@@ -192,16 +186,11 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
         ).accessibilityValue(isConnected ? Text("\(Text(port.direction.label)), connected", bundle: .module) : Text(port.direction.label)).accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityActions {
                 switch (isConnected, onDetach) {
-                case (true, let detach?): Button(action: detach) { Text("Detach Connections", bundle: .module) }
+                case (true, let detach?): Button(LocalizedStringResource("Detach Connections", bundle: .module), action: detach)
                 default: EmptyView()
                 }
                 switch (pending?.wrappedValue != nil, pending) {
-                case (true, let pending?):
-                    Button {
-                        pending.wrappedValue = nil
-                    } label: {
-                        Text("Cancel Connection", bundle: .module)
-                    }
+                case (true, let pending?): Button(LocalizedStringResource("Cancel Connection", bundle: .module)) { pending.wrappedValue = nil }
                 default: EmptyView()
                 }
             }
@@ -234,7 +223,7 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
 extension CGVector {
     var unit: Self? {
         let length = hypot(dx, dy)
-        return length.isFinite && length > 1e-6 ? Self(dx: dx / length, dy: dy / length) : nil
+        return length.isFinite && length > 0 ? Self(dx: dx / length, dy: dy / length) : nil
     }
 }
 
@@ -247,7 +236,7 @@ public enum GraphPortLayout: Sendable {
             let count = group.count
             return group.enumerated().map { index, port in
                 switch overrides[port.id] {
-                case let measured?: return (port.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: port.tangent))
+                case let measured?: return (port.id, port.tangent.map { GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: $0) } ?? measured)
                 case nil:
                     let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
                     let point: CGPoint =
@@ -272,7 +261,7 @@ extension View {
                 connections(
                     ports.compactMapValues { entry in
                         switch entry {
-                        case .location(let anchor, let edge): GraphPortGeometry(center: space[anchor], edge: edge)
+                        case .location(let anchor, let edge, let tangent): GraphPortGeometry(center: space[anchor], edge: edge, tangent: tangent)
                         case .duplicate: nil
                         }
                     })

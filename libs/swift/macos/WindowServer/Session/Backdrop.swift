@@ -1,3 +1,4 @@
+internal import Algorithms
 public import AppKit
 internal import Foundation
 internal import MacOSSPI
@@ -33,10 +34,11 @@ public import SwiftUI
     var captureScale: Double { blurRadius > 8 ? max(0.125, 4 / blurRadius) : 1 }
 
     var stages: [Stage] {
-        [
-            Stage(type: "colorSaturate", values: ["inputAmount": NSNumber(value: saturation)]),
-            Stage(type: fades ? "variableBlur" : "gaussianBlur", values: ["inputRadius": NSNumber(value: blurRadius), "inputNormalizeEdges": true]),
-            Stage(type: "colorBrightness", values: ["inputAmount": NSNumber(value: brightness)])
+        let amount = ca_filter_input_amount()
+        return [
+            Stage(type: ca_filter_color_saturate(), values: [amount: NSNumber(value: saturation)]),
+            Stage(type: fades ? ca_filter_variable_blur() : ca_filter_gaussian_blur(), values: [ca_filter_input_radius(): NSNumber(value: blurRadius), ca_filter_input_normalize_edges(): true]),
+            Stage(type: ca_filter_color_brightness(), values: [amount: NSNumber(value: brightness)])
         ]
     }
 
@@ -76,14 +78,7 @@ public struct BackdropMaterial: NSViewRepresentable {
 }
 
 public final class BackdropView: NSVisualEffectView {
-    public var backdrop: Backdrop {
-        didSet {
-            switch backdrop == oldValue {
-            case true: ()
-            case false: adjustLater()
-            }
-        }
-    }
+    public var backdrop: Backdrop { didSet { refit(when: backdrop != oldValue) } }
     private var fittedSize: CGSize?
 
     public init(_ backdrop: Backdrop = Backdrop()) {
@@ -95,14 +90,7 @@ public final class BackdropView: NSVisualEffectView {
 
     public required init?(coder _: NSCoder) { nil }
 
-    public override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
-        didSet {
-            switch userInterfaceLayoutDirection == oldValue {
-            case true: ()
-            case false: adjustLater()
-            }
-        }
-    }
+    public override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection { didSet { refit(when: userInterfaceLayoutDirection != oldValue) } }
 
     public override func layout() {
         super.layout()
@@ -119,24 +107,25 @@ public final class BackdropView: NSVisualEffectView {
         fit()
     }
 
-    private func adjustLater() {
-        Task { [weak self] in
-            self?.fittedSize = nil
-            self?.fit()
+    private func refit(when changed: Bool) {
+        switch changed {
+        case true: (fittedSize, needsLayout) = (nil, true)
+        case false: ()
         }
     }
 
     private func fit() {
         let (isMirrored, isRefitted) = (userInterfaceLayoutDirection == .rightToLeft, fittedSize != bounds.size)
         fittedSize = bounds.size
-        layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted)
         switch isRefitted {
-        case true:
-            blendingMode = backdrop.blending
-            maskImage =
-                backdrop.fades && !OverlaySurface.capabilities.contains(.backdrop)
-                ? backdrop.mask(in: bounds.size, isMirrored: isMirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) } : nil
+        case true: blendingMode = backdrop.blending
         case false: ()
+        }
+        let usesBackdrop = layer?.show(backdrop, isMirrored: isMirrored, isRefitted: isRefitted) == true
+        switch (backdrop.fades && !usesBackdrop, isRefitted || maskImage == nil) {
+        case (true, true): maskImage = backdrop.mask(in: bounds.size, isMirrored: isMirrored).map { mask in NSImage(cgImage: mask, size: bounds.size) }
+        case (true, false): ()
+        case (false, _): maskImage = nil
         }
     }
 }
@@ -144,25 +133,31 @@ public final class BackdropView: NSVisualEffectView {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CALayer {
-    func show(_ backdrop: Backdrop, isMirrored: Bool = false, isRefitted: Bool = false) {
-        CATransaction.withoutActions { backdrops.first?.sample(backdrop, in: bounds.size, isMirrored: isMirrored, isRefitted: isRefitted) }
+    func show(_ backdrop: Backdrop, isMirrored: Bool = false, isRefitted: Bool = false) -> Bool {
+        CATransaction.withoutActions { backdrops.first?.sample(backdrop, in: bounds.size, isMirrored: isMirrored, isRefitted: isRefitted) == true }
     }
 }
 
 extension CABackdropLayer {
-    fileprivate func sample(_ backdrop: Backdrop, in size: CGSize, isMirrored: Bool, isRefitted: Bool) {
+    fileprivate func sample(_ backdrop: Backdrop, in size: CGSize, isMirrored: Bool, isRefitted: Bool) -> Bool {
         let current = (filters ?? []).compactMap { filter in filter as? CAFilter }
-        let normalizing = current.filter { filter in filter.type == "sdrNormalize" }
-        let (shown, stages) = (current.dropFirst(normalizing.count), backdrop.stages)
+        let (shown, normalizing) = current.partitioned { [type = ca_filter_sdr_normalize()] in $0.type == type }
+        let stages = backdrop.stages
         let isShown = !(isRefitted && backdrop.fades) && shown.count == stages.count && zip(shown, stages).allSatisfy { filter, stage in stage.describes(filter) }
         switch isShown {
         case true: ()
         case false:
             let next = stages.compactMap(\.filter)
-            next.first { filter in filter.type == "variableBlur" }?.setValue(backdrop.mask(in: size, isMirrored: isMirrored), forKey: "inputMaskImage")
+            let mask = backdrop.fades ? backdrop.mask(in: size, isMirrored: isMirrored) : nil
+            switch (next.count, mask) {
+            case (stages.count, let mask?): next.first { [type = ca_filter_variable_blur()] filter in filter.type == type }?.setValue(mask, forKey: ca_filter_input_mask_image())
+            case (stages.count, nil) where !backdrop.fades: ()
+            default: return false
+            }
             filters = normalizing + next
         }
         scale = backdrop.captureScale
         superlayer?.sublayers?.filter { layer in layer !== self }.forEach { layer in layer.isHidden = true }
+        return true
     }
 }

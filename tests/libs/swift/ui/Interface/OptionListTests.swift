@@ -15,12 +15,6 @@ private struct Place: Identifiable, Equatable {
     init(_ id: String, name: String? = nil, districts: [Self]? = nil) { (self.id, self.name, self.districts) = (id, name ?? id, districts) }
 }
 
-@MainActor private final class Choice<Value> {
-    var value: Value
-    init(_ value: Value) { self.value = value }
-    var binding: Binding<Value> { Binding(get: { self.value }, set: { self.value = $0 }) }
-}
-
 private let english = Locale(identifier: "en")
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -45,15 +39,15 @@ private let english = Locale(identifier: "en")
     }
 
     @Test func theArrowsPassALockedOptionThatSaysWhy() {
-        let reasons = Choice(0)
-        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons.value += 1 }, "Cologne": PickerOption("Cologne")]
+        var reasons = 0
+        let options = ["Aachen": PickerOption("Aachen"), "Berlin": PickerOption("Berlin").unavailableOption { reasons += 1 }, "Cologne": PickerOption("Cologne")]
         var cities = list([Place("Aachen"), Place("Berlin"), Place("Cologne")])
         cities.highlighted = "Aachen"
         let next = cities.step(by: 1) { options[$0.id]?.isOffered == true }
         #expect(next?.id == "Cologne")
         #expect(next?.index == 1)
         options["Berlin"]?.explain?()
-        #expect(reasons.value == 1)
+        #expect(reasons == 1)
     }
 
     // --- [OPENING]
@@ -101,51 +95,51 @@ private let english = Locale(identifier: "en")
     // --- [SELECTION]
 
     @Test func returnOnTheSelectedOptionKeepsIt() {
-        let city = Choice("Berlin" as String?)
-        OptionSelection<String>(city.binding).choose("Berlin")
-        #expect(city.value == "Berlin")
-        OptionSelection<String>(city.binding).choose("Aachen")
-        #expect(city.value == "Aachen")
+        @Binding(storing: "Berlin") var city: String?
+        OptionSelection<String>($city).choose("Berlin")
+        #expect(city == "Berlin")
+        OptionSelection<String>($city).choose("Aachen")
+        #expect(city == "Aachen")
 
-        let cities = Choice<Set<String>>(["Berlin"])
-        OptionSelection<String>(cities.binding, limit: nil).choose("Berlin")
-        #expect(cities.value.isEmpty)
+        @Binding(storing: ["Berlin"]) var cities: Set<String>
+        OptionSelection<String>($cities, limit: nil).choose("Berlin")
+        #expect(cities.isEmpty)
     }
 
     @Test func aRequiredChoiceNeverEmpties() {
-        let city = Choice("Aachen")
-        let selection = OptionSelection<String>(city.binding)
+        @Binding(storing: "Aachen") var city: String
+        let selection = OptionSelection<String>($city)
         selection.toggle("Berlin")
-        #expect(city.value == "Berlin")
+        #expect(city == "Berlin")
         selection.toggle("Berlin")
         selection.select([])
-        #expect(city.value == "Berlin")
+        #expect(city == "Berlin")
     }
 
     @Test func anOptionalChoiceEmptiesAtItsSecondClick() {
-        let city = Choice(nil as String?)
-        let selection = OptionSelection<String>(city.binding)
+        @Binding(storing: nil) var city: String?
+        let selection = OptionSelection<String>($city)
         selection.toggle("Aachen")
-        #expect(city.value == "Aachen")
+        #expect(city == "Aachen")
         selection.toggle("Aachen")
-        #expect(city.value == nil)
+        #expect(city == nil)
     }
 
     @Test func aFullChoiceTakesNoMoreUntilOneLeaves() {
-        let cities = Choice<Set<String>>(["Aachen"])
-        let selection = OptionSelection<String>(cities.binding, limit: 2)
+        @Binding(storing: ["Aachen"]) var cities: Set<String>
+        let selection = OptionSelection<String>($cities, limit: 2)
         selection.toggle("Berlin")
         #expect(!selection.canSelect("Cologne"))
         selection.toggle("Cologne")
-        #expect(cities.value == ["Aachen", "Berlin"])
+        #expect(cities == ["Aachen", "Berlin"])
         selection.toggle("Aachen")
         #expect(selection.canSelect("Cologne"))
-        #expect(cities.value == ["Berlin"])
+        #expect(cities == ["Berlin"])
     }
 
     @Test func selectingAllFillsAChoiceInTheOrderShownAndThenEmptiesIt() throws {
-        let cities = Choice<Set<String>>(["Cologne"])
-        let selection = OptionSelection<String>(cities.binding, limit: 3)
+        @Binding(storing: ["Cologne"]) var cities: Set<String>
+        let selection = OptionSelection<String>($cities, limit: 3)
         let shown = ["Aachen", "Berlin", "Cologne", "Dresden"]
         let filling = try #require(selection.bulk(over: shown))
         #expect(filling.selects)

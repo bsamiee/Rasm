@@ -1,6 +1,8 @@
 internal import Algorithms
+internal import Concurrency
 internal import CoreGraphics
 public import Desktop
+internal import Encoding
 internal import Foundation
 internal import MacOSSPI
 internal import Synchronization
@@ -59,17 +61,15 @@ public actor BacklightDimmer {
         (self.clock, self.read, self.write) = (clock, read, write)
     }
 
-    @discardableResult public func step(by change: Float) async throws(WindowServerError) -> Float? {
-        switch goal ?? read() {
-        case let start?: try await move(to: start + change)
-        case nil: nil
-        }
-    }
+    @discardableResult public func step(by change: Float) async throws(WindowServerError) -> Float? { try await move { (goal ?? $0) + change } }
 
-    @discardableResult public func move(to level: Float) async throws(WindowServerError) -> Float? {
+    @discardableResult public func move(to level: Float) async throws(WindowServerError) -> Float? { try await move { _ in level } }
+
+    private func move(_ target: (Float) -> Float) async throws(WindowServerError) -> Float? {
+        try WindowServerError.checkCancellation()
         switch read() {
         case let start?:
-            let end = min(max(level, 0), 1)
+            let end = min(max(target(start), 0), 1)
             latest += 1
             let request = latest
             goal = end
@@ -84,7 +84,7 @@ public actor BacklightDimmer {
         switch (levels.first, request == latest) {
         case (let level?, true):
             try write(level)
-            do { try await clock.sleep(for: Self.interval) } catch {}
+            try await WindowServerError.catching { try await clock.sleep(for: Self.interval) }
             try await follow(levels.dropFirst(), for: request)
         case (nil, _), (_, false): ()
         }

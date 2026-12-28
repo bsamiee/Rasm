@@ -121,11 +121,9 @@ public struct RasterSnapshot: Equatable, Sendable {
             case (false, _): return false
             case (true, true): return true
             case (true, false):
-                let sharedArea = left.topLeftCoverage.reduce(CGFloat.zero) { area, bounds in
-                    right.topLeftCoverage.reduce(area) { area, other in
-                        let intersection = bounds.intersection(other)
-                        return intersection.isNull ? area : area + intersection.width * intersection.height
-                    }
+                let sharedArea = product(left.topLeftCoverage, right.topLeftCoverage).reduce(CGFloat.zero) { area, pair in
+                    let intersection = pair.0.intersection(pair.1)
+                    return intersection.isNull ? area : area + intersection.width * intersection.height
                 }
                 return [left.topLeftCoverage, right.topLeftCoverage].allSatisfy { rectangles in sharedArea == rectangles.reduce(CGFloat.zero) { area, rect in area + rect.width * rect.height } }
             }
@@ -331,7 +329,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         let bounds = (x: left..<right, y: top..<bottom)
         let output = empty(width: bounds.x.count, height: bounds.y.count)
         let levelBounds = Dictionary(
-            uniqueKeysWithValues: Set(tiles.keys.map(\.level)).map { level in
+            uniqueKeysWithValues: tiles.keys.lazy.map(\.level).uniqued().map { level in
                 let original = extent(at: level)
                 let dimensions = output.extent(at: level)
                 let x = min(bounds.x.lowerBound >> level, original.width - dimensions.width)
@@ -343,18 +341,17 @@ public struct RasterSnapshot: Equatable, Sendable {
         let rebased = Dictionary(grouping: tileSlices, by: \.coordinate).mapValues { fragments in
             let length = fragments.lazy.map { (Int($0.destination.maxY) - 1) * rowStride + Int($0.destination.maxX) * bytesPerPixel }.max() ?? 0
             var data = Data(count: length)
-            unsafe data.withUnsafeMutableBytes { target in
-                fragments.forEach { fragment in
-                    let (width, height) = (Int(fragment.source.width) * bytesPerPixel, Int(fragment.source.height))
-                    let sourceStart = Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
-                    let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
-                    let (runs, length) = width == rowStride ? (1, width * height) : (height, width)
-                    unsafe fragment.data.withUnsafeBytes { source in
-                        (0..<runs).forEach { run in
-                            let bytes = unsafe source[(sourceStart + run * rowStride)...].prefix(length)
-                            unsafe UnsafeMutableRawBufferPointer(rebasing: target[(targetStart + run * rowStride)...].prefix(length)).copyMemory(from: UnsafeRawBufferPointer(rebasing: bytes))
-                        }
-                    }
+            var target = data.mutableBytes
+            fragments.forEach { fragment in
+                let (width, height) = (Int(fragment.source.width) * bytesPerPixel, Int(fragment.source.height))
+                let sourceStart = Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
+                let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
+                let (runs, length) = width == rowStride ? (1, width * height) : (height, width)
+                let source = fragment.data.bytes
+                (0..<runs).forEach { run in
+                    let from = sourceStart + run * rowStride
+                    let to = targetStart + run * rowStride
+                    target.updateSubrange(to..<(to + length), copying: source.extracting(from..<(from + length)))
                 }
             }
             return Tile(data: data, topLeftCoverage: fragments.map(\.destination))

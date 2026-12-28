@@ -62,43 +62,26 @@ Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` imp
 
 ## [04]-[CORE_FOUNDATION_TYPEID_AND_UNMANAGED]
 
-CoreFoundation `CFTypeRef` values returned from heterogeneous arrays or attribute queries decode through `CFGetTypeID(_:)` before `unsafeDowncast`. Type ids tell a boolean from a number, where `as? NSNumber` and `as? Double` read `CFBoolean` as `1`:
+`CFBoolean` and `CFNumber` both bridge to `NSNumber`. Match `CFGetTypeID(_:)` before `unsafeDowncast` so a Boolean read accepts `true` and rejects the number `1`.
 
 ```swift
-enum DecodedAttribute: Equatable, Sendable {
-    case flag(Bool), integer(Int), real(Double), text(String), point(CGPoint), size(CGSize), rect(CGRect), list([Self])
+import CoreFoundation
 
-    static func decoded(_ value: CFTypeRef) -> Self? {
-        switch CFGetTypeID(value) {
-        case CFBooleanGetTypeID(): .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
-        case CFNumberGetTypeID() where CFNumberIsFloatType(unsafe unsafeDowncast(value, to: CFNumber.self)): .real((unsafe unsafeDowncast(value, to: CFNumber.self) as NSNumber).doubleValue)
-        case CFNumberGetTypeID(): .integer((unsafe unsafeDowncast(value, to: CFNumber.self) as NSNumber).intValue)
-        case CFStringGetTypeID(): .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
-        case CFArrayGetTypeID(): .list((value as? [AnyObject] ?? []).compactMap(Self.decoded))
-        case AXValueGetTypeID(): geometry(unsafe unsafeDowncast(value, to: AXValue.self))
-        default: nil
-        }
-    }
-
-    private static func geometry(_ value: AXValue) -> Self? {
-        func read<Value: BitwiseCopyable>(_: Value.Type) -> Value? {
-            withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { slot in
-                unsafe AXValueGetValue(value, AXValueGetType(value), slot.baseAddress!) ? slot[0] : nil
-            }
-        }
-        return switch AXValueGetType(value) {
-        case .cgPoint: read(CGPoint.self).map(Self.point)
-        case .cgSize: read(CGSize.self).map(Self.size)
-        case .cgRect: read(CGRect.self).map(Self.rect)
-        default: nil
-        }
+func boolean(_ value: CFTypeRef) -> Bool? {
+    switch CFGetTypeID(value) {
+    case CFBooleanGetTypeID(): CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self))
+    default: nil
     }
 }
 ```
 
-- Conditional `as? CFString` or `as? CFNumber` always succeeds at runtime against `CFTypeRef` and triggers compiler errors; check `CFGetTypeID` first
-- `AXUIElementCopyMultipleAttributeValues` reads attributes in one round trip, an unreadable one as an `AXValue` of type `.axError` in its slot
-- Imported `Unmanaged<T>` results take `takeRetainedValue()` when the function transfers ownership and `takeUnretainedValue()` when it lends them
+- `CFNumberIsFloatType` distinguishes floating-point numbers from integers. `CFNumberGetValue` can write a lossy result even when it returns `false`
+- With empty options, `AXUIElementCopyMultipleAttributeValues` can return `CFNull` or an `AXValue` of type `.axError` in an attribute's slot
+- Match storage to `AXValueGetType` (`AXError` for `.axError`, `CGPoint` for `.cgPoint`). Read it only when `AXValueGetValue` succeeds
+- Fail the batch for a failed call, surplus replies or a missing or undecodable array for a nonempty request
+- Map each request position to one outcome before indexing by key. Preserve repeated keys, missing slots, nulls, malformed values and errors
+- For `replies: (repeat Result<each Value, Failure>)`, derive a strict read with `(repeat try (each replies).get())`
+- For `Unmanaged`, consume a transferred retain once with `takeRetainedValue()`. Use `takeUnretainedValue()` while the lender owns the object
 - Declare CF ownership and nullability in the header. Put `CF_SWIFT_SENDABLE` on the CF typedef when the imported reference can safely cross isolation
 
 ## [05]-[WEAK_IMPORT_AND_DLOPEN_CAPABILITIES]

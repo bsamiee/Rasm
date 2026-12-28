@@ -12,11 +12,11 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
 
     public var body: some View {
         Group(subviews: options) { options in
-            let chosen = options.firstIndex { option in option.containerValues.tag(for: ID.self) == selection }
+            let chosen = options.firstIndex { $0.containerValues.hasTag(selection) }
             LabeledContent {
                 options.count > 1 ? slider(over: options, at: chosen) : nil
                 ZStack(alignment: .leading) {
-                    ForEach(options.enumerated(), id: \.offset) { index, option in option.opacity(index == chosen ? 1 : 0).accessibilityHidden(index != chosen || options.count > 1) }
+                    ForEach(options.enumerated(), id: \.element.id) { index, option in option.opacity(index == chosen ? 1 : 0).accessibilityHidden(index != chosen || options.count > 1) }
                 }
             } label: {
                 Text(title)

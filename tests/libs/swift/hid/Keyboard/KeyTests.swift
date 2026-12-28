@@ -39,7 +39,12 @@ struct KeyTests {
 
     @Test func splitsACharacterLongerThanAStrokeBetweenItsScalars() {
         let family = Array(repeating: "😀", count: 11).joined(separator: "\u{200D}")
-        let typed = Stroke.typing(family).compactMap { stroke in stroke.text?.unicode }
+        let typed = Stroke.typing(family).compactMap { stroke -> String? in
+            switch stroke.text {
+            case .unicode(let text): text
+            case .deadKey, nil: nil
+            }
+        }
         expectNoDifference(typed.joined(), family)
         expectNoDifference(typed.filter { chunk in chunk.utf16.count > 20 }, [])
     }
@@ -63,16 +68,5 @@ struct KeyTests {
         let chord = KeyChord(.character("é"), [.command, .shift])
         let refusal = try #require(throws: KeyboardError.self) { try chord.strokes(on: nil) }
         expectNoDifference(refusal[case: \.unmapped], chord)
-    }
-}
-
-// --- [READS] ---------------------------------------------------------------------------
-
-extension Stroke.Text {
-    fileprivate var unicode: String? {
-        switch self {
-        case .unicode(let text): text
-        case .deadKey: nil
-        }
     }
 }

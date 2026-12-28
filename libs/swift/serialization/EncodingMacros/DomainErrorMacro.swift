@@ -1,6 +1,5 @@
 public import SwiftDiagnostics
 public import SwiftSyntax
-internal import SwiftSyntaxBuilder
 public import SwiftSyntaxMacros
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -14,17 +13,22 @@ public struct DomainErrorMacro: ExtensionMacro, Sendable {
         let owners = context.lexicalContext.compactMap { scope in
             scope.asProtocol((any NamedDeclSyntax).self).map { unescape($0.name) } ?? scope.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription
         }
-        let domain = StringLiteralExprSyntax(content: (owners.reversed() + [target.name]).joined(separator: "."))
-        let members: KeyValuePairs<String, String> = [
-            "errorDomain": "static var errorDomain: Swift::String { \(domain) }", "reason": "var reason: Encoding::ErrorReason { \(target.reasonSwitch) }",
-            "errorDescription": "var errorDescription: Swift::String? { reason.description }", "recoverySuggestion": "var recoverySuggestion: Swift::String? { underlyingRecoverySuggestion }",
-            "errorUserInfo": "var errorUserInfo: [Swift::String: Any] { foundationUserInfo }",
-            "errors": "var errors: [Self] {\nswitch self {\ncase .aggregate(let errors): errors\ndefault: [self]\n}\n}"
+        let aggregate = target.cases.first(where: target.aggregates)
+        func property(_ name: String, _ type: String, modifier: TokenSyntax? = nil, _ body: @autoclosure () -> String?) -> String? {
+            target.properties.contains(name) ? nil : body().map { "\(target.access)\(modifier?.description ?? "")var \(name): \(type) { \($0) }" }
+        }
+        let members = [
+            property("errorDomain", "Swift::String", modifier: .keyword(.static, trailingTrivia: .space), literal((owners.reversed() + [target.name]).joined(separator: "."))),
+            property("reason", "Encoding::ErrorReason", target.reasonSwitch(aggregating: aggregate)), property("errorDescription", "Swift::String?", "reason.description"),
+            property("recoverySuggestion", "Swift::String?", "underlyingRecoverySuggestion"), property("errorUserInfo", "[Swift::String: Any]", "foundationUserInfo"),
+            property(
+                "errors", "[Self]",
+                aggregate.map { entry in
+                    let fallback = target.cases.count > 1 ? "\ndefault: [self]" : ""
+                    return "switch self {\ncase .\(entry.syntax.name.trimmed)(let errors): errors\(fallback)\n}"
+                })
         ]
-        let holdsAggregate = target.cases.contains(where: \.holdsErrors)
-        return extensionDeclaration(
-            of: type, attachedTo: declaration, conformingTo: protocols.isEmpty ? [] : ["Encoding::DomainError"],
-            members.filter { !target.properties.contains($0.key) && ($0.key != "errors" || holdsAggregate) }.map { target.access + $0.value })
+        return extensionDeclaration(of: type, attachedTo: declaration, conformingTo: protocols.isEmpty ? [] : ["Encoding::DomainError"], members.compactMap(\.self))
     }
 }
 
@@ -36,15 +40,40 @@ public struct CaseDescriptionMacro: ExtensionMacro, Sendable {
         let target = try AnnotatedEnum(declaration, annotatedBy: attribute, in: context)
         return extensionDeclaration(
             of: type, attachedTo: declaration, conformingTo: protocols.isEmpty ? [] : ["Swift::CustomStringConvertible"],
-            ["\(target.access)var description: Swift::String { let reason: Encoding::ErrorReason = \(target.reasonSwitch); return reason.description }"])
+            ["\(target.access)var description: Swift::String { let reason: Encoding::ErrorReason = \(target.reasonSwitch())\nreturn reason.description }"])
     }
 }
 
 extension AnnotatedEnum {
-    fileprivate var reasonSwitch: String {
+    fileprivate func aggregates(_ entry: Case) -> Bool {
+        entry.name == "aggregate" && entry.parameters.count == 1
+            && entry.parameters.allSatisfy { parameter in
+                let element: TypeSyntax? =
+                    switch parameter.type.as(TypeSyntaxEnum.self) {
+                    case .arrayType(let array): array.element
+                    case .identifierType(let array) where array.name.text == "Array" && (array.moduleSelector == nil || array.moduleSelector?.moduleName.text == "Swift"):
+                        array.genericArgumentClause?.arguments.first.flatMap { TypeSyntax($0.argument) }
+                    case .memberType(let array) where array.baseType.as(IdentifierTypeSyntax.self)?.name.text == "Swift" && array.name.text == "Array":
+                        array.genericArgumentClause?.arguments.first.flatMap { TypeSyntax($0.argument) }
+                    default: nil
+                    }
+                return element?.as(IdentifierTypeSyntax.self).map { owner in
+                    let arguments = owner.genericArgumentClause?.arguments.map { $0.argument.trimmedDescription }
+                    let matches = unescape(owner.name) == name && (arguments == nil || arguments == genericNames)
+                    return owner.moduleSelector == nil && (owner.name.tokenKind == .keyword(.Self) || matches)
+                } ?? false
+            }
+    }
+
+    fileprivate func reasonSwitch(aggregating aggregate: Case? = nil) -> String {
         let arms = cases.map { entry in
-            let payload = entry.parameters.map(\.binding).joined(separator: ", ")
-            return "case \(entry.pattern): Encoding::ErrorReason(\(StringLiteralExprSyntax(content: entry.name)), \(entry.holdsErrors ? "aggregating: \(payload)" : "[\(payload)]"))"
+            let payload =
+                switch entry.parameters.first {
+                case nil: ""
+                case let field? where entry.syntax == aggregate?.syntax: ", aggregating: \(field.binding)"
+                case .some: ", [\(entry.parameters.map(\.binding).joined(separator: ", "))]"
+                }
+            return "case \(entry.pattern): Encoding::ErrorReason(\(literal(entry.name))\(payload))"
         }
         return "switch self {\n\(arms.joined(separator: "\n"))\n}"
     }

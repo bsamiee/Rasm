@@ -12,6 +12,9 @@ use typed_floats::InvalidNumber;
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(crate) enum Failure {
     Pdf(PdfError),
+    Page(rasm_pdf::PageError),
+    Remediation(rasm_pdf::accessibility::RemediationError),
+    Geospatial(rasm_pdf::measurement::geospatial::RegistrationError),
     Linework(LineworkError),
     Float(InvalidNumber),
     Length(PositiveLengthError),
@@ -24,6 +27,7 @@ pub(crate) enum Failure {
     Jiff(jiff::Error),
     Lopdf(lopdf::Error),
     Oxide(pdf_oxide::Error),
+    Office(office_oxide::OfficeError),
     Xml(roxmltree::Error),
     Cms(moxcms::CmsError),
     Tiff(tiff::TiffError),

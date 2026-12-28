@@ -54,20 +54,22 @@ public enum VectorGeometry: Sendable {
         let viewport = SIMD2(max(viewportWidth, 1), max(viewportHeight, 1))
         let prepared =
             paths.count < max(configuration.parallelPathThreshold, 1) ? preparePaths(paths[...], configuration: configuration) : preparePathsConcurrently(paths, configuration: configuration)
-        let built = prepared.reduce(into: (records: VectorRecords(), offsets: [Outline: UInt32]())) { scene, item in
-            func intern(_ outline: Outline) -> UInt32 {
+        let built = prepared.reduce(into: (records: VectorRecords(), offsets: [Outline: (first: UInt32, longest: Float)]())) { scene, item in
+            func intern(_ outline: Outline) -> (first: UInt32, longest: Float) {
                 switch scene.offsets[outline] {
                 case let offset?: return offset
                 case nil:
-                    let offset = scene.records.append(points: outline.points, contours: outline.contours.map { ($0.count, $0.closed) })
+                    let first = scene.records.append(points: outline.points, contours: outline.contours.map { ($0.count, $0.closed) })
+                    let offset = (first, outline.longestCurve)
                     scene.offsets[outline] = offset
                     return offset
                 }
             }
             func shape(_ geometry: PreparedGeometry, stroke: UInt32 = vector_shape.absent, paint: UInt32, rule: vector_fill_rule) -> vector_shape {
-                vector_shape(
-                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longest_curve: geometry.outline.longestCurve,
-                    first_curve: intern(geometry.outline), curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent,
+                let outline = intern(geometry.outline)
+                return vector_shape(
+                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longest_curve: outline.longest,
+                    first_curve: outline.first, curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent,
                     fill_rule: rule, blend_mode: 0, drawn: 0)
             }
             let path = item.path

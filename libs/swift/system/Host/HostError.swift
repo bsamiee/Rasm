@@ -60,8 +60,9 @@ extension HostQuery {
         }
     }
 
-    func decode<Value>(_ answer: Any) throws(HostError) -> Value {
-        switch answer as? Value {
+    func decode<Value>(_ answer: Any?) throws(HostError) -> Value {
+        let answer = try require(answer)
+        return switch answer as? Value {
         case let value?: value
         case nil: throw .mistyped(self, CFGetTypeID(answer as CFTypeRef))
         }

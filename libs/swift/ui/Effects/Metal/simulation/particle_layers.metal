@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
+#include "graphics/effects/marks.h"
 #include "graphics/effects/particles.h"
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/color.h"
@@ -12,10 +13,8 @@
 
 constant bool ribbon_planar [[function_constant(0)]];
 constant bool ribbon_volume [[function_constant(1)]];
-constant uint image_pairing [[function_constant(2)]];
-
-constexpr constant uint ribbon_lanes = 32U;
-constexpr constant uint ribbon_segments = ribbon_lanes - 3U;
+constant bool image_covered [[function_constant(2)]];
+constant bool image_authored [[function_constant(3)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,24 +25,10 @@ struct Layer_particle {
     float softness [[flat]];
 };
 
-struct Image_particle {
-    float4 point;
-    float4 ink;
-};
-
-static_assert(sizeof(Image_particle) == 32U);
-
 struct Image_endpoint {
     float2 uv;
     bool visible;
 };
-
-struct Ribbon_sample {
-    float4 point;
-    float4 side;
-};
-
-static_assert(sizeof(Ribbon_sample) == 32U);
 
 struct Ribbon_section {
     float4 clip;
@@ -51,8 +36,6 @@ struct Ribbon_section {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto particle_quad(const uint index) -> float2 { return float2(index & 1U, index >> 1U) * 2.0F - 1.0F; }
 
 static inline auto particle_coordinate(const float2 p, const float2 extent) -> float4 { return float4((p / extent - 0.5F) * float2(2.0F, -2.0F), 0.0F, 1.0F); }
 
@@ -131,15 +114,15 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 
 [[kernel]] void image_particles(const metal::texture2d<float> source [[texture(0)]],
     const metal::texture2d<float> target [[texture(1)]],
-    device Image_particle* const particles [[buffer(0)]],
+    device shader_image_particle* const particles [[buffer(0)]],
     constant uint4& lattices [[buffer(1)]],
     constant shader_image_placement& bounds [[buffer(2)]],
     constant shader_image_particle_motion& motion [[buffer(3)]],
-    const device uint2* const correspondence [[buffer(4)]],
+    const device uint2* const correspondence [[buffer(4), function_constant(image_covered)]],
+    const device float4* const pairs [[buffer(4), function_constant(image_authored)]],
     const uint index [[thread_position_in_grid]]) {
-    const bool covering = shader_image_pairing(image_pairing) == shader_image_pairing_covered;
     const uint slots = motion.slots;
-    const uint2 counts = covering ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
+    const uint2 counts = image_covered ? correspondence[2U * slots + sizeof(uint4) / sizeof(uint2)] : uint2(0U);
     const uint total = metal::max(counts.x, counts.y);
     const auto covered = [&]() {
         const auto point = [&](const uint offset, const uint count, const uint2 lattice) -> Image_endpoint {
@@ -149,25 +132,15 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         return metal::array<Image_endpoint, 2>{point(0U, counts.x, lattices.xy), point(slots, counts.y, lattices.zw)};
     };
     const auto authored = [&]() {
-        const float4 pair = reinterpret_cast<const device float4*>(correspondence)[index];
+        const float4 pair = pairs[index];
         return metal::array<Image_endpoint, 2>{Image_endpoint{pair.xy, pair.x >= 0.0F}, Image_endpoint{pair.zw, pair.z >= 0.0F}};
     };
     const auto aligned = [&]() {
         const Image_endpoint endpoint{image_particle_uv(index, lattices.xy), true};
         return metal::array<Image_endpoint, 2>{endpoint, endpoint};
     };
-    const auto endpoints_of = [&]() -> metal::array<Image_endpoint, 2> {
-        switch (shader_image_pairing(image_pairing)) {
-        case shader_image_pairing_aligned:
-            return aligned();
-        case shader_image_pairing_covered:
-            return covered();
-        case shader_image_pairing_authored:
-            return authored();
-        }
-    };
-    const auto evaluate = [&]() -> Image_particle {
-        const auto endpoints = endpoints_of();
+    const auto evaluate = [&]() -> shader_image_particle {
+        const auto endpoints = image_covered ? covered() : image_authored ? authored() : aligned();
         const float2 from = endpoints[0].uv;
         const float2 to = endpoints[1].uv;
         const float2 first = from.x >= 0.0F ? bounds.source.xy + from * bounds.source.zw : bounds.target.xy + to * bounds.target.zw;
@@ -184,13 +157,13 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float radius = motion.radius * (1.0F - motion.shrink * (1.0F - movement));
         return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
-    particles[index] = !covering || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};
+    particles[index] = !image_covered || index < total ? evaluate() : shader_image_particle{float4(0.0F), float4(0.0F)};
 }
 
 [[vertex]] auto image_particles_vertex(
-    const device Image_particle* const particles [[buffer(0)]], constant float2& extent [[buffer(1)]], const uint vertex_id [[vertex_id]], const uint index [[instance_id]]) -> Layer_particle {
-    const float2 local = particle_quad(vertex_id);
-    const device Image_particle& particle = particles[index];
+    const device shader_image_particle* const particles [[buffer(0)]], constant float2& extent [[buffer(1)]], const uint vertex_id [[vertex_id]], const uint index [[instance_id]]) -> Layer_particle {
+    const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
+    const device shader_image_particle& particle = particles[index];
     return Layer_particle{particle_coordinate(particle.point.xy + local * particle.point.z, extent), local, half4(particle.ink), 0.28F};
 }
 
@@ -211,7 +184,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float2 flight = bearing(-M_PI_2_F + (random.x - 0.5F) * launch.y) * (launch.x * (1.0F - shape.w * random.y));
     const float facing = metal::cospi(random.y + (3.0F + 5.0F * random.z) * time);
     const float rotation_angle = math_tau * (random.z + random.w * time);
-    const float2 local = particle_quad(vertex_id);
+    const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
     const float2 size = float2(shape.y * metal::max(metal::abs(facing), 0.08F), 1.0F) * (shape.x * (1.0F + shape.z * (random.w - 0.5F)));
     const float2 travel = flight + float2(metal::sinpi(time * 9.0F + random.x) * launch.w, launch.z);
     const float2 center = origin + travel;
@@ -224,9 +197,9 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
 
 [[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::max(metal::abs(in.local.x), metal::abs(in.local.y))); }
 
-[[kernel]] void curl_ribbons_step(device Ribbon_sample* const history [[buffer(0)]],
+[[kernel]] void curl_ribbons_step(device shader_ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
-    constant uint4& settings [[buffer(2)]],
+    constant uint3& settings [[buffer(2)]],
     constant shader_ribbon_domain& bounds [[buffer(3)]],
     constant shader_scatter& starts [[buffer(4)]],
     const metal::texture2d<float> planar [[texture(0), function_constant(ribbon_planar)]],
@@ -237,7 +210,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const uint start = index * length;
     const uint last = head.x;
     const bool empty = head.y == 0U;
-    const auto birth = [&](const uint phase) __attribute__((always_inline)) -> Ribbon_sample {
+    const auto birth = [&](const uint phase) __attribute__((always_inline)) -> shader_ribbon_sample {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const metal_scatter_parameters elements = starts.elements;
         const float2 viewport = bounds.viewport;
@@ -261,11 +234,11 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         return {float4(position, -gain), float4(0.0F, 0.0F, 0.0F, safe_div(element.size, elements.size.value))};
     };
     const auto first = [&] {
-        const Ribbon_sample sample = birth(0U);
+        const shader_ribbon_sample sample = birth(0U);
         history[start + last] = sample;
         return sample;
     };
-    const Ribbon_sample before = empty ? first() : history[start + last];
+    const shader_ribbon_sample before = empty ? first() : history[start + last];
     const float3 low = bounds.minimum.xyz;
     const float3 extent = bounds.extent.xyz;
     const float interval = bounds.extent.w;
@@ -278,7 +251,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float3 next = ribbon_planar || ribbon_volume ? particle_flow_step(before.point.xyz, interval, velocity) : particle_flow_step(before.point.xyz, interval, curl);
     const float3 relative = next - low;
     const bool inside = before.point.w != 0.0F && metal::all((relative.xy >= 0.0F) & (relative.xy < extent.xy)) && (!ribbon_volume || (relative.z >= 0.0F && relative.z < extent.z));
-    const auto continued = [&]() -> Ribbon_sample {
+    const auto continued = [&]() -> shader_ribbon_sample {
         const float3 tangent = safe_normalize(next - before.point.xyz);
         const auto prior = [&]() { return history[start + (last + length - 1U) % length].point.xyz; };
         const float3 old_tangent = head.y > 1U && before.point.w > 0.0F ? safe_normalize(before.point.xyz - prior()) : float3(0.0F);
@@ -288,23 +261,24 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     history[start + (last + 1U) % length] = inside ? continued() : birth(head.z + 1U);
 }
 
-[[kernel]] void curl_ribbons_advance(device uint4& head [[buffer(0)]], constant uint4& settings [[buffer(1)]]) {
+[[kernel]] void curl_ribbons_advance(device uint4& head [[buffer(0)]], constant uint3& settings [[buffer(1)]]) {
     head = uint4((head.x + 1U) % settings.x, metal::min(settings.x, metal::max(1U, head.y) + 1U), head.z + 1U, 0U);
 }
 
 [[mesh, max_total_threads_per_threadgroup(ribbon_lanes)]] void curl_ribbons(metal::mesh<Layer_particle, void, 2U * (ribbon_segments + 1U), 2U * ribbon_segments, metal::topology::triangle> strand,
-    const device Ribbon_sample* const history [[buffer(0)]],
+    const device shader_ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
-    constant uint4& settings [[buffer(2)]],
+    constant uint3& layout_grid [[buffer(2)]],
     constant shader_ribbon_style& layout [[buffer(3)]],
     constant metal_depth_view& camera [[buffer(4), function_constant(ribbon_volume)]],
-    const uint2 group [[threadgroup_position_in_grid]],
+    const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {
-    const uint length = settings.x;
+    const auto [length, pieces, first] = layout_grid;
+    const uint piece = first + group;
     const uint valid = head.y;
-    const uint age = group.x * ribbon_segments + lane - 1U;
+    const uint age = (piece % pieces) * ribbon_segments + lane - 1U;
     const bool followed = age + 1U < valid;
-    const Ribbon_sample sample = age < valid ? history[group.y * length + (head.x + length - age) % length] : Ribbon_sample{};
+    const shader_ribbon_sample sample = age < valid ? history[(piece / pieces) * length + (head.x + length - age) % length] : shader_ribbon_sample{};
     const float4 newer = metal::simd_shuffle_up(sample.point, ushort(1U));
     const float4 older = metal::simd_shuffle_down(sample.point, ushort(1U));
     const float3 p = sample.point.xyz;
@@ -322,7 +296,8 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     };
     const Ribbon_section section = ribbon_volume ? spatial() : Ribbon_section{particle_coordinate(p.xy, extent), float4(float2(-tangent.y, tangent.x) * ndc_per_pixel, 0.0F, 0.0F)};
     const float2 heading = safe_normalize((section.offset.xy * section.clip.w - section.clip.xy * section.offset.w) / ndc_per_pixel);
-    const bool turned = lane > 1U && metal::dot(heading, metal::simd_shuffle_up(heading, ushort(1U))) < 0.0F;
+    const float2 previous = metal::simd_shuffle_up(heading, ushort(1U));
+    const bool turned = lane > 1U && metal::dot(heading, previous) < 0.0F;
     const float side = metal::simd_prefix_inclusive_product(metal::select(1.0F, -1.0F, turned));
     const float shade = 1.0F - float(age) / float(length - 1U);
     const float4 ink = metal::mix(layout.tip, layout.root, shade);
@@ -330,12 +305,13 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float4 offset = layout.viewport.w != 0.0F ? section.offset : float4(heading * ndc_per_pixel * section.clip.w, 0.0F, 0.0F);
     const float4 reach = layout.viewport.z * sample.side.w * shade * side * offset;
     const uint finite = uint(metal::all(metal::isfinite(section.clip)) && metal::all(metal::isfinite(reach)));
+    const uint next_finite = metal::simd_shuffle_down(finite, ushort(1U));
     const uint corner = 2U * (lane - 1U);
     each(Steps<2U>(lane > 0U && lane <= ribbon_segments + 1U ? 2U : 0U), [&](const uint edge) {
         const float outward = 2.0F * float(edge) - 1.0F;
         strand.set_vertex(corner + edge, Layer_particle{metal::fma(reach, float4(outward), section.clip), float2(outward, shade), color, layout.softness});
     });
-    const bool drawn = lane > 0U && lane <= ribbon_segments && linked && finite != 0U && metal::simd_shuffle_down(finite, ushort(1U)) != 0U;
+    const bool drawn = lane > 0U && lane <= ribbon_segments && linked && (finite & next_finite) != 0U;
     const uint rank = metal::simd_prefix_exclusive_sum(uint(drawn));
     const uint total = metal::simd_sum(uint(drawn));
     each(Steps<6U>(drawn ? 6U : 0U), [&](const uint index) {

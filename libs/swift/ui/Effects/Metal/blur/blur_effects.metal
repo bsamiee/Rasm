@@ -81,17 +81,33 @@ struct Blur_surface {
         return blur_taps(sample, Blur_domain{bounds(), texel(level), edge});
     }
 
-    auto soft(const float radius, const float sigma, const float, const shader_blur_edge edge) const -> float4 {
+    auto soft(const float radius, const float sigma, const float budget, const shader_blur_edge edge) const -> float4 {
         constexpr float box_variance = 1.0F / 12.0F;
         constexpr float spline_variance = 1.0F / 3.0F;
         const float reach = radius * sigma / frame.pixel_length;
         const float variance = reach * reach;
         const float lod = metal::min(frame.max_lod, 0.5F * metal::log2(metal::max(1.0F, (variance + box_variance) / (spline_variance + box_variance))));
         const uint lower = uint(lod);
-        const auto reconstructed = [&](const uint level) { return blur_cubic(taps(edge, level), uv * float2(texture_extent(input, level)) - 0.5F, texel(level)); };
+        const float2 interval = texel();
+        const float2 axis = metal::select(float2(0.0F), float2(1.0F), interval < interval.yx);
+        const float ratio = metal::min(interval.x, interval.y) / frame.pixel_length;
+        const float residual = radius * metal::sqrt(metal::saturate(1.0F - ratio * ratio));
+        const bool stretched = interval.x != interval.y && residual > 0.0F && metal::all(texture_extent(input) > 1U);
+        const auto across = [&](const auto tap, const float2 spacing) {
+            return blur_gaussian(tap, Blur_footprint{position(), residual, budget, residual * sigma}, Blur_axis{axis, metal::dot(axis, spacing), stride()});
+        };
+        const auto reconstructed = [&](const uint level) {
+            const float2 spacing = texel(level);
+            const auto tap = taps(edge, level);
+            const auto cubic = [&](const float2 point, const float weight) {
+                return cubic_bspline_taps([&](const float2 grid, const float share) { return tap(grid * spacing, share * weight); }, point / spacing - 0.5F, bool2(true));
+            };
+            return stretched ? across(cubic, spacing) : blur_cubic(tap, uv * float2(texture_extent(input, level)) - 0.5F, spacing);
+        };
         const float4 smooth = reconstructed(lower);
         const float blend = (metal::exp2(2.0F * (lod - float(lower))) - 1.0F) / 3.0F;
-        return variance < spline_variance ? metal::mix(original(), smooth, variance / spline_variance) : blend > 0.0F ? metal::mix(smooth, reconstructed(lower + 1U), blend) : smooth;
+        const auto base = [&] { return stretched ? across(taps(edge), interval) : original(); };
+        return variance < spline_variance ? metal::mix(base(), smooth, variance / spline_variance) : blend > 0.0F ? metal::mix(smooth, reconstructed(lower + 1U), blend) : smooth;
     }
 
     auto measured(const shader_varying radius) const -> float {

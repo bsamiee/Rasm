@@ -68,6 +68,34 @@ where
 
 `Shape` fixes the iterator item to `PathEl`. Each shape chooses the iterator. Use `for<'a>` when the operation must work for every borrow, including one created inside the function.
 
+When each item borrows the source's current scratch storage, index the associated item by the borrow of `self`.
+
+```rust
+use std::io::{self, BufRead};
+
+trait Records {
+    type Record<'a> where Self: 'a;
+    fn next(&mut self) -> io::Result<Option<Self::Record<'_>>>;
+}
+
+struct Lines<R> {
+    input: R,
+    line: String,
+}
+
+impl<R: BufRead> Records for Lines<R> {
+    type Record<'a> = &'a str where Self: 'a;
+
+    fn next(&mut self) -> io::Result<Option<&str>> {
+        self.line.clear();
+        let read = self.input.read_line(&mut self.line)?;
+        Ok((read != 0).then_some(self.line.as_str()))
+    }
+}
+```
+
+Each line includes any delimiter and is borrowed until the next call can reuse the buffer. A blank line is a record. Use ordinary `Iterator` if an item can borrow the original input while subsequent calls continue, as with shared slices or disjoint mutable slices. To erase a lending source behind `dyn`, expose an object-safe operation that consumes the loan in a callback. An associated type family with lifetime parameters keeps the original trait out of `dyn`.
+
 ## [04]-[ASYNC_CAPABILITIES]
 
 `dynosaur` gives a trait returning futures a dynamic type, boxing each future with the bounds its method states:

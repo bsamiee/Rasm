@@ -124,11 +124,12 @@ extension Permission {
     public static let accessibility = accessibility(of: [])
 
     public static func accessibility(of applications: [String]) -> Self {
-        Self(
-            applications.isEmpty ? "accessibility" : "accessibility of \(applications.sorted().joined(separator: ", "))", .accessibility,
-            title: LocalizedStringResource("Accessibility", bundle: .module), pane: "Privacy_Accessibility",
-            status: { accessibilityStatus(isTrusted: isTrusted(for: applications), isNamed: !applications.isEmpty, stored: Status(preflighting: tcc_service_identifier.accessibility.name)) },
-            request: { _ = isTrusted(for: applications, prompting: true) })
+        let targets = Set(applications).sorted()
+        return Self(
+            targets.isEmpty ? "accessibility" : "accessibility of \(targets.joined(separator: ", "))", .accessibility, title: LocalizedStringResource("Accessibility", bundle: .module),
+            pane: "Privacy_Accessibility",
+            status: { accessibilityStatus(isTrusted: isTrusted(for: targets), isNamed: !targets.isEmpty, stored: Status(preflighting: tcc_service_identifier.accessibility.name)) },
+            request: { _ = isTrusted(for: targets, prompting: true) })
     }
 
     static func accessibilityStatus(isTrusted: Bool, isNamed: Bool, stored: @autoclosure () -> Status) -> Status {
@@ -178,7 +179,7 @@ extension Permission {
         request: {
             let pasteboard = NSPasteboard.general
             switch pasteboard.accessBehavior {
-            case .default: pasteboard.types?.prefix(1).forEach { type in _ = pasteboard.data(forType: type) }
+            case .default: _ = pasteboard.types?.first.flatMap(pasteboard.data(forType:))
             case .ask, .alwaysAllow, .alwaysDeny: ()
             @unknown default: ()
             }
@@ -268,12 +269,10 @@ extension Permission {
 
     @concurrent @discardableResult public static func request(_ permissions: [Self], forResponsibleProcess: Bool = false) async -> [PrivacyError] {
         let named = Array(permissions.uniqued())
-        let asked = forResponsibleProcess || responsible == .success(getpid()) ? named : []
-        _ = await Result { () async throws(CancellationError) in
-            try await prompting.withLock { () async throws(CancellationError) in
-                await withTaskExecutorPreference(promptQueue) {
-                    await asked.async.filter { permission in !Task.isCancelled && permission.status() == .notDetermined }.forEach { permission in await permission.ask?() }
-                }
+        let mayPrompt = forResponsibleProcess || responsible == .success(getpid())
+        _ = try? await prompting.withLock { () async throws(CancellationError) in
+            await withTaskExecutorPreference(promptQueue) {
+                await named.async.filter { permission in mayPrompt && !Task.isCancelled && permission.status() == .notDetermined }.forEach { permission in await permission.ask?() }
             }
         }
         return named.compactMap(\.missing)

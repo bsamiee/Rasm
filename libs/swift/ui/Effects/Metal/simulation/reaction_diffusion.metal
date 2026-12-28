@@ -2,26 +2,14 @@
 
 #include "coverage.h"
 #include "graphics/effects/procedural.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto laplacian_at(const metal::texture2d<float, metal::access::read> field, const int2 at, const float2 center) -> float2 {
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    const auto [northwest, north] = field.block_read<2, 1>(edge, at, int2(-1, -1));
-    const auto [southwest, south] = field.block_read<2, 1>(edge, at, int2(-1, 1));
-    const float2 west = field.read(edge, at, int2(-1, 0)).xy;
-    const auto right = [&](const int row) { return field.read(edge, at + int2(1, row)).xy - center; };
-    const float2 axial = (west - center) + right(0) + (north.xy - center) + (south.xy - center);
-    const float2 corners = (northwest.xy - center) + right(-1) + (southwest.xy - center) + right(1);
-    return metal::fma(axial, 4.0F, corners) * 0.05F;
-}
+#include "graphics/shading/sampling.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_reaction_diffusion_seed(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_scatter& spots [[buffer(0)]], const uint2 gid [[thread_position_in_grid]]) {
-    const float2 extent(output.get_width(), output.get_height());
-    const float2 position = float2(gid) + 0.5F;
+    const float2 extent = float2(texture_extent(output));
+    const float2 position = shading::sample_position(gid);
     const float pixel = 1.0F / metal::min(extent.x, extent.y);
     const Site at{float4(0.0F, 0.0F, extent), position, 1.0F, metal_display_encoding_linear_srgb, {}};
     const auto read = scatter_reader(spots, at, [](const float2) { return half4(0.0H, 0.0H, 0.0H, 1.0H); });
@@ -33,10 +21,11 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant shader_reaction_diffusion_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float2 center = input.read(gid).xy;
+    const float4 stored = input.read(gid);
+    const float2 center = stored.xy;
     const auto integrated = [&] {
-        const float2 extent(output.get_width(), output.get_height());
-        const Site at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
+        const float2 extent = float2(texture_extent(output));
+        const Site at{float4(0.0F, 0.0F, extent), shading::sample_position(gid), 1.0F, metal_display_encoding_linear_srgb, {}};
         const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
         const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
         const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);
@@ -44,7 +33,12 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
         const float2 loss = diffusion + float2(feed + reaction, feed + kill);
         const float step = metal::min(uniforms.delta_time, 1.0F / metal::max(1.0F, metal::max(loss.x, loss.y)));
         const float exchanged = center.x * reaction;
-        const float2 rate = diffusion * laplacian_at(input, int2(gid), center) + float2(-exchanged, exchanged) + float2(feed, -(feed + kill)) * float2(1.0F - center.x, center.y);
+        const auto window = clamped_window(input, int2(gid), stored);
+        const auto change = [&](const uint index) { return window[index].xy - center; };
+        const float2 axial = change(3U) + change(5U) + change(1U) + change(7U);
+        const float2 corners = change(0U) + change(2U) + change(6U) + change(8U);
+        const float2 laplacian = metal::fma(axial, 4.0F, corners) * 0.05F;
+        const float2 rate = diffusion * laplacian + float2(-exchanged, exchanged) + float2(feed, -(feed + kill)) * float2(1.0F - center.x, center.y);
         return metal::fma(rate, step, center);
     };
     output.write(float4(metal::saturate(uniforms.delta_time > 0.0F ? integrated() : center), 0.0F, 1.0F), gid);
@@ -56,8 +50,8 @@ static inline auto laplacian_at(const metal::texture2d<float, metal::access::rea
     constant float4& wash [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent(output.get_width(), output.get_height());
-    const float2 concentration = field.sample(linear, (float2(gid) + 0.5F) / extent).xy;
+    const float2 extent = float2(texture_extent(output));
+    const float2 concentration = field.sample(linear, shading::sample_position(gid) / extent).xy;
     const float dye = metal::saturate(4.0F * concentration.y);
     const float base = metal::saturate(2.0F * (1.0F - concentration.x));
     output.write(metal::mix(wash * base, pigment, dye), gid);

@@ -1,6 +1,7 @@
 internal import Algorithms
 public import Color
 public import CoreFoundation
+private import Desktop
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
@@ -61,37 +62,37 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
 
     private var glyphSize: CGFloat { style.glyphSize ?? theme.typography.font(for: style.font).resolve(in: fontContext).pointSize + theme.spacing.xxs }
 
-    private var eligible: [Item.ID] { items.filter(canActivate).map(\.id) }
-
-    private func canActivate(_ item: Item) -> Bool { option(item).isOffered && selection.canSelect(item.id) }
-
-    private func isEngaged(_ id: Item.ID) -> Bool { selection.ids.contains(id) || [hovered, previewed, focused].contains(id) }
+    private var eligible: [Item.ID] { items.compactMap { item in option(item).isOffered && selection.canSelect(item.id) ? item.id : nil } }
 
     public var body: some View {
+        let available = eligible
+        let strip = row(offering: Set(available))
         ViewThatFits(in: .horizontal) {
-            row
-            row.labelStyle(.iconOnly)
-        }.theme { [glyphSize] theme in theme.glyphSize = glyphSize }.onRovingMoveCommand(axes: .horizontal, perform: move).defaultFocus($focused, eligible.first(where: selection.ids.contains))
-            .onChange(of: eligible) { previous, current in focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous) }.onChange(of: items.map(\.id)) { _, ids in
-                frames = frames.filter { entry in ids.contains(entry.key) }
+            strip
+            strip.labelStyle(.iconOnly)
+        }.theme { [glyphSize] theme in theme.glyphSize = glyphSize }.onRovingMoveCommand(axes: .horizontal, perform: move).defaultFocus($focused, available.first(where: selection.ids.contains))
+            .onChange(of: available) { previous, current in focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous) }.onChange(of: Set(items.lazy.map(\.id))) {
+                _, ids in frames = frames.filter { entry in ids.contains(entry.key) }
             }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
     }
 
-    private var row: some View {
+    private func row(offering available: Set<Item.ID>) -> some View {
         let layout = sizing == .fitted ? AnyLayout(HStackLayout(spacing: theme.spacing.xxs)) : AnyLayout(EqualWidthLayout())
         let shape = RoundedRectangle(cornerRadius: theme.radii.control + inset)
-        let divided = Set(items.map(\.id).adjacentPairs().lazy.filter { leading, trailing in !isEngaged(leading) && !isEngaged(trailing) }.map(\.1))
-        return layout { ForEach(items) { item in tab(item, isDivided: divided.contains(item.id)) } }.motionAnimation(.snappy, value: selection.ids, fallback: .cut).geometryGroup().padding(inset)
-            .coordinateSpace(.named(track)).background { position.map { position in PageMark(position: position, frames: items.compactMap { frames[$0.id] }, fill: style.fill[.selected]) } }
-            .background(style.track, in: shape).containerShape(shape).pointerDrag(
-                Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !eligible.isEmpty && !selection.allowsSeveral, onTransition: slide)
+        let engaged = selection.ids.union([hovered, previewed, focused].compacted())
+        let divided = Set(items.lazy.map(\.id).adjacentPairs().filter { leading, trailing in !engaged.contains(leading) && !engaged.contains(trailing) }.map(\.1))
+        return layout { ForEach(items) { item in tab(item, isAvailable: available.contains(item.id), isDivided: divided.contains(item.id)) } }.motionAnimation(
+            .snappy, value: selection.ids, fallback: .cut
+        ).geometryGroup().padding(inset).coordinateSpace(.named(track)).background {
+            position.map { position in PageMark(position: position, frames: items.compactMap { frames[$0.id] }, fill: style.fill[.selected]) }
+        }.background(style.track, in: shape).containerShape(shape).pointerDrag(
+            Drag.Configuration(axisLock: .horizontal), coordinateSpace: .named(track), isEnabled: !available.isEmpty && !selection.allowsSeveral, onTransition: slide)
     }
 
-    private func tab(_ item: Item, isDivided: Bool) -> some View {
+    private func tab(_ item: Item, isAvailable: Bool, isDivided: Bool) -> some View {
         let (space, option) = (track, option(item))
         let title = Text(verbatim: option.text.title)
         let (mark, traits): (ControlState, AccessibilityTraits) = selection.ids.contains(item.id) ? (.selected, .isSelected) : ([], [])
-        let isAvailable = canActivate(item)
         let state: ControlState = [mark, hovered == item.id || previewed == item.id ? .hovered : [], focused == item.id ? .focused : [], isAvailable ? [] : .disabled]
         let selected = state.contains(.selected)
         return Button {
@@ -121,7 +122,8 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
 
     private func slide(_ transition: Drag.Transition) {
         let target = transition.sample.flatMap { sample in
-            eligible.contains { frames[$0]?.contains(sample.startLocation) == true } ? eligible.first { frames[$0]?.contains(sample.location) == true } : nil
+            let available = eligible
+            return available.contains { frames[$0]?.contains(sample.startLocation) == true } ? available.first { frames[$0]?.contains(sample.location) == true } : nil
         }
         switch transition.phase {
         case .active: previewed = target
@@ -199,7 +201,7 @@ private struct EqualWidthLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         let share = bounds.width / CGFloat(max(1, subviews.count))
-        zip(subviews, subviews.indices).forEach { subview, index in
+        subviews.enumerated().forEach { index, subview in
             subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * share, y: bounds.minY), proposal: ProposedViewSize(width: share, height: bounds.height))
         }
     }
@@ -211,10 +213,7 @@ extension PagePosition {
     func frame(among frames: [CGRect]) -> CGRect? {
         let place = min(max(value, 0), Double(max(frames.count - 1, 0)))
         return Int(exactly: place.rounded(.down)).flatMap { frames.indices.contains($0) ? $0 : nil }.map { page in
-            let (from, to, part) = (frames[page], frames[min(page + 1, frames.count - 1)], CGFloat(place) - CGFloat(page))
-            return CGRect(
-                x: from.minX + (to.minX - from.minX) * part, y: from.minY + (to.minY - from.minY) * part, width: from.width + (to.width - from.width) * part,
-                height: from.height + (to.height - from.height) * part)
+            frames[page].interpolated(to: frames[min(page + 1, frames.count - 1)], at: place - Double(page))
         }
     }
 }

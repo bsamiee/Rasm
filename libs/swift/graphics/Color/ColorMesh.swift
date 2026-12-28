@@ -29,8 +29,9 @@ public struct ColorMesh: Codable, Hashable, Sendable {
     public var interpolation: Interpolation
 
     public init?(columns: Int, points: [Point], background: PerceptualColor = .clear, smoothsColors: Bool = true, interpolation: Interpolation = .device) {
+        let hasHandles = points.first?.handles != nil
         switch columns {
-        case 2... where points.count.isMultiple(of: columns) && points.count / columns >= 2 && Set(points.map { point in point.handles == nil }).count == 1:
+        case 2... where points.count.isMultiple(of: columns) && points.count / columns >= 2 && points.dropFirst().allSatisfy({ point in (point.handles != nil) == hasHandles }):
             self.columns = columns
             self.points = points
             self.background = background
@@ -41,8 +42,16 @@ public struct ColorMesh: Codable, Hashable, Sendable {
     }
 
     public init?(columns: Int, rows: Int, color: (SIMD2<Double>) -> PerceptualColor) {
-        let positions = product(0..<max(rows, 0), 0..<max(columns, 0)).map { row, column in SIMD2(Double(column) / Double(columns - 1), Double(row) / Double(rows - 1)) }
-        self.init(columns: columns, points: positions.map { position in Point(position: position, color: color(position)) })
+        switch (columns, rows) {
+        case (2..., 2...) where rows <= Int.max / MemoryLayout<Point>.stride / columns:
+            let extent = SIMD2(Double(columns - 1), Double(rows - 1))
+            let points = product(0..<rows, 0..<columns).map { row, column in
+                let position = SIMD2(Double(column), Double(row)) / extent
+                return Point(position: position, color: color(position))
+            }
+            self.init(columns: columns, points: points)
+        default: return nil
+        }
     }
 
     public init(from decoder: any Decoder) throws(any Error) {

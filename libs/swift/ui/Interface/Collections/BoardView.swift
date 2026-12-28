@@ -65,8 +65,7 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
             LazyHStack(alignment: .top, spacing: theme.spacing.md) { ForEach(board.columns) { column in columnView(column) } }.scrollTargetLayout().padding(theme.spacing.contentPadding).reorders(
                 steps: { (card: Card.ID) in board.steps(for: card, allows: allows) },
                 move: { cards, destination in
-                    let together = cards.reduce(into: Set<Card.ID>()) { together, card in together.formUnion(chosen(with: card)) }
-                    let ordered = board.cards(together).map(\.id)
+                    let ordered = board.cards(chosen(with: cards)).map(\.id)
                     move(board.canMove(ordered, to: destination, allows: allows) ? ordered : cards, destination)
                 }
             ).accessibilityElement(children: .contain).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in move(difference.sources, difference.destination) }
@@ -130,10 +129,13 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func row(_ card: Card) -> some View {
         content(card).frame(maxWidth: .infinity, alignment: .leading).contentShape([.interaction, .focusEffect], theme.surfaceShape(.control)).selectionCue(
             selection?.wrappedValue.contains(card.id) == true, in: theme.surfaceShape(.control), prominence: .always
-        ).onTapGesture { click(card) }.simultaneousGesture(TapGesture(count: 2).onEnded { (selection == nil ? nil : open)?(card) }).focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(
+        ).onTapGesture {
+            focused = card.id
+            activate(card, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
+        }.simultaneousGesture(TapGesture(count: 2).onEnded { (selection == nil ? nil : open)?(card) }).focusable(isEnabled).focused($focused, equals: card.id).onKeyPress(
             keys: RovingDelta.keys.union([.return]), phases: [.down, .repeat]
         ) { press in navigate(press, from: card) }.reorderItem(card.id).contextMenu { ReorderButtons(card.id) }.accessibilityAddTraits(open == nil && selection == nil ? [] : .isButton)
-            .accessibilityAction { activate(card) }.onDeleteCommand(perform: onDelete.map { onDelete in { onDelete(chosen(with: card.id)) } }).onAppear {
+            .accessibilityAction { activate(card, modifiers: .command) }.onDeleteCommand(perform: onDelete.map { onDelete in { onDelete(chosen(with: [card.id])) } }).onAppear {
                 focused = awaited == card.id ? card.id : focused
             }
     }
@@ -142,7 +144,10 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
 
     private var cardIDs: [Card.ID] { board.columns.flatMap { column in column.cards.map(\.id) } }
 
-    private func chosen(with card: Card.ID) -> Set<Card.ID> { selection.map(\.wrappedValue).flatMap { $0.contains(card) ? $0 : nil } ?? [card] }
+    private func chosen(with cards: [Card.ID]) -> Set<Card.ID> {
+        let selected = selection?.wrappedValue ?? []
+        return selected.isDisjoint(with: cards) ? Set(cards) : selected.union(cards)
+    }
 
     private func change(_ edit: (inout SelectionModel<Card.ID>) -> Void) {
         switch selection {
@@ -155,17 +160,9 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         }
     }
 
-    private func click(_ card: Card) {
-        focused = card.id
+    private func activate(_ card: Card, modifiers: EventModifiers) {
         switch selection {
-        case .some: change { $0.select(card.id, in: cardIDs, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags)) }
-        case nil: open?(card)
-        }
-    }
-
-    private func activate(_ card: Card) {
-        switch selection {
-        case .some: change { $0.select(card.id, in: cardIDs, modifiers: .command) }
+        case .some: change { $0.select(card.id, in: cardIDs, modifiers: modifiers) }
         case nil: open?(card)
         }
     }

@@ -1,6 +1,4 @@
-internal import AsyncAlgorithms
 internal import AudioToolbox
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreAudio
 internal import Dispatch
@@ -15,12 +13,25 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
         case level(Float)
         case toggleMute
 
-        static func merging(_ queued: [Self], _ next: Self) -> [Self] {
+        static func merging(_ queued: ArraySlice<Self>, _ next: Self) -> ArraySlice<Self> {
             switch (queued.last, next) {
-            case (.step(let earlier)?, .step(let later)): Array(queued.dropLast()) + [.step(earlier + later)]
-            case (.level(let level)?, .step(let step)): Array(queued.dropLast()) + [.level(min(max(level + step, 0), 1))]
-            case (.step?, .level), (.level?, .level): Array(queued.dropLast()) + [next]
+            case (.step(let earlier)?, .step(let later)): queued.dropLast() + [.step(earlier + later)]
+            case (.level(let level)?, .step(let step)): queued.dropLast() + [.level(min(max(level + step, 0), 1))]
+            case (.step?, .level), (.level?, .level): queued.dropLast() + [next]
             case (nil, _), (.toggleMute?, _), (_, .toggleMute): queued + [next]
+            }
+        }
+
+        func changes(volume: Float?, isMuted: Bool?) -> [Change] {
+            func adjusted(to level: Float) -> [Change] {
+                let level = min(max(level, 0), 1)
+                return [.volume(level)] + (isMuted == nil ? [] : [.muted(level == 0)])
+            }
+            return switch (self, volume, isMuted) {
+            case (.toggleMute, _, let muted?): [.muted(!muted)]
+            case (.step(let step), let volume?, _) where step.isFinite: adjusted(to: volume + step)
+            case (.level(let level), .some, _) where level.isFinite: adjusted(to: level)
+            case (.toggleMute, _, nil), (.step, _, _), (.level, _, _): []
             }
         }
     }
@@ -34,20 +45,6 @@ public struct AudioOutput: Equatable, Identifiable, Sendable {
     public let name: String
     public let volume: Float?
     public let isMuted: Bool?
-
-    func changes(for request: Request) -> [Change] {
-        switch (request, volume, isMuted) {
-        case (.toggleMute, _, let isMuted?): [.muted(!isMuted)]
-        case (.step(let step), let volume?, _) where step.isFinite: changes(to: volume + step)
-        case (.level(let level), .some, _) where level.isFinite: changes(to: level)
-        case (.toggleMute, _, nil), (.step, _, _), (.level, _, _): []
-        }
-    }
-
-    private func changes(to level: Float) -> [Change] {
-        let level = min(max(level, 0), 1)
-        return [.volume(level)] + (isMuted == nil ? [] : [.muted(level == 0)])
-    }
 }
 
 extension AudioOutput {
@@ -57,43 +54,59 @@ extension AudioOutput {
 
     private static func device() throws(HostError) -> AudioHardwareDevice? { try HostQuery.audioOutput.readAudio { try AudioHardwareSystem.shared.defaultOutputDevice } }
 
-    private init(_ device: AudioHardwareDevice) throws(HostError) {
-        func read<Value: BitwiseCopyable>(_ property: AudioObjectPropertyAddress, as _: Value.Type) -> Value? {
-            let data = device.hasProperty(address: property) ? Result { try device.propertyData(address: property) }[case: \.success] : nil
-            return data.flatMap { data in unsafe data.count == MemoryLayout<Value>.size ? data.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Value.self) } : nil }
+    private static func read<Value: ConvertibleFromBytes>(_ property: AudioObjectPropertyAddress, on device: AudioHardwareDevice, as _: Value.Type) throws(HostError) -> Value? {
+        switch device.hasProperty(address: property) {
+        case false: return nil
+        case true:
+            let data = try HostQuery.audioOutput.readAudio { try device.propertyData(address: property) }
+            try HostQuery.audioOutput.check(size: data.count, expected: MemoryLayout<Value>.size)
+            return data.bytes.load(fromByteOffset: 0, as: Value.self)
         }
-        try self.init(
-            id: device.id, name: HostQuery.audioOutput.readAudio { try device.name }, volume: read(Self.volume, as: Float.self), isMuted: read(Self.mute, as: UInt32.self).map { muted in muted != 0 })
     }
 
-    public static var current: Self? { get throws(HostError) { try device().map { device throws(HostError) in try Self(device) } } }
+    private static func levels(on device: AudioHardwareDevice, for request: Request? = nil) throws(HostError) -> (volume: Float?, isMuted: Bool?) {
+        let level = request == .toggleMute ? nil : try read(volume, on: device, as: Float.self)
+        return (level, try read(mute, on: device, as: UInt32.self).map { muted in muted != 0 })
+    }
+
+    public static var current: Self? {
+        get throws(HostError) {
+            try device().map { device throws(HostError) in
+                let state = try levels(on: device)
+                return try Self(id: device.id, name: HostQuery.audioOutput.readAudio { try device.name }, volume: state.volume, isMuted: state.isMuted)
+            }
+        }
+    }
 
     public static func changes() -> some AsyncSequence<Result<Self?, HostError>, Never> & Sendable {
-        let changes = AudioHardwareSystem.changes(of: PropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)) {
-            let device = Result { () throws(HostError) in try device() }[case: \.success].flatMap(\.self)
-            return device.map { device in
+        AudioHardwareSystem.changes(of: PropertyAddress(kAudioHardwarePropertyDefaultOutputDevice), query: .audioOutput) { () throws(HostError) in
+            try device().map { device in
                 [device.id: [volume, mute, PropertyAddress(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeOutput, element: kAudioObjectPropertyElementWildcard)]]
             } ?? [:]
+        } read: { () throws(HostError) in
+            try current
         }
-        return chain([()].async, changes).map { _ in Result { () throws(HostError) in try current } }.removeDuplicates()
     }
 
     // --- [REQUESTS]
 
     private static func apply(_ request: Request) throws(HostError) {
         let device = try HostQuery.audioOutput.require(try device())
-        func write<Value: BitwiseCopyable>(_ value: Value, to property: AudioObjectPropertyAddress) throws(HostError) {
-            let data = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
-            try HostQuery.audioOutput.readAudio { try device.setPropertyData(address: property, data: data) }
+        func write<Value: ConvertibleToBytes>(_ value: Value, to property: AudioObjectPropertyAddress) throws(any Error) {
+            let data = RawSpan(bytesOf: value).withUnsafeBytes { bytes in unsafe Data(bytes) }
+            try device.setPropertyData(address: property, data: data)
         }
-        let changes = try Self(device).changes(for: request)
+        let state = try levels(on: device, for: request)
+        let changes = request.changes(volume: state.volume, isMuted: state.isMuted)
         switch changes.first {
         case nil: throw .unsupported(.audioOutput)
         case .some:
-            _ = try changes.map { change throws(HostError) in
-                switch change {
-                case .volume(let level): try write(level, to: volume)
-                case .muted(let isMuted): try write(UInt32(isMuted ? 1 : 0), to: mute)
+            try HostQuery.audioOutput.readAudio {
+                try changes.forEach { change in
+                    switch change {
+                    case .volume(let level): try write(level, to: volume)
+                    case .muted(let isMuted): try write(UInt32(isMuted ? 1 : 0), to: mute)
+                    }
                 }
             }
         }
@@ -104,11 +117,9 @@ extension AudioOutput {
     }
 
     static func drain(_ requests: some AsyncSequence<Request, Never> & Sendable, _ perform: @escaping @Sendable (Request) -> Void) async {
-        let queued = Mutex<[Request]>([])
+        let queued = Mutex<ArraySlice<Request>>([])
         let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        async let performed: Void = withTaskExecutorPreference(queue) {
-            await wakes.forEach { _ in AnyIterator { queued.withLock { queued in queued.isEmpty ? nil : queued.removeFirst() } }.forEach(perform) }
-        }
+        async let performed: Void = withTaskExecutorPreference(queue) { await wakes.forEach { _ in AnyIterator { queued.withLock { $0.popFirst() } }.forEach(perform) } }
         await requests.forEach { request in
             queued.withLock { queued in queued = Request.merging(queued, request) }
             wake.yield()

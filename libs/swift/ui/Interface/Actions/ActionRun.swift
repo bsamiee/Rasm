@@ -1,4 +1,6 @@
+private import Algorithms
 internal import AsyncAlgorithms
+private import CasePathsCore
 internal import Concurrency
 public import Foundation
 public import Observation
@@ -12,36 +14,17 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 }
 
 @MainActor @Observable public final class ActionRun {
-    private enum Phase {
-        case idle
-        case running
-        case succeeded
-        case failed(any Error)
-    }
-
     public private(set) var progress: ProgressManager?
     public private(set) var failures = 0
-    private var phase: Phase = .idle
-    @ObservationIgnored private var task: Task<Void, Never>?
+    private var phase: ExecutionState<any Error> = .idle
+    @ObservationIgnored private var active: (owner: ObjectIdentifier?, task: Task<Void, Never>?)?
     @ObservationIgnored private var launch: (owner: ObjectIdentifier, action: @MainActor () -> Bool)?
 
     public init() {}
 
-    public var execution: ExecutionState<any Error> {
-        switch phase {
-        case .idle: .idle
-        case .running: .running(progress: progress?.determinateFraction)
-        case .succeeded: .succeeded
-        case .failed(let failure): .failed(failure)
-        }
-    }
+    public var execution: ExecutionState<any Error> { isRunning ? .running(progress: progress?.determinateFraction) : phase }
 
-    public var isRunning: Bool {
-        switch phase {
-        case .running: true
-        case .idle, .succeeded, .failed: false
-        }
-    }
+    public var isRunning: Bool { phase.is(\.running) }
 
     public var statusMessage: String? {
         switch phase {
@@ -58,38 +41,51 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
     @discardableResult public func start<Failure: Error>(
         _ policy: ActionConcurrencyPolicy = .ignoreWhileRunning, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void,
         onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
+    ) -> Bool { start(policy, owner: nil, action: action, onCompletion: onCompletion) }
+
+    func start<Failure: Error>(
+        _ policy: ActionConcurrencyPolicy, owner: ObjectIdentifier?, action: @escaping @MainActor (ProgressManager) async throws(Failure) -> Void,
+        onCompletion: @escaping @MainActor (Result<Void, Failure>?) -> Void
     ) -> Bool {
         switch (isRunning, policy) {
         case (true, .ignoreWhileRunning), (true, .cancelWhileRunning): return false
         case (false, _), (true, .restartLatest):
             let started = ProgressManager(totalCount: nil)
-            (progress, phase) = (started, .running)
-            task.take()?.cancel()
+            let previous = exchange(&active, with: (owner, nil))
+            (progress, phase) = (started, .running())
+            previous?.task?.cancel()
             let next = Task.immediate { @MainActor in
                 let outcome = await Result { () async throws(Failure) in try await action(started) }
                 settle(outcome, for: started, onCompletion: onCompletion)
             }
-            let superseded = isCurrent(started) ? exchange(&task, with: next) : next
-            superseded?.cancel()
+            switch active {
+            case .some where isCurrent(started): active?.task = next
+            default: next.cancel()
+            }
             return true
         }
     }
 
-    @discardableResult public func cancel() -> Bool { task?.cancel() != nil }
+    @discardableResult public func cancel() -> Bool {
+        let running = active.take()
+        running?.task?.cancel()
+        return running != nil
+    }
 
     private func isCurrent(_ started: ProgressManager) -> Bool { isRunning && progress === started }
 
     private func settle<Failure: Error>(_ outcome: Result<Void, Failure>, for finished: ProgressManager, onCompletion: @MainActor (Result<Void, Failure>?) -> Void) {
-        switch (isCurrent(finished), outcome, Task.isCancelled) {
-        case (false, _, _): break
-        case (true, _, true), (true, .failure(is CancellationError), false):
-            (phase, task) = (.idle, nil)
+        let completion = Task.isCancelled || active == nil ? nil : outcome
+        switch completion {
+        case _ where !isCurrent(finished): break
+        case nil, .failure(is CancellationError)?:
+            (phase, active) = (.idle, nil)
             onCompletion(nil)
-        case (true, .success, false):
-            (phase, task) = (.succeeded, nil)
+        case .success?:
+            (phase, active) = (.succeeded, nil)
             onCompletion(outcome)
-        case (true, .failure(let failure), false):
-            (phase, task, failures) = (.failed(failure), nil, failures + 1)
+        case .failure(let failure)?:
+            (phase, active, failures) = (.failed(failure), nil, failures + 1)
             onCompletion(outcome)
         }
     }
@@ -98,7 +94,14 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 
     func attach(_ owner: ObjectIdentifier, action: @escaping @MainActor () -> Bool) { launch = (owner, action) }
 
-    func detach(_ owner: ObjectIdentifier) { launch = launch?.owner == owner ? nil : launch }
+    func detach(_ owner: ObjectIdentifier, cancelling: Bool = false) {
+        launch = launch?.owner == owner ? nil : launch
+        switch active?.owner {
+        case owner where cancelling: cancel()
+        case owner: active?.owner = nil
+        default: break
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -106,7 +109,7 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
 extension ProgressManager {
     public var determinateFraction: Double? { isIndeterminate || !fractionCompleted.isFinite ? nil : min(1, max(0, fractionCompleted)) }
 
-    public var latestStatusMessage: String? { summary(of: \.statusMessage).compactMap(\.self).last }
+    public var latestStatusMessage: String? { summary(of: \.statusMessage).reversed().firstNonNil(\.self) }
 
     public func advance(over estimate: Duration, through fraction: Double = 0.85, clock: some Clock<Duration> = SuspendingClock()) async {
         setCounts { completed, total in (completed, total) = (0, 100) }

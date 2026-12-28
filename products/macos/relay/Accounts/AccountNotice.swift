@@ -27,11 +27,11 @@ extension AccountNotice {
 
     static func resets(of accounts: some Sequence<AccountModel>, at now: Date) -> [Self] {
         accounts.flatMap { model in
-            (model.usage?.displayedWindows(at: now) ?? []).filter { window in window.blocks(at: now) }.compactMap { window in
+            (model.currentUsage(at: now)?.currentWindows(at: now) ?? []).filter { $0.blocks(at: now) }.compactMap { window in
                 window.resetsAt.map { reset in
                     Self(
-                        name: "\(model.id).\(window.kind)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.", account: model.id, provider: model.provider,
-                        deliversAt: reset, offersSwitch: !model.isActive)
+                        name: "\(model.id).\(window.kind.identifier)", title: "\(model.provider.name) limit reset", body: "\(window.name) usage is available again.", account: model.id,
+                        provider: model.provider, deliversAt: reset, offersSwitch: !model.isActive)
                 }
             }
         }

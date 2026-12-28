@@ -19,6 +19,7 @@ extern "C" {
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64, shader_kuwahara_pairs = 12 };
+PRESET float least_blur = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,6 +83,7 @@ typedef struct shader_kuwahara {
     shader_varying radius;
     float sharpness;
     float eccentricity;
+    float uniformity MEANING("Standard deviation of the structure tensor smoothing in points");
 } shader_kuwahara;
 
 static_assert(sizeof(shader_kuwahara) == 80U && alignof(shader_kuwahara) == 16U);
@@ -150,7 +152,6 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float least_blur = 0.25F;
 constexpr constant float least_dispersion = 0.2F;
 constexpr constant float level_deviation = 16.0F;
 constexpr constant float kawase_reach = 0.45F;
@@ -254,7 +255,7 @@ static inline auto blurred(const shader_field_blur record, const Picture picture
             const Blur_axis axis{record.direction, picture.step(record.direction), picture.stride()};
             return blur_gaussian(picture.taps(record.edge), Blur_footprint{picture.position(), radius, record.taps, record.deviation * radius}, axis);
         };
-        return present(record.direction) ? along() : picture.soft(radius, record.deviation, record.taps, record.edge);
+        return present(record.direction) && metal::any(record.direction != 0.0F) ? along() : picture.soft(radius, record.deviation, record.taps, record.edge);
     });
 }
 
@@ -267,7 +268,8 @@ static inline auto blurred(const shader_backdrop_blur record, const Picture pict
 template <typename Picture>
 static inline auto blurred(const shader_directional_blur record, const Picture picture) {
     const float2 travel = blur_travel(record, picture.position(), picture.bounds());
-    const float length = 2.0F * metal::length(travel) / picture.pixel();
+    const float pixel = picture.step(safe_normalize(travel));
+    const float length = 2.0F * metal::length(travel) / pixel;
     return picture.resolved(present(travel) && length >= (record.dispersion > 0.0F ? least_dispersion : 1.0F), [&] {
         const auto tap = picture.taps(record.edge);
         const float ramp = 0.5F * metal::saturate(record.taper);
@@ -278,7 +280,7 @@ static inline auto blurred(const shader_directional_blur record, const Picture p
                 return sum + tap(picture.position() + shutter((float(index) + 0.5F) / count, 0.5F) * travel, 1.0F);
             }));
         };
-        const auto parted = [&] { return dispersed_along([&](const float2 at) { return tap(at, 1.0F); }, picture.position(), travel, picture.pixel(), blur_budget(record.taps), picture.gamut()); };
+        const auto parted = [&] { return dispersed_along([&](const float2 at) { return tap(at, 1.0F); }, picture.position(), travel, pixel, blur_budget(record.taps), picture.gamut()); };
         return metal::mix(record.dispersion < 1.0F ? exposed() : float4(0.0F), record.dispersion > 0.0F ? parted() : float4(0.0F), metal::saturate(record.dispersion));
     });
 }

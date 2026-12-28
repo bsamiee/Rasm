@@ -59,7 +59,12 @@ public struct MaterialPreview: View {
                 case false: ProgressView { Text("Rendering material", bundle: .module) }
                 case true: EmptyView()
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: request) { await draw(request) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: request) {
+                switch displayed {
+                case (let prior, .failure(let error))? where prior == request && error.refusesResubmission: return
+                default: await draw(request)
+                }
+            }
         }.aspectRatio(columns, contentMode: .fit)
     }
 
@@ -100,17 +105,11 @@ struct MaterialFailure: View {
     let error: RenderingError
 
     var body: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Material preview unavailable", bundle: .module)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle")
-            }
-        } description: {
+        let description: Text =
             switch error {
-            case .renderFailed(let failure?): Text([failure.localizedFailureReason, failure.localizedDescription].compactMap(\.self).joined(separator: "\n"))
+            case .renderFailed(let failure?), .renderStalled(let failure): Text([failure.localizedFailureReason, failure.localizedDescription].compactMap(\.self).joined(separator: "\n"))
             default: Text(error.localizedDescription)
             }
-        }
+        ContentUnavailableView(LocalizedStringResource("Material preview unavailable", bundle: .module), systemImage: "exclamationmark.triangle", description: description)
     }
 }

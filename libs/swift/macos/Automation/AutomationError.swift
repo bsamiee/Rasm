@@ -1,3 +1,4 @@
+public import AccessibilityControl
 internal import ApplicationServices.HIServices
 public import Applications
 public import CasePaths
@@ -62,6 +63,7 @@ public import WindowServer
     case screenLocked
     case displayAsleep
     case accessibility(AccessibilityStatus)
+    case accessibilityResponse(AccessibilityError)
     case windowServer(GraphicsStatus)
     case event(ApplicationError)
     case process(ProcessError)
@@ -116,6 +118,8 @@ public import WindowServer
             switch error {
             case is CancellationError: .cancelled
             case let value as PrivacyError: .privacy(value)
+            case let value as AccessibilityError: Self(value)
+            case let value as AccessibilityStatus: .accessibility(value)
             case let value as ApplicationError: Self(value)
             case let value as WindowServerError: Self(value)
             case let value as DesktopError: Self(value)
@@ -134,14 +138,45 @@ public import WindowServer
 }
 
 extension AutomationError {
-    var isUnanswered: Bool {
-        switch self {
-        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        default: false
-        }
-    }
+    var isUnanswered: Bool { accessibilityFailure?.isUnanswered == true }
 
     public init(_ error: PrivacyError) { self = .privacy(error) }
+
+    public init(_ error: AccessibilityError) {
+        self =
+            switch error.cause {
+            case .at(_, _, let cause): Self(cause)
+            case .privacy(let cause): .privacy(cause)
+            case .accessibility(let status): .accessibility(status)
+            case .system(let code): .system(code)
+            case .foundation(let cause): .foundation(cause)
+            case .absent: .absent
+            case .missing, .null, .malformed, .incomplete, .unsupported: .accessibilityResponse(error)
+            case .invalidValue(let value): .invalidValue(value)
+            case .unanswered: .unanswered
+            case .unansweredMayHaveRun: .unansweredMayHaveRun
+            case .notOpen: .notOpen(nearest: nil)
+            case .noSuchProcess: .system(.noSuchProcess)
+            case .unresponsive(let stall): .unresponsive(stall: stall)
+            case .circuitOpen(let delay): .circuitOpen(retryAfter: delay)
+            case .cancelled: .cancelled
+            }
+    }
+
+    var accessibilityFailure: AccessibilityError? {
+        switch self {
+        case .accessibility(let status): AccessibilityError.accessibility(status)
+        case .accessibilityResponse(let error): error
+        case .unanswered: .unanswered
+        case .unansweredMayHaveRun: .unansweredMayHaveRun
+        case .unresponsive(let stall): .unresponsive(stall: stall)
+        case .circuitOpen(let wait): .circuitOpen(retryAfter: wait)
+        case .cancelled: .cancelled
+        case .aggregate(let errors): errors.lazy.compactMap(\.accessibilityFailure).first(where: \.isUnanswered)
+        case .undelivered(let routes): routes.lazy.compactMap(\.failure.accessibilityFailure).first(where: \.isUnanswered)
+        default: nil
+        }
+    }
 
     init(_ error: ApplicationError) {
         self =
@@ -157,7 +192,8 @@ extension AutomationError {
             case .file(let failure): .file(failure)
             case .process(let failure): .process(failure)
             case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
-            case .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .notPermitted, .undelivered, .unanswered, .replied: .event(error)
+            case .launchTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted, .undelivered, .unanswered, .replied:
+                .event(error)
             case .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint: .foundation(error as NSError)
             }
     }
@@ -167,6 +203,7 @@ extension AutomationError {
             switch error {
             case .privacy(let cause): .privacy(cause)
             case .accessibility(let status): .accessibility(status)
+            case .accessibilityResponse(let failure): Self(failure)
             case .windowServer(let status): .windowServer(status)
             case .system(let code): .system(code)
             case .foundation(let cause): .foundation(cause)
@@ -213,16 +250,14 @@ extension AutomationError {
 
     init(_ code: CGError) { self.init(WindowServerError(code)) }
 
-    init(_ error: AXError, process: pid_t?, call: AccessibilityCall = .read, unclassified: (AccessibilityStatus) -> Self? = { _ in nil }) {
-        let lifted = Self(WindowServerError(error, process: process, call: call))
-        self = lifted[case: \.accessibility].flatMap(unclassified) ?? lifted
-    }
+    init(_ error: AXError, process: pid_t?, call: AccessibilityCall = .read) { self.init(AccessibilityError(error, process: process, call: call)) }
 
-    init(_ error: AXError, process: ProcessInstance, call: AccessibilityCall = .read, unclassified: (AccessibilityStatus) -> Self? = { _ in nil }) {
+    init(_ error: AXError, process: ProcessInstance, call: AccessibilityCall = .read) {
+        let failure = AccessibilityError(error, process: process.pid, call: call)
         self =
-            switch error {
-            case .cannotComplete where process.hasExited, .invalidUIElement where process.hasExited: .system(.noSuchProcess)
-            default: Self(error, process: process.pid, call: call, unclassified: unclassified)
+            switch failure {
+            case .unanswered where process.hasExited, .notOpen where process.hasExited: .system(.noSuchProcess)
+            default: Self(failure)
             }
     }
 }

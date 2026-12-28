@@ -24,11 +24,12 @@ private struct PrepareProbe: Sendable {
     let textures: [any MTLTexture]
 }
 
-private struct LiquidRow: Sendable {
-    let particles: Int
-    let cellSize: Int
+private let liquidGrids = [(particles: 1_024, cellSize: 8), (particles: 4_096, cellSize: 8), (particles: 4_096, cellSize: 16)]
 
-    static let all: [Self] = [Self(particles: 1_024, cellSize: 8), Self(particles: 4_096, cellSize: 8), Self(particles: 4_096, cellSize: 16)]
+private func preparedSources(_ resolution: Resolution, on device: any MTLDevice) async throws(RenderingError) -> [any MTLTexture] {
+    let sources = try resolution.sources(on: device)
+    try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(sources) }
+    return sources
 }
 
 private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
@@ -106,12 +107,12 @@ internal enum CoreEffectsSuite {
 
         [8, 64, 1_024].forEach { count in
             Benchmark("VectorGeometry.buildScene", configuration: measurement.configuration(tags: ["paths": "\(count)"])) { (benchmark: Benchmark, input: [VectorPath]) in
-                let scene = VectorGeometry.buildScene(paths: input, viewportWidth: 1_920, viewportHeight: 1_080)
+                let scene = resolution.vectorScene(input)
                 benchmark.stopMeasurement()
                 try requireWorkload(scene.pathIndices.count == count && !scene.curves.isEmpty, or: .pixelsInvalid("VectorGeometry.buildScene"))
             } setup: {
-                vectorPaths(count, width: 1_920, height: 1_080)
-            }
+                vectorPaths(count, resolution: resolution)
+            }?.releaseFixture([VectorPath].self)
         }
 
         blurs.forEach { name, scale, blur in registerEffect("BlurEffect.encode", tags: ["algorithm": name, "scale": scale]) { _ in blur } }
@@ -142,12 +143,9 @@ internal enum CoreEffectsSuite {
 
         [64, 1_024].forEach { count in
             registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let device = try Renderer.shared.device
-                let scenes = [vectorScene(count, resolution: resolution), vectorScene(count, resolution: resolution, phase: 0.25)]
-                let output = try makeTexture(device: device, width: resolution.width, height: resolution.height)
-                return WorkloadDescriptor(label: "Pass.vector", outputTexture: output, trackedAllocations: [output]) { frame, graph throws(RenderingError) in
-                    try graph.encode(.vector(scenes[frame], into: output))
-                }
+                let scenes = [Float(0), 0.25].map { phase in resolution.vectorScene(vectorPaths(count, resolution: resolution, phase: phase)) }
+                let output = try resolution.output()
+                return WorkloadDescriptor(label: "Pass.vector", outputTexture: output) { frame, graph throws(RenderingError) in try graph.encode(.vector(scenes[frame], into: output)) }
             }
         }
 
@@ -159,16 +157,14 @@ internal enum CoreEffectsSuite {
             try requireWorkload(prepared.revision == revision, or: .pixelsInvalid("BlurEffect.prepareSource"))
         } setup: {
             let device = try Renderer.shared.device
-            let sourceA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-            let sourceB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
-            try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([sourceA, sourceB]) }
-            return try PrepareProbe(ring: FrameRing(device: device, label: "MetalBench.BlurPrepare"), textures: [sourceA, sourceB])
-        }
+            let textures = try await preparedSources(resolution, on: device)
+            return try PrepareProbe(ring: FrameRing(device: device, label: "MetalBench.BlurPrepare"), textures: textures)
+        }?.releaseFixture(PrepareProbe.self)
 
         [("bounded", SurfaceLumaSensor.Sampling.bounded), ("exact", SurfaceLumaSensor.Sampling.exact)].forEach { mode, sampling in
             Benchmark("SurfaceLumaSensor.measureLuminance", configuration: measurement.configuration(tags: ["sampling": mode, "resolution": resolution.label])) {
                 (benchmark: Benchmark, probe: LumaProbe) in
-                let luma = try await probe.sensor.measureLuminance(of: probe.textures[benchmark.currentIteration % 2], sampling: probe.sampling)
+                let luma = try await probe.sensor.measureLuminance(of: probe.textures[benchmark.currentIteration % probe.textures.count], sampling: probe.sampling)
                 benchmark.stopMeasurement()
                 switch luma {
                 case let value? where value.isFinite && value > 0: ()
@@ -177,26 +173,21 @@ internal enum CoreEffectsSuite {
             } setup: {
                 let device = try Renderer.shared.device
                 let sensor = try SurfaceLumaSensor(device: device)
-                let texA = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 0)
-                let texB = try naturalTexture(device: device, width: resolution.width, height: resolution.height, frame: 1)
-                try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([texA, texB]) }
-                return LumaProbe(sensor: sensor, textures: [texA, texB], sampling: sampling)
-            }
+                return try await LumaProbe(sensor: sensor, textures: preparedSources(resolution, on: device), sampling: sampling)
+            }?.releaseFixture(LumaProbe.self)
         }
 
-        LiquidRow.all.forEach { row in
+        liquidGrids.forEach { row in
             registerMetalWorkload("LiquidParticles.encode", tags: ["particles": "\(row.particles)", "cellSize": "\(row.cellSize)", "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
-                let containerA = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
-                let containerB = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let containers = try resolution.textures(on: surfaces.device, SelectionAnts.Distance.signed.mask)
                 let session = ComputeEffectSession(device: surfaces.device)
                 let side = Float(min(surfaces.output.width, surfaces.output.height))
                 let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)
-                return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [containerA, containerB], evolves: true) {
-                    frame, graph throws(RenderingError) in
+                return WorkloadDescriptor(label: "LiquidParticles", outputTexture: surfaces.output, inputs: surfaces.natural + containers, evolves: true) { frame, graph throws(RenderingError) in
                     try liquid.encode(
-                        source: frame == 0 ? surfaces.naturalA : surfaces.naturalB, container: frame == 0 ? containerA : containerB, destination: surfaces.output, deltaTime: 1 / 60,
-                        tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side, session: session, into: &graph)
+                        source: surfaces.natural[frame], container: containers[frame], destination: surfaces.output, deltaTime: 1 / 60, tint: SIMD4(0.25, 0.72, 0.95, 0.85), refraction: 12 / side,
+                        session: session, into: &graph)
                 }
             }
         }

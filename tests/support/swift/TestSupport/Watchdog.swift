@@ -30,11 +30,9 @@ public final class Watchdog: Sendable {
         }
     }()
 
-    private let limit: Duration
     private let watch: Mutex<Watch>
 
     public init(limit: Duration) {
-        self.limit = limit
         watch = Mutex(Watch(deadline: QueueDeadline(limit: limit)))
         Self.refusesEarlyExit
     }
@@ -55,14 +53,14 @@ public final class Watchdog: Sendable {
 
     private func enter(_ name: String, _ sourceLocation: SourceLocation) -> Work {
         let (work, isPatrolled) = watch.withLock { watch in
-            let work = Work(id: watch.nextID, report: "\(name) ran past its limit of \(limit), and its process ended", sourceLocation: sourceLocation)
+            let work = Work(id: watch.nextID, report: "\(name) ran past its limit of \(watch.deadline.limit), and its process ended", sourceLocation: sourceLocation)
             watch.nextID += 1
             watch.deadline.added(work, at: Self.now)
             return (work, exchange(&watch.isPatrolled, with: true))
         }
         switch isPatrolled {
         case true: ()
-        case false: Thread.detachNewThread { [self] in sequence(state: ()) { [self] _ in rest() }.forEach { rest in Thread.sleep(forTimeInterval: rest / .seconds(1)) } }
+        case false: Thread.detachNewThread { [self] in AnyIterator(rest).forEach { delay in Thread.sleep(forTimeInterval: delay / .seconds(1)) } }
         }
         return work
     }

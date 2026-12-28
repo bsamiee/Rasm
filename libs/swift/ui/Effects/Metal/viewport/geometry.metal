@@ -1,3 +1,4 @@
+#include "graphics/effects/marks.h"
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -57,8 +58,6 @@ struct Xray_density {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto quad_corner(const uint vertex_number) -> float2 { return float2(float(vertex_number & 1U), float((vertex_number >> 1U) & 1U)) * 2.0F - 1.0F; }
-
 static inline auto dash_coverage(const float2 arc, const float phase, const float footprint, const float4 first, const float4 second) -> float {
     const float first_period = metal::dot(first, 1.0F);
     const float total = first_period + metal::dot(second, 1.0F);
@@ -103,7 +102,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float2 normal = float2(-tangent.y, tangent.x);
     const float width = line_occlusion ? metal::max(settings.visible.width, settings.hidden.width) : settings.visible.width;
     const float padding = width * 0.5F + 1.0F + settings.overshoot + 2.0F * settings.wobble;
-    const float2 corner = quad_corner(vertex_number);
+    const float2 corner = 2.0F * quad_corner(vertex_number) - 1.0F;
     const float4 clip = corner.x < 0.0F ? first : second;
     const float2 offset = padding * (normal * corner.y + tangent * corner.x) * float2(2.0F, -2.0F) / extent;
     const float4 position = float4(clip.xy + offset * clip.w, clip.zw);
@@ -143,7 +142,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float world_distance = metal::mix(in.kept.x, in.kept.y, perspective) * in.length;
     const float arc = metal::mix(perspective, progress, in.projected) * in.arc_length;
     const float arc_aa = metal::max(metal::fwidth(arc), 1e-6F);
-    const float depth_delta = line_occlusion ? ndc_depth - scene.read(uint2(pixel)) - settings.bias : -INFINITY;
+    const float depth_delta = line_occlusion ? viewport::depth_delta(settings.camera.depth, ndc_depth - scene.read(uint2(pixel))) - settings.bias : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
     const float wobble = pencil_line ? settings.wobble * gradient_noise(float2(world_distance * settings.frequency, in.variation.x), branch(settings.seed, in.edge)) : 0.0F;
@@ -220,7 +219,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 [[vertex]] Xray_vertex viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
     const shader_mesh_vertex corner = geometry[vertex_number];
     const float4 clip = viewport::View::from(settings.camera).projection * float4(float3(corner.position), 1.0F);
-    return {viewport::brought_forward(clip, settings.bias), metal::unpack_snorm10a2_to_float(corner.normal).xyz, float4(corner.color), corner.object, {clip.z, clip.w - clip.z}};
+    return {viewport::brought_forward(clip, settings.camera.depth, settings.bias), metal::unpack_snorm10a2_to_float(corner.normal).xyz, float4(corner.color), corner.object, {clip.z, clip.w - clip.z}};
 }
 
 [[fragment]] Xray_density viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant shader_xray& settings [[buffer(0)]]) {

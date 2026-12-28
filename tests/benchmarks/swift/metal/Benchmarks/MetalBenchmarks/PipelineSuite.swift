@@ -4,7 +4,6 @@ internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import Synchronization
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -49,9 +48,11 @@ private struct PassTimingScene: Sendable {
         digests = try alternating(first, second, for: "Pipeline.passTimings")
     }
 
-    func verify(frame: Int) async throws(any Error) {
+    func frame(for benchmark: Benchmark) -> Int { benchmark.currentIteration % frames.count }
+
+    func verify(_ benchmark: Benchmark) async throws(any Error) {
         let actual = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
-        try requireWorkload(actual == digests[frame], or: .frameChanged("Pipeline.passTimings"))
+        try requireWorkload(actual == digests[frame(for: benchmark)], or: .frameChanged(benchmark.name))
     }
 
     private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> UInt64 {
@@ -109,12 +110,9 @@ internal enum PipelineSuite {
         ]
         let expectedPasses = Set(passMetrics.keys)
         let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)
-        let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
         Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
-            let frame = benchmark.currentIteration % scene.frames.count
-            let result = try await scene.renderer.run(scene.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
+            let result = try await scene.renderer.run(scene.frames[scene.frame(for: benchmark)], bundle: EffectLibrary.bundle, measurePasses: true)
             benchmark.stopMeasurement()
-            last.withLock { held in held = (scene, frame) }
             try requireWorkload(
                 result.passTimings.count == expectedPasses.count && Set(result.passTimings.lazy.map(\.label)) == expectedPasses,
                 or: .intervalMissing("\(benchmark.name): expected \(expectedPasses.sorted()), received \(result.passTimings.map(\.label))"))
@@ -130,12 +128,7 @@ internal enum PipelineSuite {
             benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
         } setup: {
             try await PassTimingScene(resolution: resolution)
-        } teardown: {
-            switch last.withLock({ held in held.take() }) {
-            case let held?: try await held.scene.verify(frame: held.frame)
-            case nil: ()
-            }
-        }
+        }?.releaseFixture(PassTimingScene.self) { benchmark, scene in try await scene.verify(benchmark) }
 
         ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
             Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])) {
@@ -150,7 +143,7 @@ internal enum PipelineSuite {
                 benchmark.measurement(MetalMetrics.libraryBytes, cold.libraryBytes)
             } setup: {
                 try await ColdCompiler(device: Renderer.shared.device, function: function)
-            }
+            }?.releaseFixture(ColdCompiler.self)
         }
     }
 }

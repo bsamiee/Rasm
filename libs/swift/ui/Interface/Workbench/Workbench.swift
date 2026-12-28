@@ -89,7 +89,7 @@ public struct WorkbenchMetrics: Codable, Hashable, Sendable {
                     LocalizedStringResource("“\(String(localized: panel?.title ?? ""))” could not be saved.", bundle: .module), message: "\(error.localizedDescription)",
                     answers: [Overlay.Answer(LocalizedStringResource("OK", bundle: .module), value: ())], on: window)
             } ?? true
-        return isPermitted && !Task.isCancelled && panels[pane]?.isPinned != true
+        return isPermitted && !Task.isCancelled
     }
 }
 
@@ -337,9 +337,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         case (true, false):
             closing.insert(pane)
             defer { closing.remove(pane) }
-            switch await window.permitsClose(pane, overlays: overlays) && layout.tree.contains(pane) {
-            case true: commit(layout.tree.removing(pane))
-            case false: ()
+            let permitted = await window.permitsClose(pane, overlays: overlays)
+            switch window.panels[pane] {
+            case let panel where permitted && panel?.isPinned != true && layout.tree.contains(pane): commit(layout.tree.removing(pane))
+            default: break
             }
         case (false, _), (true, true): break
         }

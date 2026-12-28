@@ -1,12 +1,14 @@
 # [RUST]
 
-Edition 2024 is the baseline for capture and temporary scopes. On December 19, 2026, the published stable release is Rust 1.100.1 and the nightly reference is rustc `1.103.0-nightly (f80689d74)`. A later stabilization annotation in nightly source identifies the release line for that operation. Language gates, library gates, const stabilization and compiler flags govern separate uses. [Edition 2024](https://doc.rust-lang.org/edition-guide/rust-2024/index.html) · [Stable release history](https://github.com/rust-lang/rust/blob/1.100.1/RELEASES.md) · [December compiler and library source](https://github.com/rust-lang/rust/tree/f80689d74)
+Construct the operation at the point where its inputs become known. A format selected at startup belongs in a prepared decoder. When the format varies per packet, a packet enum can retain the data each format supplies. Each branch should consume evidence or supply an outcome that the next stage still needs. Decide who owns each resource before acquiring it and who can recover it after failure or cancellation.
+
+Use [Functional Rust](../functional/Rust.md) for pure transformations and [Rust architecture](../architecture/Rust.md) for crate and public module design.
 
 ## [01]-[ALGEBRAS]
 
 ### [01.1]-[PROGRAM_SIGNATURE]
 
-A base functor describes one layer of a recursive language. Here `Layer<A>` holds child results when an algebra collapses it, `Layer<Rc<Node>>` holds shared children in an inspectable graph, and `Layer<S>` holds new seeds when a coalgebra expands it. `map` lifts a transformation of child results through a single layer. The recursion lives outside every interpreter.
+Define the recursive operations once when a program can run against several interpreters. Here `Layer<A>` describes one operation and its children. Its `map` changes what each child represents, from a shared node to a result or a seed for further expansion. The traversal runs outside the interpreter for each operation.
 
 ```rust
 use std::rc::Rc;
@@ -61,7 +63,7 @@ fn compile(r: f64, delta: [f64; 2], direction: [f64; 2]) -> (Rc<Node>, f64) {
 
 For exact arithmetic, the support function `h(S,d) = sup { d · p | p ∈ S }` maps union to maximum and translation to addition of a dot product. The implementation rounds finite operations and assumes nonnegative radii and finite intermediates. Axis directions give a bounding box. All directions recover the closed convex hull. A union of disjoint disks and its filled hull have identical supports despite disagreeing on membership in the gap. Minimum of two supports only bounds their intersection's support from above.
 
-The banana split law equates one pure product fold with a pair of separate folds on a finite tree. Pairing the graph with its support uses the same projection rule at each node. Effectful algebras can observe different failure or emission order. A zygomorphism feeds the main algebra the auxiliary child summaries, so a rewrite can use a child's support without letting the rewrite change that summary. Extension traits over a common carrier can add operations independently of interpreters for the original signature. Changing the enum itself adds a case to every exhaustive interpreter. That choice is one form of the expression problem. [Typed final interpreters](https://okmij.org/ftp/tagless-final/) · [Tupling and recursion laws](https://maartenfokkinga.github.io/utwente/mmf91m.pdf)
+The banana split law equates a pure product fold with two separate folds on a finite tree. Failure and emission order can change when combining effectful algebras. Extension traits over a common carrier let callers require new operations independently of interpreters for the original signature. Adding a variant to the enum makes every exhaustive interpreter account for it. [Typed final interpreters](https://okmij.org/ftp/tagless-final/) · [Tupling and recursion laws](https://maartenfokkinga.github.io/utwente/mmf91m.pdf)
 
 ### [01.2]-[INDEXED_BINDING]
 
@@ -161,11 +163,25 @@ fn decode(record: Record<'_>) -> Result<Option<Data<'_>>, Malformed> {
 }
 ```
 
-`find` consumes leading empty fragments and the first nonempty one, then `as_slice` borrows the remainder. The opcode pattern observes the head once. A malformed opcode followed by a valid one still fails. An opcode-only fragment leaves `first` empty and retains the tail. Slice patterns distinguish lengths. `@` binds a projected value in addition to constraining it, and match ergonomics give `opcode` type `&u8`. Edition 2024 restricts `ref`, `ref mut`, `mut` and reference patterns to fully explicit prefixes. Match-arm `if let` guards stabilized in 1.95. A guard borrows the candidate and defers by-value binding until arm selection. An or-pattern can run the guard on multiple alternatives. [Binding modes](https://doc.rust-lang.org/reference/patterns.html#binding-modes) · [Edition 2024 binding rules](https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html) · [Rust 1.95](https://github.com/rust-lang/rust/blob/1.95.0/RELEASES.md)
+`find` consumes leading empty fragments and the first nonempty one, then `as_slice` borrows the remainder. The opcode pattern observes the head once. A malformed opcode followed by a valid one still fails. An opcode-only fragment leaves `first` empty and retains the tail. Slice patterns distinguish lengths. `@` binds a projected value in addition to constraining it, and match ergonomics give `opcode` type `&u8`. Edition 2024 restricts `ref`, `ref mut`, `mut` and reference patterns to fully explicit prefixes. Match-arm `if let` guards can bind values computed from the scrutinee. A guard borrows the candidate and defers by-value binding until arm selection. An or-pattern can run the guard on multiple alternatives. [Binding modes](https://doc.rust-lang.org/reference/patterns.html#binding-modes) · [Edition 2024 binding rules](https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html)
 
-The compiler checks usefulness by asking whether a pattern adds a value outside the preceding coverage. It splits overlapping constructor ranges and slice lengths into classes that the patterns distinguish. For exhaustiveness it asks whether a wildcard would cover a missing case. A guard can reject its pattern at runtime, so guarded patterns alone cannot establish coverage. A downstream match on a `#[non_exhaustive]` enum also needs a fallback for future constructors. A guarded arm, an experimental `guard_patterns` subpattern and a `pattern_type!` restriction occupy separate grammar and type-system positions. [Constructor splitting and validity](https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html) · [Non-exhaustive types](https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute) · [Guard patterns](https://doc.rust-lang.org/nightly/unstable-book/language-features/guard-patterns.html)
+A pattern is useful when it covers a value preceding patterns leave uncovered. The compiler checks that ranges and slice shapes cover the input domain. A predicate in a guard can reject its pattern at runtime, so a guarded arm cannot establish coverage by itself. Use a range pattern when the range defines the accepted inputs. Match a `#[non_exhaustive]` enum from another crate with an explicit fallback policy for future variants. [Pattern usefulness](https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html) · [Non-exhaustive types](https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute)
 
 A labeled block receives a local result through `break 'frame value`. A `let else` alternative must diverge before the binding enters scope. `return` selects the function or closure, while a `try` block confines residuals and constructs its carrier from the tail expression. [Labeled block expressions](https://doc.rust-lang.org/reference/expressions/loop-expr.html#labelled-block-expressions) · [Let statements](https://doc.rust-lang.org/reference/statements.html#let-statements) · [Try blocks](https://doc.rust-lang.org/nightly/unstable-book/language-features/try-blocks.html)
+
+### [02.1]-[DECISION_SCOPE]
+
+Carry the value that establishes each decision. A file header can return format-specific parameters together with its type. A membership lookup can return the entry the next stage uses. Repeating the original test recovers evidence the first operation could have retained.
+
+| [INDEX] | [INPUT VARIES] | [SHAPE]                         | [COST]                              |
+| :-----: | :------------- | :------------------------------ | :---------------------------------- |
+|  [01]   | Build target   | `#[cfg]` or `cfg_select!`       | One compiled implementation         |
+|  [02]   | Caller type    | Generic operation or trait impl | Reachable concrete instantiations   |
+|  [03]   | Whole run      | Construct a prepared operation  | Setup once, reuse across calls      |
+|  [04]   | Whole batch    | Match, then run a typed batch   | One tag decision per batch          |
+|  [05]   | Each element   | Match the element's enum        | One semantic choice per element     |
+
+Hoist a match outside a batch when all elements share the choice and the work can stay in the chosen arm. Selecting a `fn` pointer once removes the repeated mode test but leaves an indirect call for each use. Partitioning mixed input into homogeneous batches trades branches for extra passes or storage and can change effects, failure order and output order. Retain the per-element match when that order matters and input arrives mixed. For borrowed parsing, retain the discriminating token or parsed header so the selected decoder can use it without backtracking. Speculative parsing that already traversed a prefix should commit that cursor on success when the parser's contract permits it. [Function pointers](https://doc.rust-lang.org/std/primitive.fn.html) · [Syn cursor forks](https://docs.rs/syn/latest/syn/parse/struct.ParseBuffer.html#method.fork)
 
 ## [03]-[TYPE_DISPATCH]
 
@@ -173,7 +189,7 @@ A labeled block receives a local result through `break 'frame value`. A `let els
 
 Rust's binary operator model is an open relation `(Self, Rhs) ↦ Output`. A local `Affine` can implement `Mul<Point, Output = Point>`, `Mul<Vector, Output = Vector>` and `Mul<Affine, Output = Affine>` for point action, vector action and composition. The operand types select the implementation. The result type follows from that selection, so two implementations differing only in `Output` overlap. The default `Rhs = Self` fills an omitted type argument.
 
-The selected implementation supplies evidence for its result projection. A concrete chain can monomorphize to direct calls. Erasing an operation behind `dyn Trait<Input, Output = Value>` retains both endpoints while hiding implementation identity. The next operation must accept the erased representation if an intermediate type is erased too.
+Bind the intermediate type when callers compose operations. `dyn Trait<Input, Output = Value>` keeps both endpoints usable across the dispatch boundary. When intermediate values must also be erased, the next operation needs a contract over that erased representation.
 
 ### [03.2]-[WITNESS_INDICES]
 
@@ -225,7 +241,7 @@ For `write::<File, Here, _>((file, (format, ())), bytes)`, the projection `C::Re
 |  [03]   | `impl Trait` in argument position               | Anonymous generic parameter. Two occurrences are independent. A repeated named parameter expresses equality                                                            |
 |  [04]   | `Receiver<Target = T>` · `arbitrary_self_types` | Nightly method lookup can follow a custom receiver chain even when the wrapper cannot yield an ordinary dereference. Inherent method collisions become API constraints |
 
-[Operator projection](https://doc.rust-lang.org/std/ops/trait.Mul.html) · [Indexed plucking in Frunk](https://docs.rs/frunk/latest/frunk/hlist/trait.Plucker.html) · [TypeId variance](https://doc.rust-lang.org/std/any/struct.TypeId.html#danger-of-improper-variance) · [Arbitrary receivers](https://doc.rust-lang.org/nightly/unstable-book/language-features/arbitrary-self-types.html) · [Metadata](https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html)
+[Operator projection](https://doc.rust-lang.org/std/ops/trait.Mul.html) · [Indexed plucking in Frunk](https://docs.rs/frunk/latest/frunk/hlist/trait.Plucker.html) · [TypeId variance](https://doc.rust-lang.org/std/any/struct.TypeId.html#danger-of-improper-variance) · [Arbitrary receivers](https://doc.rust-lang.org/nightly/unstable-book/language-features/arbitrary-self-types.html)
 
 ## [04]-[CALLABLES_AND_ERASURE]
 
@@ -238,16 +254,17 @@ struct Frame<P: ?Sized> {
 }
 
 fn bytes(frame: Box<Frame<[u8]>>) -> Option<(u64, [u8; 4])> {
-    match &frame.payload {
-        &[a, b, c, d] => Some((frame.sequence, [a, b, c, d])),
-        _ => None,
-    }
+    <[u8; 4]>::try_from(&frame.payload)
+        .ok()
+        .map(|bytes| (frame.sequence, bytes))
 }
 ```
 
-Passing a `Box<Frame<[u8; N]>>` to `bytes` structurally unsizes the box at the call. The last field is the only one depending on `P`, so slice metadata holds its original extent in the same allocation. The slice pattern recovers exactly four bytes as an owned array suitable for `u32::from_be_bytes`. A sized tail can also unsize to a dyn-compatible trait and attach vtable metadata. An inline unsized tail differs from a field containing `Box<dyn Trait>`, which stores a separate owner and leaves the containing type sized. Trait-object supertrait upcasts can change vtable metadata. [Composite unsizing and upcasting](https://doc.rust-lang.org/reference/type-coercions.html#unsized-coercions) · [Pointee metadata](https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html)
+Passing a `Box<Frame<[u8; N]>>` to `bytes` structurally unsizes the box at the call. The last field is the only one depending on `P`, so slice metadata holds its original extent in the same allocation. The array conversion requires exactly four bytes and produces an owned array suitable for `u32::from_be_bytes`. A sized tail can also unsize to a dyn-compatible trait and attach vtable metadata. An inline unsized tail differs from a field containing `Box<dyn Trait>`, which stores a separate owner and leaves the containing type sized. Trait-object supertrait upcasts can change vtable metadata. [Composite unsizing and upcasting](https://doc.rust-lang.org/reference/type-coercions.html#unsized-coercions) · [Pointee metadata](https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html)
 
 An erased reference has two lifetime roles. In `&'call (dyn Transform + 'env)`, `'call` is the loan of the handle's pointee and `'env` bounds borrows inside the erased concrete type. `&'call dyn Transform` normally infers the object bound from the reference. A return type `Box<dyn Transform>` outside an expression normally defaults to `'static`, even when the outer computation has a shorter borrow. Publish `Box<dyn Transform + 'env>` when a heap-owned interpreter legitimately captures borrowed state. On nightly, `CoerceUnsized` can expose custom pointer coercions, `DispatchFromDyn` governs supported receiver dispatch, and `ptr_metadata` exposes construction and decomposition APIs. `Pointee::Metadata` is `()` for sized values and `usize` for slices. `DynMetadata<dyn Trait>` describes a vtable. Reassembly still requires metadata appropriate to the actual pointee. [Default object lifetime bounds](https://doc.rust-lang.org/reference/lifetime-elision.html#default-trait-object-lifetimes) · [DispatchFromDyn](https://doc.rust-lang.org/nightly/std/ops/trait.DispatchFromDyn.html) · [Pointer assembly](https://doc.rust-lang.org/nightly/std/ptr/fn.from_raw_parts.html)
+
+Choose erasure and storage independently. `&mut dyn Write` supports indirect writes without allocating. Converting an existing `Box<W>` to `Box<dyn Write>` keeps its allocation. Boxing a newly produced nonzero-sized value usually adds one allocation, and boxing each asynchronous call can add one per call. Retaining an enum keeps static calls in each arm, with storage for its largest variant and any required discriminator. Storing many small variants beside a large one can make that stride more expensive than paying indirection for the large payload alone. If only argument adaptation varies by type, keep the generic entry small and share its substantial work in one concrete function. [Trait objects](https://doc.rust-lang.org/reference/types/trait-object.html) · [Monomorphization](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html)
 
 ## [05]-[LENDING_FAMILIES]
 
@@ -311,6 +328,8 @@ fn first_owned(edits: &[(usize, &str)]) -> Result<Option<Box<str>>, InvalidPrefi
 
 This dispatchable GAT rules out `dyn Rows` on stable Rust. `visiting` erases the family through continuation passing. Each `&str` supplied to the callback has a fresh call lifetime and `B` is outside that binder. `first_owned` returns a boxed string that survives both scratch reuse and dictionary destruction. The outer erased callable borrows the adapter for its own call interval. Its hidden concrete closure owns the dictionary, whose captured edits can borrow from `'src`. Neither borrow dictates the lifetime of the owned answer. [GAT bounds](https://doc.rust-lang.org/reference/items/associated-items.html#required-where-clauses-on-generic-associated-types) · [Higher-ranked projection limitation](https://blog.rust-lang.org/2022/10/28/gats-stabilization/) · [Dyn compatibility](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility)
 
+Borrow from the allocation that actually supplies the returned bytes. A decoder of `&'de [u8]` can accept `T: Deserialize<'de>` and return a record tied to the caller's input. A decoder that fills and discards an internal buffer needs a result independent of its lifetime. Serde's `DeserializeOwned` means `for<'de> Deserialize<'de>`. Substituting `Deserialize<'static>` asks for a deserializer whose borrow can last forever and fails to express that universal contract. `Deserialize<'de>` also permits ownership when normalization or escape decoding changes the bytes. [Serde deserializer lifetimes](https://serde.rs/lifetimes.html)
+
 ## [06]-[SCOPED_CAPABILITIES]
 
 A partition position needs evidence of its index range and partition identity. Private construction ties the index to the immutable table. An invariant lifetime beneath a fresh higher-ranked binder prevents callers from mixing positions from separate invocations, even over the same allocation.
@@ -353,14 +372,18 @@ mod partition {
     }
 }
 
-fn pair<'data, T>(parts: &'data [&'data [T]]) -> Option<(&'data [T], &'data [T])> {
-    partition::scope(parts, |a| {
-        partition::scope(parts, |b| Some((a.take(a.resolve(0)?), b.take(b.resolve(1)?))))
+fn pair<'data, T>(
+    left: &'data [&'data [T]],
+    right: &'data [&'data [T]],
+    [i, j]: [usize; 2],
+) -> Option<(&'data [T], &'data [T])> {
+    partition::scope(left, |a| {
+        partition::scope(right, |b| Some((a.take(a.resolve(i)?), b.take(b.resolve(j)?))))
     })
 }
 ```
 
-The marker places `'id` contravariantly in the function input and covariantly in its output, giving invariance. A shared-borrow marker alone would allow two brands to shorten toward a common lifetime. The callback introduces the fresh placeholder inside its bound. `R` and `'data` are already outside that binder. Returning a data slice is legal through `R`, while returning a branded slot would export the placeholder. In `pair`, substituting `b.take(a.resolve(0)?)` fails even though both partitions share the table. [Subtyping and variance](https://doc.rust-lang.org/reference/subtyping.html) · [GhostCell's generative token](https://docs.rs/ghost-cell/latest/ghost_cell/ghost_cell/struct.GhostToken.html#method.new)
+The marker places `'id` contravariantly in the function input and covariantly in its output, giving invariance. A shared-borrow marker alone would allow the brands to shorten to a common lifetime. `R` is outside the callback's binder, so it can carry a data slice independent of the brand. Substituting `b.take(a.resolve(i)?)` in `pair` fails even when both inputs refer to the same table. [Subtyping and variance](https://doc.rust-lang.org/reference/subtyping.html) · [GhostCell's generative token](https://docs.rs/ghost-cell/latest/ghost_cell/ghost_cell/struct.GhostToken.html#method.new)
 
 `Slot` is affine. `take` consumes it, and a caller can discard it or resolve a new slot at the same index. Structure-changing operations need a separate rule. A view can retain a loan that prevents reordering, or a mutable arena can attach a generation to reused indices. The brand proves origin and the generation identifies a live occupant. Within a scope, an async continuation can suspend with a brand. Returning that future as `R` still requires a result type independent of the bound brand.
 
@@ -376,24 +399,24 @@ A row can be absent, contain a malformed endpoint or describe a half-open interv
 use std::num::ParseIntError;
 use std::ops::Range;
 
+use itertools::process_results;
+
 fn covering<'a>(
     rows: &mut impl Iterator<Item = Option<[&'a str; 2]>>,
     point: i64,
 ) -> Result<Option<Range<i64>>, ParseIntError> {
-    rows.flatten()
-        .map(|[left, right]| try bikeshed Result<Range<i64>, ParseIntError> {
-            left.parse()?..right.parse()?
-        })
-        .find_map(|row| row.map(|span| span.contains(&point).then_some(span)).transpose())
-        .transpose()
+    let spans = rows.flatten().map(|[left, right]| {
+        try bikeshed Result<Range<i64>, ParseIntError> { left.parse()?..right.parse()? }
+    });
+    process_results(spans, |mut spans| spans.find(|span| span.contains(&point)))
 }
 ```
 
-`flatten` skips absent rows before parsing. The typed `try bikeshed Result<…>` scope keeps either parse residual in its row's result and skips the right endpoint after a failing left endpoint. The first transpose gives `find_map` no item for a miss and a stopping item for either a hit or an error. The second transpose restores the public error channel. Both stopping cases consume the decisive row. `Result::into_iter` yields zero elements on failure, so flattening there would erase errors. `Iterator::try_fold` can make a stop carry the partial reduction through `ControlFlow::Break((state, hit))`. A subsequent call resumes after the decisive item in either formulation. `bikeshed` is provisional grammar on the December nightly. [Heterogeneous try blocks](https://github.com/rust-lang/rust/issues/149488) · [Iterator cursor contract](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.try_fold) · [Transposition](https://doc.rust-lang.org/std/result/enum.Result.html#method.transpose)
+`flatten` skips absent rows before parsing. The typed `try` block confines `?` to that row. `process_results` saves a parse error and presents it as end of input to `find`, which stops at the first hit or first `None`. A later call resumes at the row after the decisive hit or error. Keep the consumer's stop behavior when changing the search. The adaptor does not fuse the underlying iterator, and a consumer that reads after `None` can consume another row or overwrite the saved error. `bikeshed` is provisional syntax. [Heterogeneous try blocks](https://github.com/rust-lang/rust/issues/149488) · [Result cursor](https://docs.rs/itertools/latest/itertools/fn.process_results.html)
 
 A reducing step `(S, B) → ControlFlow<E, S>` pulls back along a projection `A → Option<B>`. Absence returns the incoming state, while a present value reaches the original step. This is contravariance in the input of the consumer. Here the producer skips absence before invoking the consumer. A tree walk can apply the same projection at its visitor boundary. Internal iteration gives the producer traversal control. The borrowed cursor exposes the remaining input to external iteration. Grouping needs a completion operation to emit the last buffered group. In a product consumer, stopping both projections on the first break differs from freezing one result and letting the other continue.
 
-`Try::branch` separates a carrier's output from its colored residual. `Result<T, E>` uses `Result<!, E>`, while `ControlFlow<B, C>` uses `ControlFlow<B, !>` on this nightly. `Infallible` aliases `!` in the December source. `FromResidual` governs conversion at the enclosing boundary, including applicable `From` conversions for `Result` errors. Stable `?` and `try_fold` use the protocol for supported carriers. Naming or implementing the generalized traits requires `try_trait_v2`. [Try](https://doc.rust-lang.org/std/ops/trait.Try.html) · [FromResidual](https://doc.rust-lang.org/std/ops/trait.FromResidual.html)
+`Try::branch` separates a carrier's output from its colored residual. `Result<T, E>` uses `Result<Infallible, E>`, while `ControlFlow<B, C>` uses `ControlFlow<B, Infallible>`. The uninhabited parameter removes the carrier’s successful output. `FromResidual` governs conversion at the enclosing boundary, including applicable `From` conversions for `Result` errors. Stable `?` and `try_fold` use the protocol for supported carriers. Naming or implementing the generalized traits requires `try_trait_v2`. [Try](https://doc.rust-lang.org/std/ops/trait.Try.html) · [FromResidual](https://doc.rust-lang.org/std/ops/trait.FromResidual.html)
 
 ### [07.2]-[SEMIRING_PATHS]
 
@@ -451,15 +474,22 @@ use std::ops::Range;
 
 use itertools::{EitherOrBoth, Itertools};
 
+pub struct Span {
+    start: i64,
+    end: i64,
+}
+
+impl Span {
+    pub fn new(Range { start, end }: Range<i64>) -> Option<Self> {
+        (start < end).then_some(Self { start, end })
+    }
+}
+
 pub struct Profile<R>(Vec<(i64, Option<R>)>);
 
 impl<R: Copy + Ord> Profile<R> {
-    pub fn span(range: Range<i64>, rank: R) -> Self {
-        Self(
-            (!range.is_empty())
-                .then(|| vec![(range.start, Some(rank)), (range.end, None)])
-                .unwrap_or_default(),
-        )
+    pub fn span(Span { start, end }: Span, rank: R) -> Self {
+        Self(vec![(start, Some(rank)), (end, None)])
     }
 
     pub fn overlay(self, other: Self) -> Self {
@@ -484,15 +514,14 @@ impl<R: Copy + Ord> Profile<R> {
     }
 
     pub fn visible<'p>(
-        &'p self, viewport: &Range<i64>,
+        &'p self, viewport: &Span,
     ) -> impl Iterator<Item = (Range<i64>, R)> + use<'p, R> {
-        let Range { start, end } = *viewport;
+        let Span { start, end } = *viewport;
         self.0[self.0.partition_point(|&(x, _)| x <= start).saturating_sub(1)..]
             .array_windows()
             .take_while(move |[(x, _), _]| *x < end)
             .filter_map(move |[(x, rank), (y, _)]| {
-                let clip = start.max(*x)..end.min(*y);
-                (!clip.is_empty()).then_some((clip, (*rank)?))
+                rank.map(|rank| (start.max(*x)..end.min(*y), rank))
             })
     }
 }
@@ -500,7 +529,7 @@ impl<R: Copy + Ord> Profile<R> {
 
 `EitherOrBoth` distinguishes an absent event from an event that clears an operand's current rank. At a shared coordinate, `Both` applies both changes before emitting the maximum. Consecutive deduplication keeps the first knot of each constant run. Each input already summarizes its active layers, so the scanner retains one active rank per operand.
 
-For `A = 0..8`, `B = 2..6` and `C = 6..10` with `A < B < C`, the canonical knots are `0:A, 2:B, 6:C, 10:None`. B’s end and C’s start coincide. Exposing the left event first could invent a spurious reappearance of A. The endpoint at 8 disappears. A query for `4..9` returns `4..6:B` and `6..9:C`. Binary search finds the predecessor that establishes coverage at the left endpoint. Adjacent windows then stop at the first start outside the viewport, for logarithmic setup followed by a scan of intersecting knots. The closing knot completes the final window with no flush state. `use<'p, R>` lets the viewport die once its endpoints are copied.
+For `A = 0..8`, `B = 2..6` and `C = 6..10` with `A < B < C`, the canonical knots are `0:A, 2:B, 6:C, 10:None`. B's end and C's start coincide. Exposing the left event first could invent a spurious reappearance of A. The endpoint at 8 disappears. A query for `4..9` returns `4..6:B` and `6..9:C`. A nonempty `Span` establishes endpoint order at construction for both an input segment and a viewport. Binary search starts at the predecessor, so every available window ends after the viewport starts. The scan stops before any window starting at or beyond the viewport end. Since both ranges are nonempty, each span the scan reaches has a positive overlap. The remaining filter recognizes uncovered intervals. Setup is logarithmic in the knot count and the scan looks at most one window beyond the intersecting ones. The closing knot completes the final window with no flush state. `use<'p, R>` lets the viewport die once its endpoints are copied.
 
 A merge costs `O(m + n)` in input knots. A left fold over singleton profiles can be quadratic. Balanced merging costs at most `O(n log n)` for `n` initial spans because a level can only retain or discard input event coordinates. Pointwise maximum forms a join-semilattice. A left-biased tie rule can preserve associativity while making operand order observable. Worker-local source numbers can change the rank itself.
 
@@ -528,36 +557,37 @@ A receiver can be `Send` while a method's future retains thread-local state. Nig
 
 ## [10]-[SUSPENSION_AND_CANCELLATION]
 
-Reserve channel capacity before moving a pending value. The callback takes a fresh mutable slot each time, and its inner async callback can borrow the sender returned by the permit.
+Reserve channel capacity before moving a pending batch. The caller owns the buffer during the wait. A successful reservation and a synchronous move into the permit establish the transfer in the same poll.
 
 ```rust
-use tokio::sync::mpsc::Sender;
-use tokio::sync::mpsc::error::SendError;
+use std::mem::take;
 
-fn enqueue<T, R>(
-    sender: Sender<T>,
-    mut receipt: impl AsyncFnMut(&Sender<T>) -> R,
-) -> impl AsyncFnMut(&mut Option<T>) -> Result<Option<R>, SendError<()>> {
-    async move |slot: &mut Option<T>| match (sender.clone().reserve_owned().await?, slot.take()) {
-        (permit, Some(value)) => Ok(Some(receipt(&permit.send(value)).await)),
-        (_, None) => Ok(None),
-    }
+use tokio::sync::mpsc::error::SendError;
+use tokio::sync::mpsc::Sender;
+
+async fn enqueue<T>(sender: &Sender<Vec<T>>, batch: &mut Vec<T>) -> Result<(), SendError<()>> {
+    sender.reserve().await?.send(take(batch));
+    Ok(())
 }
 ```
 
-The first suspension owns a sender clone and borrows the caller's slot. The slot still contains the pending value if reservation fails or the future is dropped there. Cancelling loses the reservation's queue position. After acquisition, taking the slot and consuming the permit transfer the value without another suspension. An empty slot still waits for capacity, then drops the unused permit. This ordering suits a producer for which readiness is the first observable operation. A source allowed to skip that wait can offer a separate operation accepting only a present item. At the receipt suspension the channel already owns the item, and the callback borrows the returned sender. Moving `slot.take()` before reservation would put the pending value under the future's destructor. Enqueueing establishes neither receipt nor processing by the worker. [Owned reservation](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.reserve_owned) · [Owned permit](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.OwnedPermit.html)
+Reservation failure leaves the batch with the caller. Cancellation while waiting also preserves its contents, though it loses the reservation's queue position. `take` moves the vector, including its backing allocation, into the channel and leaves a fresh empty vector. A producer that needs to reuse capacity can exchange buffers with the consumer. This protocol treats a submitted empty batch as a message. A producer that treats an empty batch as no work can retain a nonempty batch type at the source. A borrowed permit needs no sender clone. An owned permit can move between independently owned tasks and returns its sender on `send`. Processing acknowledgment is a separate receiver operation, which can remain outstanding after the sender stops waiting. [Borrowed reservation](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.reserve) · [Owned permit](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.OwnedPermit.html)
 
-The initial future owns its captures before first poll. A suspended state retains its child future and locals needed for resumption or destruction. A by-reference capture can require `Sync` before poll. Moving data extraction outside the async body changes the initial state.
+A future owns its captures before its first poll. At suspension it retains the child future and locals needed for resumption or destruction. To keep a `!Send` guard out of a suspended state, take the guard in a block and return the snapshot from that block before awaiting. A `match` on a guard-producing expression can retain the guard through the chosen arm. When a later write depends on the same logical record, carry its generation in the snapshot and decide whether to write under the new guard. [Edition 2024 temporary scopes](https://doc.rust-lang.org/edition-guide/rust-2024/temporary-tail-expr-scope.html) · [If-let scope](https://doc.rust-lang.org/edition-guide/rust-2024/temporary-if-let-scope.html) · [Destructors](https://doc.rust-lang.org/reference/destructors.html)
 
-A `!Send` guard can outlive its final borrow when a match scrutinee retains the temporary. Produce an owned answer inside a nested block to end the guard before suspension. Edition 2024 narrows certain `if let` and block tail temporary scopes. A `match` can retain a longer scrutinee lifetime. [Edition 2024 temporary scopes](https://doc.rust-lang.org/edition-guide/rust-2024/temporary-tail-expr-scope.html), [if-let scope](https://doc.rust-lang.org/edition-guide/rust-2024/temporary-if-let-scope.html), [destructors](https://doc.rust-lang.org/reference/destructors.html).
+MIR drop elaboration destroys initialized projected places, including along unwind edges. A user destructor can inspect its entire value, so moving a field directly out of a type with `Drop` is restricted. `Option::take` transfers a resource while leaving a valid empty field for the parent destructor. Safe forgetting means a guard can release a resource on drop but cannot require clients to finish a transaction. [MIR drop elaboration](https://rustc-dev-guide.rust-lang.org/mir/drop-elaboration.html), [drop check](https://doc.rust-lang.org/nomicon/dropck.html), [forget](https://doc.rust-lang.org/std/mem/fn.forget.html).
 
-MIR drop elaboration destroys initialized projected places, including along unwind edges. A user destructor can inspect its entire value, so moving a field out of a type with `Drop` is restricted. `Option::take` transfers a resource while leaving a valid empty field for the parent destructor. Safe forgetting means a guard can release a resource on drop but cannot require clients to finish a transaction. [MIR drop elaboration](https://rustc-dev-guide.rust-lang.org/mir/drop-elaboration.html), [drop check](https://doc.rust-lang.org/nomicon/dropck.html), [forget](https://doc.rust-lang.org/std/mem/fn.forget.html).
+Order resources by dependency. Local bindings drop in reverse declaration order, while struct fields drop in declaration order after the owner's `Drop` body. Give final commit, flush or close an explicit result-bearing operation. Consume the resource when completion takes away its previous capabilities. A publish operation can finish a staged file, then `NamedTempFile::persist` the replacement on the same filesystem. Its error returns the staging owner for a retry or cleanup. Atomic replacement of the name and recovery after power loss are separate guarantees. File synchronization and directory persistence follow the destination filesystem's contract. Destructors supply fallback cleanup on normal scope exit and unwinding. [Drop scopes](https://doc.rust-lang.org/reference/destructors.html#drop-scopes) · [Persisting a staged file](https://docs.rs/tempfile/latest/tempfile/struct.NamedTempFile.html#method.persist)
 
 Pinning commits an address-sensitive pointee to its location until destruction. The drop guarantee also forbids reusing its storage before destruction, even when the underlying bytes can be accessed by unsafe code. Structural pin projection decides which fields inherit that contract. For a wrapper containing an active child future and a movable metadata buffer, a projection can give `Pin<&mut Child>` for polling and `&mut Buffer` for replacement. Once the child is structurally pinned, the wrapper's `Unpin` behavior and destructor must honor that projection. `Pin<Box<F>>` owns the allocation and `Pin<&mut F>` borrows pinned storage. Either handle can move while retaining the same pointee. Choosing `F = dyn Future<Output = T>` independently erases the concrete future. [Pin contract, drop guarantee and structural projection](https://doc.rust-lang.org/std/pin/#projections-and-structural-pinning)
 
-The same identity constraint applies when a Tower service reserves capacity during readiness. Move the ready instance into the future or call it before wrapping its returned future. A clone can represent an instance without that reservation. [Tower readiness and cloning](https://docs.rs/tower-service/latest/tower_service/trait.Service.html#be-careful-when-cloning-inner-services)
+Require `Unpin` only when the operation needs ordinary mutable access to the pinned value. A driver can take any `F: Future`, pin it locally with `pin!` and pass `future.as_mut()` to successive waits. A timeout then releases its borrow and the next wait resumes the same operation. Stop after `Ready`. A child future can panic on a second poll after completion. [Local pinning](https://doc.rust-lang.org/std/pin/macro.pin.html) · [Timeout ownership](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html)
 
-`coroutines` and `coroutine_trait` expose three channels. `Coroutine<R>::resume(Pin<&mut Self>, R)` yields `CoroutineState<Yield, Return>`, so the resume argument, intermediate yield and final result have independent types. Under `gen_blocks`, a `gen move` block expresses a lazy producer with its own state retained over `yield`. Its iterator interface chooses a narrower observation of the coroutine. Async futures instead return `Poll::Pending` with a wakeup protocol and complete once. `AsyncIterator::poll_next` under `async_iterator` and `for await` under `async_for_loop` give repeated async production, while a lending async cursor needs a result family indexed by each call's borrow. Nightly `async_fn_in_dyn_trait` experiments with erasing async methods directly. A stable boxed future commits explicitly to allocation and dynamic polling. `AsyncDrop::drop(self: Pin<&mut Self>)` under `async_drop` experiments with suspension during destruction. A result-bearing completion operation can express recoverable close failure or caller-selected retry. [Coroutine protocol](https://doc.rust-lang.org/nightly/std/ops/trait.Coroutine.html) · [Generator blocks](https://doc.rust-lang.org/nightly/unstable-book/language-features/gen-blocks.html) · [Async iteration syntax](https://doc.rust-lang.org/nightly/unstable-book/language-features/async-for-loop.html) · [Async dyn method experiment](https://github.com/rust-lang/rust/issues/133119) · [AsyncDrop](https://doc.rust-lang.org/nightly/std/future/trait.AsyncDrop.html)
+A wrapper that delegates polling can pass the current context directly to its child. A future that owns readiness must arrange a wakeup before returning `Pending`. Register the current waker before the decisive readiness read so a concurrent publication cannot fall between that read and registration. A wake schedules another poll. The operation still needs to read its result, and repeated wakes can coalesce. [Future polling](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll) · [AtomicWaker](https://docs.rs/futures/latest/futures/task/struct.AtomicWaker.html)
+
+Tower readiness can reserve capacity for a particular service instance. Move the ready instance into the future or call it before wrapping its returned future. A clone can represent an instance without that reservation. [Tower readiness and cloning](https://docs.rs/tower-service/latest/tower_service/trait.Service.html#be-careful-when-cloning-inner-services)
+
+Choose the suspension interface by what its caller exchanges with it. A nightly `gen` block packages a lazy producer as an iterator. A `Future` may suspend and wake its caller before completing once. Nightly `AsyncIterator` yields successive values with a wakeup protocol. Nightly `Coroutine<R>` can receive an argument at each resumption and return a final result distinct from its yields. Nightly `AsyncDrop` explores suspended destruction. Keep recoverable close failures and retry in an explicit completion operation that returns a result. [Generator blocks](https://doc.rust-lang.org/nightly/unstable-book/language-features/gen-blocks.html) · [Async iteration](https://doc.rust-lang.org/nightly/std/async_iter/trait.AsyncIterator.html) · [Coroutine protocol](https://doc.rust-lang.org/nightly/std/ops/trait.Coroutine.html) · [AsyncDrop](https://doc.rust-lang.org/nightly/std/future/trait.AsyncDrop.html)
 
 ## [11]-[COHERENCE_AND_SOLVERS]
 
@@ -578,7 +608,7 @@ Stable free type aliases expand to their right-hand sides. Writing `type Owned<T
 |  [01]   | Macro expansion and resolution · `-Zunpretty=expanded` | Generated declarations, impl heads and expansion order. Pretty-printed text loses syntax contexts used by hygiene                                                                                                        |
 |  [02]   | HIR and type checking · THIR construction              | Resolution, inferred types and adjustments feed typed bodies. Exhaustiveness, unsafety and explicit tail-call checking use THIR                                                                                          |
 |  [03]   | MIR borrow checking · `-Zdump-mir=<filter>`            | Control-flow points, projected places, loans, moves and liveness. `-Zpolonius=next` selects experimental loan reasoning                                                                                                  |
-|  [04]   | Trait solving · `-Znext-solver=globally`               | Select the next solver for bodies as well as coherence. `-Zassumptions-on-binders` exercises higher-ranked assumptions, includes `min_coroutines` and `constraints` modes on this nightly, and implies the global solver |
+|  [04]   | Trait solving · `-Znext-solver=globally`               | Select the next solver for bodies as well as coherence. `-Zassumptions-on-binders` exercises higher-ranked assumptions, includes `min_coroutines` and `constraints` modes, and implies the global solver |
 |  [05]   | MIR transform and interpretation                       | Drop elaboration follows initialization state. Coroutine transformation creates state-dependent storage and drop paths. CTFE interprets MIR for required constants                                                       |
 |  [06]   | Monomorphization · `-Zprint-mono-items`                | Observe concrete reachable definitions collected for codegen. One generic source item can generate several concrete instances                                                                                            |
 |  [07]   | Backend · `--emit=llvm-ir`                             | Observe optimized code for a concrete instantiation and target. Debug format choices, target features and LTO can change what reaches this stage                                                                         |
@@ -607,11 +637,11 @@ Unique immutable capture arises when a closure both needs shared access to a bin
 
 ### [12.2]-[CAPABILITY_SUPPRESSION]
 
-`SyncView<T>` is a useful inversion of the usual synchronization problem. It can be `Sync` for a `!Sync` payload because a shared view then provides no shared access to that payload. Exclusive access still reaches it. `SyncView::from_pin_mut` and `as_pin_mut` preserve the pinning relation. This solves an interface whose mutable worker field unnecessarily makes unrelated shared queries non-`Sync`. It supplies neither concurrent mutation nor permission to move a `!Send` value across threads.
+Use an exclusive-only field when shared queries need the owner but never need its worker state. `SyncView<T>` gives shared access to its contents for `T: Sync` and exclusive access to any `T`. Its `Sync` impl can therefore admit a `!Sync` worker without providing a shared path to it. The worker's `Send` requirements still apply when the owner moves across threads. `SyncView::from_pin_mut` and `as_pin_mut` preserve pinning for the exclusive path.
 
 - Exclusive reborrow. The nightly `reborrow` experiment introduces `#[derive(Reborrow)]` for eligible aggregates. A shorter exclusive reborrow disables use of the source for the overlapping lifetime. `#[derive(CoerceShared)]` with `#[coerce_shared(Target)]` describes the shared counterpart, whose target must be `Copy`. This is a loan, unlike an independently usable duplicate of an exclusive handle
 - Size hierarchy. In the experimental `sized_hierarchy`, `Sized: MetaSized` and `MetaSized: PointeeSized`. The first provides static size, the second a size derivable from pointer metadata, the third permits a pointee with no available size. A pointer operation that merely transports identity needs less evidence than one constructing a value or a slice
-- Mobility and forgetting. `move_trait` investigates `T: ?Move`. `forget_trait` explores restrictions on skipping destruction. The December library still labels parts of the latter design unsupported. Sound stable abstractions must tolerate safe forgetting and use the existing pin contract for address-sensitive values
+- Mobility and forgetting. `move_trait` investigates `T: ?Move`. `forget_trait` explores restrictions on skipping destruction. These experiments leave their final contracts open. Sound stable abstractions must tolerate safe forgetting and use the existing pin contract for address-sensitive values
 - Drop checking. A live use and a pending destructor impose different outlives requirements. `unsafe impl<#[may_dangle] T> Drop for …` under `dropck_eyepatch` weakens the requirements for an asserted unused parameter. Owned elements with drop glue can restore transitive obligations. Phantom ownership, variance and destructor access must agree
 
 [Capture modes](https://doc.rust-lang.org/reference/types/closure.html) · [Explicit binders](https://github.com/rust-lang/rust/issues/97362) · [Move expressions](https://github.com/rust-lang/rust/issues/155050) · [UseCloned](https://doc.rust-lang.org/nightly/std/clone/trait.UseCloned.html) · [SyncView](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/sync/sync_view.rs) · [Marker definitions](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/marker.rs) · [Drop checking](https://doc.rust-lang.org/nomicon/phantom-data.html)
@@ -653,7 +683,7 @@ rustc uses different constant representations for codegen and type checking. A M
 
 ### [14.1]-[LAYOUT_DERIVATION]
 
-Two packed formats declare each field's exclusive upper bit index, counted from the least-significant bit. Each next field begins at its predecessor's endpoint. One sequence therefore determines all bit ranges and the result cardinality.
+Two packed formats declare each field's exclusive upper bit index, counted from the least-significant bit. Each next field begins at its predecessor's endpoint. One sequence therefore determines all bit ranges and the result cardinality. The fixed-size entry point illustrates incomplete nightly features. The runtime decoder needs only an ordinary enum and an iterator.
 
 ```rust
 #![feature(min_adt_const_params, generic_const_items, gca_min_const_items, gca_const_items)]
@@ -690,33 +720,39 @@ impl Layout {
 
 const FIELD_COUNT<const L: Layout>: usize = L.fields().len();
 
-fn read(fields: &[(u32, Sign)], word: u32, index: usize) -> Value {
-    let (end, sign) = fields[index];
-    let start = fields[..index].last().map_or(0, |&(end, _)| end);
+fn read(word: u32, start: u32, (end, sign): (u32, Sign)) -> Value {
     let aligned = word << (u32::BITS - end);
-    match (sign, u32::BITS - (end - start)) {
-        (Sign::Signed, shift) => Value::Signed((aligned as i32) >> shift),
-        (Sign::Unsigned, shift) => Value::Unsigned(aligned >> shift),
+    let shift = u32::BITS - (end - start);
+    match sign {
+        Sign::Signed => Value::Signed((aligned as i32) >> shift),
+        Sign::Unsigned => Value::Unsigned(aligned >> shift),
     }
 }
 
 pub fn decode(word: u32, layout: Layout) -> impl Iterator<Item = Value> {
     let fields = layout.fields();
-    (0..fields.len()).map(move |index| read(fields, word, index))
+    let starts = core::iter::once(0).chain(fields.iter().map(|&(end, _)| end));
+    starts
+        .zip(fields.iter().copied())
+        .map(move |(start, field)| read(word, start, field))
 }
 
 pub fn decode_fixed<const L: Layout>(word: u32) -> [Value; gca!(FIELD_COUNT::<L>)] {
-    core::array::from_fn(|index| read(L.fields(), word, index))
+    let fields = const { L.fields() };
+    core::array::from_fn(|index| {
+        let start = fields[..index].last().map_or(0, |&(end, _)| end);
+        read(word, start, fields[index])
+    })
 }
 ```
 
-Strictly increasing endpoints through bit 32 define contiguous nonempty fields. The left shift moves the field's highest bit to bit 31, and arithmetic right shift extends its sign. The fixed shape drives `from_fn` directly, so no cursor or exhaustion case participates in construction. For `Motion`, the word `0x12_7FF_FFF` yields `Signed(-1)`, `Signed(2047)`, `Unsigned(18)`. Runtime `decode` selects a field table per word and returns one iterator type. Fixed `Normal` and `Motion` return different array types. A runtime boundary can preserve the alternatives in an enum or erase their lengths.
+Strictly increasing endpoints through bit 32 define contiguous nonempty fields. The left shift moves the field's highest bit to bit 31, and arithmetic right shift extends its sign. The runtime cursor pairs each field with the preceding endpoint, starting at zero. The fixed entry derives array length from the same table. `from_fn` supplies only indices in that shape, and the selected layout is already a constant. For `Motion`, the word `0x12_7FF_FFF` yields `Signed(-1)`, `Signed(2047)`, `Unsigned(18)`. A runtime boundary can return an enum when the two fixed array shapes remain meaningful to the caller.
 
-The fixed entry point uses `-Znext-solver=globally` on the December nightly. The const item body computes the count, and the argument `gca!(FIELD_COUNT::<L>)` supplies the symbolic name to the type system. Instantiation can let the backend inline the one selected field table and unroll the decoder. Reachable layout instantiations can each generate code. Keep the value-level `decode` entry for cases that share one implementation or choose a new layout per word. Further const parameters multiply the possible instances even when only one parameter changes the result type. [Structural const parameter tracking](https://github.com/rust-lang/rust/issues/154042) · [Generic const arguments](https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/) · [Mono-item collection](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html)
+The fixed entry point uses `-Znext-solver=globally`. The const item body computes the count, and the argument `gca!(FIELD_COUNT::<L>)` supplies the symbolic name to the type system. Instantiation can let the backend inline the one selected field table and unroll the decoder. Reachable layout instantiations can each generate code. Keep the value-level `decode` entry for cases that share one implementation or choose a new layout per word. Further const parameters multiply the possible instances even when only one parameter changes the result type. [Structural const parameter tracking](https://github.com/rust-lang/rust/issues/154042) · [Generic const arguments](https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/) · [Mono-item collection](https://rustc-dev-guide.rust-lang.org/backend/monomorph.html)
 
-`ConstParamTy` and `min_adt_const_params` govern eligibility of an ADT as a parameter. In December the fields must be at least as visible as their struct, so a structurally admissible public type cannot hide a field through that derive. A closed policy enum can encode admissible combinations as variants, or a private const parameter can stay behind a public operation. Constructing an eligible ADT with a generic constituent such as `gca!(Window { width: N, overlap: true })` requires `gca_adts` in addition to the minimal const-argument gates. The symbolic expression subset accepts eligible constructors and paths. `gca!(N + 1)` exceeds that grammar. Define `const NEXT<const N: usize>: usize = N + 1` under `generic_const_items` and `gca_const_items`, then pass `gca!(NEXT::<N>)`. Two opaque const item bodies can fail to unify before concrete evaluation even when they later produce the same number. Defining a transparent item with a `gca!` right-hand side instead exposes its symbolic term. [Generic ADT arguments](https://github.com/rust-lang/rust/issues/163420) · [Const generics project design](https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/)
+`ConstParamTy` and `min_adt_const_params` govern eligibility of an ADT as a parameter. The derive requires fields at least as visible as their struct, so a structurally admissible public type cannot hide a field through that derive. A closed policy enum can encode admissible combinations as variants, or a private const parameter can stay behind a public operation. Constructing an eligible ADT with a generic constituent such as `gca!(Window { width: N, overlap: true })` requires `gca_adts` in addition to the minimal const-argument gates. The symbolic expression subset accepts eligible constructors and paths. `gca!(N + 1)` exceeds that grammar. Define `const NEXT<const N: usize>: usize = N + 1` under `generic_const_items` and `gca_const_items`, then pass `gca!(NEXT::<N>)`. Two opaque const item bodies can fail to unify before concrete evaluation even when they later produce the same number. Defining a transparent item with a `gca!` right-hand side instead exposes its symbolic term. [Generic ADT arguments](https://github.com/rust-lang/rust/issues/163420) · [Const generics project design](https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/)
 
-Associated const equality combines structural staging with dynamic dispatch. The example uses `-Znext-solver=globally` and the two declared gates on the December nightly.
+Associated const equality combines structural staging with dynamic dispatch. The example uses `-Znext-solver=globally` and the two declared gates.
 
 ```rust
 #![feature(gca_min_const_items, gca_const_items)]
@@ -735,7 +771,7 @@ pub fn blend<const WIDTH: usize>(tiles: [&dyn Tile<WIDTH = { WIDTH }>; 2]) -> [u
 }
 ```
 
-Two different tile implementations can enter the same blend once their widths agree. The associated const equality preserves each indirect call’s array shape and makes a length mismatch unrepresentable. Stable `Tile<const WIDTH: usize>` permits one concrete type to implement several widths, whereas the associated value follows the selected implementation. `gca_const_items` remains incomplete and works with `gca_min_const_items` at this baseline. [Associated const equality and full const item experiment](https://github.com/rust-lang/rust/issues/151972), [minimal const item experiment](https://github.com/rust-lang/rust/issues/132980).
+Two different tile implementations can enter the same blend once their widths agree. The associated const equality preserves each indirect call’s array shape and makes a length mismatch unrepresentable. Stable `Tile<const WIDTH: usize>` permits one concrete type to implement several widths, whereas the associated value follows the selected implementation. `gca_const_items` remains incomplete and works with `gca_min_const_items`. [Associated const equality and full const item experiment](https://github.com/rust-lang/rust/issues/151972), [minimal const item experiment](https://github.com/rust-lang/rust/issues/132980).
 
 | [INDEX] | [STAGE]                             | [MECHANISM]                                                                       | [BOUNDARY]                                                                                                            |
 | :-----: | :---------------------------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
@@ -768,13 +804,13 @@ impl Packet<u32> {
 }
 ```
 
-The old `body` and new `body` have different types. Omitting `sequence` moves the same field into the new phase. A fallible transition that consumes part of the input needs a residual representing its remaining ownership. A caller storing both phases can use a sum type.
+The old `body` and new `body` have different types. Omitting `sequence` moves the same field into the new phase. The fixed packet carries the decoded payload, so the transition needs no separate Boolean or marker for successful decoding. Expose a constructor for each legitimate entry phase and provide operations only on the phases that admit them. A fallible transition can borrow its source until success or return the surviving owner in its error so the caller can retry. A caller storing both phases needs a sum type only while both remain possible. Distinct phase parameters can increase monomorphization when methods use them. Share work whose code and bounds are independent of the phase.
 
-A method taking `&self` borrows the whole receiver. An inferred closure capture or a function taking `&frame.bytes` can leave `frame.scratch` available. Nightly `view_types` experiments with keeping the base type in the projected borrow. For a struct `Frame` with `bytes` and `scratch`, `&view_projection!(frame.{ bytes })` can return `&view_type!(Frame.{ bytes })` on `f80689d74`. Reading `bytes` through that reference can fail optimized MIR validation. Passing the projection and `&mut frame.scratch` together can reach an internal error in place-conflict analysis. November gated the type macro separately with `view_type_macro`. December uses `view_types` for both wrappers. [December field views](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/view.rs) · [View type tracking](https://github.com/rust-lang/rust/issues/155938)
+A method taking `&self` borrows the whole receiver. An inferred closure capture or a function taking `&frame.bytes` can leave `frame.scratch` available. Nightly `view_types` experiments with keeping the base type in the projected borrow. For a struct `Frame` with `bytes` and `scratch`, `&view_projection!(frame.{ bytes })` expresses a view of the original type with access to `bytes` only. Prefer a concrete borrow of disjoint fields when callers need a supported capability today. [Field view implementation](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/view.rs) · [View type tracking](https://github.com/rust-lang/rust/issues/155938)
 
 The separate `field_projections` experiment makes a field a type-level witness as in `std::field::field_of!(Frame, bytes)`. An operation generic over `F: Field<Base = Frame>` can project `F::Type` and `F::OFFSET` from the same field identity. This can express a field-directed operation or lens family while retaining the base type. Forming a reference additionally needs alignment, valid storage and permission to borrow the projection. An offset computed for one layout is unsuitable as a persistent wire field identifier. [Field witnesses and supported grammar](https://doc.rust-lang.org/nightly/std/field/macro.field_of.html) · [Field trait](https://doc.rust-lang.org/nightly/std/field/trait.Field.html) · [Field projection tracking](https://github.com/rust-lang/rust/issues/145383)
 
-`type Register = std::pat::pattern_type!(u8 is 0..=31);` describes an experimental restricted scalar type. In December, `accepted @ 0..=31` in a match over ordinary `u8` still binds `accepted` as `u8`. The range guides elimination and does not refine the binding into `Register`. November uses `pattern_type_macro` with `pattern_types`. December places the wrapper under `pattern_types` itself, and `generic_pattern_types` explores bounds that are generic constants. [Pattern type implementation](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/pat.rs) · [Pattern type tracking](https://github.com/rust-lang/rust/issues/123646) · [Generic pattern types](https://doc.rust-lang.org/nightly/unstable-book/language-features/generic-pattern-types.html)
+`type Register = std::pat::pattern_type!(u8 is 0..=31);` describes an experimental restricted scalar type. `accepted @ 0..=31` in a match over ordinary `u8` still binds `accepted` as `u8`. The range guides elimination. An operation accepting `Register` needs a value constructed with the restricted type. The wrapper uses `pattern_types`, and `generic_pattern_types` explores bounds that are generic constants. [Pattern type implementation](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/pat.rs) · [Pattern type tracking](https://github.com/rust-lang/rust/issues/123646) · [Generic pattern types](https://doc.rust-lang.org/nightly/unstable-book/language-features/generic-pattern-types.html)
 
 ### [15.1]-[TYPE_CHANGING_UPDATES]
 
@@ -862,7 +898,7 @@ fn member<T: 'static, const V: usize, const I: usize>() -> Option<(&'static str,
 
 For `member::<Packet<u32>, 0, 1>()` the label `body` and a four-byte interval derive from the same `FieldId`. Its offset can precede the first declared field in a Rust-layout struct. An empty interval can share its start address with another field. An explicit size includes padding inside the field and says nothing about initialization of those bytes.
 
-On this nightly `TypeId::info` returns a non-exhaustive `TypeKind`. `variants()` counts constructors and `fields(v)` bounds member indices. A struct has variant zero. An out-of-range index here fails constant evaluation at instantiation. `None` denotes unavailable size information. Variant-specific metadata describes a layout without proving which variant a runtime value inhabits. Renaming a field changes the reflected label. A wire protocol needs its own stable identifiers.
+Under `type_info`, `TypeId::info` returns a non-exhaustive `TypeKind`. `variants()` counts constructors and `fields(v)` bounds member indices. A struct has variant zero. An out-of-range index here fails constant evaluation at instantiation. `None` denotes unavailable size information. Variant-specific metadata describes a layout without proving which variant a runtime value inhabits. Renaming a field changes the reflected label. A wire protocol needs its own stable identifiers.
 
 A reflected `get_impl_fn_ty` query can also resolve a supported non-generic inherent function by a metadata-provided name. `fn_def_to_fn_ptr` checks its requested pointer type during evaluation. A direct method call can instead use an ordinary compiler-checked path.
 
@@ -881,8 +917,8 @@ A reflected `get_impl_fn_ty` query can also resolve a supported non-generic inhe
 |  [02]   | `slice.get_disjoint_mut([i, j, k])`                        | Establish bounds and non-overlap together and carry the result as an array of exclusive references. Its pairwise overlap cost matters for large batches                                 |
 |  [03]   | `slice.select_nth_unstable_by` · `partition_point`         | Selection partitions an unsorted slice without sorting either side. Binary partition search needs an already partitioned predicate. Equal keys require a tie policy if identity matters |
 |  [04]   | `Vec::extract_if(range, pred)`                             | Returns removed elements lazily. Dropping the iterator early retains unvisited elements. Its predicate can mutate items even when it keeps them                                         |
-|  [05]   | `NonNull::try_cast_aligned::<U>` · `cast_slice(n)`         | The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence. December source marks both for Rust 1.101 |
-|  [06]   | `Alignment::new(n)` · `Alignment::of_val(x)`               | Carry a nonzero power of two. The latter handles dynamically sized values. December source marks the core API for Rust 1.103                                                            |
+|  [05]   | `NonNull::try_cast_aligned::<U>` · `cast_slice(n)`         | The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence |
+|  [06]   | `Alignment::new(n)` · `Alignment::of_val(x)`               | Carry a nonzero power of two. The latter handles dynamically sized values                                                            |
 |  [07]   | `checked_cast::<D>` · `strict_cast::<D>`                   | `integer_casts` selects failure by `Option` or a guaranteed panic when the value cannot be represented. `wrapping_cast` and `saturating_cast` deliberately change out-of-range values   |
 |  [08]   | `widen::<D>` · `checked_truncate::<D>`                     | `integer_widen_truncate` encodes the permitted width relation in the trait bound. Selection of a wider destination is a different obligation from checking a particular input           |
 |  [09]   | `DropGuard::new(value, cleanup)` · `DropGuard::dismiss(g)` | Stable in Rust 1.100. Dismissal returns the inner value and drops closure captures without invoking cleanup. Expose an explicit completion result when cleanup can fail                 |
@@ -891,35 +927,84 @@ A reflected `get_impl_fn_ty` query can also resolve a supported non-generic inhe
 
 A floating-point version of a correlation term `product(x, y) = x * y` can use `#[autodiff_forward(dproduct, Dual, Const, Dual)]`. Holding `y` fixed propagates `dx * y` as the output tangent. The integer kernel above has an exact arithmetic contract and does not serve as that primal. For a scalar loss summed over many floating-point samples, reverse mode propagates one output adjoint back to all active samples. Forward mode computes a Jacobian–vector product and reverse computes a vector–Jacobian product with possible saved or recomputed intermediates. `Duplicated` activity supplies shadow storage for mutable aggregates.
 
-The attributes require an Enzyme-enabled toolchain, `-Zautodiff=Enable` and fat LTO. The implementation excludes functions accepting `dyn Trait`. `PrintTA` and `PrintAA` expose type and activity analysis. An output derivative across a discontinuous selector still needs a mathematical policy.
+The attributes require an Enzyme-enabled toolchain, `-Zautodiff=Enable` and fat LTO. The implementation excludes functions accepting `dyn Trait`. `PrintTA` and `PrintAA` expose type and activity analysis. An output derivative across a discontinuous selector still needs a mathematical policy. [Autodiff](https://doc.rust-lang.org/nightly/std/autodiff/index.html) · [Compiler options](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/autodiff.html)
 
 ### [17.3]-[CPU_FEATURES]
 
-| [INDEX] | [FORM]                                                                          | [WHAT_CHANGES]                                                                                                                                                                                        |
-| :-----: | :------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `#[target_feature(enable = "avx2")]`                                            | The annotated function may emit those instructions. A runtime-dispatched path must establish CPU support before entering it. Dispatch once per buffer, with a portable fallback                       |
-|  [02]   | `#[cfg(target_feature = "avx2")]`                                               | Compile-time configuration follows the crate target, independently of the feature set of an annotated function                                                                                        |
-|  [03]   | [`std::simd`](https://github.com/rust-lang/rust/issues/86656) · `portable_simd` | Lane and mask operations are target-independent. Alignment, tail handling, FP semantics and instruction selection remain separate obligations                                                         |
-|  [04]   | `-C target-cpu=…` · `-C target-feature=+…`                                      | Change code generation assumptions across the compilation unit. A generic dispatch fallback cannot repair unsupported instructions already introduced elsewhere                                       |
-|  [05]   | `#[loop_match]` · `#[const_continue]`                                           | The `loop_match` experiment permits a known successor in a matching state loop to jump directly to its target arm. This can remove repeated indirect dispatch while retaining state-machine semantics |
-|  [06]   | `#[cold]` · `#[inline(never)]`                                                  | Separate execution-frequency information from an inlining request. Cold error construction can be kept out of many generic instances by factoring it into a non-generic operation                     |
-|  [07]   | `-C lto=thin` · `-C codegen-units=…`                                            | Cross-unit optimization and partitioning affect inlining visibility, duplicate specializations and build time. Neither supplies an API-level guarantee of fusion                                      |
-|  [08]   | `-Zfmt-debug=none`                                                              | Changes the observable formatting of derived debug output. It is a behavioral choice for code-size experiments and can erase useful error detail                                                      |
+Select a kernel at the widest scope that shares its execution requirements. Target-wide CPU settings allow its instructions throughout the build. A portable binary instead keeps a portable baseline and enters a `#[target_feature(enable = "avx2")]` function after establishing CPU support. Select once per buffer or at construction when the same callable serves later buffers. `#[cfg(target_feature = "avx2")]` follows the compilation target's features and cannot establish runtime support. [Target feature contract](https://doc.rust-lang.org/reference/attributes/codegen.html#the-target_feature-attribute) · [CPU detection](https://doc.rust-lang.org/std/macro.is_x86_feature_detected.html)
 
-[Slice operations](https://doc.rust-lang.org/nightly/std/primitive.slice.html) · [NonNull](https://doc.rust-lang.org/nightly/std/ptr/struct.NonNull.html) · [Alignment](https://doc.rust-lang.org/nightly/std/mem/struct.Alignment.html) · [Integer policy definitions](https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/num/uint_macros.rs#L4306-L4440) · [Autodiff](https://doc.rust-lang.org/nightly/std/autodiff/index.html) · [Compiler options](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/autodiff.html) · [Target features](https://doc.rust-lang.org/reference/attributes/codegen.html) · [Loop dispatch](https://doc.rust-lang.org/nightly/unstable-book/language-features/loop-match.html) · [Debug formatting](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/fmt-debug.html)
+Choose `std::simd` under `portable_simd` for target-independent lane and mask operations. The same kernel still owns its alignment, tails and floating-point rules. When each state of a protocol determines its successor, the nightly `loop_match` experiment can lower a statically known transition directly to the next arm. Inspect optimized code for the concrete inputs before choosing a representation based on branch cost or expected fusion. [Portable SIMD](https://github.com/rust-lang/rust/issues/86656) · [Loop dispatch](https://doc.rust-lang.org/nightly/unstable-book/language-features/loop-match.html) · [Rust benchmarks](../benchmarks/rust.md)
 
 ## [18]-[LIBRARY_BOUNDARIES]
 
-| [INDEX] | [API]                                                                                                                                    | [PRESERVED_DISTINCTION]                                                                                                                                   |
-| :-----: | :--------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | [`[T; N]::try_map`](https://github.com/rust-lang/rust/issues/79711) · `array_try_map`                                                    | Success retains `N` outputs. Failure stops construction partway and disposes of the initialized prefix                                                    |
-|  [02]   | [`Iterator::next_chunk`](https://github.com/rust-lang/rust/issues/98326) · `iter_next_chunk`                                             | A successful group is an owned array. On shortage the error owns the consumed partial group                                                               |
-|  [03]   | [`Iterator::map_windows`](https://github.com/rust-lang/rust/issues/87155) · `iter_map_windows`                                           | Calls a consumer on transient overlapping windows from an arbitrary iterator. Stable slice `array_windows` borrows windows from contiguous source storage |
-|  [04]   | [`Iterator::try_collect`](https://github.com/rust-lang/rust/issues/94047) · `iterator_try_collect`                                       | Changes the successful collection while preserving the residual protocol and cursor. The failing item has already been consumed                           |
-|  [05]   | [`Iterator::try_reduce`](https://github.com/rust-lang/rust/issues/87053) · `iterator_try_reduce`                                         | An unseeded reduction distinguishes normal exhaustion without an item, normal reduction and short-circuiting                                              |
-|  [06]   | [`OnceLock::get_or_try_init`](https://doc.rust-lang.org/nightly/std/sync/struct.OnceLock.html#method.get_or_try_init) · `once_cell_try`  | Failure leaves the cell uninitialized, so a retry can re-execute any external effect performed by its initializer                                         |
-|  [07]   | [`Result::is_ok_or` and `is_err_or`](https://github.com/rust-lang/rust/issues/166740) · `is_ok_err_or`                                   | The first accepts every success and delegates acceptance of errors to a predicate. The second reverses the roles                                          |
-|  [08]   | [`Vec::repeat` and `repeat_in`](https://github.com/rust-lang/rust/issues/164215) · `vec_repeat`                                          | Repeat one value into owned elements, with explicit allocator selection in the second form                                                                |
-|  [09]   | [`u32::from_ascii_bytes` and `from_ascii_bytes_radix`](https://doc.rust-lang.org/nightly/std/primitive.u32.html#method.from_ascii_bytes) | The December source marks runtime calls for Rust 1.103 after `int_from_ascii`, with separate const gating                                                 |
+Choose a library operation by what ownership and shape the caller still needs after it returns. A short read can leave an owned prefix, and a parse error can leave the cursor at its successor. Borrowed slice windows are stable. The other rows name their nightly gates.
 
-The language team's variadic generics discussions explore where tuple packs can be bound, expanded and constrained. They remain design work at this baseline. Fixed-arity tuple implementations generated by repetition and recursive products with index witnesses express different stable choices. Arity generation preserves flat tuple layout and needs an implementation per arity. Recursive products can induct over length through trait selection and choose nested storage. A stabilization of C variadic definitions would govern a separate ABI and argument protocol. [Variadic generics design notes](https://github.com/rust-lang/lang-team/blob/main/src/design_notes/variadic_generics.md) · [October 2026 use-case survey](https://blog.rust-lang.org/inside-rust/2026/10/27/variadic-generics-micro-survey-results/) · [C variadic RFC](https://rust-lang.github.io/rfcs/2137-variadic.html)
+| [INDEX] | [CALLER NEED]                    | [OPERATION]             | [OUTCOME]                                 |
+| :-----: | :------------------------------- | :---------------------- | :---------------------------------------- |
+|  [01]   | Every converted array item       | `[T; N]::try_map` · `array_try_map`       | Fixed array or error after prefix cleanup |
+|  [02]   | Consumed items on a short read   | `Iterator::next_chunk` · `iter_next_chunk`  | Fixed array or owned partial group        |
+|  [03]   | Overlap from contiguous storage  | `slice::array_windows`  | Borrowed fixed-width windows              |
+|  [04]   | Overlap from a one-pass producer | `Iterator::map_windows` · `iter_map_windows` | Fixed-width loans inside the callback     |
+|  [05]   | Cursor after a short circuit     | `Iterator::try_collect` · `iterator_try_collect` | Failed item consumed, unread items intact |
+|  [06]   | Unseeded short-circuit reduction | `Iterator::try_reduce` · `iterator_try_reduce` | Empty input, reduction or residual        |
+|  [07]   | Decide acceptance from one payload | [`Result::is_ok_or`](https://doc.rust-lang.org/nightly/std/result/enum.Result.html#method.is_ok_or) · `is_ok_err_or` | Accept every success and apply a predicate to errors. `is_err_or` reverses the roles |
+|  [08]   | Repeated values in a chosen allocator | [`Vec::repeat_in`](https://doc.rust-lang.org/nightly/std/vec/struct.Vec.html#method.repeat_in) · `vec_repeat` | Repeat one element with `Clone`. Repeating an `Arc` shares the allocation |
+
+For a numeric field arriving as bytes, [`u32::from_ascii_bytes_radix`](https://doc.rust-lang.org/nightly/std/primitive.u32.html#method.from_ascii_bytes_radix) parses the borrowed field directly. Choose a radix in `2..=36` before parsing. An unsupported radix panics, while malformed digits produce a parse error.
+
+`OnceLock::get_or_try_init` leaves the cell empty when its initializer fails. A retry can repeat any external effect performed before the error. Keep retryable effects in a protocol that can distinguish failed publication from partially completed work. [Array transforms](https://doc.rust-lang.org/nightly/std/primitive.array.html#method.try_map) · [Fallible iterator operations](https://doc.rust-lang.org/nightly/std/iter/trait.Iterator.html) · [Cell initialization](https://doc.rust-lang.org/nightly/std/sync/struct.OnceLock.html#method.get_or_try_init)
+
+An operation over heterogeneous positions can generate flat tuple implementations up to its supported arity or recurse through nested products. Flat representations need an implementation per arity. Nested products admit inductive trait selection and encode the position as a type witness. The variadic generics design explores representing the pack directly. [Variadic generics design notes](https://github.com/rust-lang/lang-team/blob/main/src/design_notes/variadic_generics.md)
+
+## [19]-[PROGRAMS]
+
+### [19.1]-[PROCESS_ENTRY]
+
+Turn process inputs into typed requests before acquiring resources for the selected operation. Capture configuration sources while they still have identities a diagnostic can name. Apply precedence once. For replacement settings, an explicit CLI value can short-circuit environment and file lookup when those sources have no other purpose. For settings that merge, read each required source and define how omission and an explicit empty value combine. Keep parser defaults out of a layer where absence means inherit. [Clap value sources](https://docs.rs/clap/latest/clap/parser/enum.ValueSource.html)
+
+Keep stream transfer independent of the process. The entry point chooses the pathname and output stream, attaches diagnostic context and returns the result to the standard termination handler.
+
+```rust
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+
+use anyhow::Context;
+use clap::Parser;
+
+#[derive(Parser)]
+#[command(version)]
+struct Arguments {
+    input: PathBuf,
+}
+
+fn transfer(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    io::copy(&mut input, &mut output)?;
+    output.flush()
+}
+
+fn main() -> anyhow::Result<()> {
+    let Arguments { input } = Arguments::parse();
+    let file = File::open(&input).with_context(|| format!("open {}", input.display()))?;
+    transfer(file, io::stdout().lock()).with_context(|| format!("copy {} to stdout", input.display()))
+}
+```
+
+`Arguments::parse` handles help, version and usage exits before the program owns a file or locks output. Use `try_parse` when a host owns process exit. `Termination` renders a returned error through `Debug` and chooses the failure status. `with_context` keeps the underlying error and builds the diagnostic text only on failure. `ExitCode` lets commands with distinct status codes apply their own policy. When a pipeline treats a broken output pipe as successful completion, carry the stream's role in the error before applying that policy. `io::copy` returns a single `io::Error` for failures from either stream. Returning from `main` drops its locals. `process::exit` skips destructors on every thread's stack. [Argument parsing](https://docs.rs/clap/latest/clap/trait.Parser.html) · [Error context](https://docs.rs/anyhow/latest/anyhow/trait.Context.html) · [Termination](https://doc.rust-lang.org/std/process/trait.Termination.html) · [Copy errors](https://doc.rust-lang.org/std/io/fn.copy.html) · [Process exit](https://doc.rust-lang.org/std/process/fn.exit.html)
+
+### [19.2]-[RUNTIME_OWNERSHIP]
+
+Use a synchronous entry when ordinary blocking calls already provide the required concurrency. An async executable can use `#[tokio::main]` when its runtime configuration is fixed. Use a synchronous `main` and `Builder` when arguments select the runtime, startup failures need process-level handling or shutdown needs explicit ownership. Enable the drivers the service uses. A current-thread runtime drives its tasks while `block_on` runs. A multithreaded runtime keeps its workers active between calls. Libraries can expose futures, accept a runtime handle when they must spawn or return the task for the caller to own. Starting a runtime inside a reusable operation prevents its caller from directing that lifecycle. [Runtime builder](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html) · [Runtime ownership](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html) · [Async entry attribute](https://docs.rs/tokio/latest/tokio/attr.main.html)
+
+Install a termination listener before publishing readiness. A Unix `signal(SignalKind::terminate())` registers synchronously in a running Tokio context. `ctrl_c()` registers when first polled. Supervise task completion and shutdown signals in the same owner. Keep the trigger's meaning, such as an operator request or an unexpected worker exit, through cancellation and cleanup. [Unix signals](https://docs.rs/tokio/latest/tokio/signal/unix/fn.signal.html) · [Control-C registration](https://docs.rs/tokio/latest/tokio/signal/fn.ctrl_c.html)
+
+- Close intake before draining. A bounded Tokio receiver still accepts sends through permits issued before closure. Drain until `recv` returns `None`
+- Notify workers at a point where they can finish outstanding work or return it to its owner. A cancellation token communicates the request
+- Join tracked workers and read both their operation results and `JoinError`s. Keep a failure that caused the stop visible after cleanup
+- Use one shutdown deadline across the drain. On expiry, ask abortable tasks to stop and join them if cleanup must complete before return
+
+`JoinSet::join_next` is cancel-safe in a race with a stop signal. Dropping the set requests aborts without waiting for their completion. `JoinSet::shutdown` aborts and joins, discarding task results. Use explicit joins when shutdown failures must reach the operator. A non-yielding task can delay cancellation, and started `spawn_blocking` work runs until its function returns. `Runtime::shutdown_timeout` bounds the caller's wait and can leave that work active. Give uncooperative work a child process when the host needs to terminate and reap it independently. [Graceful shutdown](https://tokio.rs/tokio/topics/shutdown) · [Receiver closure](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Receiver.html#method.close) · [Task sets](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html) · [Runtime shutdown](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#shutdown)
+
+### [19.3]-[HOST_ENTRY]
+
+A host dictates the first callable symbol, its ABI and what memory is usable at entry. A `cdylib` can register the function the host loads and accept resources the host already owns. A freestanding program can use `#![no_std]` for the core prelude and `#![no_main]` when startup belongs to a target runtime. The target startup contract supplies stack setup and data initialization. Select an allocator and panic implementation when the program needs them. On Cortex-M, `cortex_m_rt::entry` calls `fn() -> !` after reset and RAM initialization. Use the target's linker layout and panic implementation. A custom entry symbol needs an explicit ABI, link placement and initialization contract of its own. [Crate startup attributes](https://doc.rust-lang.org/reference/crates-and-source-files.html) · [Cortex-M entry](https://docs.rs/cortex-m-rt/latest/cortex_m_rt/attr.entry.html) · [Panic handlers](https://doc.rust-lang.org/reference/panic.html#the-panic_handler-attribute)

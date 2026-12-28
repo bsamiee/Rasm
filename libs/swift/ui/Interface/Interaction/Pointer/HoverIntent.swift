@@ -5,8 +5,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct HoverDwell: Equatable, Hashable, Sendable {
-    public static let immediate = Self(enterDelay: .zero, exitDelay: .zero)
+public struct HoverDwell: Hashable, Sendable {
+    public static let immediate = Self()
     public static let asymmetric = Self(enterDelay: .milliseconds(90), exitDelay: .milliseconds(220))
     public static let tooltip = Self(enterDelay: .milliseconds(500), exitDelay: .milliseconds(250))
 
@@ -25,15 +25,14 @@ struct HoverIntentState: Equatable, Sendable {
         let delay: Duration
     }
 
-    private(set) var isInside = false
     private(set) var isEngaged = false
     private(set) var pending: Pending?
 
     var pendingTarget: Bool? { pending?.target }
+    var isInside: Bool { pendingTarget ?? isEngaged }
 
     mutating func move(inside: Bool, dwell: HoverDwell) {
         let delay = inside ? dwell.enterDelay : dwell.exitDelay
-        isInside = inside
         pending = inside == isEngaged || delay == .zero ? nil : Pending(target: inside, delay: delay)
         isEngaged = pending == nil ? inside : isEngaged
     }

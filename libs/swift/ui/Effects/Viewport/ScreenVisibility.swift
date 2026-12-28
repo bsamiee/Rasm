@@ -1,9 +1,9 @@
 public import EffectsLayout
 internal import ImagingLayout
-internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
+internal import ViewportLayout
 
 // --- [OCCLUSION] -----------------------------------------------------------------------
 
@@ -18,11 +18,12 @@ extension shader_occlusion: CameraRecord {
         _ surface: ViewportSurfaces, camera: ViewportCamera, filter: metal_occlusion_filter = .standard, bouncing light: (picture: any MTLTexture, bounced: any MTLTexture)? = nil,
         through intermediate: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
-        try target.requireExtent(of: [intermediate])
+        let illumination = [light?.picture, light?.bounced]
+        try target.requireExtent(of: [intermediate] + illumination.compactMap(\.self))
         let record = try seen(from: camera, in: target)
         let filtered: [(any MTLTexture)?] = [target, intermediate] + surface.textures
         return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, light?.bounced]),
+            try record.pass(into: intermediate, reading: surface.textures, tables: illumination),
             EffectLibrary.pass("viewport_occlusion_filter", textures: filtered, buffers: [.value(filter)])
         ]
     }
@@ -90,11 +91,6 @@ extension shader_ground_reflection: CameraRecord {
 
 // --- [HISTORY] -------------------------------------------------------------------------
 
-private struct HistoryRecord: BitwiseCopyable, Sendable {
-    var accumulation: metal_accumulation
-    var depth: metal_depth_coding
-}
-
 public struct AccumulatedView: Sendable {
     public let color: any MTLTexture
     public let state: any MTLTexture
@@ -113,13 +109,9 @@ public struct AccumulatedView: Sendable {
     ) throws(RenderingError) -> Pass {
         try color.requireExtent(of: [picture, depth] + [normals, motion].compactMap(\.self))
         let started = settings.with(halfLife: previous == nil ? 0 : settings.half_life)
-        let record = HistoryRecord(accumulation: started, depth: try camera.view(of: color).depth)
+        let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth)
         let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
-        let vectors =
-            switch motion?.pixelFormat {
-            case .rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float: true
-            default: false
-            }
+        let vectors = motion.map { [.rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float].contains($0.pixelFormat) } ?? false
         return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)], constants: [0: .bool(vectors)])
     }
 }
@@ -135,12 +127,10 @@ extension TemporalUpscaler {
         color: any MTLTexture, depth: any MTLTexture, camera: ViewportCamera, after previous: (camera: ViewportCamera, time: Double)?, at time: Double, jitter: SIMD2<Float> = .zero,
         into target: any MTLTexture, in graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: color.width, height: color.height, mipmapped: false)
-        descriptor.usage = [.shaderRead, .shaderWrite]
-        descriptor.storageMode = .private
-        let motion = try graph.texture(descriptor, label: "Viewport.Motion")
-        let velocity = Camera_velocity(current: try camera.view(of: color), previous: try (previous?.camera ?? camera).view(of: color).camera)
-        let frame = Frame(color: color, depth: depth, motion: motion, into: target, at: time, previousTime: previous?.time, jitter: jitter)
+        let motion = try graph.effectTexture(like: color, format: .rg16Float, label: "Viewport.Motion")
+        let current = try camera.view(width: color.width, height: color.height, jitter: jitter)
+        let velocity = Camera_velocity(current: current, previous: try previous?.camera.view(of: color).camera ?? current.camera)
+        let frame = Frame(color: color, depth: depth, motion: motion, into: target, at: time, previousTime: previous?.time, jitter: jitter, depthReversed: camera.order == .reversed)
         return try velocity.passes(from: depth, into: motion) + [.upscale(frame, using: self)]
     }
 }

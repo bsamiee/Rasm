@@ -28,7 +28,7 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
     public var failure: Shake? = Shake()
 }
 
-@MemberwiseInit(.public) public struct ActionPresentation: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct ActionPresentation: Hashable, Sendable {
     @MemberwiseInit(.public) public struct Indicator: Hashable, Sendable {
         public enum Placement: Hashable, Sendable {
             case beside(HorizontalEdge)
@@ -160,12 +160,13 @@ private struct SquareControlLayout: Layout {
 // --- [BUTTONS]
 
 private struct ActionLabel<Title: View>: View {
-    let run: ActionRun
+    let progress: ProgressManager?
     let isIndicated: Bool
     let isStoppable: Bool
     let isHovered: Bool
     let title: Title
 
+    @Environment(\.actionExecution) private var execution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.configuredTheme.spacing) private var spacing
@@ -200,11 +201,11 @@ private struct ActionLabel<Title: View>: View {
     }
 
     private var indicator: some View {
-        let reached = run.progress?.determinateFraction
         let fraction =
-            switch run.execution {
-            case .succeeded: reached.map { _ in 1.0 }
-            case .idle, .running, .failed: reached
+            switch execution {
+            case .running(let fraction): fraction
+            case .succeeded: progress?.determinateFraction.map { _ in 1.0 }
+            case .idle, .failed: progress?.determinateFraction
             }
         return presentation.indicator.map { look in
             ZStack {
@@ -218,7 +219,7 @@ private struct ActionLabel<Title: View>: View {
 
     private var warning: some View {
         let symbol: String? =
-            switch run.execution {
+            switch execution {
             case .failed: presentation.failureSymbol
             case .idle, .running, .succeeded: nil
             }
@@ -266,10 +267,12 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let run = given ?? held
         let owner = ObjectIdentifier(held)
         let execution = run.execution
+        let status = run.statusMessage
+        let isRunning = run.isRunning
         let isIndicated = indicatedSince != nil && presentation.indicator != nil
-        let isStoppable = concurrency == .cancelWhileRunning && run.isRunning
+        let isStoppable = concurrency == .cancelWhileRunning && isRunning
         let value: Text? =
-            switch (execution, run.statusMessage) {
+            switch (execution, status) {
             case (.idle, _), (.succeeded, _): nil
             case (.running, let message?), (.failed, let message?): Text(verbatim: message)
             case (.running(let fraction?), nil): Text(fraction, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))
@@ -278,7 +281,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             }
         let start: @MainActor () -> Bool = { [weak run, isEnabled, concurrency, action, onFailure, reportActionFailure] in
             isEnabled
-                && run?.start(concurrency, action: action) { outcome in
+                && run?.start(concurrency, owner: owner, action: action) { outcome in
                     switch outcome {
                     case .some(.success), nil: break
                     case .some(.failure(let failure)):
@@ -292,8 +295,8 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         return Button(role: role) {
             _ = isStoppable ? run.cancel() : start()
         } label: {
-            ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
-        }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
+            ActionLabel(progress: run.progress, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
+        }.accessibilityAddTraits(isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
             isStoppable ? Text(.stop) : nil
             switch presentation.indicator?.placement {
             case .inPlaceOfLabel? where isIndicated: label
@@ -301,7 +304,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             }
         }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHoverIntent { isInside in isHovered = isInside }.accessibilityValue(
             value ?? Text(verbatim: ""), isEnabled: value != nil
-        ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(id: run.isRunning) {
+        ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, status).task(id: isRunning) {
             let look = presentation.indicator ?? .init()
             let now = ContinuousClock.now
             let due = run.isRunning ? now + look.delay : indicatedSince.map { since in since + look.minimumDuration } ?? now
@@ -309,10 +312,7 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
             case .success: indicatedSince = run.isRunning ? indicatedSince ?? .now : nil
             case .failure: break
             }
-        }.onAppear { run.attach(owner, action: start) }.onDisappear {
-            run.detach(owner)
-            (cancelsOnDisappear ? run : nil)?.cancel()
-        }.id(ObjectIdentifier(run))
+        }.onAppear { run.attach(owner, action: start) }.onDisappear { run.detach(owner, cancelling: cancelsOnDisappear) }.id(ObjectIdentifier(run))
     }
 }
 

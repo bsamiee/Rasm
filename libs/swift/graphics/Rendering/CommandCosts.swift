@@ -28,7 +28,11 @@ struct CommandCosts: Sendable {
 
     init(target: TimeInterval = 0.008) { self.target = target }
 
-    func count(of works: some Collection<Work>) -> Int { max(min(works.count, 1), works.map(expected).reductions { total, amount in total + amount }.prefix { $0 <= target }.count) }
+    func count(of works: some Collection<Work>) -> Int {
+        let minimum = min(works.count, 1)
+        let cumulative = works.lazy.map(expected).reductions { total, cost in total + cost }
+        return max(minimum, cumulative.prefix { $0 <= target }.count)
+    }
 
     private func expected(_ work: Work) -> TimeInterval {
         costs.peek(work.kind).flatMap { cost in cost.measured >= 262_144 || work.amount <= 8 * cost.measured ? cost.seconds * work.amount : nil } ?? .infinity

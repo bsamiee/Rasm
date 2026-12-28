@@ -1,6 +1,6 @@
 internal import EffectsLayout
 internal import MemberwiseInit
-internal import ShadingLayout
+public import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -31,17 +31,21 @@ internal import simd
     public var roughness: Float = 0.42
     public var environment: Float = 0.36
     public var lights: [Light] = [.key, .init(direction: SIMD3(0.52, 0.22, 0.82), intensity: 0.7, angularRadius: 0.56)]
-    public var sky: Color = Color(.sRGBLinear, red: 0.39, green: 0.47, blue: 0.59)
-    public var horizon: Color = Color(.sRGBLinear, red: 0.56, green: 0.42, blue: 0.30)
-    public var strip: Color = Color(.sRGBLinear, white: 0.85)
-    public var ground: Float = 0.25
+    public var sky: Color = Color(.sRGBLinear, red: Double(metal_studio.photographic.sky.x), green: Double(metal_studio.photographic.sky.y), blue: Double(metal_studio.photographic.sky.z))
+    public var horizon: Color = Color(
+        .sRGBLinear, red: Double(metal_studio.photographic.horizon.x), green: Double(metal_studio.photographic.horizon.y), blue: Double(metal_studio.photographic.horizon.z))
+    public var strip: Color = Color(
+        .sRGBLinear, red: Double(metal_studio.photographic.softbox.x), green: Double(metal_studio.photographic.softbox.y), blue: Double(metal_studio.photographic.softbox.z))
+    public var ground: Float = metal_studio.photographic.ground
 
     internal func studio(in context: EffectContext) -> metal_studio {
         let radiance = { (color: Color) in
-            let value = context.resolveLinearSRGB(color) * max(environment, 0)
-            return packed_float3(x: value.x * value.w, y: value.y * value.w, z: value.z * value.w)
+            let value = context.resolveLinearSRGB(color)
+            let gain = value.w * max(environment, 0)
+            return packed_float3(x: value.x * gain, y: value.y * gain, z: value.z * gain)
         }
-        return metal_studio(
-            sky: radiance(sky), ground: max(ground, 0), horizon: radiance(horizon), horizon_height: -0.18, softbox: radiance(strip), softbox_side: -0.37, horizon_width: 0.12, softbox_width: 0.11)
+        var studio = metal_studio.photographic
+        (studio.sky, studio.horizon, studio.softbox, studio.ground) = (radiance(sky), radiance(horizon), radiance(strip), max(ground, 0))
+        return studio
     }
 }

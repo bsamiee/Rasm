@@ -39,9 +39,11 @@ private func resize(_ phase: GesturePhase, to cursor: CGPoint) -> DesktopEvent {
     .input(.dragHover(DesktopFixtures.hover(1, at: cursor, phase: phase, kind: .resize(edges: [.right, .down]), isModifierDrag: true)))
 }
 
-private func menu(_ phase: GesturePhase) -> DesktopEvent { .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: CGPoint(x: 600, y: 500)))) }
+private func cursor(_ offset: CGVector) -> CGPoint { CGPoint(x: 600 + offset.dx, y: 500 + offset.dy) }
 
-private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: CGPoint(x: 600 + offset.dx, y: 500 + offset.dy), timestamp: .zero)) }
+private func menu(_ phase: GesturePhase, at offset: CGVector = .zero) -> DesktopEvent { .input(.modifierTrigger(ModifierTriggerEvent(modifier: .function, phase: phase, cursorLocation: cursor(offset)))) }
+
+private func pointing(_ offset: CGVector) -> DesktopEvent { .input(.pointerMoved(location: cursor(offset), timestamp: .zero)) }
 
 extension DesktopEffect { fileprivate var writes: [FrameWriteRequest] { self[case: \.writeFrames] ?? [] } }
 
@@ -225,7 +227,7 @@ struct WindowControlReducerTests {
         ] as [(CGVector, CGRect)]) func theMenuPutsTheWindowOnTheSidePointedTo(offset: CGVector, frame: CGRect)
     {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)])
-        [menu(.began), pointing(offset), menu(.ended)].forEach { event in _ = state.reduce(event) }
+        [menu(.began), pointing(offset), menu(.ended, at: offset)].forEach { event in _ = state.reduce(event) }
         expectNoDifference(state.windows[11]?.frame, frame)
     }
 
@@ -242,7 +244,8 @@ struct WindowControlReducerTests {
         ] as [(CGFloat, Int, CGRect)]) func aClickOrARingOutTakesTheNextStepOfACycle(reach: CGFloat, clicks: Int, frame: CGRect)
     {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11)], policy: Self.widths)
-        ([menu(.began), pointing(CGVector(dx: reach, dy: 0))] + Array(repeating: DesktopEvent.input(.radialCycleAdvance), count: clicks) + [menu(.ended)]).forEach { event in _ = state.reduce(event) }
+        let offset = CGVector(dx: reach, dy: 0)
+        ([menu(.began), pointing(offset)] + Array(repeating: DesktopEvent.input(.radialCycleAdvance), count: clicks) + [menu(.ended, at: offset)]).forEach { event in _ = state.reduce(event) }
         expectNoDifference(state.windows[11]?.frame, frame)
     }
 
@@ -252,9 +255,10 @@ struct WindowControlReducerTests {
             perform: { steps in
                 var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 11, frame: standing)], policy: Self.widths)
                 _ = state.reduce(menu(.began))
-                steps.forEach { step in _ = state.reduce(step < 49 ? pointing(CGVector(dx: 40 * (step % 7 - 3), dy: 40 * (step / 7 - 3))) : .input(.radialCycleAdvance)) }
+                let path = steps.map { step in step < 49 ? CGVector(dx: 40 * (step % 7 - 3), dy: 40 * (step / 7 - 3)) : nil }
+                path.forEach { offset in _ = state.reduce(offset.map(pointing) ?? .input(.radialCycleAdvance)) }
                 let previewed = state.overlays.preview?.target
-                _ = state.reduce(menu(.ended))
+                _ = state.reduce(menu(.ended, at: path.compactMap(\.self).last ?? .zero))
                 expectNoDifference(state.windows[11]?.frame, previewed ?? standing)
                 expectNoDifference(state.overlays.panel, nil)
             }, sourceLocation: #Testing::sourceLocation)
@@ -266,9 +270,17 @@ struct WindowControlReducerTests {
         var policy = DesktopPolicy.standard
         policy.makeDraggedWindowTransparent = true
         policy.dragOpacity = 0.6
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 15, opacity: 0.85)], policy: policy)
-        let effects = [.began, ending].flatMap { phase in state.reduce(.input(.dragHover(DesktopFixtures.hover(15, at: CGPoint(x: 200, y: 110), phase: phase)))) }
-        expectNoDifference(effects, [.setWindowAlpha(windowID: 15, alpha: 0.6), .setWindowAlpha(windowID: 15, alpha: 0.85)])
+        var state = DesktopFixtures.makeState(policy: policy)
+        let window = DesktopFixtures.makeWindow(id: 15, opacity: 0.85)
+        let record = WindowRecord(id: window.id.rawValue, ownerPID: window.pid, bounds: window.frame, ownerConnection: 7)
+        let rank = state.nextCreationRank
+        let grip = DragGrip(window: record, origin: CGPoint(x: 200, y: 110), creationRank: rank)
+        _ = state.reduce(.windowObserved(window))
+        let effects = [.began, ending].flatMap { phase in state.reduce(.input(.dragHover(DragHoverEvent(grip: grip, cursor: grip.origin, phase: phase)))) }
+        let expected = [policy.dragOpacity, window.opacity].map { alpha in
+            DesktopEffect.setWindowAlpha(windowID: window.id, pid: window.pid, ownerConnection: record.ownerConnection, creationRank: rank, alpha: alpha)
+        }
+        expectNoDifference(effects, expected)
     }
 
     @Test(arguments: [CGFloat(0), 200, 959]) func aSnappedWindowTakesItsOwnSizeUnderThePointerThatDragsIt(x: CGFloat) throws {

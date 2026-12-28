@@ -108,7 +108,7 @@ public indirect enum Coverage: DrawnEffect {
 
     internal var readsPicture: Bool { pictured != nil }
 
-    fileprivate var pictureFit: ImageFit? {
+    internal var pictureFit: ImageFit? {
         switch pictured {
         case .image(_, let fit)?: fit
         case .drawing?: .stretch
@@ -171,12 +171,21 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 
+    internal var modulation: Coverage? {
+        switch value {
+        case 0: nil
+        case _ where least.isFinite && least >= 1: nil
+        default: follows
+        }
+    }
+
     internal func record(at time: Double, scale: Double = 1, textured: Bool = false) -> shader_varying {
         let held = least.isFinite ? min(max(least, -1), 1) : 0
         let projected = Float(value * scale)
         let magnitude = projected.isFinite ? projected : 0
         let white = Coverage.whole.record(at: time)
         return switch follows?.record(at: time) {
+        case _ where magnitude == 0 || held == 1: shader_varying(coverage: white, value: magnitude, least: 1)
         case nil where textured: shader_varying(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
         case let shape? where shape.kind == .constant:
             {
@@ -185,6 +194,33 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
                 return shader_varying(coverage: white, value: Float(Double(magnitude) * (held + (1 - held) * share)), least: 1)
             }()
         case let shape: shader_varying(coverage: shape ?? white, value: magnitude, least: Float(held))
+        }
+    }
+}
+
+extension shader_varying {
+    internal func picture(_ image: (any MTLTexture)?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        switch coverage.kind {
+        case .stretched, .contained, .covering:
+            try RenderingError.require(image != nil, .requiredInput)
+            return try image.map { texture throws(RenderingError) in
+                try Coverage.Raster(texture).mask(fit: nil, over: texture, session: session.instance(ObjectIdentifier(Self.self)), into: &graph).texture
+            }
+        default: return nil
+        }
+    }
+
+    internal func mask(
+        over source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> (any MTLTexture)? {
+        switch coverage.kind {
+        case .constant: return nil
+        default:
+            let input = try picture(image, session: session, into: &graph)
+            let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.Coverage")
+            let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
+            try EffectDraw(CoverageFunction.coverage, coverage).encode(source: source, destination: field, context: working, into: &graph, image: input)
+            return field
         }
     }
 }
@@ -219,10 +255,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         public var spread: SIMD3<Float> = .zero
         public var rate: SIMD3<Float> = .zero
 
-        fileprivate var record: metal_attitude_parameters {
-            let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
-            return metal_attitude_parameters(turn: packed(turn), spread: packed(spread), rate: packed(rate))
-        }
+        fileprivate var record: metal_attitude_parameters { metal_attitude_parameters(turn: .init(turn), spread: .init(spread), rate: .init(rate)) }
     }
 
     @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
@@ -265,8 +298,8 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
     internal var readsPicture: Bool { coverages.contains(where: \.readsPicture) }
 
-    internal func pictures(in size: CGSize) -> [Image] {
-        let sources = coverages.compactMap(\.pictured)
+    internal func pictures(in size: CGSize, with other: Self? = nil) -> [Image] {
+        let sources = (coverages + (other?.coverages ?? [])).compactMap(\.pictured)
         return sources.enumerated().filter { index, source in sources.firstIndex(of: source) == index }.compactMap { _, source in source.picture(in: size)?.image }
     }
 
@@ -279,7 +312,8 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 
     internal func record(
-        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self, masks: (density: Bool, size: Bool, gain: Bool) = (false, false, false)
+        at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: Any.Type = Scatter.self,
+        masks: (density: Bool, size: Bool, gain: Bool, attractor: Bool) = (false, false, false, false)
     ) -> shader_scatter {
         let levels = effectiveLevels
         let cell = effectiveSpacing
@@ -298,7 +332,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         let largest = 2 * cell * exp2(-max(0, Double(growth)) - max(0, Double(growth) - 1) * Double(levels - 1))
         let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time, textured: masks.size)
         let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time, textured: masks.gain)
-        let pull = Varying(1, follows: attractor).record(at: time)
+        let pull = Varying(1, follows: attractor).record(at: time, textured: masks.attractor)
         func number(_ value: shader_varying) -> metal_varying_parameters { metal_varying_parameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
         var elements = metal_scatter_parameters(density: number(density), size: number(radius), gain: number(gain), spacing: Float(cell), levels: UInt32(levels))
         elements.attractor = number(pull)
@@ -312,7 +346,7 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         elements.fall = motion.fall
         elements.evenness = evenness
         elements.separation = separation.map { share in min(max(finite(share), 0), 1) * Float(cell) } ?? evenness * Float(cell)
-        elements.attraction = attractor == nil ? 0 : finite(attraction)
+        elements.attraction = pull.coverage.kind == .constant ? 0 : finite(attraction)
         elements.launch = max(0, finite(motion.launch))
         elements.wander = max(0, finite(motion.wander))
         elements.wander_rate = max(0, finite(motion.wanderRate))
@@ -365,6 +399,10 @@ public struct EffectLimit: Equatable, Sendable {
     internal struct Prepared: Sendable {
         let record: shader_limit
         let texture: (any MTLTexture)?
+
+        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: metal_display_encoding) -> Pass {
+            EffectLibrary.pass("limited_image", textures: [destination, source, texture, picture], buffers: [.value(frame), .value(record), .value(frame.encoding), .value(presented)])
+        }
     }
 
     public let coverage: Coverage
@@ -381,6 +419,8 @@ public struct EffectLimit: Equatable, Sendable {
         self.space = space
     }
 
+    internal var usesPicture: Bool { mix > 0 && least < 1 && coverage.readsPicture }
+
     internal func record(at time: Double, fit: Coverage.ImageFit? = nil) -> shader_limit {
         var shape = coverage.record(at: time)
         shape.kind = fit.map(\.kind) ?? shape.kind
@@ -390,8 +430,9 @@ public struct EffectLimit: Equatable, Sendable {
     internal func prepare(
         _ raster: Coverage.Raster?, over destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> Prepared {
-        try RenderingError.require(!coverage.readsPicture || raster != nil, .requiredInput)
-        let mask = try raster.map { raster throws(RenderingError) in try raster.mask(fit: coverage.pictureFit, over: destination, session: session, into: &graph) }
+        try RenderingError.require(!usesPicture || raster != nil, .requiredInput)
+        let activeRaster = mix > 0 && least < 1 ? raster : nil
+        let mask = try activeRaster.map { raster throws(RenderingError) in try raster.mask(fit: coverage.pictureFit, over: destination, session: session, into: &graph) }
         return Prepared(record: record(at: context.time, fit: mask?.fit), texture: mask?.texture)
     }
 
@@ -406,8 +447,7 @@ public struct EffectLimit: Equatable, Sendable {
         try draw(picture, working, &graph)
         let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
         let presented = context.destination.stored(in: destination.pixelFormat).displayEncoding
-        let pass = EffectLibrary.pass(
-            "limited_image", textures: [destination, source, mask.texture, picture], buffers: [.value(frame), .value(mask.record), .value(working.destination.displayEncoding), .value(presented)])
+        let pass = mask.composite(picture, over: source, into: destination, frame: frame, presented: presented)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
 }
@@ -513,9 +553,8 @@ extension Coverage.Raster {
     }
 
     internal func record(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> shader_blur_raster {
-        try RenderingError.require(
-            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
-            .pixelFormat(texture.pixelFormat))
+        let format = texture.pixelFormat
+        try RenderingError.require(format.isBlurColor || format.defaultCoverageChannel == .red || format == .a8Unorm, .pixelFormat(format))
         let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
         try RenderingError.require(pixelExtent.width > 0 && pixelExtent.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
         let feather: Float =

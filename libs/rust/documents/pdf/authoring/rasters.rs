@@ -13,19 +13,19 @@ use kurbo::Size;
 use nonempty_collections::NonEmptyIterator;
 use rasm_drawing::Resolution;
 use tiff::decoder::ifd::Value;
-use tiff::decoder::{Decoder, DecodingResult, Limits};
-use tiff::tags::{PlanarConfiguration, ResolutionUnit, Tag};
+use tiff::decoder::{Decoder, Limits};
+use tiff::tags::{ResolutionUnit, SampleFormat, Tag};
 use tiff::{ColorType, TiffError, TiffFormatError, TiffResult, TiffUnsupportedError};
 use uom::si::f64::Length;
 use uom::si::length::{centimeter, inch, point_computer};
 
-use crate::proofs::per_point;
+use crate::document::per_point;
 use crate::{PdfError, Refusal};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Hash)]
-pub(crate) struct Frame {
+pub(super) struct Frame {
     color_channel: Data,
     alpha_channel: Option<Data>,
 
@@ -50,7 +50,7 @@ impl CustomImage for Frame {
     fn color_space(&self) -> ImageColorspace { self.color_space }
 }
 
-pub(crate) enum Raster {
+pub(super) enum Raster {
     Encoded { image: Image, bytes: Arc<[u8]>, pixels: OnceCell<RgbaImage> },
     Frame(Frame),
     Pixels(RgbaImage),
@@ -60,7 +60,7 @@ pub(crate) enum Raster {
 
 // --- [DECODING]
 
-pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
+pub(super) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     let encoded = |read: fn(Data, bool) -> Result<Image, String>| {
         let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.clone());
         read(shared.into(), false)
@@ -75,25 +75,14 @@ pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     }
 }
 
-pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<(Size, Raster), PdfError>>, PdfError> {
-    let decoded = |reader: &mut Decoder<Cursor<&[u8]>>| -> TiffResult<(Size, Raster)> {
-        let size @ (width, height) = reader.dimensions()?;
-        let color = reader.colortype()?;
-        let (color_space, components) = match color {
-            ColorType::Gray(_) | ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => Ok((ImageColorspace::Luma, 1)),
-            ColorType::RGB(_) | ColorType::RGBA(_) => Ok((ImageColorspace::Rgb, 3)),
-            ColorType::CMYK(_) | ColorType::CMYKA(_) => Ok((ImageColorspace::Cmyk, 4)),
-            other => Err(TiffUnsupportedError::UnsupportedColorType(other)),
-        }?;
-        let layout = reader.image_buffer_layout()?;
-        (layout.planes == 1).ok_or(TiffUnsupportedError::UnsupportedPlanarConfig(Some(PlanarConfiguration::Planar)))?;
-
+pub(super) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<(TiffResult<Size>, Raster), PdfError>>, PdfError> {
+    fn paper(reader: &mut Decoder<Cursor<&[u8]>>, size: (u32, u32)) -> TiffResult<Size> {
         let unit = match reader.find_tag_unsigned(Tag::ResolutionUnit)?.map_or(Some(ResolutionUnit::Inch), ResolutionUnit::from_u16) {
             Some(ResolutionUnit::Inch) => Ok(Length::new::<inch>(1.0)),
             Some(ResolutionUnit::Centimeter) => Ok(Length::new::<centimeter>(1.0)),
             _ => Err(TiffFormatError::InvalidTag),
         }?;
-        let [across, down] = [(width, Tag::XResolution), (height, Tag::YResolution)].try_map(|(pixels, tag)| {
+        let [across, down] = [(size.0, Tag::XResolution), (size.1, Tag::YResolution)].try_map(|(pixels, tag)| {
             let density = match reader.get_tag(tag)? {
                 Value::Rational(numerator, denominator) => f64::from(numerator) / f64::from(denominator),
                 other => other.into_f64()?,
@@ -101,37 +90,64 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (density.is_normal() && density.is_sign_positive()).ok_or(TiffFormatError::InvalidTag)?;
             Ok::<_, TiffError>((unit * (f64::from(pixels) / density)).get::<point_computer>())
         })?;
+        Ok(Size::new(across, down))
+    }
 
-        let icc_profile = reader.find_tag(Tag::IccProfile)?.map(Value::into_u8_vec).transpose()?.map(Data::from);
-        let buffer = reader.read_image()?;
+    let decoded = |reader: &mut Decoder<Cursor<&[u8]>>| -> TiffResult<(TiffResult<Size>, Raster)> {
+        let size @ (width, _) = reader.dimensions()?;
+        let color = reader.colortype()?;
+        let (color_space, components): (_, u8) = match color {
+            ColorType::Gray(_) | ColorType::GrayA(_) | ColorType::Multiband { num_samples: 2, .. } => Ok((ImageColorspace::Luma, 1)),
+            ColorType::RGB(_) | ColorType::RGBA(_) => Ok((ImageColorspace::Rgb, 3)),
+            ColorType::CMYK(_) | ColorType::CMYKA(_) => Ok((ImageColorspace::Cmyk, 4)),
+            other => Err(TiffUnsupportedError::UnsupportedColorType(other)),
+        }?;
+        let layout = reader.image_buffer_layout()?;
+        (layout.sample_format == SampleFormat::Uint).ok_or_else(|| TiffUnsupportedError::UnsupportedSampleFormat(vec![layout.sample_format]))?;
         let depth = color.bit_depth();
-        let [pixel, painted] = [color.num_samples(), components].map(|samples| usize::from(samples) * usize::from(depth.div_ceil(8)));
-        let (bytes, bits_per_component) = match (buffer, depth) {
-            (DecodingResult::U8(bytes), 8) => Ok((bytes, BitsPerComponent::Eight)),
-            (DecodingResult::U8(packed), 1 | 2 | 4) => {
-                let row = usize::try_from(width)? * pixel;
-                let mask = u8::MAX >> (8 - depth);
-                let lines = layout.row_stride.into_iter().flat_map(|stride| packed.chunks_exact(stride.get()));
-                Ok((
-                    lines
-                        .flat_map(|line| line.iter().cartesian_product(1..=8 / depth).take(row))
-                        .map(|(&byte, position)| (byte.rotate_left(u32::from(position * depth)) & mask) * (u8::MAX / mask))
-                        .collect(),
-                    BitsPerComponent::Eight,
-                ))
-            }
-            (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
+        let bits_per_component = match depth {
+            1 | 2 | 4 | 8 => Ok(BitsPerComponent::Eight),
+            16 => Ok(BitsPerComponent::Sixteen),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
         }?;
-
-        let (color_channel, alpha_channel) = match pixel {
-            stride if stride == painted => (bytes.into(), None),
-            stride => {
-                let halves = bytes.chunks_exact(stride).map(|samples| samples.split_at(painted));
-                (halves.clone().flat_map(|(colors, _)| colors).copied().collect::<Vec<u8>>().into(), Some(halves.flat_map(|(_, alphas)| alphas).copied().collect::<Vec<u8>>().into()))
+        let mut bytes = vec![0; layout.complete_len];
+        reader.read_image_bytes(&mut bytes)?;
+        let channels = usize::from(color.num_samples());
+        let row = usize::try_from(width)?
+            * match layout.planes {
+                1 => channels,
+                _ => 1,
+            };
+        let bytes = match depth {
+            1 | 2 | 4 => {
+                let mask = u8::MAX >> (8 - depth);
+                layout
+                    .row_stride
+                    .into_iter()
+                    .flat_map(|stride| bytes.chunks_exact(stride.get()))
+                    .flat_map(|line| line.iter().cartesian_product(1..=8 / depth).take(row))
+                    .map(|(&byte, position)| (byte.rotate_left(u32::from(position * depth)) & mask) * (u8::MAX / mask))
+                    .collect()
+            }
+            16 => big_endian(bytes),
+            _ => bytes,
+        };
+        let sample = usize::from(depth.div_ceil(8));
+        let painted = usize::from(components) * sample;
+        let (color_channel, alpha_channel) = match (layout.planes, channels * sample) {
+            (1, stride) if stride == painted => (bytes, None),
+            (1, stride) => {
+                let pixels = bytes.chunks_exact(stride).map(|pixel| pixel.split_at(painted));
+                (pixels.clone().flat_map(|(samples, _)| samples).copied().collect(), Some(pixels.flat_map(|(_, alpha)| alpha).copied().collect()))
+            }
+            (planes, _) => {
+                let stride = bytes.len() / planes;
+                let (samples, alpha) = bytes.split_at(usize::from(components) * stride);
+                (interleaved(samples, stride, sample), (!alpha.is_empty()).then(|| alpha.to_vec()))
             }
         };
-        Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
+        let icc_profile = reader.find_tag(Tag::IccProfile)?.map(Value::into_u8_vec).transpose()?.map(Data::from);
+        Ok((paper(reader, size), Raster::Frame(Frame { color_channel: color_channel.into(), alpha_channel: alpha_channel.map(Data::from), bits_per_component, size, icc_profile, color_space })))
     };
 
     let mut reader = Decoder::new(Cursor::new(tiff))?.with_limits(Limits::unlimited());
@@ -139,10 +155,14 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
     Ok(nonempty_collections::iter::once(first).chain(iter::from_fn(move || reader.more_images().then(|| reader.next_image().and_then(|()| decoded(&mut reader)).map_err(PdfError::from)))))
 }
 
+fn interleaved(samples: &[u8], stride: usize, width: usize) -> Vec<u8> {
+    (0..stride).step_by(width).flat_map(|offset| samples.chunks_exact(stride).flat_map(move |plane| plane[offset..offset + width].iter().copied())).collect()
+}
+
 // --- [EMBEDDING]
 
 #[must_use]
-pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> (u32, u32) {
+pub(super) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> (u32, u32) {
     let (width, height) = match raster {
         Raster::Encoded { image, .. } => image.size(),
         Raster::Frame(frame) => frame.size,
@@ -155,17 +175,17 @@ pub(crate) fn target(raster: &Raster, placed: Size, cap: Option<Resolution>) -> 
     })
 }
 
-pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut Resizer) -> Result<Image, PdfError> {
-    fn encoded(bytes: Vec<u8>) -> Data {
-        #[cfg(target_endian = "little")]
-        let bytes = {
-            let mut payload = bytes;
-            payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
-            payload
-        };
-        Data::from(bytes)
-    }
+fn big_endian(bytes: Vec<u8>) -> Vec<u8> {
+    #[cfg(target_endian = "little")]
+    let bytes = {
+        let mut payload = bytes;
+        payload.as_chunks_mut::<2>().0.iter_mut().for_each(|pair| pair.reverse());
+        payload
+    };
+    bytes
+}
 
+pub(super) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut Resizer) -> Result<Image, PdfError> {
     let mut rgba = |source: &RgbaImage| {
         let pixels = match source.dimensions() {
             dimensions if dimensions == (across, down) => source.as_raw().clone(),
@@ -200,7 +220,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                     BitsPerComponent::Eight => scaled(byte, channel.as_ref()).map(Data::from),
                     BitsPerComponent::Sixteen => {
                         let samples = channel.as_ref().as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect::<Vec<_>>();
-                        scaled(word, bytemuck::cast_slice(&samples)).map(encoded)
+                        scaled(word, bytemuck::cast_slice(&samples)).map(big_endian).map(Data::from)
                     }
                 }
             };

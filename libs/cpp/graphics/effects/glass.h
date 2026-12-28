@@ -186,10 +186,12 @@ struct Glass_ray {
     }
 };
 
+constexpr constant uint glass_ink_count = uint(shader_glass_ink_shadow) + 1U;
+
 struct Glass {
     shader_glass held;
     Illumination illumination;
-    metal::array<float4, 4> inks;
+    metal::array<float4, glass_ink_count> inks;
 
     template <typename Content>
     [[gnu::always_inline]] auto operator()(const Glass_form form, const float2 position, const float pixel, const Content content) const -> Lit_matter {

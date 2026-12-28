@@ -39,25 +39,24 @@ internal import MemberwiseInit
         switch query?.trimmingCharacters(in: .whitespacesAndNewlines) {
         case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
         case let text?:
+            let message = "\(refusal) matching \(text)"
             let matcher = SearchMatcher(text, locale: locale)
             let spelled = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
             let nearest = spelled.isEmpty ? misspellings(of: text.lowercased()) : spelled
             return switch (nearest.count, candidates.count) {
-            case (_, 0): "\(refusal) matching \(text)"
-            case (1..., _): "\(refusal) matching \(text), nearest: \(listed(nearest, limit: nearestLimit))"
-            case (_, let count) where count <= nearestLimit: "\(refusal) matching \(text), candidates: \(listed(candidates, limit: candidateLimit))"
-            case (_, let count): "\(refusal) matching \(text), none of \(count) candidates is near"
+            case (_, 0): message
+            case (1..., _): "\(message), nearest: \(listed(nearest, limit: nearestLimit))"
+            case (_, let count) where count <= nearestLimit: "\(message), candidates: \(listed(candidates, limit: candidateLimit))"
+            case (_, let count): "\(message), none of \(count) candidates is near"
             }
         }
     }
 
     private func misspellings(of text: String) -> [String] {
-        let limit = text.count / 2
-        let near = candidates.compactMap { name -> (name: String, edits: Int)? in
-            let edits = abs(name.count - text.count) > limit ? limit + 1 : text.difference(from: name.lowercased()).count
-            return edits <= limit ? (name, edits) : nil
-        }
-        return near.sorted { left, right in left.edits < right.edits }.map(\.name)
+        let count = text.count
+        let limit = count / 2
+        let near = candidates.lazy.filter { abs($0.count - count) <= limit }.map { (name: $0, edits: text.difference(from: $0.lowercased()).count) }
+        return near.filter { $0.edits <= limit }.sorted { left, right in left.edits < right.edits }.map(\.name)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
@@ -73,7 +72,7 @@ internal import MemberwiseInit
     public static func single<Match>(_ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {
         switch (matches.first, matches.count) {
         case (.some(let match), 1): .success(match)
-        case (.none, _): .failure(Self(subject: subject, reason: .missing, query: query, candidates: candidates()))
+        case (.none, _): .failure(Self(subject: subject, query: query, candidates: candidates()))
         case (.some, _): .failure(Self(subject: subject, reason: .ambiguous, query: query, candidates: matches.map(named)))
         }
     }

@@ -19,7 +19,9 @@ public import Rendering
         public let cases: OrderedDictionary<String, Int64>
         public let isColor: Bool
 
-        var bytes: Range<Int> { offset..<(offset + lanes * Int(material_scalar_size(scalar))) }
+        func byteOffset(of lane: Int) -> Int { offset + lane * Int(material_scalar_size(scalar)) }
+
+        func containsColor(at byte: Int) -> Bool { isColor && (offset..<byteOffset(of: min(lanes, SIMD3<Float>.scalarCount))).contains(byte) }
     }
 
     public struct Preset: Sendable {
@@ -102,7 +104,7 @@ public import Rendering
         parts = unsafe Self.listed { records in unsafe runtime.library_parts_read(handle, records) }
         var listed: UnsafePointer<material_channel>?
         let count = unsafe runtime.library_channels_read(handle, &listed)
-        channels = unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: listed, count: count).map { record in unsafe (String(cString: record.name), Channel(record)) })
+        channels = unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: listed, count: count).lazy.map(Channel.init).map { channel in (channel.name, channel) })
         unsafe self.handle = handle
     }
 
@@ -116,7 +118,7 @@ public import Rendering
     private static func listed(_ read: (UnsafeMutablePointer<UnsafePointer<material_stage>?>) -> Int) -> [String: Stage] {
         var records: UnsafePointer<material_stage>?
         let count = unsafe read(&records)
-        return unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).map { record in unsafe (String(cString: record.name), Stage(record)) })
+        return unsafe Dictionary(uniqueKeysWithValues: UnsafeBufferPointer(start: records, count: count).lazy.map(Stage.init).map { stage in (stage.name, stage) })
     }
 
     public var usage: material_usage { withExtendedLifetime(self) { unsafe runtime.library_usage_read(handle) } }
@@ -164,9 +166,8 @@ extension MaterialLibrary.Stage {
                 )
             })
         parameters = unsafe Dictionary(
-            uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameter_count).map { control in
-                unsafe (String(cString: control.path), MaterialLibrary.Parameter(control))
-            })
+            uniqueKeysWithValues: UnsafeBufferPointer(start: record.parameters, count: record.parameter_count).lazy.map(MaterialLibrary.Parameter.init).map { parameter in (parameter.path, parameter) }
+        )
         parts = unsafe Dictionary(
             uniqueKeysWithValues: UnsafeBufferPointer(start: record.members, count: record.member_count).map { member in
                 unsafe (String(cString: member.path), (part: String(cString: member.part), offset: Int(member.offset)))
@@ -191,14 +192,16 @@ extension MaterialLibrary.Channel {
 @safe final class Arena {
     private var held = unsafe [UnsafeMutableRawBufferPointer]()
 
-    @unsafe func copy<Elements: Collection>(_ elements: Elements) -> UnsafePointer<Elements.Element> where Elements.Element: BitwiseCopyable {
+    @unsafe func copy<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value> {
         let capacity = max(elements.count, 1)
-        let first = UnsafeMutablePointer<Elements.Element>.allocate(capacity: capacity)
+        let first = UnsafeMutablePointer<Value>.allocate(capacity: capacity)
         let stored = unsafe UnsafeMutableBufferPointer(start: first, count: capacity)
         _ = unsafe stored.initialize(fromContentsOf: elements)
         unsafe held.append(UnsafeMutableRawBufferPointer(stored))
         return unsafe UnsafePointer(first)
     }
+
+    @unsafe func buffer<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
 
     @unsafe func stored<Value: BitwiseCopyable>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
 
@@ -210,12 +213,15 @@ extension material_interface {
         var error: material_error?
         defer { unsafe error_destroy(error) }
         let status = unsafe call(&error)
+        var failure: NSError {
+            let (text, spot) = unsafe (String(cString: error_message_read(error)), String(cString: error_place_read(error)))
+            let details: [String: String?] = [NSLocalizedDescriptionKey: text, NSLocalizedFailureReasonErrorKey: spot.isEmpty ? nil : spot]
+            return NSError(domain: "Materials", code: Int(status.rawValue), userInfo: details.compactMapValues(\.self))
+        }
         switch status {
         case .done: ()
-        default:
-            let (text, spot) = unsafe (String(cString: error_message_read(error)), String(cString: error_place_read(error)))
-            let details = [NSLocalizedDescriptionKey: text].merging(spot.isEmpty ? [:] : [NSLocalizedFailureReasonErrorKey: spot]) { stated, _ in stated }
-            throw .renderFailed(NSError(domain: "Materials", code: Int(status.rawValue), userInfo: details))
+        case .stalled: throw .renderStalled(failure)
+        default: throw .renderFailed(failure)
         }
     }
 

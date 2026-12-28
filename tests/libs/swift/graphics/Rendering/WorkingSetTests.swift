@@ -12,7 +12,7 @@ private final class Memory: NSObject, MTLAllocation, Sendable {
     init(_ size: Int) { allocatedSize = size }
 }
 
-extension [any MTLAllocation] { fileprivate func holds(_ expected: Memory...) -> Bool { count == expected.count && zip(self, expected).allSatisfy { first, second in first === second } } }
+extension [any MTLAllocation] { fileprivate func holds(_ expected: Memory...) -> Bool { elementsEqual(expected) { allocation, memory in allocation === memory } } }
 
 extension WorkingSet.Change { fileprivate var balance: SIMD2<Int> { SIMD2(persistent.added.count - persistent.removed.count, transient.added.count - transient.removed.count) } }
 

@@ -12,7 +12,7 @@ struct SurfaceRetention: Sendable {
     private enum Phase: Equatable, Sendable {
         case empty
         case held
-        case leaving
+        case leaving(Duration)
         case rested
     }
 
@@ -24,27 +24,29 @@ struct SurfaceRetention: Sendable {
         case (.empty, true, true, _), (.rested, true, true, _):
             phase = .held
             return [.cancelWait, .mount]
-        case (.leaving, true, true, _):
+        case (.leaving, true, true, _), (.leaving, true, false, nil):
             phase = .held
             return [.cancelWait]
-        case (.held, true, false, let rest?):
-            (phase, waits) = (.leaving, waits + 1)
-            return [.wait(rest, id: waits)]
+        case (.leaving(let pending), true, false, let rest?) where pending == rest: return []
+        case (.held, true, false, let rest?), (.leaving, true, false, let rest?):
+            let cancel: [Step] = phase == .held ? [] : [.cancelWait]
+            (phase, waits) = (.leaving(rest), waits + 1)
+            return cancel + [.wait(rest, id: waits)]
         case (.held, false, _, _), (.leaving, false, _, _), (.rested, false, _, _):
             phase = .empty
             return [.cancelWait, .release]
-        case (.empty, _, _, _), (.held, true, _, _), (.leaving, true, false, _), (.rested, true, false, _): return []
+        case (.empty, _, _, _), (.held, true, _, _), (.rested, true, false, _): return []
         }
     }
 
     mutating func clear() { phase = .empty }
 
     mutating func endWait(_ id: Int, isMemoryShort: Bool) -> [Step] {
-        switch (phase, isMemoryShort) {
-        case (.leaving, false) where id == waits:
+        switch (phase, isMemoryShort, waits) {
+        case (.leaving, false, id):
             phase = .rested
             return [.releaseDrawables]
-        case (.leaving, true) where id == waits, (.rested, true) where id == waits:
+        case (.leaving, true, id), (.rested, true, id):
             phase = .empty
             return [.release]
         default: return []

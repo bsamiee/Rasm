@@ -44,8 +44,11 @@ private struct RGBByteLayout {
 extension CGSize {
     package func fittedPixels(longestSide: Int) throws(RenderingError) -> (width: Int, height: Int) {
         try RenderingError.require(longestSide > 0 && width > 0 && height > 0 && width.isFinite && height.isFinite, .parameters)
-        let scale = min(1, CGFloat(longestSide) / max(width, height))
-        return switch (Int(exactly: (width * scale).rounded()), Int(exactly: (height * scale).rounded())) {
+        return try scaledPixels(by: min(1, CGFloat(longestSide) / max(width, height)))
+    }
+
+    func scaledPixels(by scale: CGFloat) throws(RenderingError) -> (width: Int, height: Int) {
+        switch (Int(exactly: (width * scale).rounded()), Int(exactly: (height * scale).rounded())) {
         case (let w?, let h?): (max(1, w), max(1, h))
         default: throw .unmet(.region)
         }
@@ -66,11 +69,11 @@ extension CIImage {
 
 extension CGImage {
     private func withPixelBytes<Value>(_ body: (RawSpan) -> Value?) -> Value? {
-        let (rowBytes, rowOverflow) = width.multipliedReportingOverflow(by: MemoryLayout<UInt32>.stride)
-        let (priorRowsBytes, priorOverflow) = (height - 1).multipliedReportingOverflow(by: bytesPerRow)
-        let (required, totalOverflow) = priorRowsBytes.addingReportingOverflow(rowBytes)
-        let bytes = !rowOverflow && !priorOverflow && !totalOverflow && bytesPerRow >= rowBytes && utType == nil ? dataProvider?.data : nil
-        return (bytes as Data?).flatMap { pixels in pixels.count >= required ? body(pixels.bytes) : nil }
+        let rowBytes = Int128(width) * Int128(MemoryLayout<UInt32>.stride)
+        switch Int(exactly: Int128(height - 1) * Int128(bytesPerRow) + rowBytes) {
+        case let required? where bytesPerRow >= rowBytes && utType == nil: return (dataProvider?.data as Data?).flatMap { pixels in pixels.count >= required ? body(pixels.bytes) : nil }
+        default: return nil
+        }
     }
 
     // --- [SCALING]
@@ -137,22 +140,18 @@ extension CGImage {
                             case ..<lanes:
                                 return (0..<width).contains { column in
                                     let offset = column &* MemoryLayout<UInt32>.stride
-                                    let a = unsafe before.unsafeLoadUnaligned(fromUncheckedByteOffset: startA &+ offset, as: UInt32.self)
-                                    let b = unsafe reference.unsafeLoadUnaligned(fromUncheckedByteOffset: startB &+ offset, as: UInt32.self)
-                                    let c = unsafe current.unsafeLoadUnaligned(fromUncheckedByteOffset: startC &+ offset, as: UInt32.self)
+                                    let a = before.load(fromByteOffset: startA &+ offset, as: UInt32.self)
+                                    let b = reference.load(fromByteOffset: startB &+ offset, as: UInt32.self)
+                                    let c = current.load(fromByteOffset: startC &+ offset, as: UInt32.self)
                                     return (b ^ c) & layout.comparisonMask != 0 && (a ^ b) & layout.comparisonMask == 0
                                 }
                             default:
                                 return stride(from: 0, to: width, by: lanes).contains { column in
                                     let offset = min(column, width - lanes) &* MemoryLayout<UInt32>.stride
-                                    let b = unsafe reference.unsafeLoadUnaligned(fromUncheckedByteOffset: startB &+ offset, as: SIMD8<UInt32>.self)
-                                    let c = unsafe current.unsafeLoadUnaligned(fromUncheckedByteOffset: startC &+ offset, as: SIMD8<UInt32>.self)
+                                    let b = reference.load(fromByteOffset: startB &+ offset, as: SIMD8<UInt32>.self)
+                                    let c = current.load(fromByteOffset: startC &+ offset, as: SIMD8<UInt32>.self)
                                     let changed = ((b ^ c) & vectorMask) .!= .zero
-                                    return any(changed)
-                                        && {
-                                            let a = unsafe before.unsafeLoadUnaligned(fromUncheckedByteOffset: startA &+ offset, as: SIMD8<UInt32>.self)
-                                            return any(changed .& (((a ^ b) & vectorMask) .== .zero))
-                                        }()
+                                    return any(changed) && any(changed .& (((before.load(fromByteOffset: startA &+ offset, as: SIMD8<UInt32>.self) ^ b) & vectorMask) .== .zero))
                                 }
                             }
                         }
@@ -204,15 +203,12 @@ extension CGImage {
                                 let columns = Int(region.width)
                                 let firstByte = Int(region.minX) &* 4
                                 let rows = (height - Int(region.maxY))..<(height - Int(region.minY))
+                                let values = unsafe UnsafeBufferPointer(start: outputs, count: columns)
                                 let extrema = rows.reduce((low: Float.infinity, high: -Float.infinity)) { extrema, row in
                                     let input = unsafe bytes + (row &* bytesPerRow &+ firstByte)
                                     unsafe vDSP_vfltu8(input, 1, floats, 1, vDSP_Length(columns &* 4))
                                     unsafe vDSP_desamp(floats, 4, coefficients, outputs, vDSP_Length(columns), 4)
-                                    var low: Float = 0
-                                    var high: Float = 0
-                                    unsafe vDSP_minv(outputs, 1, &low, vDSP_Length(columns))
-                                    unsafe vDSP_maxv(outputs, 1, &high, vDSP_Length(columns))
-                                    return (min(extrema.low, low), max(extrema.high, high))
+                                    return unsafe (min(extrema.low, vDSP.minimum(values)), max(extrema.high, vDSP.maximum(values)))
                                 }
                                 return extrema.high - extrema.low
                             default: return 0

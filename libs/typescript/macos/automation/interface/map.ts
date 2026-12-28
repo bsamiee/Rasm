@@ -1,5 +1,6 @@
 import { Array, Data, DateTime, Equal, Filter, Function, HashMap, Number, Optic, Option, Order, Predicate, Record, RegExp, Result, Schema, String, Struct } from 'effect';
 import { Action } from '#/action';
+import { AutomationError } from '#/errors';
 import { InterfaceDescription } from '#/interface/description';
 import { InterfaceElement } from '#/interface/element';
 import { InterfaceSnapshot } from '#/interface/snapshot';
@@ -55,7 +56,7 @@ const Application = Schema.Struct({
     cursors: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Natural))),
 });
 
-const Proof = Schema.Struct({ address: Opener, from: StartingRoute, outcome: Action.Outcome.fields.outcomes.value });
+const Proof = Schema.Struct({ address: Opener, outcome: Action.Outcome.fields.outcomes.value });
 
 type Stats = typeof Stats.Type;
 type Entry = typeof Entry.Type;
@@ -281,32 +282,26 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
         ];
     }
 
-    recordRoute({ address, from, outcome }: typeof Proof.Type): InterfaceMap {
+    recordRoute({ address, outcome }: typeof Proof.Type): InterfaceMap {
         const build = this.#build;
         const path = controlAt(address).key('route');
+        const attempt = Result.getSuccess(outcome).pipe(
+            Option.map(({ proof, route, tried }) => ({
+                passed: Option.liftPredicate(route?._tag, isStartingRoute).pipe(Option.filter(() => isProven(proof))),
+                failed: tried.filter(({ failure }) => !isUncertain(failure)).map(Struct.get('route')),
+            })),
+            Option.filter(({ passed, failed }) => Option.isSome(passed) || Array.isReadonlyArrayNonEmpty(failed)),
+        );
         return Option.match(
-            Option.all({
-                attempt: Result.match(outcome, {
-                    onSuccess: ({ proof, route, tried }) =>
-                        Option.map(Option.liftPredicate(proof, isProven), () => ({
-                            passed: Option.liftPredicate(route?._tag ?? 'accessibility', isStartingRoute).pipe(
-                                Option.getOrElse(() => from),
-                                Option.some,
-                            ),
-                            failed: tried.map(Struct.get('route')),
-                        })),
-                    onFailure: () => Option.some({ passed: Option.none<typeof StartingRoute.Type>(), failed: Array.drop(Action.RouteKind.literals, Action.RouteKind.literals.indexOf(from)) }),
-                }),
-                route: Option.getSuccess(path.getResult(this.containers)),
-            }),
+            Option.all({ attempt, route: Option.getSuccess(path.getResult(this.containers)) }),
             {
                 onNone: () => this,
                 onSome: ({ attempt: { passed, failed }, route }) => {
-                    const prior = route.pipe(
-                        Option.filter((proven) => Equal.equals(proven.build, build)),
-                        Option.match({ onNone: Array.empty, onSome: Struct.get('failed') }),
-                    );
-                    return new InterfaceMap({ application: this.application, containers: path.replace(Option.some({ build, passed, failed: Array.difference(Array.union(prior, failed), Option.toArray(passed)) }), this.containers) });
+                    const prior = Option.filter(route, (proven) => Equal.equals(proven.build, build));
+                    const remembered = Option.flatMap(prior, Struct.get('passed')).pipe(Option.filter((previous) => !failed.includes(previous)));
+                    const best = Option.orElse(passed, () => remembered);
+                    const failures = Array.union(Option.match(prior, { onNone: Array.empty, onSome: Struct.get('failed') }), failed);
+                    return new InterfaceMap({ application: this.application, containers: path.replace(Option.some({ build, passed: best, failed: Array.difference(failures, Option.toArray(best)) }), this.containers) });
                 },
             },
         );
@@ -335,6 +330,7 @@ class InterfaceMap extends Data.Class<{ readonly application: typeof Application
 
 const isStartingRoute = Schema.is(StartingRoute);
 const isProven = Schema.is(Action.StepOutcome.fields.proof.pick(['accepted', 'change', 'value', 'scrollLimit']));
+const isUncertain = AutomationError.hasReason('atCapacity', 'cancelled', 'circuitOpen', 'deadlineExpired', 'ended', 'pastReplyDeadline', 'unanswered', 'unansweredMayHaveRun', 'unresponsive');
 const isStoredKind = Schema.is(StoredKind);
 const subjectOf = Condition.matchOrElse({ value: (condition): readonly string[] => [condition._tag, condition.at] }, ({ _tag }) => [_tag]);
 const isSameShape = Schema.toEquivalence(InterfaceSnapshot.fields.controls.value.mapFields(Struct.omit(['label', 'options', 'opens'])));

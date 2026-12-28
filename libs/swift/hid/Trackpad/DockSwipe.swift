@@ -22,7 +22,7 @@ public import Pointer
 
     public static let eventType = CGEventType(rawValue: 30)
     private static let hidType: Int64 = 23
-    private static let phases: [Int64: GesturePhase] = [1: .began, 2: .changed, 4: .ended, 8: .cancelled]
+    private static let phases: [CGGesturePhase: GesturePhase] = [.began: .began, .changed: .changed, .ended: .ended, .cancelled: .cancelled]
 
     public let senderID: UInt64
     public let motion: Motion
@@ -32,7 +32,8 @@ public import Pointer
 
     init?(_ event: CGEvent, senderID: @autoclosure () -> UInt64?) {
         let isHardwareSwipe = event.type == Self.eventType && Field.hidType.value(in: event) == Self.hidType && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
-        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), Field.phase.value(in: event).flatMap { phase in Self.phases[phase] }) {
+        let phase = Field.phase.value(in: event).flatMap(UInt32.init(exactly:)).flatMap(CGGesturePhase.init(rawValue:))
+        switch (isHardwareSwipe ? senderID() : nil, Field.motion.value(in: event).flatMap(Motion.init(rawValue:)), phase.flatMap { Self.phases[$0] }) {
         case (let sender?, let motion?, let phase?) where sender != 0: self.init(senderID: sender, motion: motion, phase: phase)
         default: return nil
         }

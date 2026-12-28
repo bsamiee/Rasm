@@ -11,9 +11,6 @@ repository.workspace = true
 publish              = false
 description          = "PDF documents authored, edited, read, signed, validated, and soft-proofed"
 
-[package.metadata.cargo-shear]
-ignored = ["rsa"] # Enables the `pkcs1v15` feature `pdf_oxide` signs through, no source names it
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
@@ -22,54 +19,79 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+geospatial  = ["dep:geo-types", "dep:nalgebra", "dep:rasm-site", "dep:serde", "dep:serde_json", "dep:serde_path_to_error"]
+ocr         = ["pdf_oxide/ocr-tract", "dep:pdf-writer", "dep:unicode-bidi"]
+office      = ["pdf_oxide/office", "dep:office_oxide"]
+separations = ["pdf_oxide/rendering"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-stacksafe            = { workspace = true }
-nonempty-collections = { workspace = true, public = true }
-thiserror            = { workspace = true }
-validated            = { workspace = true }
-derive-where         = { workspace = true }
-derive_more          = { workspace = true }
-strum                = { workspace = true, public = true }
-enum-map             = { workspace = true }
-indexmap             = { workspace = true }
-itertools            = { workspace = true }
-smallvec             = { workspace = true }
-rasn                 = { workspace = true, public = true }
-rasn-cms             = { workspace = true, public = true }
-strict-num           = { workspace = true }
-typed_floats         = { workspace = true, public = true }
-jiff                 = { workspace = true, public = true }
-xot                  = { workspace = true, public = true }
-secrecy              = { workspace = true, public = true }
-rand                 = { workspace = true }
-rand_core            = { workspace = true, public = true }
-reqwest              = { workspace = true, public = true }
-url                  = { workspace = true, public = true }
-bytemuck             = { workspace = true }
-uom                  = { workspace = true, public = true }
-color                = { workspace = true, public = true }
-moxcms               = { workspace = true, public = true }
-fast_image_resize    = { workspace = true, public = true }
-image                = { workspace = true, public = true }
-image-compare        = { workspace = true, public = true }
-tiff                 = { workspace = true, public = true }
-fontdb               = { workspace = true, public = true }
-kurbo                = { workspace = true, public = true }
-linesweeper          = { workspace = true }
-usvg                 = { workspace = true, public = true }
-vello_common         = { workspace = true }
-hayro                = { workspace = true, public = true }
-hayro-interpret      = { workspace = true, public = true }
-hayro-svg            = { workspace = true }
-hayro-syntax         = { workspace = true, public = true }
-krilla               = { workspace = true, public = true }
-krilla-svg           = { workspace = true }
-lopdf                = { workspace = true, public = true }
-pdf_oxide            = { workspace = true, public = true }
-rsa                  = { workspace = true }
-rasm-drawing         = { workspace = true, public = true }
+stacksafe                  = { workspace = true }
+nonempty-collections       = { workspace = true, public = true }
+thiserror                  = { workspace = true }
+validated                  = { workspace = true }
+derive-where               = { workspace = true }
+derive_more                = { workspace = true }
+strum                      = { workspace = true, public = true }
+enum-map                   = { workspace = true }
+indexmap                   = { workspace = true }
+itertools                  = { workspace = true }
+smallvec                   = { workspace = true }
+unicase                    = { workspace = true }
+unicode-bidi               = { workspace = true, optional = true }
+unicode-normalization      = { workspace = true }
+unicode-segmentation       = { workspace = true }
+rasn                       = { workspace = true, public = true }
+rasn-cms                   = { workspace = true, public = true }
+strict-num                 = { workspace = true, public = true }
+typed_floats               = { workspace = true, public = true }
+jiff                       = { workspace = true, public = true }
+xot                        = { workspace = true, public = true }
+xmp-writer                 = { workspace = true, public = true }
+xmlparser                  = { workspace = true }
+office_oxide               = { workspace = true, optional = true, public = true }
+secrecy                    = { workspace = true, public = true }
+reqwest                    = { workspace = true, public = true }
+url                        = { workspace = true, public = true }
+bytemuck                   = { workspace = true }
+uom                        = { workspace = true, public = true }
+color                      = { workspace = true, public = true }
+moxcms                     = { workspace = true, public = true }
+fast_image_resize          = { workspace = true, public = true }
+image                      = { workspace = true, public = true }
+pixel-diff                 = { workspace = true, public = true }
+tiff                       = { workspace = true, public = true }
+fontdb                     = { workspace = true, public = true, features = ["fs"] }
+linebender_resource_handle = { workspace = true }
+parlance                   = { workspace = true }
+kurbo                      = { workspace = true, public = true }
+geo-types                  = { workspace = true, public = true, optional = true }
+nalgebra                   = { workspace = true, optional = true }
+rasm-site                  = { workspace = true, public = true, optional = true }
+rstar                      = { workspace = true }
+serde                      = { workspace = true, optional = true }
+serde_json                 = { workspace = true, optional = true, public = true }
+serde_path_to_error        = { workspace = true, optional = true, public = true }
+xxhash-rust                = { workspace = true }
+similar                    = { workspace = true, public = true }
+linesweeper                = { workspace = true }
+usvg                       = { workspace = true, public = true }
+vello_common               = { workspace = true }
+hayro                      = { workspace = true, public = true }
+hayro-interpret            = { workspace = true, public = true }
+hayro-svg                  = { workspace = true }
+hayro-syntax               = { workspace = true, public = true }
+krilla                     = { workspace = true, public = true }
+krilla-svg                 = { workspace = true }
+lopdf                      = { workspace = true, public = true }
+pdf-writer                 = { workspace = true, optional = true }
+pdf_oxide                  = { workspace = true, public = true, features = ["legacy-crypto"] }
+rasm-drafting              = { workspace = true, public = true }
+rasm-drawing               = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

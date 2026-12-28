@@ -57,12 +57,14 @@ extension ResolvedPalette {
 
     func ground(of token: ColorToken) -> PerceptualColor { color(of: token.ground, on: self[.canvas]).composited(over: self[.canvas].withAlpha(1)) }
 
+    func requirement(of token: ColorToken) -> Contrast? { token.requirement?.promoted(for: promotion.preference, through: promotion.levels) }
+
     private func drawn(_ token: ColorToken) -> (color: PerceptualColor, adjustment: Adjustment?) {
         Self.tokens.value(forKey: Request(revision: revision, token: token)) {
             let ground = self.ground(of: token)
             let preferred = tokenOverrides[token.name] ?? color(of: token.source, on: ground)
-            let adjustment = token.requirement.map { requirement in
-                let (authored, required) = (preferred.composited(over: ground), requirement.promoted(for: Contrast.Preference(appearance.contrast)))
+            let adjustment = requirement(of: token).map { required in
+                let authored = preferred.composited(over: ground)
                 return Adjustment(authored: authored, solution: authored.withContrast(required, against: [ground]), requirement: required)
             }
             return (adjustment?.solution.color ?? preferred, adjustment)

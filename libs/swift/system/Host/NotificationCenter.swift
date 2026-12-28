@@ -9,7 +9,7 @@ extension AsyncStream where Element: Sendable {
     ) { self.init(bufferingPolicy: bufferingPolicy) { continuation in continuation.hold(observe { message in continuation.yield(read(message)) }) } }
 }
 
-extension AsyncStream.Continuation { fileprivate func hold(_ token: NotificationCenter.ObservationToken) { onTermination = { _ in withExtendedLifetime(token) {} } } }
+extension AsyncStream.Continuation { fileprivate func hold(_ token: NotificationCenter.ObservationToken) { onTermination = { _ in extendLifetime(token) } } }
 
 extension NotificationCenter {
     public func signals<Identifier: MessageIdentifier, Message: MainActorMessage>(of subject: Message.Subject.Type, for identifier: Identifier) -> AsyncStream<Void>

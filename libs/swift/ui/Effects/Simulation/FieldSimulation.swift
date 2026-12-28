@@ -124,6 +124,8 @@ public enum FieldSimulation: Sendable {
 
     public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try destination.requireExtent(of: [source])
+        let limit = Int(liquify_most_strokes)
+        try RenderingError.require(strokes.count <= limit, .capacity(strokes.count, limit: limit))
         try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
         let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let (held, displaced) = graph.exchange(field.exchange)

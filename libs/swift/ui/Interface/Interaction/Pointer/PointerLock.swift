@@ -8,7 +8,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
+public enum PointerLockReleaseReason: Hashable, Sendable {
     case userAction
     case escapeKey
     case commandModifier
@@ -25,14 +25,10 @@ public enum PointerLockReleaseReason: Equatable, Hashable, Sendable {
 }
 
 struct PointerLockDriver: Sendable {
-    static let system: Self = {
-        var driver = Self(associateCursor: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }, hideCursor: { NSCursor.hide() }, unhideCursor: { NSCursor.unhide() })
-        driver.usesSystemCursor = true
-        return driver
-    }()
+    @MainActor static let system = Self(
+        associateCursor: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) }, hideCursor: { NSCursor.hide() }, unhideCursor: { NSCursor.unhide() }, coordinator: .shared)
 
-    fileprivate var usesSystemCursor = false
-
+    let coordinator: PointerCaptureCoordinator?
     let events: PointerEventSource
     let associateCursor: @MainActor @Sendable (Bool) -> CGError
     let hideCursor: @MainActor @Sendable () -> Void
@@ -44,8 +40,9 @@ struct PointerLockDriver: Sendable {
     init(
         events: PointerEventSource = .appKit, associateCursor: @escaping @MainActor @Sendable (Bool) -> CGError, hideCursor: @escaping @MainActor @Sendable () -> Void,
         unhideCursor: @escaping @MainActor @Sendable () -> Void, readDelta: (@MainActor @Sendable () -> (x: Int32, y: Int32))? = nil, isSessionAvailable: (@MainActor @Sendable () -> Bool)? = nil,
-        sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)? = nil
+        sessionAvailabilityChanges: (@Sendable () throws(DesktopError) -> any AsyncSequence<Bool, Never> & Sendable)? = nil, coordinator: PointerCaptureCoordinator? = nil
     ) {
+        self.coordinator = coordinator
         self.events = events
         self.associateCursor = associateCursor
         self.hideCursor = hideCursor
@@ -64,18 +61,14 @@ struct PointerLockDriver: Sendable {
 @MainActor final class PointerCaptureCoordinator {
     static let shared = PointerCaptureCoordinator()
 
-    private(set) weak var activeOwner: PointerLock?
-
-    init() {}
-
-    func canAcquire(by owner: PointerLock) -> Bool { activeOwner == nil || activeOwner === owner }
+    private weak var activeOwner: PointerLock?
 
     func claim(_ owner: PointerLock) -> Bool {
-        switch canAcquire(by: owner) ? Optional(owner) : nil {
-        case let claimant?:
-            activeOwner = claimant
+        switch activeOwner {
+        case nil:
+            activeOwner = owner
             return true
-        case nil: return false
+        case .some: return false
         }
     }
 
@@ -133,15 +126,11 @@ struct PointerLockDriver: Sendable {
     public private(set) var lastReleaseReason: PointerLockReleaseReason?
 
     @ObservationIgnored private let driver: PointerLockDriver
-    @ObservationIgnored private let coordinator: PointerCaptureCoordinator?
     private var session: Session?
 
     public convenience init() { self.init(driver: .system) }
 
-    init(driver: PointerLockDriver) {
-        self.driver = driver
-        coordinator = driver.usesSystemCursor ? .shared : nil
-    }
+    init(driver: PointerLockDriver) { self.driver = driver }
 
     isolated deinit { teardown(reason: nil) }
 
@@ -168,7 +157,7 @@ struct PointerLockDriver: Sendable {
             case (false, .some, _) where attachedWindow == nil || targetWindow !== attachedWindow: .viewDetached
             case (false, _, _) where !driver.isSessionAvailable(): .sessionUnavailable
             case (false, _, let target?) where !target.isVisible || !target.occlusionState.contains(.visible) || !target.isOnActiveSpace: .occluded
-            case (false, _, _) where isLocked || coordinator?.canAcquire(by: self) == false: .cursorInUse
+            case (false, _, _) where isLocked || driver.coordinator?.claim(self) == false: .cursorInUse
             default: nil
             }
 
@@ -176,10 +165,10 @@ struct PointerLockDriver: Sendable {
         case let reason?: return fail(reason)
         case nil:
             let observed = Result { () throws(DesktopError) in try driver.sessionAvailabilityChanges?() }
+            let failure: PointerLockReleaseReason
             switch observed.map({ availability in (availability, driver.associateCursor(false)) }) {
-            case .failure(let error): return fail(.sessionObservationFailed(error))
+            case .failure(let error): failure = .sessionObservationFailed(error)
             case .success((let availability, .success)):
-                _ = coordinator?.claim(self)
                 driver.hideCursor()
                 _ = driver.readDelta?()
                 let active = Session(view: view, window: targetWindow, onDelta: onDelta, onRelease: onRelease)
@@ -202,12 +191,14 @@ struct PointerLockDriver: Sendable {
                     }
                 }
                 return true
-            case .success((_, let error)): return fail(.associationFailed(error))
+            case .success((_, let error)): failure = .associationFailed(error)
             }
+            driver.coordinator?.release(self)
+            return fail(failure)
         }
     }
 
-    private func makeFramePacer(view: NSView?, window: NSWindow?, activity: RenderActivity, session: Session) -> FramePacer {
+    private func makeFramePacer(view: NSView?, window: NSWindow?, activity: RenderActivity, session: Session) -> FramePacer? {
         let pacer = FramePacer(activity: activity) { [weak self, weak session] tick in
             switch session {
             case let running? where self?.session === running: self?.stepFrame(tick)
@@ -215,13 +206,17 @@ struct PointerLockDriver: Sendable {
             }
         }
         switch view {
-        case let view?: pacer.attach(to: view)
+        case let view?:
+            pacer.attach(to: view)
+            return pacer
         case nil:
             let pointer = NSEvent.mouseLocation
             let screen = window?.screen ?? NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
-            screen.map { pacer.attach(to: $0) }
+            return screen.map { screen in
+                pacer.attach(to: screen)
+                return pacer
+            }
         }
-        return pacer
     }
 
     private func installMonitors(for window: NSWindow?, session active: Session) {
@@ -273,7 +268,7 @@ struct PointerLockDriver: Sendable {
             active.stop()
             let association = driver.associateCursor(true)
             driver.unhideCursor()
-            coordinator?.release(self)
+            driver.coordinator?.release(self)
             switch reason {
             case let reason?:
                 let resolved = association == .success ? reason : .associationFailed(association)

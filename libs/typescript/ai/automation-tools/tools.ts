@@ -16,7 +16,7 @@ import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
 import { LogFile } from '@rasm/telemetry/logs/file';
-import { Array, Context, Match, Option, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
+import { Array, Context, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,7 +25,7 @@ const DISJUNCTION = new Intl.ListFormat('en', { type: 'disjunction' });
 const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const REQUESTS = {
-    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters'] },
+    open: { by: 'action:"open"', reads: ['application', 'documents', 'arguments', 'environment', 'new', 'activate', 'openParameters', 'within'] },
     close: { by: 'action:"close"', reads: ['application', 'quitMode', 'wait'] },
     list: { by: 'action:"list" without application', reads: ['documents', 'installed'] },
     describe: { by: 'application alone', reads: ['application'] },
@@ -38,7 +38,7 @@ type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Interf
 // --- [INPUTS]
 
 const ElementTarget = Schema.Union([InterfaceElement.Ref, Schema.NonEmptyString]).annotate({ description: 'Reference number or label path (File > Export)' });
-const ActionTarget = Schema.Union([Action.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from an Accessibility hit test' });
+const ActionTarget = Schema.Union([InterfaceQuery.Target, Schema.NonEmptyString]).annotate({ description: 'Reference number, label path (File > Export), or session reference from inspect' });
 const Image = Schema.String.check(Schema.isUUID());
 const Space = Schema.optionalKey(Schema.Union([Schema.Literal('screen'), Image])).annotate({ description: 'Image ID from view or act, or screen for absolute screen points. Omit to use the last image of the whole window. Pixels of a rectangle or element need its image ID.' });
 const Sample = Schema.Array(Schema.Finite)
@@ -96,7 +96,7 @@ const Step = Schema.Union([
             action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
             to: Schema.optionalKey(
                 Schema.Union([InterfaceElement.Scalar, ...Record.values(Struct.evolve(Action.Copied.cases, { files: (files) => files.mapFields(Struct.assign({ urls: Schema.NonEmptyArray(FileLocation) })), image: (image) => image.mapFields(Struct.assign({ data: Schema.Uint8ArrayFromBase64 })) }))]),
-            ).annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]. On the clipboard reference it is copied: text, text with its HTML, files by path, or a picture in base64.' }),
+            ).annotate({ description: 'Value to set. Use { date: "ISO 8601 timestamp" } for a date, an option label for a choice or [[x, y], [width, height]] for a window frame. A clipboard reference copies text, styled HTML, files by path or a picture in base64.' }),
             range: fields.range.annotate({ description: 'Text selected, or replaced by to, as { location, length } or itself' }),
             from: fields.from.annotate({ description: 'First macOS route allowed for the action.' }),
         }),
@@ -111,19 +111,24 @@ const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Sch
 
 const ReportedPressure = DarwinHost.Pressure.mapFields(
     Struct.evolve({
-        memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
-        thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
-        loadAdvisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
+        memory: ({ schema }) => Schema.optionalKey(schema.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') }))),
+        thermal: ({ schema }) => omitDefault(schema, 'kOSThermalPressureLevelNominal', { decode: 'absent' }),
+        loadAdvisory: ({ schema }) => omitDefault(schema.pipe(Schema.decodeTo(Schema.toType(schema), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}, { decode: 'absent' }),
         lowPowerMode: (flag) => omitDefault(flag, false),
     }),
 );
-const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
+const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession).annotate({ description: 'Reported session restrictions. An omitted session gives no assurance of availability.' }), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
 const ShownImage = Capture.Image.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
 const encodeOnly = SchemaGetter.forbidden<never, unknown>(() => 'Tool results are written, never read');
 const Label = Schema.Union([Schema.String, InterfaceElement.cases.control.fields.label.schema]).pipe(Schema.decodeTo(Schema.toType(InterfaceElement.cases.control.fields.label.schema), { decode: encodeOnly, encode: SchemaGetter.transform((label) => (label.source === undefined ? label.text : label)) }));
 const flattenScalar = Match.type<typeof InterfaceElement.AttributeValue.Type>().pipe(
-    Match.tag('bool', 'integer', 'real', 'text', 'rect', ({ value }) => value),
+    Match.tag('bool', 'real', 'text', 'rect', 'unsigned', 'url', ({ value }) => value),
+    Match.tag('integer', ({ value }) => {
+        const number = Number(value);
+        return Number.isSafeInteger(number) ? number : value;
+    }),
+    Match.tag('date', ({ value }) => ({ date: value })),
     Match.orElse((value) => value),
 );
 const ShownValue = Schema.Union([InterfaceElement.Scalar, InterfaceElement.AttributeValue]).pipe(Schema.decodeTo(InterfaceElement.AttributeValue, { decode: encodeOnly, encode: SchemaGetter.transform(flattenScalar) }));
@@ -155,7 +160,7 @@ const parameters = (subjects: Schema.Literals<readonly (typeof ViewSubject.liter
     const objects = identified.some(isObject);
     const choices = DISJUNCTION.format(identified.map((each) => `of:"${each}"`));
     return Schema.Struct({
-        of: Schema.optionalKey(Schema.Union([subjects, ElementTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window number, reference number, label path, or rectangle [x, y, width, height]` })),
+        of: Schema.optionalKey(Schema.Union([subjects, ActionTarget, Rectangle]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${DISJUNCTION.format(identified)} by id, window number, inspect reference, label path, or rectangle [x, y, width, height]` })),
         in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
         space: Space,
         id: Schema.optionalKey(Schema.String.annotate({ description: identified.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
@@ -182,7 +187,7 @@ const applications = Tool.make('applications', {
     description: 'Lists running applications or describes one, opens one behind as target of later calls, or closes one or every one this handle opened',
     parameters: Schema.Struct({
         action: Schema.optionalKey(Schema.Literals(['list', 'open', 'close']).annotate({ description: 'list when absent' })),
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name, bundle identifier, bundle path, or instance a result printed, which open targets without launching' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name, bundle identifier, bundle path, or printed instance ID. An ID targets only that process. If it exited, open fails unless new is true.' })),
         installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Names every installed application' })),
         documents: Schema.optionalKey(Schema.Array(ApplicationCatalog.Location).annotate({ description: 'Absolute paths or URLs to open, in their default application where none is named; list shows openers' })),
         arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
@@ -190,6 +195,7 @@ const applications = Tool.make('applications', {
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Opens an instance beside running ones' })),
         activate: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Brings the application in front, which steps and views work without' })),
         openParameters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Finite, Schema.String])).annotate({ description: 'Open command parameters a described application lists' })),
+        within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for launch and document delivery' }))),
         quitMode: Schema.optionalKey(Instance.QuitMode.annotate({ description: 'Unsaved documents at close, asking when absent, forcing kills the process' })),
         wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds close waits before it answers with the application still running, 30000 when absent' }))),
     }).check(
@@ -204,7 +210,7 @@ const applications = Tool.make('applications', {
         target: Schema.optionalKey(Instance.fields.instance),
         applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
-        installation: Schema.optionalKey(ApplicationCatalog.Application),
+        installation: Schema.optionalKey(ApplicationCatalog.Application.mapFields(Struct.omit(['unreadable']))),
         openParameters: Schema.optionalKey(Installation.ScriptingDictionary.fields.command.value.fields.parameters),
         maps: omitDefault(Schema.Record(Schema.String, InterfaceMap.Coverage), {}, { decode: 'absent' }),
         instances: ListedInstance.pipe(Schema.Array, Schema.optionalKey),
@@ -230,27 +236,56 @@ const view = Tool.make('view', {
     }),
     ...toolOptions,
 }).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true)));
+const InspectParameters = Schema.Struct({
+    in: Schema.optionalKey(
+        Schema.Union([ActionTarget, InterfaceQuery.fields.root.schema.cases.window, InterfaceQuery.fields.root.schema.cases.focused]).annotate({
+            description: 'Use a session reference, focused root or window root for native inspection. Numbers and paths select controls or open a semantic container without inspection. With at, name the window by number, path or window root.',
+        }),
+    ),
+    at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
+    space: Space,
+    find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
+    kind: Schema.optionalKey(InterfaceElement.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
+    unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
+    from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
+    wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
+    query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
+        .annotate({ description: 'Select native elements within the root. Choose ordered descendants or application-provided search, then project attributes from the matches.' })
+        .pipe(Schema.optionalKey),
+    parameterized: InterfaceQuery.Parameterized.annotate({
+        description: 'Read one Accessibility attribute on the selected element. Discover names in inspection details. Text offsets and lengths count UTF-16 code units. For rangeForPosition, pass at inside the attribute in the same space as the optional hit test.',
+    }).pipe(Schema.optionalKey),
+    inspection: Schema.optionalKey(
+        InterfaceQuery.fields.inspection.schema.annotate({
+            description:
+                'Read a bounded Accessibility hierarchy. Use attributes for specific fields, [] for none or allAttributes in details for discovery. Set maxDepth to 0 for the root alone. To continue a root array or relationship, set its AX name and next zero-based index in arrayOffsets. Set xml to metadata for structure or unprotected for readable content.',
+        }),
+    ),
+});
+const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
+    input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
+const queryLocation = { ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) };
 const inspect = Tool.make('inspect', {
-    description: 'Reads or searches the target interface, or asks macOS which accessible element is at a point',
-    parameters: Schema.Struct({
-        in: Schema.optionalKey(ElementTarget.annotate({ description: 'Window for a point hit test. For an interface read, container or control read in full: menu items, a page of the rows of a collection, text runs, control actions.' })),
-        at: Schema.optionalKey(InterfaceElement.Point.annotate({ description: 'Point [x, y] to hit test. Access depends on what the application exposes through macOS Accessibility.' })),
-        space: Space,
-        find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
-        kind: Schema.optionalKey(InterfaceElement.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
-        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
-        from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
-        wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
-    }).check(
-        Schema.makeFilter(({ at, in: container, space, find, kind, unopened = false, from, wait }) =>
-            refusals({ ...Record.map({ find, kind, unopened: unopened || undefined, from, wait }, (value) => value !== undefined && at !== undefined && 'not taken with at'), ...(at === undefined && { space: space !== undefined && 'takes at', from: from !== undefined && container === undefined && 'takes in' }) }),
-        ),
+    description: 'Reads or searches the target interface, locates an element at a point, or inspects a bounded macOS Accessibility hierarchy',
+    parameters: InspectParameters.check(
+        Schema.makeFilter((input) => {
+            const { at, in: container, space, find, kind, unopened, from, wait, inspection, query, parameterized } = input;
+            const native = !isSemanticRead(input);
+            return refusals({
+                ...Record.map({ find, kind, unopened, wait }, (value) => native && value !== undefined && value !== false && 'requires a semantic read'),
+                in: at !== undefined && Predicate.isObjectKeyword(container) && !InterfaceQuery.fields.root.schema.guards.window(container) && 'use a window number, path or window root with at',
+                query: query !== undefined && (inspection !== undefined || parameterized !== undefined) && 'choose query, inspection or parameterized',
+                parameterized: parameterized !== undefined && inspection !== undefined && 'choose parameterized or inspection',
+                space: space !== undefined && at === undefined && !InterfaceQuery.Parameterized.guards.rangeForPosition(parameterized) && 'takes at or rangeForPosition',
+                from: from !== undefined && (native || container === undefined) && 'requires a collection reference or path',
+            });
+        }),
     ),
     success: Schema.Struct({
         tree,
-        hit: Schema.optionalKey(
-            InterfaceQuery.Results.mapFields((fields) => ({ ...fields, at: InterfaceElement.Point, window: Schema.optionalKey(InterfaceElement.WindowNumber), matches: Schema.Array(fields.matches.value.mapFields(Struct.assign({ actions: AutomationError.Result(Schema.Array(InterfaceQuery.ElementAction)) }))) })),
-        ),
+        inspection: InterfaceQuery.Results.fields.inspection.schema.mapFields((fields) => ({ ...Struct.omit(fields, ['xml']), ...queryLocation })).pipe(Schema.optionalKey),
+        query: Schema.Struct({ ...Struct.pick(InterfaceQuery.Results.fields, ['matches']), ...queryLocation }).pipe(Schema.optionalKey),
+        parameterized: InterfaceQuery.Results.fields.parameterized.schema.mapFields(Struct.assign(queryLocation)).pipe(Schema.optionalKey),
         items: ShownElement.pipe(Schema.Array, Schema.optionalKey),
         remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(RememberedItem)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: InterfaceElement.Ref, from: InterfaceTree.Scope.cases.rows.fields.from })),
@@ -260,7 +295,7 @@ const inspect = Tool.make('inspect', {
         ...hostState,
     }),
     ...toolOptions,
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
+}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['A semantic label path can open menus to reveal controls. Use inspection, query or parameterized for native reads of visible elements. Act takes each ref or path inspect prints.'])));
 
 const clipboard = Tool.make('clipboard', {
     description: 'Reads the clipboard (text, text with its HTML, files, or a picture shown as an image) with its reference. A press step at that reference copies what to holds.',
@@ -269,6 +304,7 @@ const clipboard = Tool.make('clipboard', {
 }).annotate(Tool.Readonly, true);
 const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'cancelled' | 'ended' | 'foreign' | 'reported'>[]; readonly cause: string; readonly next: string }[] = [
     { reasons: ['notOpen', 'absent', 'undelivered'], cause: 'Element closed, left the interface, or took no input', next: inspect.name },
+    { reasons: ['accessibilityResponse'], cause: 'The application returned incomplete or unsupported accessibility data', next: inspect.name },
     { reasons: ['noChangeSeen', 'unansweredMayHaveRun', 'outsideWindow'], cause: 'Step may have run unseen, or its point lies outside the window', next: `${view.name} of front` },
     { reasons: ['noBackingStore'], cause: 'Window is on another Space or on no active display', next: `${applications.name} open with activate` },
     { reasons: ['startsWindowDrag'], cause: 'Point lies on a draggable background or window edge', next: 'a press at a named control, or on the window frame with to' },
@@ -278,7 +314,7 @@ const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError[
     { reasons: ['alreadyRunning'], cause: 'Application runs already, and arguments or environment reach it only at launch', next: `${applications.name} open with new` },
 ];
 const act = Tool.make('act', {
-    description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
+    description: 'Runs target steps in order until failure, uncertainty without confirmation, or exit. Use at for a control, pointer for a gesture, text or key for typing. Read proof for the result, inputDelivery for event receipt and observationFailure for missing evidence.',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
@@ -289,12 +325,14 @@ const act = Tool.make('act', {
     success: Schema.Struct({
         steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
         diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
-        ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange', 'released']),
+        ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange']),
+        released: omitDefault(Action.Outcome.fields.released, [], { decode: 'absent' }),
         written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         frames: omitDefault(Schema.Array(ShownImage), [], { decode: 'absent' }),
-        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), [], { decode: 'absent' }),
+        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Failures reading written files, recorded frames or controls after the run' }), [], { decode: 'absent' }),
         movies: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }),
+        recordingGaps: omitDefault(Schema.Array(Schema.Struct({ steps: Schema.Array(Schema.Natural), reason: Schema.Literals(['linkedSource', 'noSource', 'noFrames']) })), [], { decode: 'absent' }),
         events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
         ...hostState,
     }),
@@ -311,14 +349,14 @@ const act = Tool.make('act', {
 );
 const executeScript = Tool.make('execute_script', {
     description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
-    parameters: Schema.Struct({ code: Schema.String }),
+    parameters: Schema.Struct({ code: Schema.String, within: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for script discovery and execution' }))) }),
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault(Action.WrittenFiles, [], { decode: 'absent' }), released: Schema.optionalKey(AutomationError.Thrown) }),
     ...toolOptions,
 }).annotate(Tool.OpenWorld, false);
 const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name or instance ID, including an exited process. Omit for this server.' })),
         since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
         limit: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' })),
         find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
@@ -328,15 +366,19 @@ const diagnostics = Tool.make('diagnostics', {
             reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
             samples: () => omitDefault(Schema.Array(Schema.URL), []),
             logs: (logs) => Schema.Array(logs.value.mapFields(Struct.evolve({ text: () => LogLine })).pipe(Schema.encodeKeys({ text: 'entry' }))),
-            unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
+            unreadable: () => omitDefault(Schema.Array(AutomationError.Thrown), []),
         }),
     ),
     ...toolOptions,
 }).annotate(Tool.Readonly, true);
 
-class AutomationTools extends Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics) {
+const toolkit: Toolkit.Toolkit<Toolkit.ToolsByName<[typeof applications, typeof view, typeof inspect, typeof clipboard, typeof act, typeof executeScript, typeof diagnostics]>> = Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics);
+
+class AutomationTools extends toolkit {
     static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });
     static readonly recoveries = recoveries;
+    static readonly isRectangle = isRectangle;
+    static readonly isSemanticRead = isSemanticRead;
     static readonly viewWithoutObjects = view.setParameters(parameters(ViewSubject.pick(['front', 'all', 'document'])));
 }
 

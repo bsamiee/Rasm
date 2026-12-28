@@ -130,18 +130,13 @@ struct CanvasViewportTests {
 
     // --- [FLIGHT]
 
-    private static func glides() throws -> [CanvasGlide] {
+    @Test func aGlideHoldsThePointItTurnsAndZoomsAboutAndEndsOnItsTarget() throws {
         let start = try #require(CanvasViewport(offset: CGPoint(x: 10, y: -20), rotation: .degrees(30), viewportSize: CGSize(width: 200, height: 100)))
         let anchor = CGPoint(x: 50, y: 70)
         let targets = [
             start.transformed(to: 4, anchoredAt: anchor), start.transformed(to: 1, anchoredAt: anchor, rotation: .degrees(170)), start.transformed(to: 0.5, anchoredAt: anchor, rotation: .degrees(-60))
         ]
-        return try targets.map { target in try #require(CanvasGlide(from: start, to: target, spring: .smooth(duration: 0.3))) }
-    }
-
-    @Test func aGlideHoldsThePointItTurnsAndZoomsAboutAndEndsOnItsTarget() throws {
-        let anchor = CGPoint(x: 50, y: 70)
-        let glides = try Self.glides()
+        let glides = try targets.map { target in try #require(CanvasGlide(from: start, to: target, spring: .smooth(duration: 0.3))) }
         glides.forEach { glide in
             let world = anchor.applying(glide.start.viewportToWorld)
             let strays = [0, 0.05, 0.1, 0.2].map { elapsed in

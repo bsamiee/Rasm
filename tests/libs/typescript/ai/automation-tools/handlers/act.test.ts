@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertUndefined } from '@effect/vitest/utils';
 import { Action } from '@rasm/macos-automation/action';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
@@ -16,15 +17,27 @@ const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mar
 
 const { container, control, entry, frame, instance, open, storedControl, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
+const partialDelivery = { inputDelivery: { posted: 4, processReceipt: false, receivedEvent: 2, uncertain: true }, observationFailure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'event receipt') };
 const opening = { action: 'open', application: instance.instance } as const;
+const bound = { session: '550e8400-e29b-41d4-a716-446655440000', slot: 1 } as const;
 const refusalOf = ({ reason, message }: AutomationError) => ({ $error: { _tag: 'AutomationError', reason: reason._tag, values: [], message } });
 const proved = (steps: readonly unknown[], outcome: Parameters<typeof Action.StepOutcome.make>[0]) => ({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make(outcome))), state: instance.state, released: [] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },
-    { last: Action.StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') }] }), continues: false },
+    { last: Action.StepOutcome.make({ proof: 'change', evidence: { change: 'focused' }, ...partialDelivery }), continues: true },
+    {
+        last: Action.StepOutcome.make({
+            proof: 'posted',
+            ...partialDelivery,
+            tried: [
+                { route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') },
+                { route: 'window', failure: canvasRefusal },
+            ],
+        }),
+        continues: false,
+    },
 ])('keeps a key held within a batch, and sends the next batch only where the last reply permits it ($last.proof)', ({ last, continues }) =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
@@ -55,7 +68,9 @@ it.effect.each([
                 ...(continues ? [[['b', undefined]]] : []),
             ],
         );
-        const steps = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ index: Schema.Int, outcome: Schema.Struct({ proof: Schema.String }) })))(value['steps']);
+        const steps = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ index: Schema.Int, outcome: Schema.Struct({ proof: Schema.String, inputDelivery: Schema.optionalKey(Schema.JsonObject), observationFailure: Schema.optionalKey(Schema.JsonObject) }) })))(value['steps']);
+        assert.deepStrictEqual(steps[3]?.outcome.inputDelivery, { posted: 4, processReceipt: false, receivedEvent: 2, uncertain: true });
+        assert.deepStrictEqual(steps[3]?.outcome.observationFailure, { _tag: 'AutomationError', reason: 'unansweredMayHaveRun', values: [], message: 'event receipt unanswered may have run' });
         assert.deepStrictEqual(
             steps.map(({ index, outcome }) => [index, outcome.proof]),
             [[0, 'delivered'], [1, 'posted'], [2, 'unchanged'], [3, last.proof], ...(continues ? [[4, 'delivered']] : [])],
@@ -82,6 +97,7 @@ it.effect('keeps the files and frames of the batches that could be read beside t
         assert.deepStrictEqual(value['written'], [saved.href]);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
         assert.deepStrictEqual(value['unreadable'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+        assert.deepStrictEqual(value['recordingGaps'], [{ steps: [1], reason: 'noFrames' }]);
     }),
 );
 
@@ -100,11 +116,34 @@ it.effect('reports the step it is about to run to a client that asks for progres
 it.effect('records a run whose file is named, whether or not it is asked to record', () =>
     Effect.gen(function* () {
         const recorded = yield* Ref.make<readonly unknown[]>([]);
-        const { call } = yield* open({ client: { act: ({ steps, record }) => Ref.update(recorded, Array.append(record?.movie?.href)).pipe(Effect.as(proved(steps, { proof: 'delivered' }))) } });
+        const hidden = Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [] });
+        const { call } = yield* open({
+            client: {
+                act: ({ steps, record }) => Ref.updateAndGet(recorded, Array.append(record?.movie?.href)).pipe(
+                    Effect.map((requests) => ({ ...proved(steps, { proof: 'delivered' }), ...(requests.length === 2 && { frames: Result.succeed([]), state: hidden }) })),
+                ),
+            },
+        });
         yield* call('applications', opening);
-        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, movie: '/synthetic/run.mov' });
-        assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov']);
+        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }, { key: 'escape' }, { key: 'b' }], record: false, movie: '/synthetic/run.mov' });
+        assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov', undefined]);
+        assert.deepStrictEqual(value['recordingGaps'], [{ steps: [0], reason: 'noFrames' }, { steps: [1, 2], reason: 'noFrames' }, { steps: [3], reason: 'noSource' }]);
+        assertUndefined(value['movies']);
         assertUndefined(value['frames']);
+    }),
+);
+
+it.effect.each([
+    { steps: [{ pointer: bound, path: [[150, 245]], in: window.number, space: 'screen' }], source: { _tag: 'windows', numbers: [window.number] } },
+    { steps: [{ at: bound }], source: { _tag: 'element', ref: bound } },
+    { steps: [{ at: 59 }], source: { _tag: 'windows', numbers: [window.number] } },
+] as const)('records $steps using $source._tag', ({ steps, source }) =>
+    Effect.gen(function* () {
+        const requested = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { act: (request) => Ref.update(requested, Array.append(request.record?.source)).pipe(Effect.as(proved(request.steps, { proof: 'delivered' }))) } });
+        yield* call('applications', opening);
+        yield* call('act', { steps, record: true });
+        assert.deepStrictEqual(yield* Ref.get(requested), [source]);
     }),
 );
 
@@ -181,11 +220,21 @@ it.effect.each([
             selectTool: () => Effect.void,
             canvas: { view: Effect.succeedSome({ frame: window.frame, transform: [1, 0, 0, 1, 0, 0] }), apply: () => operated.pipe(Ref.update(Number.increment), Effect.andThen(answer)) },
         });
-        const { call } = yield* open({ toolkit: { source: () => Effect.succeedSome(source) }, read: () => Effect.succeed({ sequence: 1, elements: [] }), client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) } });
+        const { call } = yield* open({
+            toolkit: { source: () => Effect.succeedSome(source) },
+            read: () => Effect.succeed({ sequence: 1, elements: [] }),
+            client: {
+                intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)),
+                capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }),
+                act: ({ steps, record }) => Effect.succeed({ ...proved(steps, { proof: 'delivered' }), ...(record !== undefined && { frames: Result.succeed([frame]) }) }),
+            },
+        });
         yield* call('applications', opening);
         yield* call('view');
-        const { value } = yield* call('act', { steps: [{ pointer: [25, 60] }] });
+        const { value, content } = yield* call('act', { steps: [{ key: 'a' }, { pointer: [25, 60] }], record: true });
         assert.strictEqual(yield* Ref.get(operated), 1);
-        assert.deepStrictEqual(value['steps'], [{ index: 0, outcome: expected }]);
+        assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
+        assert.deepStrictEqual(value['steps'], [{ index: 0, outcome: { proof: 'delivered' } }, { index: 1, outcome: expected }]);
+        assert.deepStrictEqual(value['recordingGaps'], [{ steps: [1], reason: 'linkedSource' }]);
     }),
 );

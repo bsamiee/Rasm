@@ -1,92 +1,105 @@
+public import AccessibilityControl
+internal import Algorithms
 internal import AppKit
-internal import CoreGraphics
+public import CoreGraphics
 internal import Encoding
 public import Foundation
-internal import Keyboard
-internal import OrderedCollections
-public import WindowServer
+public import Keyboard
+public import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct InterfaceSnapshot: Encodable, Sendable {
-    struct ControlDescriptor: Encodable, Equatable, Sendable {
-        let kind: Control.Kind
-        let role: String
-        let label: Control.Label?
-        let labels: [String]?
-        let section: String?
-        let help: String?
-        let range: Control.Range?
-        let options: [String]?
-        let shortcut: KeyChord?
-        let mark: String?
-        let opens: Locator?
-        let separated: Bool?
-        let alternate: Locator?
-        let parent: Locator?
-        let positional: Bool
+    public struct ControlDescriptor: Encodable, Equatable, Sendable {
+        public let kind: Control.Kind
+        public let role: String
+        public let label: Control.Label?
+        public let labels: [String]?
+        public let section: String?
+        public let help: String?
+        public let range: Control.Range?
+        public let options: [String]?
+        public let shortcut: KeyChord?
+        public let mark: String?
+        public let opens: Locator?
+        public let separated: Bool?
+        public let alternate: Locator?
+        public let parent: Locator?
+        public let positional: Bool
     }
 
-    struct Opener: Encodable, Sendable {
-        let container: Locator
-        let control: Locator
+    public struct Opener: Encodable, Sendable {
+        public let container: Locator
+        public let control: Locator
     }
 
-    @TaggedEncodable enum Condition: Equatable, Sendable {
+    @TaggedEncodable public enum Condition: Equatable, Sendable {
         case value(at: Locator, value: AttributeScalar)
         case documents(held: Bool)
         case modal(at: Locator?)
     }
 
-    let build: String?
+    public let build: String?
     public let container: Locator
-    let kind: Container.Kind
+    public let kind: Container.Kind
     public let title: String?
     public let modal: Bool
-    let layer: CGWindowLevel?
-    let size: CGSize?
-    let `default`: Locator?
-    let cancel: Locator?
-    let close: Locator?
-    let opened: Date
-    let at: Date
+    public let layer: CGWindowLevel?
+    public let size: CGSize?
+    public let `default`: Locator?
+    public let cancel: Locator?
+    public let close: Locator?
+    public let opened: Date
+    public let at: Date
     public let truncated: Bool
-    let opener: Opener?
-    let documents: OrderedSet<String>
-    let conditions: [Condition]
-    let controls: [String: ControlDescriptor]
-    let layout: [String: CGRect]
+    public let opener: Opener?
+    public let documents: OrderedSet<String>
+    public let conditions: [Condition]
+    public let controls: [String: ControlDescriptor]
+    public let layout: [String: CGRect]
     public let values: [String: AttributeScalar]
 
     init(
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator
     ) throws(AutomationError) {
-        let keyed: [String: Control] = try Dictionary(
-            container.controls.filter { control in control.kind != .row && control.kind != .label }.map { control throws(AutomationError) in (try control.locator.text(), control) }
-        ) { first, _ in first }
+        let visible = container.controls.filter { $0.kind != .row && $0.kind != .label }
+        let addressed = try visible.map { control throws(AutomationError) in (try control.locator.text(), Optional(control)) }
+        let keyed = Dictionary(addressed) { _, _ in nil }.compactMapValues(\.self)
         let held: [URL] = open.values.compactMap(\.document)
         self.build = build
         self.container = container.locator
         kind = container.kind
-        title = container.document == nil ? container.title : nil
+        title =
+            switch container.document {
+            case nil: container.title
+            case .some: nil
+            }
         modal = container.modal
         layer = container.layer
         size = container.frame?.size
         self.default = container.default.map(locator)
         cancel = container.cancel.map(locator)
         close = container.close.map(locator)
-        opened = last?.opened ?? at
+        opened =
+            switch last {
+            case let last? where last.container == container.locator && last.kind == container.kind && last.build == build: last.opened
+            default: at
+            }
         self.at = at
-        truncated = container.truncated
-        self.opener = opener.flatMap { entry in open[entry.container].map { source in Opener(container: source.locator, control: entry.control.locator) } }
+        truncated = container.truncated || keyed.count != visible.count
+        self.opener = opener.map { entry in Opener(container: open[entry.container]?.locator ?? Locator(steps: Array(entry.control.locator.steps.dropLast())), control: entry.control.locator) }
         documents = OrderedSet(held.map { url in url.pathExtension.lowercased() })
-        let chosen: [Condition] = sequence(first: container) { scope in scope.parent.flatMap { parent in open[parent] } }.prefix(open.count + 1).flatMap(\.controls).filter { control in
-            [Control.Kind.choice, .toggle].contains(control.kind)
-        }.compactMap { control in control.value?.scalar.map { value in Condition.value(at: control.locator, value: value) } }
-        conditions = chosen + [.documents(held: !held.isEmpty), .modal(at: open.values.last { shown in shown.modal && shown.prompting }?.locator)]
+        let scopes = sequence(first: container) { scope in scope.parent.flatMap { open[$0] } }.prefix(open.count + 1).uniqued(on: \.ref)
+        let retained = Set(keyed.values.map(\.ref))
+        let choices = scopes.flatMap { scope in scope.controls.filter { (scope.ref != container.ref || retained.contains($0.ref)) && ($0.kind == .choice || $0.kind == .toggle) } }
+        let chosen: [Condition] = choices.compactMap { control in control.value?.scalar.map { Condition.value(at: control.locator, value: $0) } }
+        let prompt = open.values.last { $0.modal && $0.prompting && !$0.closed }
+        let incomplete = truncated || open.values.contains(where: \.truncated)
+        let context: [(condition: Condition, observed: Bool)] = [(.documents(held: !held.isEmpty), !held.isEmpty), (.modal(at: prompt?.locator), prompt != nil)]
+        conditions = chosen + context.filter { !incomplete || $0.observed }.map(\.condition)
         controls = keyed.mapValues { control in ControlDescriptor(control, locator: locator) }
         layout = container.frame.map { shown in keyed.compactMapValues { control in control.frame?.offsetBy(dx: -shown.origin.x, dy: -shown.origin.y) } } ?? [:]
-        values = keyed.compactMapValues { control in control.kind.traits.valued ? control.value?.scalar : nil }
+        values = keyed.filter { _, control in control.kind.traits.valued }.compactMapValues { $0.value?.scalar }
     }
 }
 

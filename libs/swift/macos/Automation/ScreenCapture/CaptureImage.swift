@@ -3,6 +3,7 @@ internal import CoreText
 internal import Desktop
 internal import Foundation
 internal import MemberwiseInit
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +20,10 @@ extension Capture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
+    func captureCrop(_ region: CGRect, in frame: CGRect) -> (image: CGImage, frame: CGRect)? {
+        region.capturePixels(in: frame, size: CGSize(width: width, height: height), aligning: .alignAllEdgesOutward).flatMap { crop in cropping(to: crop.pixels).map { image in (image, crop.frame) } }
+    }
+
     func annotated(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle = .standard) throws(AutomationError) -> CGImage {
         let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.frame.intersects(area) } : []
         return try meeting.isEmpty ? self : marked(with: meeting, in: area, style: style)

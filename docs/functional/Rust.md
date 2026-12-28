@@ -1,140 +1,115 @@
 # [FUNCTIONAL_RUST]
 
-Describe the value the caller needs and the information required to compute it. Pass observations into the calculation. Let the owner of a resource decide when to read, write, wait and release it.
+Compute the result from the facts supplied to the function. Pass in time, host state and other observations as values. A transition can return the next state and the work it requests. The caller performs that work and supplies its outcome to the next transition.
 
-## [01]-[SHAPES]
+Use the [Rust program guide](../rust/Rust.md) for resource lifetimes and execution.
 
-Choose a shape by the values it admits and the operations callers perform.
+## [01]-[INPUTS]
 
-- Records combine independent facts. Payload enums associate each alternative with the data valid in that state
-- Use a boolean for an independent yes or no. Combine a flag and its dependent payload into `Option<T>` when the flag means presence
-- Reuse the native quantity, index, collection or validated scalar when it expresses the entire rule. A new type should enforce another distinction
-- Distinguish incompatible identities with a typed key. When only one field changes across stages, parameterize that field and share the record
-- Parse wire names once. Match typed inputs and derive display or serialization at the boundary that needs text
-- Decide how a scalar, collection or record combines with an earlier value. Absence, replacement and deletion may require separate cases
+Give each calculation the input whose form already expresses its preconditions. Construct that input at the first point with enough information to establish them.
 
-## [02]-[FUNCTIONS]
+- Combine independent facts in a record and store each exclusive alternative with its own data in an enum
+- Use a boolean for an independent yes-or-no value. Use `Option<T>` when the decision is whether a value exists
+- Take the dependency's type when it already expresses the invariant. Parse names once and carry the typed value through the calculation
+- Carry a key through a projection when callers need the identity of a result. Give unrelated key domains distinct types
+- Parameterize the field that changes across stages when the rest of a record is shared
+- Borrow the original through a fallible transformation when the caller needs it on failure. Return the input with the error when the operation must own it
 
-Express ownership in the signature. Read through a borrow, consume an input to reuse its storage and return a view when the owner already outlives it.
-
-- Use `FnOnce` for a continuation called at most once, `FnMut` for a stateful visitor and `Fn` for shared access to a callable
-- Take a closure for one decision. Use a trait for related operations that must agree on a representation
-- Let a prepared value own the shared work. A query can borrow it and supply its own output buffer, visitor or stopping rule
-- Accept `IntoIterator` for one pass and a slice when the calculation needs indexed access or repeated traversal
-- Select an algorithm once before the traversal. Bind shared work once or use `LazyCell` when a branch may skip an expensive calculation
-- Return `impl Iterator` for lazy sequences and `impl Display` for rendering. Capture only the required borrows with `use<..>`
-- Keep the original state on failure by borrowing it through the fallible step. Consume the old state when a transition always succeeds
-
-## [03]-[BRANCHING]
-
-Match the information that decides an outcome. A slice pattern binds the available elements, an ordering names a comparison and a tuple can describe a transition.
+An empty result can be an empty collection when all consumers treat absence and emptiness alike. A layered setting may need to distinguish inheritance, clearing and replacement even though the resolved result is optional.
 
 ```rust
-use std::collections::btree_map::Entry;
-use std::sync::Weak;
+use std::collections::BTreeMap;
 
-fn retire<K, T>(slot: Entry<'_, K, Weak<T>>, finished: &Weak<T>) -> Option<Weak<T>>
-where K: Ord {
-    match slot {
-        Entry::Occupied(entry) if Weak::ptr_eq(entry.get(), finished) => Some(entry.remove()),
-        _ => None,
-    }
+fn setting<'a, K: Ord, V>(layers: &'a [BTreeMap<K, Option<V>>], key: &K) -> Option<&'a V> {
+    layers.iter().rev().find_map(|layer| layer.get(key)).and_then(Option::as_ref)
 }
 ```
 
-Capture the allocation's identity before awaiting. Compare and remove under one write guard so a late completion leaves a replacement at the same key intact.
+Apply layers from lowest to highest priority. Read them in reverse and stop at the first layer containing the key. An absent key inherits. A present key holding `None` clears the setting. Moving `and_then` inside `find_map` would skip that explicit clear and revive an older value.
 
-- Match owned variants exhaustively so extending the model identifies the decisions that need to change
-- Use the predicate itself for a truth value, `then` for a deferred optional value and `bool::ok_or` for a failed requirement
-- Tuples evaluate every component before matching. Put a destructive read or dependent calculation in the arm that needs it
-- `then_some`, `and`, `or` and `unwrap_or` evaluate arguments eagerly. Their closure forms defer work until selected
-- Keep effects in the chosen branch. An array of calls performs every effect before iteration begins
+## [02]-[SELECTION]
 
-## [04]-[ITERATION]
+Look for the operation the cases are implementing. When arms differ only by parameters to one calculation, supply those parameters directly and run the calculation once. When values take effect at specific times and stay active until the next change, store the changes in an ordered map. Look up the last key at or before the requested time.
 
 ```rust
-fn best_fit(required: u64, available: &[(u32, u64)]) -> Option<u32> {
-    available.iter()
-        .filter(|&&(_, free)| free >= required)
-        .min_by_key(|&&(id, free)| (free, id))
-        .map(|&(id, _)| id)
+#![feature(btree_cursors)]
+
+use std::collections::BTreeMap;
+use std::ops::Bound::Included;
+use std::time::Duration;
+
+fn effective_at<T>(changes: &BTreeMap<Duration, T>, at: Duration) -> Option<(&Duration, &T)> {
+    changes.upper_bound(Included(&at)).peek_prev()
 }
 ```
 
-This selection needs one pass and no sorted intermediate. Ranking by `(free, id)` also fixes the result for equal capacities.
+The included upper bound places the cursor after an exact match, so `peek_prev` selects the new value at its change time. A time before the first change yields `None`. The returned key identifies the change that supplied the value. Each map key holds one change, and `insert` replaces a change at the same time. Use explicit intervals when gaps are meaningful.
 
-| [INDEX] | [QUESTION]                      | [OPERATION]                                               |
-| :-----: | :------------------------------ | :-------------------------------------------------------- |
-|  [01]   | Which result decides the answer | `find_map`, `any`, `all` or `try_fold` with `ControlFlow` |
-|  [02]   | Which values are adjacent       | `array_windows`, `chunk_by` or `split_inclusive`          |
-|  [03]   | Which result belongs to a key   | `into_grouping_map_by` and a reduction per key            |
-|  [04]   | Which states follow a seed      | `successors` for the state or `scan` for derived output   |
-|  [05]   | Which nodes are reachable       | Graph walker and visit map                                |
-|  [06]   | Which total can fail            | `weights.into_iter().try_fold(0_u64, u64::checked_add)`   |
+- Use one lookup that returns the entry or value the caller will read. Use a set when membership is the whole answer
+- Express ordering, bounds and distance with the operation that owns their semantics. Define tie order and overflow behavior where callers depend on them
+- Bind the needed values with a slice pattern when shape affects the result. Use an exhaustive `match` for alternatives with distinct behavior
+- Match a tuple when the inputs jointly decide the outcome and every operand belongs in the calculation. Evaluate dependent work in the selected arm
 
-- Reserve `fold` for a recurrence. Filling a collection by pushing into a mutable accumulator belongs to `collect` or `extend`
-- Returning `None` from `scan` stops ordinary consumption. Use `Some(None)` and flatten to skip a value while keeping the walk alive
-- For unbounded depth, use a worklist or stack-safe representation. Account for recursion in cloning and destruction too
-- Parallel reductions can change rounding and tie order. Define the order a caller needs before choosing the reduction
+## [03]-[COMPOSITION]
+
+Bind a shared intermediate once. Keep a single-use expression at its reader when moving it preserves evaluation order and borrow scope. Accept one callable for a varying operation and use a trait when related operations must agree on a representation.
+
+- Borrow a prepared input across queries. Select an algorithm before traversing when it applies to the whole input
+- Accept `IntoIterator` for one pass and a slice when the operation needs indexing or repeated traversal
+- Keep a calculation's callbacks dependent on their arguments and fixed captures. `Fn` describes how a closure is called and permits I/O and interior mutation
+- Return a view when the owner outlives the result. Return a lazy iterator or `impl Display` when the caller chooses when to consume or render it
+- Use closure-taking adapters when work belongs only to the selected case. `then_some`, `and`, `or` and `unwrap_or` evaluate their arguments eagerly
+
+## [04]-[TRAVERSAL]
+
+Choose a traversal by what its caller needs back and when the answer is determined. `min_by_key` selects an item in one pass and keeps the first equal minimum. Add a tie-breaker to the key when a domain rule determines the winner.
+
+Calculate interval counts from samples in increasing timestamp order. Each sample counts events before its timestamp, so subtracting two successive counts gives the count for their half-open interval.
+
+```rust
+use std::ops::Range;
+use std::time::Duration;
+
+fn interval_counts(
+    samples: &[(Duration, u64)],
+) -> impl Iterator<Item = (Range<Duration>, Option<u64>)> {
+    samples.array_windows().map(|&[(start, previous), (end, current)]| {
+        (start..end, current.checked_sub(previous))
+    })
+}
+```
+
+`array_windows` supplies complete pairs and yields an empty stream for input shorter than two samples. A decrease leaves the interval in the output with an unknown count. A counter that can reset without a visible decrease needs a reset marker in the input.
+
+- Use `find_map` when the first produced value is the answer. Use `try_fold` with `ControlFlow` when stopping and finishing return distinct outcomes
+- Use `collect` for a collection and `fold` for a recurrence whose next state genuinely depends on the previous state
+- Use `chunk_by` for adjacent runs. Reduce per key when equal keys in separate runs must contribute to one summary
+- Use `successors` when each state determines the next. In `scan`, an outer `None` ends ordinary traversal. Emit an optional item to keep advancing and flatten it only when consumers can discard its position
+- Define whether partitioning can change rounding, tie order or overflow before parallelizing a reduction
+- Use a worklist for unbounded depth. Account for recursive cloning and destruction of the representation too
 
 ## [05]-[FAILURE]
+
+Preserve the difference between an omitted value and a malformed one. The option below describes whether a limit was supplied. The result describes whether the supplied input parsed as a nonzero limit.
 
 ```rust
 use std::num::{NonZeroU32, ParseIntError};
 
 fn limit(text: Option<&str>) -> Result<Option<NonZeroU32>, ParseIntError> {
-    text.map(str::trim).map(str::parse).transpose()
+    text.map(|text| text.trim().parse()).transpose()
 }
 ```
 
-`transpose` preserves the difference between an omitted limit and an invalid one. Use `?` for dependent work. Attach identity before collecting independent failures.
+- Use `?` when downstream work needs the successful value. Use `try_fold` with `checked_add` when an overflowing total ends the calculation
+- Use `collect::<Result<_, _>>()` for the first failure. Attach the input key or position during decoding when independent failures all matter
+- Flattening a sequence of results drops errors because `Err` contributes zero items
+- Preserve the original error. Add typed context when the caller needs a path, position or recovery choice
+- Translate a missing resource to absence at the boundary where absence is valid. Keep unrelated failures in the result
 
-```rust
-use itertools::Itertools;
-use std::num::ParseIntError;
+## [06]-[COST]
 
-fn weights(text: &str) -> (Vec<u64>, Vec<(usize, ParseIntError)>) {
-    text.lines().enumerate()
-        .map(|(index, line)| line.trim().parse().map_err(|error| (index + 1, error)))
-        .partition_result()
-}
-```
-
-- `flatten` over results drops errors. Use `collect::<Result<_, _>>()` to stop on the first failure or `partition_result` to retain all outcomes
-- Propagate the original error when it explains the operation. Add typed context only where the caller needs a path, position or recovery choice
-- `thiserror` treats `#[from]` as a source. Derive `From` separately for a group of failures. `Error::source` names one cause
-- Match `ErrorKind::NotFound` at the file boundary when absence is valid. Preserve permission, encoding and transport failures
-
-## [06]-[EFFECTS]
-
-Compute the next state and requested work from the current state, input and supplied time. The caller performs the work and feeds its outcome back into the transition.
-
-- Keep dependent operations in sequence. `gate.map(effect).transpose()?` and `OptionFuture::from(gate.map(effect)).await` defer optional effects
-- Join independent futures when each outcome matters. Short-circuit a join only when dropping outstanding futures leaves valid state
-- Tie concurrency to the scarce resource. Bound bytes in flight when items vary in size and hold each permit until its payload is released
-- `buffered` preserves input order. `buffer_unordered` releases completed results as they arrive, so carry the original key through each future
-- Dropping a future may leave a child process, remote operation or blocking task running. Assign an owner for cancellation, draining and cleanup
-
-## [07]-[DENSITY]
-
-Measure costs at the caller's input sizes, including construction and retained storage.
-
-- Index each layout once. Map sparse identifiers to dense slots and keep the original identity for results. State which duplicate wins
-- Reuse a plan while its inputs hold. A new right-hand side can reuse a factor, new coefficients can reuse the sparsity pattern
-- Borrowed slices and drained buffers can retain large allocations. Copy a small survivor that will outlive the rest
-- Borrow unescaped strings from stable input. Use an owned fallback for escape processing or streamed input
-- `size_hint` describes remaining items. The collector decides how much to reserve. Reuse bounded scratch across repeated transforms
-- Keep caches with the traversal, compilation or session that owns their inputs. Include every input that changes the answer in the key
-- Compare elapsed time, allocations and retained bytes separately. Fewer allocations alone establish no speedup
-
-## [08]-[SMELLS]
-
-| [INDEX] | [FOUND]                                       | [REBUILD]                                                    |
-| :-----: | :-------------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Parsed value turned back into a dispatch name | Match its variant, symbol or typed identifier                |
-|  [02]   | Lookup after a membership test                | Use the returned entry, value or iterator item once          |
-|  [03]   | Enum wrapping a dependency's identical cases  | Use the dependency's type through the public operation       |
-|  [04]   | New collection at every accumulation step     | Use a reduction, one destination or a reusable writer        |
-|  [05]   | Repeated parsing for diagnostic context       | Keep source positions during the original decode             |
-|  [06]   | Closure mutating a captured result            | Return the result through the traversal's stopping operation |
-|  [07]   | State transition reading the host clock       | Pass the observation from the owner of the clock             |
+- Build an index when repeated queries reuse it. Preserve original keys when dense positions make traversal cheaper
+- Retain a prepared result while its inputs hold. New coefficients may reuse a sparsity pattern while a new right-hand side can reuse a factorization
+- Keep a cache with the operation that owns its inputs and include every input that changes the answer in its key
+- Borrow unchanged data from stable input. Copy a small survivor when its borrow would keep a large owner alive longer than the caller needs
+- Measure construction time, query time, allocations and retained storage separately at the caller's input sizes

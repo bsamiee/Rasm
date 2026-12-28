@@ -11,19 +11,19 @@ struct WorkingSet: Sendable {
 
     private struct Entry: Sendable {
         let allocation: any MTLAllocation
-        let size: Int
+        let size: Int128
         var owners: Set<ObjectIdentifier?> = []
         var frames = 0
 
         init(_ allocation: any MTLAllocation) {
             self.allocation = allocation
-            size = allocation.allocatedSize
+            size = Int128(allocation.allocatedSize)
         }
     }
 
     private var entries: [ObjectIdentifier: Entry] = [:]
     private var idle: Set<ObjectIdentifier> = []
-    private(set) var size = 0
+    private(set) var size: Int128 = 0
 
     // --- [OWNERS]
 
@@ -63,12 +63,11 @@ struct WorkingSet: Sendable {
     mutating func acquire(_ allocations: [any MTLAllocation], limit: Int) throws(RenderingError) -> Change {
         let backed = allocations.filter(\.isBacked)
         let unused = idle.subtracting(backed.lazy.map(ObjectIdentifier.init))
-        let added = Array(backed.filter { entries[ObjectIdentifier($0)] == nil }.uniqued(on: ObjectIdentifier.init))
+        let added = Array(backed.lazy.filter { [entries] in entries[ObjectIdentifier($0)] == nil }.uniqued(on: ObjectIdentifier.init))
         let kept = unused.reduce(size) { total, id in total - (entries[id]?.size ?? 0) }
-        let needed = added.reduce(kept) { total, allocation in total.addingReportingOverflow(allocation.allocatedSize).partialValue }
-        try RenderingError.require(kept <= limit && added.allSatisfy { $0.allocatedSize <= limit } && needed <= limit, .workingSet(bytes: needed, limit: limit))
-        let removed = unused.compactMap { entries[$0]?.allocation }
-        unused.forEach { remove($0) }
+        let needed = added.reduce(kept) { total, allocation in total + Int128(allocation.allocatedSize) }
+        try RenderingError.require(needed <= limit, .workingSet(bytes: Int(clamping: needed), limit: limit))
+        let removed = unused.compactMap { remove($0) }
         added.forEach { insert($0) }
         backed.forEach { allocation in entries[ObjectIdentifier(allocation)]?.frames += 1 }
         idle = []
@@ -83,10 +82,8 @@ struct WorkingSet: Sendable {
     }
 
     mutating func flush() -> Change {
-        let removed = idle.compactMap { entries[$0]?.allocation }
-        idle.forEach { remove($0) }
-        idle = []
-        return Change(transient: ([], removed))
+        let unused = exchange(&idle, with: [])
+        return Change(transient: ([], unused.compactMap { remove($0) }))
     }
 
     // --- [ENTRIES]
@@ -97,7 +94,11 @@ struct WorkingSet: Sendable {
         size += entry.size
     }
 
-    private mutating func remove(_ id: ObjectIdentifier) { size -= entries.removeValue(forKey: id)?.size ?? 0 }
+    @discardableResult private mutating func remove(_ id: ObjectIdentifier) -> (any MTLAllocation)? {
+        let entry = entries.removeValue(forKey: id)
+        size -= entry?.size ?? 0
+        return entry?.allocation
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

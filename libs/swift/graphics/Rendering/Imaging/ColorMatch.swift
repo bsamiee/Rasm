@@ -29,8 +29,8 @@ public struct ColorMatch: Sendable {
         try RenderingError.require(
             !references.isEmpty && 2...128 ~= fit.size && 0...64 ~= fit.smoothing && 0...1 ~= fit.adaptation && fit.span > 0 && fit.span.isFinite && fit.clipping > 0, .parameters)
         let tables = try (0..<2).map { _ throws(RenderingError) in try ImageGPU.surface(source, width: fit.size * fit.size, height: fit.size, format: .rgba16Float) }
-        let curve = try ImageGPU.surface(source, width: 256, height: 1, format: .r32Float)
-        let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+        let curve = try ImageGPU.surface(source, width: Int(match_bins), height: 1, format: .r32Float)
+        let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: curve.width, height: 1, depth: 1))
         let rounds = max(fit.rounds, 1)
         let matched = (0..<rounds).flatMap { round in
             let record = Pass.Argument.value(Color_match_round(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))

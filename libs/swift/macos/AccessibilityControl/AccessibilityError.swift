@@ -1,0 +1,135 @@
+internal import AppKit
+public import ApplicationServices.HIServices
+public import CasePaths
+public import Concurrency
+public import Encoding
+public import Foundation
+internal import MemberwiseInit
+public import Privacy
+internal import Processes
+public import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum AccessibilityCall: Sendable {
+    case read
+    case action
+}
+
+@MemberwiseInit(.public) public struct AccessibilityStatus: StatusCode {
+    public static let errorDomain = "AXError"
+
+    @Init(label: "_") public let code: AXError
+
+    public var name: String {
+        switch code {
+        case .success: "kAXErrorSuccess"
+        case .failure: "kAXErrorFailure"
+        case .illegalArgument: "kAXErrorIllegalArgument"
+        case .invalidUIElement: "kAXErrorInvalidUIElement"
+        case .invalidUIElementObserver: "kAXErrorInvalidUIElementObserver"
+        case .cannotComplete: "kAXErrorCannotComplete"
+        case .attributeUnsupported: "kAXErrorAttributeUnsupported"
+        case .actionUnsupported: "kAXErrorActionUnsupported"
+        case .notificationUnsupported: "kAXErrorNotificationUnsupported"
+        case .notImplemented: "kAXErrorNotImplemented"
+        case .notificationAlreadyRegistered: "kAXErrorNotificationAlreadyRegistered"
+        case .notificationNotRegistered: "kAXErrorNotificationNotRegistered"
+        case .apiDisabled: "kAXErrorAPIDisabled"
+        case .noValue: "kAXErrorNoValue"
+        case .parameterizedAttributeUnsupported: "kAXErrorParameterizedAttributeUnsupported"
+        case .notEnoughPrecision: "kAXErrorNotEnoughPrecision"
+        @unknown default: String(code.rawValue)
+        }
+    }
+}
+
+@CasePathable @DomainError public enum AccessibilityError: CancellableError, ClassifyingError, Equatable {
+    case privacy(PrivacyError)
+    case accessibility(AccessibilityStatus)
+    case system(Errno)
+    case foundation(NSError)
+    case absent
+    case malformed
+    case missing
+    case null
+    case unsupported
+    case incomplete(TraversalLimit)
+    case invalidValue(AttributeScalar)
+    case unanswered
+    case unansweredMayHaveRun
+    case notOpen
+    case noSuchProcess
+    case unresponsive(stall: Duration)
+    case circuitOpen(retryAfter: Duration)
+    case cancelled
+    indirect case at(file: String, line: UInt, cause: Self)
+
+    public init(classifying error: any Error) {
+        self =
+            switch error {
+            case let value as Self: value
+            case is CancellationError: .cancelled
+            case let value as PrivacyError: .privacy(value)
+            case let value as AccessibilityStatus: .accessibility(value)
+            case let value as Errno: .system(value)
+            default: .foundation(error as NSError)
+            }
+    }
+
+    public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
+        let hasExited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
+        self =
+            switch (error, call) {
+            case (.apiDisabled, _):
+                Permission.accessibility(of: process.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }.map { [$0] } ?? []).missing.map(Self.privacy)
+                    ?? .accessibility(AccessibilityStatus(error))
+            case (.cannotComplete, .action): .unansweredMayHaveRun
+            case (.cannotComplete, .read) where hasExited(), (.invalidUIElement, _) where hasExited(): .noSuchProcess
+            case (.cannotComplete, .read): .unanswered
+            case (.invalidUIElement, _): .notOpen
+            default: .accessibility(AccessibilityStatus(error))
+            }
+    }
+
+    public var cause: Self {
+        switch self {
+        case .at(_, _, let inner): inner.cause
+        default: self
+        }
+    }
+
+    public var isAbsent: Bool {
+        switch cause {
+        case .absent, .null, .missing, .unsupported: true
+        case .accessibility(let status): status.code.isAbsent
+        default: false
+        }
+    }
+
+    package var isUnanswered: Bool {
+        switch cause {
+        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
+        default: false
+        }
+    }
+
+    package func located(file: StaticString, line: UInt) -> Self {
+        switch self {
+        case .at: self
+        default: .at(file: file.description, line: line, cause: self)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Result where Failure == AccessibilityError {
+    package func available<Thrown: Error>(as convert: (AccessibilityError) -> Thrown = { (error: AccessibilityError) in error }) throws(Thrown) -> Success? {
+        switch self {
+        case .success(let value): value
+        case .failure(let error) where error.cause == .notOpen || error.isAbsent: nil
+        case .failure(let error): throw convert(error)
+        }
+    }
+}

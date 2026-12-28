@@ -90,7 +90,7 @@ extension View { public func unavailableOption(_ explain: @escaping @MainActor (
 
 extension RovingFocus {
     static func step2D<ID: Hashable>(in rows: [[ID]], current: ID, delta: RovingDelta, skipping locked: Set<ID>) -> ID? {
-        let offered = rows.joined().filter { id in !locked.contains(id) }
+        let offered = rows.joined().lazy.filter { !locked.contains($0) }
         return switch delta {
         case .home: offered.first
         case .end: offered.last

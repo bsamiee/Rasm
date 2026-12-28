@@ -44,7 +44,7 @@ struct Drop_hit {
             const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
             return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
         };
-        const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
+        const bool filtered = at.layer.stored && !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
         return radius <= 0.0F ? tap(position) : filtered ? pyramid() : optical_frost(tap, position, radius);
     };
 }
@@ -68,7 +68,7 @@ struct Drop_hit {
         const auto color = [&] { return at.clamped(point); };
         return record.from_alpha != 0U ? float(color().a) : covered(record.field, with<&Site::position>(site, point), color);
     };
-    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (8.0F * record.smoothness));
+    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (relief_slope_gain * record.smoothness));
     const Lens_surface surface{safe_normalize(float3(-slope, 1.0F)), record.glass.thickness * level(site.position)};
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
@@ -92,8 +92,8 @@ struct Drop_hit {
     const float hidden = rib.z * steepness * steepness;
     const Lens_surface surface{safe_normalize(float3(-across * rib.x * steepness, 1.0F)), shaped * record.glass.thickness * rib.y};
     const float2 smear = along * record.glass.frost * shaped;
-    const float index = record.glass.lens.reference();
-    const float strayed = metal::sqrt(hidden) * (index - 1.0F) * (surface.height / index + record.glass.lift);
+    const auto stray = Glass_ray::through(safe_normalize(float3(metal::sqrt(hidden), 0.0F, 1.0F)), record.glass.lens.reference());
+    const float strayed = stray.offset(surface.height, record.glass.lift).x;
     const float2 cross = across * metal::length(float2(record.glass.frost * record.cross_blur * shaped, strayed));
     const float shade = metal::mix(record.valley, 1.0F, rib.y);
     const auto content = [=](const float2 position) {
@@ -193,7 +193,7 @@ struct Glazed {
         const float shadow = held.shadow > 0.0F ? held.opacity * sdf_analytic_shadow(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&]() __attribute__((always_inline)) {
             const Glass glass{
-                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, 4U>{})
+                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, glass_ink_count>{})
             };
             const float4 ground = site.linear(at.center());
             const float4 shade = glass.inks[shader_glass_ink_shadow];

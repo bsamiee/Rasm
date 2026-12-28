@@ -2,7 +2,7 @@
 
 ## [01]-[CHECKS]
 
-Orders refuse a repeated line, a bundle naming no listed line, and a quantity past a limit, rules over one line sharing a pass:
+An order reports both duplicate lines and references to missing lines. Both findings use the line identifiers in the order.
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -11,27 +11,27 @@ pub enum Refusal {
     Duplicate { sku: Sku },
     #[error("{sku} bundles {missing}, which the order does not list")]
     Unresolved { sku: Sku, missing: Sku },
-    #[error("{sku} asks for {quantity}, past the limit of {limit}")]
-    Exceeded { sku: Sku, quantity: u32, limit: u32 },
 }
 
-pub fn accepted(limit: u32, order: Order) -> Result<Order, NEVec<Refusal>> {
+pub fn accepted(order: Order) -> Result<Order, NEVec<Refusal>> {
     let listed = order.lines.iter().map(|line| line.sku).collect::<BTreeSet<_>>();
     let repeated = order.lines.iter().map(|line| line.sku).duplicates().map(|sku| Refusal::Duplicate { sku });
-    let lines = order.lines.iter().flat_map(|Line { sku, quantity, bundles }| {
-        let unresolved = bundles.iter().filter(|&missing| !listed.contains(missing)).map(|&missing| Refusal::Unresolved { sku: *sku, missing });
-        unresolved.chain((*quantity > limit).then_some(Refusal::Exceeded { sku: *sku, quantity: *quantity, limit }))
+    let unresolved = order.lines.iter().flat_map(|line| {
+        line.bundles.iter()
+            .filter(|&missing| !listed.contains(missing))
+            .map(move |&missing| Refusal::Unresolved { sku: line.sku, missing })
     });
-    NEVec::try_from_vec(repeated.chain(lines).collect()).map_or(Ok(order), Err)
+    NEVec::try_from_vec(repeated.chain(unresolved).collect()).map_or(Ok(order), Err)
 }
 ```
 
-`Order` holds `lines` of a `Copy` `sku` key, a `quantity`, and the `bundles` it names, and `accepted` returns it whole or every refusal:
+`Order` holds lines with a `Copy` SKU and a list of referenced SKUs. Return the original order on success or a nonempty collection of refusals.
 - `Itertools::duplicates` yields each repeated `Hash` key once however often it repeats, `duplicates_by` a key read from each item
-- Checks refusing at most once are an `Option<Refusal>` from `then_some`, which `chain` reads as an iterator
 - Refusals naming every match build as `matches.try_into_nonempty_iter().map(|skus| <Variant> { skus: skus.collect() })`
 - Nested records return their checks' iterator to the parent's check, and the top level alone collects
 - Rules are checked by the stage holding every value they read, a rule over a default checked where the default is filled
+- Keep a nonempty collection of per-item failures with each item identity beside its source. Collect an existing `NonEmptyIterator` through `FromNonEmptyIterator`, or lift a `Vec` through `NEVec::try_from_vec`
+- Render diagnostics with the failed value's formatter, such as `uom` `into_format_args`, `ByteSize` or alternate `SignedDuration` formatting
 
 ## [02]-[CONSTRUCTION]
 
@@ -98,11 +98,13 @@ Folds stopping with a value run through `try_fold` over `ControlFlow`, `Continue
 
 ```rust
 pub fn first_over(budget: u64, costs: &[u64]) -> ControlFlow<usize, u64> {
-    costs.iter().enumerate().try_fold(0_u64, |spent, (index, cost)| spent.checked_add(*cost).filter(|total| *total <= budget).map_or(ControlFlow::Break(index), ControlFlow::Continue))
+    costs.iter().enumerate().try_fold(budget, |left, (index, &cost)| {
+        left.checked_sub(cost).map_or(ControlFlow::Break(index), ControlFlow::Continue)
+    }).map_continue(|left| budget - left)
 }
 ```
 
-`Break` holds the first index whose running total overflows or passes `budget`, and `Continue` the total within it:
+Spend against the remaining budget with `checked_sub`. `Break` holds the first unpayable index. `Continue` holds the total spent.
 - `?` on a `ControlFlow` returns its `Break`, and an outer fold or a recursive walk stops at the first `Break` an inner one returns
 - Results convert through `r.map_or_else(|e| ControlFlow::Break(Err(e)), ControlFlow::Continue)?`, as `ControlFlow` takes no `Result` residual
 - `break_ok` and `continue_ok` convert the outcome into a `Result`
@@ -115,15 +117,15 @@ Early exits rebuild by the shape of the value they test, each refusal yielding i
 
 | [INDEX] | [FOUND]                                                          | [REBUILD]                                                       |
 | :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | `if !c { return Err(e); }`                                       | `c.ok_or(e)?`                                                   |
-|  [02]   | `if !c { return None; }`                                         | `c.then_some(())?`                                              |
+|  [01]   | Test followed by the operation whose success it predicts        | Bind the operation's checked result once and map its residual  |
+|  [02]   | `if !eligible { return Err(reason); }` for a standalone rule   | `eligible.ok_or(reason)?`                                      |
 |  [03]   | `let [a, b] = &xs[..] else { return Err(e) };`                   | `let [a, b] = xs.as_array::<2>().ok_or(e)?;`                    |
 |  [04]   | `let Some(x) = f()? else { return Ok(None) }; rest(x).map(Some)` | `f()?.map(rest).transpose()`                                    |
 |  [05]   | `match r { Ok(v) => v, Err(e) => return Err(f(e)) }`             | `r.map_err(f)?`                                                 |
 |  [06]   | `try { let l = open().await?; (l.local_addr()?, l) }`            | `open().await.and_then(\|l\| l.local_addr().map(\|a\| (a, l)))` |
 
 Each exit takes the form its pattern states:
-- Patterns no accessor states are a `match` yielding `Ok(value)` or `Err(refusal)`, then `?`, bindings of one test sharing a tuple scrutinee
+- Use one match when a pattern both recognizes and extracts the payload and no accessor supplies it. Let the arms produce the typed outcome directly
 - Variants inside an array view are `match view { [Item::A { path, .. }] => Ok(path), _ => Err(..) }?`, as `let` refuses refutable patterns
 - Ends, map entries, and non-empty vectors bind through `first().zip(last())`, `get(key)`, and `NEVec::try_from_vec`, then `ok_or(..)?`
 - Plain `Err(e)` patterns refused by a variant read `result.err().ok_or(Refusal::Unexpected)?`

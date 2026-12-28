@@ -19,7 +19,7 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
         public let parents: [Lane]
         public let hiddenParentCount: Int
 
-        public var columnCount: Int { (([lane] + ending + passing + parents).lazy.map(\.column).max() ?? 0) + 1 }
+        public var columnCount: Int { [ending, passing, parents].joined().reduce(lane.column) { highest, branch in max(highest, branch.column) } + 1 }
     }
 
     private struct Frontier {
@@ -29,34 +29,31 @@ public struct LaneLayout<ID: Hashable & Sendable>: Equatable, Sendable {
 
         init(limit: Int) { self.limit = limit }
 
-        private func lanes(where holds: (ID) -> Bool) -> [Lane] { waiting.enumerated().compactMap { column, held in held.flatMap { holds($0.id) ? Lane(column: column, color: $0.color) : nil } } }
-
         private mutating func takeColor() -> Int {
             defer { colorCount += 1 }
             return colorCount
         }
 
         private mutating func open(_ id: ID) -> Lane? {
-            let column = waiting.firstIndex { $0 == nil } ?? waiting.endIndex
-            return column < limit ? hold(id, in: column) : nil
-        }
-
-        private mutating func hold(_ id: ID, in column: Int) -> Lane {
-            let lane = Lane(column: column, color: takeColor())
-            waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
-            return lane
+            switch waiting.firstIndex(where: { $0 == nil }) ?? waiting.endIndex {
+            case let column where column < limit:
+                let lane = Lane(column: column, color: takeColor())
+                waiting.replaceSubrange(column..<min(column + 1, waiting.endIndex), with: CollectionOfOne((id: id, color: lane.color)))
+                return lane
+            default: return nil
+            }
         }
 
         mutating func row(_ id: ID, parents: [ID]) -> Row {
-            let reached = lanes { $0 == id }
-            let passing = lanes { $0 != id }
+            let active = waiting.enumerated().compactMap { column, held in held.map { Lane(column: column, color: $0.color) } }
+            let (passing, reached) = active.partitioned { waiting[$0.column]?.id == id }
             let lane = reached.first ?? open(id) ?? Lane(column: limit, color: takeColor())
             let ancestry = Array(parents.uniqued())
             let heir = waiting.indices.contains(lane.column) ? ancestry.first : nil
             reached.dropFirst().forEach { waiting[$0.column] = nil }
             waiting.indices.filter { $0 == lane.column }.forEach { waiting[$0] = heir.map { (id: $0, color: lane.color) } }
-            let merged = ancestry.dropFirst(heir == nil ? 0 : 1).map { parent -> Lane? in lanes { $0 == parent }.first.map { Lane(column: $0.column, color: lane.color) } ?? open(parent) }
-            waiting.removeLast(waiting.reversed().prefix { $0 == nil }.count)
+            let merged = ancestry.dropFirst(heir == nil ? 0 : 1).map { parent in waiting.firstIndex { $0?.id == parent }.map { Lane(column: $0, color: lane.color) } ?? open(parent) }
+            waiting.trimSuffix { $0 == nil }
             return Row(
                 lane: lane, isContinued: !reached.isEmpty, ending: Array(reached.dropFirst()), passing: passing, parents: (heir == nil ? [] : [lane]) + merged.compacted(),
                 hiddenParentCount: merged.count { $0 == nil })

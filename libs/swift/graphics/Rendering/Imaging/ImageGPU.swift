@@ -30,25 +30,17 @@ enum ImageGPU {
         try RenderingError.require(!samples.isEmpty && width > 0 && width <= samples.count && height <= Int.max / width, .parameters)
         let target = try texture(on: device, width: width, height: height, format: .rgba32Float, storage: .shared, usage: .shaderRead)
         let (rows, remainder) = samples.count.quotientAndRemainder(dividingBy: width)
-        let stride = MemoryLayout<SIMD4<Float>>.stride
-        samples.withUnsafeBufferPointer { values in
-            switch values.baseAddress {
-            case let address?:
-                unsafe target.replace(region: MTLRegionMake2D(0, 0, width, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: width * stride)
-                switch remainder {
-                case 0: ()
-                default:
-                    let first = rows * width
-                    let tail = samples[first...] + repeatElement(SIMD4<Float>.zero, count: width - remainder)
-                    tail.withUnsafeBufferPointer { row in
-                        switch row.baseAddress {
-                        case let address?: unsafe target.replace(region: MTLRegionMake2D(0, rows, width, 1), mipmapLevel: 0, withBytes: address, bytesPerRow: width * stride)
-                        case nil: ()
-                        }
-                    }
-                }
-            case nil: ()
-            }
+        let bytesPerRow = width * MemoryLayout<SIMD4<Float>>.stride
+        func write(_ pixels: Span<SIMD4<Float>>, at row: Int) {
+            let region = MTLRegionMake2D(0, row, width, pixels.count / width)
+            pixels.withUnsafeBytes { bytes in unsafe target.replace(region: region, mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: bytesPerRow) }
+        }
+        write(samples.span.extracting(first: rows * width), at: 0)
+        switch remainder {
+        case 0: ()
+        default:
+            let tail = samples.suffix(remainder) + repeatElement(SIMD4<Float>.zero, count: width - remainder)
+            write(tail.span, at: rows)
         }
         return target
     }

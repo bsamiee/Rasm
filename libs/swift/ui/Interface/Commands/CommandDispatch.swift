@@ -81,12 +81,7 @@ enum WindowCommandAdmission: Equatable {
             CommandSection(group.title, placement: group.placement, scope: group.scope) {
                 group.ids.compactMap { id in
                     inventory[id].map { command in
-                        var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in
-                            switch self {
-                            case let center?: try await center.perform(id)
-                            case nil: false
-                            }
-                        }
+                        var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in try await self?.perform(id) ?? false }
                         listed.shortcuts = inventory.shortcuts(running: command)
                         return listed
                     }
@@ -136,8 +131,8 @@ enum WindowCommandAdmission: Equatable {
         let next = Dictionary(candidates, uniquingKeysWith: { first, latest in first.rank == latest.rank ? latest : first }).mapValues(\.route)
         let retired = runners.filter { key, _ in registrations[key.source]?.commands[id: key.id] == nil }
         routes = next
-        let routed = Dictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
-        inventory = CommandInventory(ranked.flatMap { contribution, _ in routed[contribution.source] ?? [] }, shortcuts: shortcuts)
+        let routed = OrderedDictionary(uniqueKeysWithValues: ranked.map { contribution, _ in (contribution.source, contribution.commands.filter { next[$0.id]?.source == contribution.source }) })
+        inventory = CommandInventory(routed.values.flatMap(\.self), shortcuts: shortcuts)
         retired.values.forEach { $0.cancel() }
         let collisions = Set(inventory.collisions).subtracting(reportedCollisions)
         reportedCollisions.formUnion(collisions)
@@ -151,9 +146,9 @@ enum WindowCommandAdmission: Equatable {
             contributions.firstIndex { first in first.title == entry.element.title && first.scope == entry.element.scope } ?? entry.offset
         }
         groups = grouped.compactMap { offset, entries in
-            let ids = OrderedSet(entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] })
+            let ids = entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] }
             let first = contributions[offset]
-            return ids.isEmpty ? nil : CommandInventory.Section(title: first.title, ids: Array(ids), placement: first.placement, scope: first.scope)
+            return ids.isEmpty ? nil : CommandInventory.Section(title: first.title, ids: ids, placement: first.placement, scope: first.scope)
         }
         windowCommands?.reconcile()
     }
@@ -220,7 +215,7 @@ enum WindowCommandAdmission: Equatable {
     func hint(for id: Command.ID) -> CommandShortcut? {
         switch windowCommands?.revealedModifiers {
         case let held? where !held.isEmpty && canSubmit(id) && allowsWindowRoute(id):
-            inventory[id].flatMap { command in KeyWindowCommands.shared.shortcut(for: command, in: self) }.flatMap { shortcut in shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil }
+            KeyWindowCommands.shared.available(inventory[id].flatMap(inventory.shortcut(for:)), in: self).flatMap { shortcut in shortcut.modifiers.isSuperset(of: held) ? .keyboard(shortcut) : nil }
         default: nil
         }
     }
@@ -250,7 +245,7 @@ enum WindowCommandAdmission: Equatable {
             let key = ExecutionKey(source: route.source, id: id)
             let runner = runners[key] ?? ActionRun()
             runners[key] = runner
-            let accepted = runner.start(
+            return runner.start(
                 action: { [weak self] _ async throws(any Error) in
                     try Task.checkCancellation()
                     switch self?.activeCommand(id, route: route) {
@@ -262,7 +257,6 @@ enum WindowCommandAdmission: Equatable {
                     self?.complete(key, outcome: outcome, reportsFailure: onEnd == nil)
                     onEnd?(outcome.map { result in result.map { _ in true } } ?? .failure(CancellationError()))
                 })
-            return accepted
         default: return false
         }
     }
@@ -304,12 +298,11 @@ enum WindowCommandAdmission: Equatable {
 
     func owner(of id: Command.ID) -> CommandCenter? { centers.first { $0.routes[id] != nil } }
 
-    func isTaken(_ shortcut: KeyboardShortcut) -> Bool { centers.contains { center in center.inventory.command(matching: shortcut.key, modifiers: shortcut.modifiers) != nil } }
-
-    func shortcut(for command: Command, in center: CommandCenter) -> KeyboardShortcut? {
-        let shortcut = center.inventory.shortcut(for: command)
-        let blocked = centers.prefix { $0 !== center }.contains { prior in shortcut.flatMap { prior.inventory.command(matching: $0.key, modifiers: $0.modifiers) } != nil }
-        return blocked || routing?.suspendsShortcuts == true ? nil : shortcut
+    func available(_ shortcut: KeyboardShortcut?, in center: CommandCenter? = nil) -> KeyboardShortcut? {
+        shortcut.flatMap { shortcut in
+            let taken = centers.prefix { $0 !== center }.contains { $0.inventory.command(matching: shortcut.key, modifiers: shortcut.modifiers) != nil }
+            return taken || routing?.suspendsShortcuts == true ? nil : shortcut
+        }
     }
 }
 
@@ -354,14 +347,7 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [REGISTRATION]
 
-    static func mounted(in window: NSWindow) -> WindowCommands {
-        registry.object(forKey: window)
-            ?? {
-                let routing = WindowCommands(window: window)
-                registry.setObject(routing, forKey: window)
-                return routing
-            }()
-    }
+    static func mounted(in window: NSWindow) -> WindowCommands { window.registered(in: registry, creating: Self.init(window:)) }
 
     func register(_ center: CommandCenter, for id: ObjectIdentifier) {
         registrations[id] = Registration(center: center)
@@ -597,10 +583,7 @@ enum WindowCommandAdmission: Equatable {
     private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> Command.ID?) -> Bool {
         let match = centers.firstNonNil { center -> (CommandCenter, Command.ID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil }
         }
-        return switch match {
-        case let matched?: matched.0.run(matched.1)
-        case nil: false
-        }
+        return match.map { center, id in center.run(id) } ?? false
     }
 
     private func physicalCommand(in inventory: CommandInventory, gained side: NSEvent.ModifierFlags? = nil) -> Command.ID? {
@@ -614,7 +597,7 @@ enum WindowCommandAdmission: Equatable {
         let characters = acceptsTextInput ? nil : event.charactersIgnoringModifiers
         let keys = [characters?.first, characters?.lowercased().first].compacted().map { KeyEquivalent($0) }
         let modifierChoices = modifiers.contains(.numericPad) ? [modifiers, modifiers.subtracting(.numericPad)] : [modifiers]
-        return keys.lazy.flatMap { key in modifierChoices.lazy.compactMap { inventory.command(matching: key, modifiers: $0) } }.first?.id
+        return keys.firstNonNil { key in modifierChoices.firstNonNil { inventory.command(matching: key, modifiers: $0)?.id } }
     }
 
     private func followHints(holding flags: NSEvent.ModifierFlags, isUsed: Bool) {

@@ -178,7 +178,7 @@ extension Contrast {
 
             let initial = probe(start)
             let results = initial.margin >= 1 || surfaces == nil ? [initial] : destinations.map { end in nearest(toward: end, from: initial) }
-            let best = results.filter { result in result.margin >= 1 }.min(by: isNearer) ?? results.max { lhs, rhs in lhs.margin < rhs.margin } ?? initial
+            let best = results.lazy.filter { result in result.margin >= 1 }.min(by: isNearer) ?? results.max { lhs, rhs in lhs.margin < rhs.margin } ?? initial
             return Solution(color: best.color, margin: best.margin)
         }
     }
@@ -231,12 +231,12 @@ extension PerceptualColor {
         func tone(_ lightness: Double) -> Self {
             let hue = seed.hue.map { hue in hue + hueShift * (lightness - seed.lightness) }
             let chroma = hue.map { hue in share * gamut.maximumChroma(lightness: lightness, hue: hue) } ?? 0
-            return Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue, alpha: alpha), headroom: headroom)
+            return Self(oklch: OKLCH(lightness: lightness, chroma: chroma, hue: hue, alpha: alpha), headroom: headroom).gamutMapped(to: gamut)
         }
 
         let evaluation = Contrast.Evaluation(backdrops: backdrops, backing: backing, view: view)
-        func reach(_ lightness: Double) -> Double { minimums.map { minimum in evaluation.margin(of: tone(lightness), minimum) }.min() ?? 0 }
-        let extreme = reach(0) > reach(1) ? 0.0 : 1.0
+        func reach(_ color: Self) -> Double { minimums.lazy.map { minimum in evaluation.margin(of: color, minimum) }.min() ?? 0 }
+        let extreme = reach(tone(0)) > reach(tone(1)) ? 0.0 : 1.0
         let landmarks = evaluation.lightnesses.map { lightness in min(max(lightness, 0), 1) }
         let start = landmarks.min { lhs, rhs in abs(extreme - lhs) < abs(extreme - rhs) } ?? 0.5
         return minimums.map { minimum in
@@ -249,15 +249,21 @@ extension PerceptualColor {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func firstAccepted(from start: Double, to end: Double, steps: Int = 24, along curve: (Double) -> PerceptualColor, where accepts: (PerceptualColor) -> Bool) -> PerceptualColor? {
-    let initial = curve(start)
-    return accepts(initial)
-        ? initial
-        : [curve(end)].first(where: accepts).map { final in
-            (0..<steps).reduce((failed: start, passed: end, color: final)) { bracket, _ in
-                let middle = (bracket.failed + bracket.passed) / 2
-                let color = curve(middle)
-                return accepts(color) ? (bracket.failed, middle, color) : (middle, bracket.passed, bracket.color)
-            }.color
+func firstAccepted<Value>(from start: Double, to end: Double, steps: Int = Float.significandBitCount + 1, along curve: (Double) -> Value, where accepts: (Value) -> Bool) -> Value? {
+    func accepted(_ point: Double) -> Value? {
+        let value = curve(point)
+        return accepts(value) ? value : nil
+    }
+    func refine(_ final: Value) -> Value {
+        let initial = (failed: start, passed: end, value: final)
+        let result = (0..<steps).reduce(initial) { bracket, _ in
+            let middle = (bracket.failed + bracket.passed) / 2
+            switch accepted(middle) {
+            case let next?: return (bracket.failed, middle, next)
+            case nil: return (middle, bracket.passed, bracket.value)
+            }
         }
+        return result.value
+    }
+    return accepted(start) ?? accepted(end).map(refine)
 }

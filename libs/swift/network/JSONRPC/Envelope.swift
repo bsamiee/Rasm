@@ -37,7 +37,7 @@ struct Envelope: Decodable {
         )
         let invalid = DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid JSON-RPC message envelope"))
         kind =
-            switch (id, method, Set([Key.params, .result, .error].filter(fields.contains)), chunk) {
+            switch (id, method, [Key.params, .result, .error].filter(fields.contains), chunk) {
             case (.bool, _, _, _), (.array, _, _, _), (.object, _, _, _): throw invalid
             case (_, let method?, [], nil), (_, let method?, [.params], nil): .call(id: id, method: method)
             case (let id?, nil, [.result], _): .result(id: id, isChunk: chunk == true)
@@ -77,26 +77,42 @@ enum Message<Payload: Encodable & Sendable>: Encodable, Sendable {
     case result(id: JSONValue, value: Payload, isChunk: Bool = false)
     case failure(id: JSONValue, error: Fault)
 
+    var id: JSONValue? {
+        switch self {
+        case .call(let id, _, _): id
+        case .result(let id, _, _), .failure(let id, _): id
+        }
+    }
+
     func encode(to encoder: any Encoder) throws(any Error) {
         var fields = encoder.container(keyedBy: Envelope.Key.self)
         try fields.encode(Envelope.Version.two, forKey: .jsonrpc)
+        try fields.encodeIfPresent(id, forKey: .id)
         switch self {
-        case .call(let id, let method, let params):
-            try fields.encodeIfPresent(id, forKey: .id)
+        case .call(_, let method, let params):
             try fields.encode(method, forKey: .method)
             try fields.encodeIfPresent(params, forKey: .params)
-        case .result(let id, let value, let isChunk):
-            try fields.encode(id, forKey: .id)
+        case .result(_, let value, let isChunk):
             try fields.encode(value, forKey: .result)
             try fields.encodeIfPresent(isChunk ? true : nil, forKey: .chunk)
-        case .failure(let id, let error):
-            try fields.encode(id, forKey: .id)
-            try fields.encode(error, forKey: .error)
+        case .failure(_, let error): try fields.encode(error, forKey: .error)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Wire {
+    func encoded(_ value: some Encodable) throws(JSONRPCError) -> Data { try admitted(JSONRPCError.catching { try encoder.encode(value) }) }
+
+    func result(_ id: JSONValue, _ value: some Encodable & Sendable, isChunk: Bool = false) throws(Defect) -> Data {
+        try response(Message.result(id: id, value: value, isChunk: isChunk))
+    }
+
+    func response(_ value: some Encodable) throws(Defect) -> Data {
+        do throws(JSONRPCError) { return try encoded(value) } catch { throw Defect(error: error) }
+    }
+}
 
 extension JSONDecoder { static var wire: JSONDecoder { JSONDecoder(dateDecodingStrategy: .iso8601) } }
 

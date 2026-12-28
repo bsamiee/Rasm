@@ -12,7 +12,7 @@ import { layer as sqliteLayer } from '@effect/sql-sqlite-node/SqliteClient';
 import { nodeConfigProvider } from '@rasm/process/config-provider.node';
 import { lookup } from '@rasm/search/lookup';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, type Cause, Config, ConfigProvider, Console, Context, DateTime, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, type PlatformError, Record, Schema, String, Struct } from 'effect';
+import { Array, type Cause, Config, ConfigProvider, Console, Context, DateTime, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, type PlatformError, Record, Schema, type Scope, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
 import { Etag, HttpRouter, HttpServer, Mime } from 'effect/http';
@@ -28,17 +28,21 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type StdioTransport = Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints' | 'onStdinEnd' | 'maxBufferSize'>;
+interface Listener {
+    readonly fd: number;
+    readonly transfer: () => void;
+}
 
 class Cli extends Context.Service<Cli, { readonly identifier: string; readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli.node/Cli') {
     static readonly setting = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
         option(name, (flag, path) => base(flag).pipe(Flag.withSchema(schema), Flag.withFallbackConfig(Config.schema(schema, path)), Flag.withDefault(fallback)), description);
 
-    static readonly serve = <A, E, R, E2 = never, R2 = never, R3 = never, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
+    static readonly serve = <A, E, R, E2 = never, R2 = never, E3 = never, R3 = never, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
         identifier,
         registrations,
         settings,
         address,
-        descriptors = [],
+        activate = Effect.succeedNone,
         gracefulShutdownTimeout,
         configProvider,
         ended,
@@ -54,17 +58,16 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
             readonly identifier: string;
             readonly settings?: Flags | undefined;
             readonly address?: Host.HostPort | undefined;
-            readonly descriptors?: readonly number[] | undefined;
+            readonly activate?: Effect.Effect<Option.Option<readonly Listener[]>, PlatformError.PlatformError, Scope.Scope> | undefined;
             readonly gracefulShutdownTimeout?: Duration.Input | undefined;
             readonly configProvider?: ConfigProvider.ConfigProvider | undefined;
             readonly ended?: Effect.Effect<void, E2, R2> | undefined;
-            readonly telemetry?: ((...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, never, R3>) | undefined;
+            readonly telemetry?: ((...options: Parameters<typeof NodeTelemetry.layer>) => Layer.Layer<never, E3, R3>) | undefined;
         }) => {
         const name = Array.lastNonEmpty(String.split(identifier, '.'));
         const managed = Option.fromUndefinedOr(address);
         const statedAddress = Flag.String('listen').pipe(Flag.withSchema(Schema.HostPortFromString), Flag.withFallbackConfig(Config.schema(Schema.HostPortFromString, 'listen')), Flag.optional);
         const listenFlag = statedAddress.pipe(
-            Flag.map(Option.orElse(() => (Array.isReadonlyArrayNonEmpty(descriptors) ? managed : Option.none()))),
             Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to. When absent the sockets a service manager hands over, else stdio, which serves no routes of the application'),
         );
         const serverFlag = statedAddress.pipe(Flag.map(Option.orElse(() => managed)), Flag.withDescription('host:port or [IPv6]:port of the running server, service manager address when absent'));
@@ -139,9 +142,11 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                     store: KeyValueStore.layerSql({ table: 'stored_values' }).pipe(Layer.provide(sqliteLayer({ filename: path.join(paths.state, 'handles.sqlite') }))),
                     registrations: registrations.pipe(Layer.provide(Layer.succeed(Cli)({ identifier, ...paths })), Layer.updateService(ChildProcessSpawner.ChildProcessSpawner, extendEnvironment(environment))),
                 };
-                return yield* Option.match(listen, {
+                const descriptors = yield* Option.isNone(listen) && Option.isSome(managed) ? activate : Effect.succeedNone;
+                const listening = Option.orElse(listen, () => Option.flatMap(descriptors, () => managed));
+                return yield* Option.match(listening, {
                     onNone: () => serveStdio(Server.layer(options), { protocols, extensions, cacheHints, onStdinEnd, maxBufferSize }, ended),
-                    onSome: (hostPort) => serveHttp(Server.layerHttp({ ...options, protocols, extensions, cacheHints, hosts, address: hostPort, path: '/' }), { address: hostPort, descriptors, gracefulShutdownTimeout, ending: ended }),
+                    onSome: (hostPort) => serveHttp(Server.layerHttp({ ...options, protocols, extensions, cacheHints, hosts, address: hostPort, path: '/' }), { address: hostPort, descriptors: Option.getOrUndefined(descriptors), gracefulShutdownTimeout, ending: ended }),
                 });
             },
             Effect.scoped,
@@ -218,7 +223,7 @@ const serveStdio = Effect.fnUntraced(function* <A, E, R, E2, R2>(application: La
 
 const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
     application: Layer.Layer<A, E, R>,
-    { address, descriptors = [], gracefulShutdownTimeout, ending = Effect.never }: { readonly address: Host.HostPort; readonly descriptors?: readonly number[] | undefined; readonly gracefulShutdownTimeout?: Duration.Input | undefined; readonly ending?: Effect.Effect<void, E2, R2> | undefined },
+    { address, descriptors = [], gracefulShutdownTimeout, ending = Effect.never }: { readonly address: Host.HostPort; readonly descriptors?: readonly Listener[] | undefined; readonly gracefulShutdownTimeout?: Duration.Input | undefined; readonly ending?: Effect.Effect<void, E2, R2> | undefined },
 ) {
     const [httpServices, ended] = yield* Effect.all([httpPlatformLayer.pipe(Layer.merge(Etag.layerWeak), Layer.build), Deferred.make<void, E2>()]);
     const building = Layer.effectDiscard(ending.pipe(Deferred.into(ended), Effect.forkScoped)).pipe(
@@ -229,10 +234,13 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
     );
     const handler = yield* Deferred.make<Effect.Success<typeof building>>();
     const bindings = yield* Array.match(descriptors, {
-        onNonEmpty: (fds) => Effect.succeed(fds.map((fd) => ({ fd }))),
+        onNonEmpty: (fds) => Effect.succeed(fds),
         onEmpty: () => AddressResolver.AddressResolver.use((resolver) => resolver.resolve(address)).pipe(Effect.map(Array.map((resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port }))), Effect.provide(layer.pipe(Layer.provide(dnsLayer)))),
     });
-    const servers = Array.map(bindings, (listen) => ({ listen, server: createServer() }));
+    const servers = Array.map(bindings, (binding) => {
+        const server = createServer();
+        return 'fd' in binding ? { listen: { fd: binding.fd }, server: server.once('listening', binding.transfer) } : { listen: binding, server };
+    });
     const closeIdle = () => servers.filter(({ server }) => !server.listening).forEach(({ server }) => server.closeIdleConnections());
     yield* Effect.acquireRelease(
         Effect.sync(() => subscribe('http.server.response.finish', closeIdle)),

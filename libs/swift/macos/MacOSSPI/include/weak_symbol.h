@@ -9,3 +9,15 @@
 #define SPI_WEAK_SYMBOL(result, name, symbol, ...) \
     SPI_WEAK_IMPORT(result, name, symbol, __VA_ARGS__) CF_REFINED_FOR_SWIFT; \
     static __typeof__(&name) _Nullable const spi_weak_##name CF_SWIFT_NAME(symbol) = &name
+
+#define SPI_WEAK_VALUE(type, name, symbol, fallback) \
+    [[gnu::nothrow]] static inline type name(void) { \
+        [[clang::weak_import]] extern type const name##_import __asm__("_" #symbol); \
+        return &name##_import != nullptr ? name##_import : (fallback); \
+    }
+
+#define SPI_WEAK_OBJECT(type, name, symbol, fallback) \
+    [[gnu::nothrow]] static inline type name(void) { \
+        [[clang::weak_import]] extern type _Nullable const name##_import __asm__("_" #symbol); \
+        return &name##_import != nullptr && name##_import != nil ? name##_import : (fallback); \
+    }

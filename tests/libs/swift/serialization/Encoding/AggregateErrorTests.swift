@@ -66,7 +66,7 @@ struct AggregateErrorTests {
         let both = FormError.refused(field: 1).adding([.unreleased])
         expectNoDifference(both.errorDescription, "refused 1\nunreleased")
         expectNoDifference(
-            String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(EncodedError(both)), as: UTF8.self),
+            try json(EncodedError(both), using: JSONEncoder(outputFormatting: .sortedKeys)),
             #"{"_tag":"FormError","cause":{"_tag":"FormError","message":"refused 1","reason":"refused","values":["1"]},"message":"refused 1\nunreleased","reason":"aggregate","values":["refused 1","unreleased"]}"#
         )
     }

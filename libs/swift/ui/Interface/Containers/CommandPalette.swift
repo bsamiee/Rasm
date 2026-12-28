@@ -3,6 +3,7 @@ internal import Algorithms
 internal import Color
 public import Foundation
 internal import MemberwiseInit
+internal import OrderedCollections
 internal import Search
 public import SwiftUI
 internal import Tagged
@@ -132,32 +133,30 @@ private struct CommandPaletteResults: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let matches = results.groups.flatMap(\.commands)
-        let titles = Dictionary(results.groups.flatMap { group in group.commands.map { command in (command.id, group.title) } }, uniquingKeysWith: { first, _ in first })
-        let order = matches.compactMap { command in center.canSubmit(command.id) ? command.id : nil }
-        let eligible = Set(order)
-        let activeID = activeHighlight(in: order, eligible: eligible)
+        let matches = OrderedDictionary(
+            results.groups.lazy.flatMap { group in group.commands.lazy.map { command in (command.id, (command: command, title: group.title)) } }, uniquingKeysWith: { first, _ in first })
+        let eligible = matches.keys.filter(center.canSubmit)
+        let activeID = activeHighlight(in: eligible)
         let fittedHeight = configuration.maxHeight ?? theme.panels.commandPaletteSize.height
         let matcher = SearchMatcher(results.terms, locale: locale)
-        let scopes = Array(center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix))
+        let scopes = center.groups.compactMap { section in section.scope.prefix.map { prefix in (prefix: prefix, title: section.title) } }.uniqued(on: \.prefix)
         let legend = scopes.isEmpty ? nil : self.legend(scopes)
 
         PanelSections {
-            searchField(eligible: order, active: activeID)
+            searchField(eligible: eligible)
         } results: {
-            switch matches.first {
-            case nil: ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
-            case .some:
+            switch matches.isEmpty {
+            case true: ContentUnavailableView.search(text: results.terms).safeAreaBar(edge: .bottom, spacing: 0) { legend }
+            case false:
                 ListBox(
-                    Outline(matches), highlighted: $highlightedID, title: { $0.presentation.title }, section: { titles[$0.id] }, canActivate: { eligible.contains($0.id) },
-                    activate: { command in onSelect(command.id) }
+                    Outline(matches.values.map(\.command)), highlighted: $highlightedID, title: { $0.presentation.title }, section: { matches[$0.id]?.title },
+                    canActivate: { eligible.contains($0.id) }, activate: { command in onSelect(command.id) }
                 ) { command, isHighlighted in commandRow(command, matcher: matcher, isSelected: activeID == command.id, isHighlighted: isHighlighted) }.safeAreaBar(edge: .bottom, spacing: 0) {
                     legend
                 }.fittedScrollHeight(maxHeight: fittedHeight).surface(.panel, in: theme.surfaceShape(.panel))
             }
-        }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = order.first }.onChange(of: order, initial: true) {
-            highlightedID = activeHighlight(in: order, eligible: eligible)
-        }.padding(.top, theme.spacing.xxl)
+        }.speaksMatches(matches.count, of: query).onChange(of: query) { highlightedID = eligible.first }.onChange(of: eligible, initial: true) { highlightedID = activeHighlight(in: eligible) }
+            .padding(.top, theme.spacing.xxl)
     }
 
     private func legend(_ scopes: [(prefix: Character, title: LocalizedStringResource)]) -> some View {
@@ -188,11 +187,16 @@ private struct CommandPaletteResults: View {
         }
     }
 
-    private func activeHighlight(in order: [Command.ID], eligible: Set<Command.ID>) -> Command.ID? { highlightedID.flatMap { eligible.contains($0) ? $0 : nil } ?? order.first }
+    private func activeHighlight(in eligible: OrderedSet<Command.ID>) -> Command.ID? { highlightedID.flatMap(eligible.firstIndex(of:)).map { eligible[$0] } ?? eligible.first }
 
-    private func searchField(eligible: [Command.ID], active: Command.ID?) -> some View {
-        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onListStep { offset in
-            let next = RovingFocus.step(in: eligible, current: highlightedID, offset: offset)
+    private func searchField(eligible: OrderedSet<Command.ID>) -> some View {
+        SearchField(configuration.placeholder, text: $query).textRole(.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit {
+            switch activeHighlight(in: eligible) {
+            case let id? where center.canSubmit(id): onSelect(id)
+            default: break
+            }
+        }.onListStep { offset in
+            let next = RovingFocus.step(in: eligible, current: activeHighlight(in: eligible), offset: offset)
             highlightedID = next ?? highlightedID
             next.flatMap { id in eligible.firstIndex(of: id).flatMap { index in center.inventory[id].map { (index, $0.presentation.title) } } }.map { index, title in
                 AccessibilityNotification.Announcement(highlighting: title, at: index, of: eligible.count)

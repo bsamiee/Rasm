@@ -48,8 +48,8 @@ public enum LightingEffect: Sendable {
             public init(spectrum: ColorGradient, gain: Float = 1, sampleCount: Int = 65) {
                 self.gain = gain
                 self.spectrum = spectrum
-                let last = spectrum.stops.count == 1 ? 0 : min(max(2, sampleCount), 4097) - 1
-                samples = spectrum.stops.isEmpty ? [] : (0...last).map { index in (spectrum.color(at: Double(index) / Double(max(last, 1))) ?? .clear).linearRGBA(.sRGB, premultiplied: true) }
+                let last = spectrum.stops.count <= 1 ? 0 : min(max(2, sampleCount), 4097) - 1
+                samples = (0...last).map { index in (spectrum.color(at: Double(index) / Double(max(last, 1))) ?? .clear).linearRGBA(.sRGB, premultiplied: true) }
             }
 
             private static func linear(_ colors: [SIMD3<Double>]) -> ColorGradient {
@@ -74,8 +74,17 @@ public enum LightingEffect: Sendable {
         public var fringe: Float = 0.055
         public var followsPointer: Bool = true
 
-        fileprivate var sampled: (spectra: Flare_spectra, colors: [SIMD4<Float>]) {
-            let ramps = [hotspot, starburst, bar, ring, ghosts].map(\.samples)
+        fileprivate func sampled(fitting width: Int = .max) -> (spectra: Flare_spectra, colors: [SIMD4<Float>]) {
+            let stages = [hotspot, starburst, bar, ring, ghosts]
+            let counts = stages.map { stage -> Int in stage.samples.count }
+            let limit = width / stages.count
+            let fits = counts.reduce(0, +) <= width
+            let ramps = stages.map { stage -> [SIMD4<Float>] in
+                switch (fits, stage.samples.count) {
+                case (false, let count) where count > limit: Stage(spectrum: stage.spectrum, sampleCount: limit).samples
+                default: stage.samples
+                }
+            }
             let sizes = ramps.map(\.count)
             let starts = sizes.reductions(0, +)
             let records = zip(starts, sizes).map { first, count in Flare_ramp(first: UInt32(first), count: UInt32(count), offset: 0) }
@@ -266,8 +275,8 @@ public enum LightingEffect: Sendable {
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let shares = shares
             let record = shader_light_spread(
-                source: emission(in: context), join: LightingEffect.join(context, intensity: Float(max(0, strength))), shares: .init(x: shares.x, y: shares.y, z: shares.z),
-                radius: max(Float(radius) * size.shortSide, 0), taps: Float(budget.maxBlurTaps + 4), falloff: 0, sigma: 1.0 / 3)
+                source: emission(in: context), join: LightingEffect.join(context, intensity: Float(max(0, strength))), shares: .init(shares), radius: max(Float(radius) * size.shortSide, 0),
+                taps: Float(budget.maxBlurTaps + 4), falloff: 0, sigma: 1.0 / 3)
             return EffectDraw(LightFunction.spread, record, colors: [context.resolveRGBA(tint)], images: [from.picture(in: size)?.image], reach: .square(record.radius * shares.max()))
         }
 
@@ -282,8 +291,10 @@ public enum LightingEffect: Sendable {
                     tint: context.resolveLinearSRGB(tint) * SIMD4(shares, 1), context: context, session: session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
                     let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
-                    let additional = try session.resources(of: Self.self, for: (source.width, source.height, unique.count), in: graph) { allocator throws(RenderingError) in
-                        try unique.dropFirst().map { _ throws(RenderingError) in try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
+                    let additional = try session.resources(of: Self.self, for: (output.width, output.height, output.pixelFormat, unique.count), in: graph) { allocator throws(RenderingError) in
+                        try unique.dropFirst().map { _ throws(RenderingError) in
+                            try allocator.texture(width: output.width, height: output.height, pixelFormat: output.pixelFormat, label: "Halation.Layer")
+                        }
                     }
                     let widest = radius * CGFloat(min(source.width, source.height)) * context.pixelLength
                     let layers = try zip(unique, [output] + additional).enumerated().map { layer, entry throws(RenderingError) in
@@ -304,16 +315,11 @@ public enum LightingEffect: Sendable {
             switch window {
             case 0: try graph.encode(.copy(from: input, to: target))
             case 1... where window <= Double(2 * budget.maxBlurTaps):
-                let reach = Int(window)
-                let weights = (-reach...reach).map { offset in
-                    let distance = Double(offset) / sigma
-                    return exp(-0.5 * distance * distance)
-                }
-                let total = weights.reduce(0, +)
-                let across = try ImageConvolution(size: SIMD2(Int32(2 * reach + 1), 1), weights: weights.map { Float($0 / total) })
+                let weights = ImageConvolution.gaussianWeights(sigma: sigma, reach: Int(window))
+                let across = try ImageConvolution(size: SIMD2(Int32(weights.count), 1), weights: weights)
                 let down = try across.transposed
-                let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
+                let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height, input.pixelFormat), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: input.width, height: input.height, pixelFormat: input.pixelFormat, label: "Halation.Horizontal")
                 }
                 try graph.encode(across.passes(from: input, into: intermediate) + down.passes(from: intermediate, into: target))
             default:
@@ -347,16 +353,14 @@ public enum LightingEffect: Sendable {
 
         private func record(pixels: SIMD2<Float>, spectra: Flare_spectra, context: EffectContext) -> Flare_layer {
             let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
-            let direction = appearance.barDirection.radians
             let side = max(1, pixels.min())
             var record = Flare_layer()
-            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: 0, spherical: 0, barrel: 0, swirl: 0)
-            record.lens.pupil.axial_color = appearance.fringe
+            record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, barrel: 0, swirl: 0)
             record.anchor.position = SIMD2(Float(origin.x), Float(origin.y)) * pixels
             record.streaks = .field(octaves: 1)
             record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self)
             record.draws = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Flare_layer.self)
-            record.frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+            record.frame = GeneratedLayer.centered(in: pixels).frame
             record.spectra = spectra
             let gain = { (stage: FlareAppearance.Stage) in max(0, stage.gain) * Float(max(0, intensity)) }
             (record.hotspot_gain, record.hotspot_size, record.hotspot_band) = (
@@ -366,7 +370,7 @@ public enum LightingEffect: Sendable {
             (record.starburst_density, record.starburst_sharpness) = (max(0, appearance.starburstDensity), max(0, appearance.starburstSharpness))
             record.shimmer = Float(context.time) * appearance.shimmerRate
             (record.bar_gain, record.bar_length, record.bar_thickness) = (gain(appearance.bar), Float(max(0, streakScale)), Float(max(0, barWidth)) * side)
-            (record.bar_turn, record.bar_falloff) = (SIMD2(Float(cos(direction)), Float(sin(direction))), Float(max(0, barFalloff)))
+            (record.bar_turn, record.bar_falloff) = (appearance.barDirection.direction, Float(max(0, barFalloff)))
             (record.ring_gain, record.ring_radius, record.ring_width) = (gain(appearance.ring), Float(max(0, ringRadius)), Float(max(0, ringWidth)))
             (record.ring_band, record.ring_magnification) = (max(1, 0.25 * Float(max(0, ringWidth)) * side), appearance.ringMagnification)
             (record.ghost_gain, record.ghost_size, record.ghost_softness) = (gain(appearance.ghosts), Float(max(0, ghostRadius)) * side, Float(max(0, ghostSoftness)))
@@ -377,7 +381,7 @@ public enum LightingEffect: Sendable {
         }
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let coatings = appearance.sampled
+            let coatings = appearance.sampled()
             return EffectDraw(
                 LightFunction.lensFlare, record(pixels: SIMD2(Float(size.width), Float(size.height)), spectra: coatings.spectra, context: context), payload: Data(elements: coatings.colors),
                 colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveRGBA(ghostTint ?? .white)])
@@ -387,18 +391,18 @@ public enum LightingEffect: Sendable {
             source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try destination.requireExtent(of: [source])
-            let coatings = appearance.sampled
+            let coatings = appearance.sampled(fitting: graph.commandQueue.device.maximumTexture2DExtent)
             let tints = (context.resolveLinearSRGB(primaryTint ?? .white), context.resolveLinearSRGB(ghostTint ?? .white))
-            let tinted = coatings.colors.enumerated().map { index, color in color * (UInt32(index) >= coatings.spectra.ghosts.first ? tints.1 : tints.0) }
+            let tinted = coatings.colors.enumerated().map { index, color in SIMD4(color.x, color.y, color.z, 1) * (UInt32(index) >= coatings.spectra.ghosts.first ? tints.1 : tints.0) }
             let flare = record(pixels: SIMD2(Float(source.width), Float(source.height)), spectra: coatings.spectra, context: context)
-            let layer = try session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Flare")
+            let format = LightingEffect.spreadFormat(source, destination)
+            let layer = try session.resources(of: Self.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Flare")
             }
             let table = try ImageColorTable(tinted, on: graph.commandQueue.device)
             let settings = LightingEffect.join(context, source: source, destination: destination, intensity: 1)
             try EffectLibrary.encode(
-                flare.passes(spectrum: table, into: layer) + ImageOptics.glareJoin(source, spread: layer, into: destination, settings: settings, tint: SIMD4(1, 1, 1, 0)), into: &graph,
-                label: "Effects.LensFlare")
+                flare.passes(spectrum: table, into: layer) + ImageOptics.glareJoin(source, spread: layer, into: destination, settings: settings), into: &graph, label: "Effects.LensFlare")
         }
     }
 
@@ -419,16 +423,12 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(tint) }
 
         private func march(over extent: SIMD2<Float>, budget: EffectBudget) -> Ray_march {
-            var march = Ray_march()
-            march.anchor.position = SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)) * extent
-            march.seed = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self)
-            march.reach = simd_length(extent) * Float(min(max(reach, 0), 1))
-            march.jitter = Float(min(max(jitter, 0), 1))
-            march.gain = Float(max(weight, 0))
-            march.falloff = Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1)))
-            march.samples = UInt32(min(2 * (budget.maxBlurTaps + 4), Int(ray_sample_limit)))
-            march.density = Float(min(max(density, 0), 1.5))
-            return march
+            let position = SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)) * extent
+            return Ray_march(
+                anchor: .init(camera: .init(), target: .zero, position: position, projected: 0), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self),
+                reach: simd_length(extent) * Float(min(max(reach, 0), 1)), jitter: Float(min(max(jitter, 0), 1)), gain: Float(max(weight, 0)),
+                falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), samples: UInt32(min(2 * (budget.maxBlurTaps + 4), Int(ray_sample_limit))),
+                density: Float(min(max(density, 0), 1.5)))
         }
 
         private func emission(in context: EffectContext) -> shader_light_source { LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context) }
@@ -457,8 +457,8 @@ public enum LightingEffect: Sendable {
                 }
                 let settings = LightingEffect.join(context, source: source, destination: destination, intensity: 1)
                 try EffectLibrary.encode(
-                    march.passes(from: selected, into: rays) + ImageOptics.glareJoin(source, spread: rays, into: destination, settings: settings, tint: SIMD4(color.x, color.y, color.z, 0)),
-                    into: &graph, label: "Effects.LightRays")
+                    march.passes(from: selected, into: rays) + ImageOptics.glareJoin(source, spread: rays, into: destination, settings: settings, tint: color), into: &graph, label: "Effects.LightRays"
+                )
             }
         }
     }
@@ -472,8 +472,7 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(color) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = EffectsLayout.shader_rim_light(
-                facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: Float(min(max(width, context.pixelLength), 16)), intensity: Float(max(0, intensity)))
+            let record = EffectsLayout.shader_rim_light(facing: angle.direction, width: Float(min(max(width, context.pixelLength), 16)), intensity: Float(max(0, intensity)))
             return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: .square(record.width))
         }
     }
@@ -558,8 +557,8 @@ public enum LightingEffect: Sendable {
             source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try LightingEffect.illuminate(
-                source: source, destination: destination, reach: reach, gain: intensity, threshold: emissionThreshold, occlusion: 0, falloff: falloff, spacing: probeSpacing, levels: levels,
-                context: context, budget: budget, session: session, into: &graph)
+                source: source, destination: destination, reach: reach, gain: intensity, threshold: emissionThreshold, knee: knee, occlusion: 0, falloff: falloff, spacing: probeSpacing,
+                levels: levels, context: context, budget: budget, session: session, into: &graph)
         }
     }
 
@@ -582,7 +581,7 @@ public enum LightingEffect: Sendable {
             source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             try LightingEffect.illuminate(
-                source: source, destination: destination, reach: radius, gain: bounceStrength, threshold: 0, occlusion: aoStrength, falloff: falloff, spacing: probeSpacing, levels: levels,
+                source: source, destination: destination, reach: radius, gain: bounceStrength, threshold: 0, knee: 0, occlusion: aoStrength, falloff: falloff, spacing: probeSpacing, levels: levels,
                 context: context, budget: budget, session: session, into: &graph)
         }
     }
@@ -636,20 +635,25 @@ public enum LightingEffect: Sendable {
                     try allocator.texture(width: source.width, height: source.height, pixelFormat: .r16Float, label: "Light.Coverage")
                 }
             }
-        try coverage.map { baked throws(RenderingError) in try EffectDraw(CoverageFunction.coverage, shape).encode(source: source, destination: baked, context: context, into: &graph, image: mask) }
-        let settings = Glare_source(bright: selection.bright, opacity: opacity, encoding: context.destination.stored(in: source.pixelFormat).displayEncoding)
+        let color = context.destination.stored(in: source.pixelFormat)
+        try coverage.map { baked throws(RenderingError) in
+            let picture = try shader_varying(coverage: shape, value: 1, least: 0).picture(mask, session: session, into: &graph)
+            try EffectDraw(CoverageFunction.coverage, shape).encode(
+                source: shape.kind == .light ? source : nil, destination: baked, context: context.withTime(context.time, destination: color), into: &graph, image: picture)
+        }
+        let settings = Glare_source(bright: selection.bright, opacity: opacity, encoding: color.displayEncoding)
         try EffectLibrary.encode(ImageOptics.glareSource(source, into: selected, settings: settings, coverage: coverage), into: &graph)
         return selected
     }
 
     fileprivate static func illuminate(
-        source: any MTLTexture, destination: any MTLTexture, reach: CGFloat, gain: CGFloat, threshold: CGFloat, occlusion: CGFloat, falloff: CGFloat, spacing: Int, levels: Int, context: EffectContext,
-        budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, destination: any MTLTexture, reach: CGFloat, gain: CGFloat, threshold: CGFloat, knee: CGFloat, occlusion: CGFloat, falloff: CGFloat, spacing: Int, levels: Int,
+        context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let count = min(max(1, levels), 6)
         let range = Float(max(reach, context.pixelLength) / context.pixelLength)
         let interval = max(range, 1) * 3 / Float((1 << (count * 2)) - 1)
-        let selection = emission(Float(max(threshold, 0)), knee: 0.25, coverage: .whole, context: context)
+        let selection = emission(Float(threshold), knee: Float(knee), coverage: .whole, context: context)
         try spread(
             source: source, mask: nil, selection: selection, destination: destination, intensity: Float(max(gain, 0)), core: 0, occlusion: Float(min(max(occlusion, 0), 1)), tint: SIMD4(repeating: 1),
             opacity: 1, context: context, session: session, into: &graph

@@ -9,7 +9,7 @@ struct LetterSet: OptionSet, Sendable {
 
     init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 << (character.asciiValue.map { UInt64($0 & 63) } ?? 0) } }
+    init(_ characters: some Sequence<Character>) { rawValue = characters.reduce(0) { bits, character in bits | 1 &<< (character.asciiValue ?? 0) } }
 }
 
 struct FoldedCandidate: Sendable {
@@ -38,25 +38,39 @@ struct TextFolding: Sendable {
     let options: String.CompareOptions
     let locale: Locale
 
-    func folded(_ text: some StringProtocol) -> String { canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    func folded(_ text: some StringProtocol) -> String {
+        switch text.utf8.allSatisfy(UTF8.isASCII) {
+        case true: canonical(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        case false: String(normalized(String(text)).map(\.character))
+        }
+    }
 
-    func folded(_ candidate: SearchableCandidate, title: String) -> FoldedCandidate {
-        let (keywords, subtitle) = (candidate.keywords.map(folded), candidate.subtitle.map(folded) ?? "")
+    func folded(_ candidate: SearchableCandidate, title: String, subtitle: String? = nil) -> FoldedCandidate {
+        let (keywords, subtitle) = (candidate.keywords.map(folded), subtitle ?? candidate.subtitle.map(folded) ?? "")
         let titleLetters = LetterSet(title)
         return FoldedCandidate(
             source: candidate.title, title: title, keywords: keywords, subtitle: subtitle, titleLetters: titleLetters, letters: titleLetters.union(LetterSet(chain(keywords.joined(), subtitle))))
     }
 
     func traced(_ source: String) -> TracedText {
-        let units = source.trimming(while: \.isWhitespace).chunked { first, second in first.isWhitespace && second.isWhitespace }.map { unit in
-            (text: unit.first?.isWhitespace == true ? " " : canonical(unit), source: unit.startIndex..<unit.endIndex)
+        let units = normalized(source)
+        return TracedText(folded: String(units.map(\.character)), origins: units.flatMap { unit in repeatElement(unit.origin, count: unit.character.unicodeScalars.count) })
+    }
+
+    private func normalized(_ source: String) -> [(character: Character, origin: Range<String.Index>)] {
+        let letters = source.indices.flatMap { start in
+            let origin = start..<source.index(after: start)
+            return canonical(source[origin]).lazy.map { (character: $0, origin: origin) }
         }
-        return TracedText(folded: units.map(\.text).joined(), origins: units.flatMap { unit in repeatElement(unit.source, count: unit.text.unicodeScalars.count) })
+        return letters.trimming(while: \.character.isWhitespace).chunked { first, second in first.character.isWhitespace && second.character.isWhitespace }.map { run in
+            let (first, last) = (run[run.startIndex], run[run.index(before: run.endIndex)])
+            return (first.character.isWhitespace ? " " : first.character, first.origin.lowerBound..<last.origin.upperBound)
+        }
     }
 
     private func canonical(_ text: some StringProtocol) -> String {
         let folded = text.folding(options: options, locale: locale)
-        return folded.utf8.allSatisfy { $0 < 128 } ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
+        return folded.utf8.allSatisfy(UTF8.isASCII) ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
     }
 
     private func widened(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
@@ -80,7 +94,7 @@ final class WordBreaker {
 
     func starts(in text: String) -> [String.Index] {
         let boundaries = text.indices.filter { index in text[index].isWordPart && (index == text.startIndex || !text[text.index(before: index)].isWordPart) }
-        return text.utf8.allSatisfy { $0 < 128 } ? boundaries : Set(boundaries + tokens(in: text)).sorted()
+        return text.utf8.allSatisfy(UTF8.isASCII) ? boundaries : Set(boundaries + tokens(in: text)).sorted()
     }
 
     private func tokens(in text: String) -> [String.Index] {
@@ -91,20 +105,6 @@ final class WordBreaker {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension String {
-    func ranges(ofFolded phrase: String) -> some Sequence<Range<String.Index>> {
-        let last = utf8.count - phrase.utf8.count
-        return sequence(state: 0) { start in
-            let (text, sought) = (utf8Span.span, phrase.utf8Span.span)
-            return (start..<max(start, last + 1)).first { offset in sought.indices.allSatisfy { index in text[offset + index] == sought[index] } }.map { offset in
-                start = offset + 1
-                let lower = utf8.index(startIndex, offsetBy: offset)
-                return lower..<utf8.index(lower, offsetBy: sought.count)
-            }
-        }.lazy.filter { range in range.lowerBound.samePosition(in: self) != nil && range.upperBound.samePosition(in: self) != nil }
-    }
-}
 
 extension Unicode.Scalar.Properties {
     fileprivate var isUnread: Bool {

@@ -50,14 +50,7 @@ internal import Keyboard
 
     isolated deinit { window?.acceptsMouseMovedEvents = originallyEnabled }
 
-    static func acquire(for window: NSWindow) -> MouseMoveDelivery {
-        active.object(forKey: window)
-            ?? {
-                let delivery = MouseMoveDelivery(window: window)
-                active.setObject(delivery, forKey: window)
-                return delivery
-            }()
-    }
+    static func acquire(for window: NSWindow) -> MouseMoveDelivery { window.registered(in: active, creating: Self.init(window:)) }
 }
 
 @MainActor final class UncoalescedMovement {
@@ -98,6 +91,17 @@ enum WindowInputInterruption {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSWindow {
+    func registered<Value: AnyObject>(in registry: NSMapTable<NSWindow, Value>, creating create: @MainActor (NSWindow) -> Value) -> Value {
+        registry.object(forKey: self)
+            ?? {
+                let value = create(self)
+                registry.setObject(value, forKey: self)
+                return value
+            }()
+    }
+}
 
 extension WindowObservation {
     convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {

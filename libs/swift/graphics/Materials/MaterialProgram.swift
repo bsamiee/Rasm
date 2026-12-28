@@ -121,7 +121,7 @@ public import ShadingLayout
 
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        let sources = Set(design.images.map(Source.init))
+        let sources = Set(design.images.lazy.map(Source.init))
         switch sources.first {
         case nil: try self.init(design) { _ in nil }
         case .some:
@@ -212,7 +212,7 @@ public import ShadingLayout
     @concurrent public func sample(_ property: material_property, at points: [SIMD3<Float>], footprint: Float) async throws(RenderingError) -> [SIMD4<Float>] {
         try RenderingError.checkCancellation()
         defer { withExtendedLifetime(self) {} }
-        let places = points.map { point in packed_float3(x: point.x, y: point.y, z: point.z) }
+        let places = points.map(packed_float3.init)
         var values = [SIMD4<Float>](repeating: .zero, count: points.count)
         try values.withUnsafeMutableBufferPointer { values throws(RenderingError) in
             try unsafe library.runtime.settled { error in
@@ -235,7 +235,7 @@ public import ShadingLayout
         return try unsafe arena.copy(
             CollectionOfOne(
                 material_bake(
-                    domain: domain.record(in: library), environment: surroundings.record(in: library, arena: arena), planes: arena.copy(stored), plane_count: stored.count,
+                    domain: domain.record(in: library), environment: surroundings.record(in: library, arena: arena), planes: arena.buffer(stored), plane_count: stored.count,
                     rows: rows.map(library.opaque), row_mask: rows.map { rowMask ?? BakedMaterial.prefixMask($0.arrayLength) } ?? 0, pace: pace, first: domain.first, reduction: domain.reduction)))
     }
 }

@@ -25,12 +25,11 @@ public final class AsyncLock<Key: Hashable & Sendable>: Sendable {
     }
 
     private func advance(_ key: Key?, _ change: (inout [Deferred<Void, Never>]) -> Void) {
-        let holders = queues.withLock { held in
+        queues.withLock { held in
             change(&held[key, default: []])
-            let holders = Array(held[key, default: []].prefix(width))
-            held[key] = holders.isEmpty ? nil : held[key]
-            return holders
-        }
-        holders.forEach { holder in holder.resolve() }
+            let next = held[key]?.prefix(width).last
+            held[key] = next == nil ? nil : held[key]
+            return next
+        }?.resolve()
     }
 }

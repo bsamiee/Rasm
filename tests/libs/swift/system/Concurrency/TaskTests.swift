@@ -8,7 +8,7 @@ internal import Testing
 
 private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () async throws(Refusal) -> Int {
     { () async throws(Refusal) in
-        _ = await Deferred<Void, Never>().outcome()
+        _ = await Result(catching: Task.waitForCancellation)
         ended.resolve(value)
         return value
     }
@@ -59,13 +59,22 @@ private func endless(_ value: Int, ended: Deferred<Int, Never>) -> @Sendable () 
         #expect(ended.isResolved)
     }
 
-    @Test(arguments: [(Duration.seconds(4), 1), (.seconds(5), nil)] as [(Duration, Int?)]) func answersWithWorkFinishedBeforeTheDeadline(spent: Duration, expected: Int?) async {
-        let clock = HeldClock { _ in try await Deferred<Void, Never>().value() }
-        let value = await Task.withDeadline(in: .seconds(5), clock: clock) {
-            clock.advance(by: spent)
-            return 1
+    @Test(arguments: [Duration.seconds(4), .seconds(5)], [Result<Int, Refusal>.success(1), .failure(Refusal(field: "work"))])
+    func answersWithWorkFinishedBeforeTheDeadline(spent: Duration, work: Result<Int, Refusal>) async {
+        let clock = HeldClock { _ in try await Task.waitForCancellation() }
+        let limit = Duration.seconds(5)
+        let outcome = await Result { () async throws(Refusal) in
+            try await Task.withDeadline(in: limit, clock: clock) { () async throws(Refusal) -> Int in
+                clock.advance(by: spent)
+                return try work.get()
+            }
         }
-        #expect(value == expected)
+        let expected: Result<Int?, Refusal> =
+            switch spent {
+            case ..<limit: work.map(Optional.some)
+            default: .success(nil)
+            }
+        #expect(outcome == expected)
     }
 
     @Test(arguments: [Duration.zero, .seconds(-1)]) func startsNoWorkWithoutTimeForIt(remaining: Duration) async {

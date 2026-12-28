@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaTransformation, Struct } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
+import { AppleEventValue } from '#/application/apple-event';
 import { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import { InstanceEvent } from '#/application/instance-event';
@@ -10,15 +11,15 @@ import { InterfaceElement } from '#/interface/element';
 import { InterfaceQuery } from '#/interface/query';
 import { InterfaceSnapshot } from '#/interface/snapshot';
 import { InterfaceTree } from '#/interface/tree';
-import { omitDefault } from '#/omit-default';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { instance } = Instance.fields;
 const released = Schema.optionalKey(AutomationError.Json);
 const Milliseconds = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
-const LaunchEvent = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, opened: { reply: Schema.Json }, failed: { failure: AutomationError.Json } });
-const LoginSession = Schema.Struct({ onConsole: omitDefault(Schema.Boolean, true), ...Struct.Record(['locked', 'asleep'], omitDefault(Schema.Boolean, false)), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
+const LaunchEvent = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, activated: { activation: AutomationError.Result(Instance.ActivationState) }, opened: { reply: AppleEventValue }, failed: { failure: AutomationError.Json } });
+const LoginSession = Schema.Struct({ ...Struct.Record(['onConsole', 'locked', 'asleep'], Schema.Boolean), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
+const StepOutcome = Action.StepOutcome.mapFields(({ tried, popUps, disturbed, ...fields }) => ({ ...fields, tried: tried.schema.to, popUps: popUps.schema.to, disturbed: disturbed.schema.to }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,11 +40,11 @@ const Diagnostics = request(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class AutomationRpcs extends RpcGroup.make(
-    Rpc.make('subscribe', { success: Schema.Json, stream: true }),
+    Rpc.make('subscribe', { success: Schema.Json, error: AutomationError.Thrown, stream: true }),
     request('installations', { name: Schema.String }, Installation.Listing),
     request('installation', { url: Schema.URL }, Installation),
-    request('installationsOpening', { document: Schema.URL }, Installation.Listing),
-    request('dictionary', { url: Schema.URL }, Installation.ScriptingDictionary),
+    request('installationsOpening', { document: Schema.URL }, Schema.Struct({ ...Installation.Listing.fields, default: Schema.optionalKey(Schema.URL) })),
+    request('dictionary', { url: Schema.URL, instance: Schema.optionalKey(instance), prompting: Schema.optionalKey(Schema.Boolean), within: Schema.optionalKey(Milliseconds) }, Installation.ScriptingDictionary),
     request('pasteboard', { content: Schema.Boolean }, Action.Pasteboard),
     request('watch', { instance, mode: Instance.ObservationMode }, Instance.Watched),
     request('release', { instance }, Schema.Void),
@@ -51,10 +52,9 @@ class AutomationRpcs extends RpcGroup.make(
     request('quit', { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ state: Instance.State, released })),
     request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(InterfaceElement.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
-    request('actions', { instance, ref: InterfaceQuery.ElementReference }, Schema.Array(InterfaceQuery.ElementAction)),
     request('intern', { instance, locators: Schema.Array(InterfaceElement.Locator) }, Schema.Array(InterfaceElement.Ref)),
-    request('act', Action.fields, Action.Outcome),
-    request('execute', { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) }, Schema.Struct({ reply: Schema.Json, written: Action.WrittenFiles, released })),
+    request('act', Action.fields, Action.Outcome.mapFields((fields) => ({ ...fields, outcomes: Schema.Array(AutomationError.Result(StepOutcome)) }))),
+    request('execute', { instance, command: Schema.optionalKey(AppleEventValue.EventCode), arguments: AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({}))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ reply: AppleEventValue, written: Action.WrittenFiles, released })),
     request('capture', { instance, ...Capture.fields }, Capture.Outcome),
     request('screen', Struct.pick(Capture.fields, ['longestSide']), Capture.Outcome),
     request('scale', { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, Schema.Struct(Struct.pick(Capture.Image.fields, ['png', 'width', 'height']))),
@@ -66,7 +66,10 @@ class AutomationRpcs extends RpcGroup.make(
             arguments: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
             environment: Schema.Record(Schema.String, Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
             new: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-            openParameters: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+            openParameters: AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({}))),
+            instance: Schema.optionalKey(instance),
+            activate: Schema.optionalKey(Schema.Boolean),
+            within: Schema.optionalKey(Milliseconds),
         },
         success: LaunchEvent,
         error: AutomationError.Thrown,

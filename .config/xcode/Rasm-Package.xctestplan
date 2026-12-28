@@ -84,6 +84,13 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "AccessibilityControlTests",
+        "name": "AccessibilityControlTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "ApplicationsTests",
         "name": "ApplicationsTests"
       }

@@ -1,3 +1,4 @@
+internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 public import Applications
@@ -48,13 +49,13 @@ public struct SessionPolicy: Sendable {
     public var walkBudget = 4000
     public var lineageLimit = 256
     public var maxProjectedAttributes = 64
+    public var maximumTextRangeLength = 65_536
     public var menuWalkDepth = 2
     public var windowFrameMatchTolerance: CGFloat = 2
     public var geometryDebounce: Duration = .milliseconds(50)
     public var messagingTimeout: Duration = .seconds(1)
     public var recordingTimeout: Duration = .seconds(2)
     public var foregroundHoldLimit: Duration = .seconds(30)
-    public var launchRevealLimit: Duration = .seconds(60)
     public var foregroundRecovery: (executable: FilePath, arguments: [String])?
     public var observationRest = 4.0
     public var webContentDelay: Duration = .milliseconds(2500)
@@ -85,6 +86,7 @@ public actor ApplicationSession {
 
     @CasePathable @dynamicMemberLookup enum Signal: Sendable {
         case retitled(control: Int)
+        case value(control: Int)
         case expanded(control: Int)
         case moved(container: Int, kind: Container.Kind)
         case surfaced(window: CGWindowID)
@@ -104,8 +106,11 @@ public actor ApplicationSession {
         let userData: Int64
         let stateID: Int64
 
-        static func decode(_ fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) -> Self? {
-            switch (fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
+        static func decode(_ fields: [NSAccessibility.NotificationUserInfoKey: AttributeValue<AXElementHandle>], from process: pid_t) -> Self? {
+            switch (
+                fields[.eventSourceProcessID]?.integer.flatMap(pid_t.init(exactly:)), fields[.eventSourceUserData]?.integer.flatMap(Int64.init(exactly:)),
+                fields[.eventSourceStateID]?.integer.flatMap(Int64.init(exactly:))
+            ) {
             case (.some(process), let userData?, let stateID?): Self(userData: userData, stateID: stateID)
             case (.some, _, _), (nil, _, _): nil
             }
@@ -138,10 +143,10 @@ public actor ApplicationSession {
         let window: CGWindowID?
         let control: ElementReference?
         let container: Int?
-        let placed: OrderedDictionary<Int, CGWindowID?>
+        let placed: (windows: OrderedDictionary<Int, CGWindowID?>, elements: [Int: ElementID])
     }
 
-    struct Mark: Sendable {
+    struct NotificationSummary: Sendable {
         let names: Set<NSAccessibility.Notification>
         let since: ContinuousClock.Instant
 
@@ -152,17 +157,69 @@ public actor ApplicationSession {
         }
     }
 
+    struct Subscriptions: Sendable {
+        let observer: AXObserverSession
+        let ended = Deferred<Void, Never>()
+        private var replies: [NSAccessibility.Notification: AXError] = [:]
+
+        init(
+            _ worker: ProcessRequests, on element: AXUIElement? = nil, ending: @escaping @Sendable () -> Void = {}, receiving: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
+        ) async throws(AccessibilityError) {
+            observer = try await worker.observe(
+                on: element,
+                ending: { [ended] failure in
+                    ended.resolve()
+                    switch failure {
+                    case .some: ending()
+                    case nil: ()
+                    }
+                }, handler: receiving)
+        }
+
+        func receives(_ name: NSAccessibility.Notification) -> Bool { !ended.isResolved && replies[name]?.isRegistrationAccepted == true }
+
+        mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool) async -> [AXError] {
+            let wanted = Set(names)
+            let missing = names.filter { !receives($0) && (retryUnsupported || replies[$0] != .notificationUnsupported) }
+            let retiring = replies.keys.filter { !wanted.contains($0) && (receives($0) || replies[$0] == .cannotComplete) }
+            let answers = await observer.changeNotifications(adding: missing, removing: retiring)
+            let changes: [NSAccessibility.Notification: AXError] = answers.compactMapKeyedValues { name, answer in
+                switch answer {
+                case _ where wanted.contains(name): answer
+                case _ where answer.confirmsNotificationRemoval: nil
+                default: .cannotComplete
+                }
+            }
+            replies = replies.filter { wanted.contains($0.key) }.merging(changes) { _, current in current }
+            let rejected = missing.compactMap { answers[$0] }.filter { !$0.isRegistrationAccepted && $0 != .notificationUnsupported }
+            let unremoved = retiring.compactMap { answers[$0] }.filter { !$0.confirmsNotificationRemoval }
+            let failures = OrderedSet((rejected + unremoved).filter { $0 != .cannotComplete })
+            switch failures.contains(.invalidUIElementObserver) {
+            case true: observer.invalidate()
+            case false: ()
+            }
+            return Array(failures)
+        }
+    }
+
+    struct NotificationBuffer: Sendable {
+        var marks: [AXElementHandle: NotificationSummary] = [:]
+        var announcements: [InstanceEvent.Change] = []
+    }
+
     struct ReconciliationState {
-        var deferredNotifications: [AXUIElement: Mark] = [:]
+        var deferredNotifications: [AXUIElement: NotificationSummary] = [:]
         var reordered = false
         var lowered: Set<CGWindowID> = []
         var stepWindows: Set<CGWindowID> = []
         var windowsChanged = false
         var rows: [InstanceState.Window] = []
         var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
-        var scrolled: Set<ElementID> = []
+        var invalidated: Set<ElementID> = []
         var accessibility: (asked: ContinuousClock.Instant, silence: (since: ContinuousClock.Instant, checked: ContinuousClock.Instant)?)?
         var walked: [ElementID: ContinuousClock.Instant] = [:]
+        var applicationRead: ContinuousClock.Instant?
+        var interfaceReads = 0
         var listedWindows: Set<ElementID> = []
 
         func accessibilityStalled(after timeout: Duration) -> Bool { accessibility?.silence.map { range in range.since.duration(to: range.checked) >= timeout } == true }
@@ -198,9 +255,10 @@ public actor ApplicationSession {
     @TaskLocal static var stepping = false
 
     public nonisolated let instance: RunningApplication
-    let connection: ServerConnection
-    let accessibility: AccessibilityService
+    nonisolated let connection: ServerConnection
     let acting = AsyncLock()
+    let assisting: ApplicationAssistance
+    let registering = AsyncLock()
     let updating = AsyncLock()
     let referenceScope = UUID()
     nonisolated let policy: SessionPolicy
@@ -208,15 +266,15 @@ public actor ApplicationSession {
     nonisolated let dictionaries: ScriptingDictionaries
     public nonisolated let build: String?
     public internal(set) var language: Locale.Language
-    let applicationElement: AXUIElement
+    nonisolated let applicationRoot: Element
     let serial: ProcessSerial?
 
     private let queue: DispatchSerialQueue
-    var observer: Result<AXObserverSession, AutomationError>?
+    var observer: Result<Subscriptions, AutomationError>?
+    var windowNotifications: ServerConnection.Notifications?
     let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let pendingNotifications = Mutex<[NoticeElement: Mark]>([:])
-    let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
+    let pendingNotifications = Mutex<NotificationBuffer?>(NotificationBuffer())
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()
     let eventReceipts = Broadcast<EventReceipt>()
@@ -227,17 +285,13 @@ public actor ApplicationSession {
     let stepped = Broadcast<Void>()
     let stopping = Broadcast<Void>()
     var closed = false
-    var revealing: LaunchReveal?
     var quitSent = false
     var reconciliation = ReconciliationState()
     var arrangement = ArrangementState()
-    var handleStore: HandleStore
+    var elementReferences: ElementReferenceStore
     var mode: ObservationMode = .passive
-    var switches: [NSAccessibility.Attribute: AccessibilitySwitch] = [.manualAccessibility: AccessibilitySwitch(), .enhancedUserInterface: AccessibilitySwitch()]
+    var switches = Dictionary(uniqueKeysWithValues: AccessibilitySwitch.Kind.allCases.map { ($0, AccessibilitySwitch()) })
     var webContentCompletes: ContinuousClock.Instant?
-    var observations: [NSKeyValueObservation] = []
-    var answered: Set<NSAccessibility.Notification> = []
-    var rejected: [NSAccessibility.Notification: AXError] = [:]
     var registrationReady = false
     var supportsEventReceipts: Bool?
     var steps = 0
@@ -254,35 +308,52 @@ public actor ApplicationSession {
     public internal(set) var state: InstanceState
     var openCommandDocuments: OrderedSet<URL> = []
 
-    init(_ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries) {
+    init(
+        _ instance: RunningApplication, connection: ServerConnection, tables: URL, policy: SessionPolicy, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries
+    ) throws(AccessibilityError) {
         (self.instance, self.connection, self.policy, self.foregroundGrant, self.dictionaries) = (instance, connection, policy, foregroundGrant, dictionaries)
         let bundle: Bundle? = instance.bundleURL.flatMap(Bundle.init(url:))
         let preferred: [String]? = bundle?.bundleIdentifier.flatMap { identifier in CFPreferencesCopyAppValue("AppleLanguages" as CFString, identifier as CFString) as? [String] }
         let localization: String? = bundle.flatMap { bundle in Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization }
         language = localization.map { localization in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: localization)) } ?? Locale.current.language
         build = bundle?.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String
-        applicationElement = AXUIElementCreateApplication(instance.process.pid)
-        accessibility = connection.accessibility
+        applicationRoot = try connection.accessibility.application(instance.process)
+        assisting = try ApplicationAssistance(connection.accessibility.worker(for: instance.process))
         activation = (instance.isActive, instance.isHidden)
         state = .running(InstanceState.Activity(status: .launching, active: instance.isActive, windows: [], usage: nil, statusItems: nil))
         serial = ProcessSerial.of(instance.process.pid)
         queue = DispatchSerialQueue(label: "\(String(reflecting: Self.self)) \(instance.process)")
-        handleStore = HandleStore(table: tables.appending(component: instance.process.rawValue), limit: policy.handleLimit)
+        elementReferences = ElementReferenceStore(table: tables.appending(component: instance.process.rawValue), limit: policy.handleLimit, client: connection.accessibility)
     }
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
+    nonisolated var accessibility: AccessibilityClient { connection.accessibility }
+
+    nonisolated var applicationElement: AXUIElement { applicationRoot.element }
+
+    // --- [EVENTS]
+
     func messages() -> AsyncStream<Message> {
+        let initial: [Message] =
+            switch closed {
+            case true: [.state(state)]
+            case false: replay
+            }
+        return live.stream(initial: initial)
+    }
+
+    private var replay: [Message] {
         let replayed: [Message?] = [
             .state(state), .event(stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))), observer?[case: \.failure].map(Message.failure)
         ]
         let prompting: [Message] = open.values.filter(\.prompting).map { container in
             .event(stamped(InstanceEvent.Change(opened: container, active: instance.isActive, secure: secured[container.ref])))
         }
-        return live.stream(initial: replayed.compactMap(\.self) + prompting)
+        return replayed.compactMap(\.self) + prompting
     }
 
-    public func states() -> some AsyncSequence<InstanceState, Never> & Sendable { messages().compactMap(\.state) }
+    public func states() -> some AsyncSequence<InstanceState, Never> & Sendable { live.stream(initial: [.state(state)]).compactMap(\.state) }
 
     nonisolated func notices(of name: NSAccessibility.Notification) -> AsyncStream<Void> { notified[name]?.stream() ?? .finished }
 

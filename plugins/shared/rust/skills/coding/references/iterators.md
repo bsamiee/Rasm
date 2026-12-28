@@ -13,7 +13,7 @@ Pipeline steps take the member named for them:
 |  [05]   | Join keys across a sorted pair            | `merge_join_by`                                                   |
 |  [06]   | Merge many sorted sequences               | `kmerge_by`                                                       |
 |  [07]   | Keep the `k` least by a key               | `k_smallest_relaxed_by_key`                                       |
-|  [08]   | Take the one item a filter leaves         | `exactly_one`, `collect_array::<N>` for `N`                       |
+|  [08]   | Take the one item a filter leaves         | `exactly_one`                                                     |
 |  [09]   | Join or pair 2 iterables                  | `iter::chain(kept, added)`, `iter::zip(left, right)`              |
 |  [10]   | Group items into `[T; N]` and back        | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`   |
 |  [11]   | Split items into a collection each        | `collect::<(Vec<_>, BTreeSet<_>)>()`, `partition_map`             |
@@ -41,12 +41,9 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 - `map_windows` (`iter_map_windows`) lends each window of an iterator of non-`Clone` items to a closure, cloning none
 - `coalesce` compares each merged item with the next, and ranges sorted by start merge every overlap in one pass
 - `exactly_one` returns an error that iterates every input item, none lost to the test
-- `as_chunks` returns a remainder beside its chunks, `array_chunks` (`iter_array_chunks`) through `into_remainder`
-- `Vec::into_chunks` (`vec_into_chunks`) drops the remainder, and a domain that keeps or refuses one takes `as_chunks`
 - `k_smallest_relaxed_by_key` holds at most `2k` items
 - `select_nth_unstable_by(k, cmp)` puts the least `k` items before rank `k` for `k < len`. The right slice's minimum gives the next rank
 - Break ties by input index for deterministic membership. Sort the selected prefix only when callers need it ordered
-- `zip` stops at the shorter input. Store rows together or derive columns from a shared shape when every item needs a counterpart
 
 Forms restating a step rebuild to its member:
 
@@ -70,13 +67,13 @@ Traversals take the adapter their per-item work names:
 |  [03]   | Stop with a value                     | `find_map`, `position`, `any`, `try_fold` over `ControlFlow`      |
 |  [04]   | State each item reads and yields      | `scan`                                                            |
 |  [05]   | Cursor advanced from the last value   | `iter::successors(Some(first), step)`                             |
-|  [06]   | Pull while the source has more        | `iter::from_fn(move \|\| source.more().then(\|\| source.next()))` |
-|  [07]   | Pull once, then while a flag allows   | `iter::chain([first], iter::from_fn(\|\| (!stop()).then(poll)))`  |
+|  [06]   | Pull until the source ends            | `iter::from_fn(move \|\| source.next_item())`                    |
+|  [07]   | Read a known item, then pull          | `iter::once(first).chain(iter::from_fn(pull))`                    |
 |  [08]   | Nodes reached from starts in a graph  | `Dfs::from_parts(starts, graph.visit_map()).iter(&graph)`         |
 |  [09]   | Nodes reached through successor calls | `pathfinding` `dfs_reach(start, successors)`                      |
 
 Iterators built by hand take the std constructor over the state they carry:
-- Structs implementing `Iterator` built at one site are `iter::from_fn` or `iter::successors` over the state the struct held
+- Use `iter::from_fn` for a pull that returns the next item or EOF itself. Keep a named iterator when it promises exact size or reverse traversal
 - `map` preserves its source's length bounds. `filter` lowers the minimum to zero. `from_fn` promises neither a length nor reverse traversal
 - `size_hint` describes remaining items. The collecting type decides how much storage to reserve
 - `Iterator::try_collect` (`iterator_try_collect`) can stop on `ControlFlow::Break` and leave the remaining source available
@@ -98,25 +95,28 @@ Results built across items come from the collect family or a by-value fold, the 
 |  [03]   | Fold returning a new buffer each step (`par_map_collect`) | Fold writing its owned buffer (`Zip::from(&mut limits)`, `par_for_each`) |
 |  [04]   | Every step's output collected, then grouped and reshaped  | `try_fold` adding each step into its output (`column_mut(c).scaled_add`) |
 
-## [04]-[FIXED_FIELDS]
+## [04]-[CARDINALITY]
 
-Text with fixed fields splits into an array through `collect_array`, and one array pattern names each field:
+Keep a fixed count in the type between construction and use. Store independent rows as records when each record needs both values.
 
 ```rust
-#[must_use]
-pub fn pinned<'list>(name: &str, list: &'list str) -> Option<(&'list str, &'list str)> {
-    list.lines().find_map(|line| {
-        let [named, version, digest] = line.split_ascii_whitespace().collect_array()?;
-        (named == name).then_some((version, digest))
-    })
+pub struct Channel {
+    pub reading: f64,
+    pub offset: f64,
+}
+
+pub fn corrected<const N: usize>(channels: [Channel; N]) -> [f64; N] {
+    channels.map(|Channel { reading, offset }| reading - offset)
 }
 ```
 
-Each line of `list` holds a name, a version, and a digest:
-- `collect_array` returns `None` for a line holding fewer or more than `N` fields
-- `next_chunk::<N>()` (`iter_next_chunk`) reads a record's leading `N` fields, its `Err` holding the fields a short record had
-- Leading tokens parse as one array: `tokens.next_chunk::<2>().map_err(..)?.try_map(str::parse)`
-- Keyed lines read through `strip_prefix` chained by `?` (`line.strip_prefix(key)?.strip_prefix('=')`)
+At the boundary, choose exact, prefix, or grouped conversion by what an extra item means.
+
+- Borrow an exact-width slice as `as_array::<N>()` or `as_mut_array::<N>()`. For an iterator use `collect_array::<N>()`, which refuses short and long inputs
+- Borrow a fixed head and the remaining slice through `split_first_chunk::<N>()`. `next_chunk::<N>()` consumes just the head, and its `Err` owns the items read on a short input
+- Group with `as_chunks` or `array_chunks` to preserve the remainder alongside the groups or through `into_remainder`. Use `Vec::into_chunks` when the contract discards any remainder
+- `zip` stops at the shorter input. Carry both fields in the same record or derive both arrays from a shared const parameter if every item needs a partner
+- Parse a fixed head with `next_chunk::<N>()` followed by `try_map(str::parse)`. Read named prefixes through `strip_prefix` when the following text has independent meaning
 
 ## [05]-[GROUPING]
 

@@ -213,22 +213,7 @@ inline auto affine_applied(const float3 color, const Affine_parameters parameter
 inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
 
 template <bool Inverted>
-inline auto agx_log(const float3 light) -> float3 {
-    constexpr float stops_below_gray = 10.0F;
-    constexpr float stops_above_gray = 15.0F;
-    constexpr float logarithmic_slope = 1.0F / (stops_below_gray + stops_above_gray);
-    constexpr float black = 0.18F / float(1U << uint(stops_below_gray));
-    const Log_curve_parameters curve = {
-        .log2_slope = packed_float3(logarithmic_slope),
-        .log_side_offset = packed_float3(-logarithmic_slope * metal::log2(black)),
-        .linear_side_slope = packed_float3(1.0F),
-        .linear_side_offset = packed_float3(0.0F),
-        .has_camera = 1U,
-        .linear_side_break = packed_float3(black),
-        .linear_slope = packed_float3(logarithmic_slope / (black * M_LN2_F))
-    };
-    return log_curve_applied(curve, light, Inverted);
-}
+inline auto agx_log(const float3 light) -> float3 { return log_curve_applied(agx_log_curve(), light, Inverted); }
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };

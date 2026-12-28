@@ -36,7 +36,7 @@ public enum ColorDeficiency: Hashable, Codable, Sendable {
                 return (cone, anchors.map { anchor in simd_double3x3(cone.axis, xyzToCones * anchor, xyzToCones * whiteD65).inverse })
             })
 
-        fileprivate var axis: SIMD3<Double> {
+        private var axis: SIMD3<Double> {
             switch self {
             case .l: SIMD3(1, 0, 0)
             case .m: SIMD3(0, 1, 0)
@@ -54,8 +54,8 @@ public enum ColorDeficiency: Hashable, Codable, Sendable {
 
         fileprivate func projected(_ color: PerceptualColor, severity: Double) -> PerceptualColor {
             let cones = xyzToCones * color.xyz
-            let coordinates: [SIMD3<Double>] = Self.projections[self, default: []].map { projection in projection * cones }
-            let loss: Double = coordinates.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0
+            let coordinates = Self.projections[self, default: []].lazy.map { projection -> SIMD3<Double> in projection * cones }
+            let loss = coordinates.max { lhs, rhs in lhs.y < rhs.y }?.x ?? 0
             return PerceptualColor(xyz: conesToXYZ * (cones - axis * (severity * loss)), alpha: color.alpha, headroom: color.headroom)
         }
 

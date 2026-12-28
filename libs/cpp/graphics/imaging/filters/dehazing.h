@@ -9,6 +9,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum { airlight_side = 32U };
+
 typedef struct Airlight {
     float spread MEANING("Share of the short side over which the air keeps its color");
     float selectivity MEANING("How strongly the brightest, clearest air sets the color");

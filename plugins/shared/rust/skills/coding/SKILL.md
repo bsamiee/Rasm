@@ -5,18 +5,19 @@ description: "Use when writing or reviewing Rust, covering functional design wit
 
 # [RUST_CODING]
 
-Code is functional and expression-oriented, and calls each dependency at the full depth of its API as part of the language:
+Design around the values callers can construct and the operations those values support. Use dependency operations that already express the calculation, ownership, or failure contract.
+
 - Use `rust:build` for manifests, lint levels, and profiles
 - Use `rust:testing` for tests
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Functions as values, and the borrows a signature states
-- [02]-[TYPES](references/types.md): Domain type design
+- [02]-[TYPES](references/types.md): Domain representations, staged construction, and keyed state
 - [03]-[RESULTS](references/results.md): Fallible flows
 - [04]-[TRAITS](references/traits.md): Capability traits
-- [05]-[ITERATORS](references/iterators.md): Iterator pipelines, sequential and parallel
-- [06]-[ASYNC](references/async.md): Async effects
-- [07]-[BOUNDARIES](references/boundaries.md): Program input and output
+- [05]-[ITERATORS](references/iterators.md): Cardinality, lending, and sequential or parallel traversal
+- [06]-[ASYNC](references/async.md): Ownership across suspension, polling, and cancellation
+- [07]-[BOUNDARIES](references/boundaries.md): Program input and output, including unsafe interfaces
 - [08]-[LANGUAGE_FEATURES](references/language-features.md): Nightly language features
 - [09]-[NUMERICS](references/numerics.md): Numeric code
 
@@ -24,25 +25,24 @@ Code is functional and expression-oriented, and calls each dependency at the ful
 
 Design the module tree around what callers import and the invariants each module protects.
 
-- Declare the root module tree and its selected exports in `lib.rs`. Put implementations in domain modules and shared errors in `errors.rs`
-- Keep implementation details private. Use `pub(super)` for a parent, `pub(in crate::domain)` for a subtree and `pub(crate)` across domains
-- Read the call site and the generated API together. Give each type a public signature names a public path
-- Re-export an item by name (`mod edges; pub use edges::strokes;`) from any module when it clarifies an import or shields a private implementation
+- Declare the root module tree and selected exports in `lib.rs`. Define errors with their operation or with the failure contract several operations share
+- Keep implementation details private. Use `pub(super)` within the parent, `pub(in path)` within a named ancestor or `pub(crate)` across the crate
+- Give types and bounds in public signatures reachable public paths. Keep implementation modules private when their exports already supply those paths
+- Name each re-export in `lib.rs`. A public capability module owns its operations. Keep intermediate modules free of forwarding exports
 - Keep one subject with its methods and trait implementations. Split a distinct responsibility into a named child module
 
 Parameter types state every value a function accepts, and its return type every outcome a caller handles.
 - Parameters run from behavior (capability traits, closures) through configuration to the runtime value, and a closure captures the leading ones
 - Parameters take their target type, and callers convert through `.into()` in place of an `impl Into<T>` parameter
-- Callbacks a caller awaits take `impl AsyncFn(A) -> B`, and callbacks spawned as `'static + Send` take `impl Fn(A) -> F`
-- Predicates and independent yes-or-no properties use `bool`. Mutually exclusive modes take the type that names them
-- Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`, `'a'..='z'`), and a flag beside optional data is that data's `Option`
-- Defaults needing no context are the field's own (`field: T = value` under `default_field_values`), and `Option` holds absence a later owner fills
+- Use `AsyncFn` or `AsyncFnMut` for calls that can borrow the callback across suspension. A spawned future must meet the executor's bounds on its own captures and output
+- Predicates and independent yes-or-no properties use `bool`. Keep a mode, a found value, or an `Ordering` in its own type through the call that uses it
+- Use field defaults when the field owns the value. Keep `Option` when a caller can distinguish absence or when a later stage fills it
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
 - Facts a dependency, crate table, or the build states come from it (`Length::new::<foot>(1.0).get::<inch>()`, a builder default, `env!(..)`)
 - Behavior a dependency owns (`Display`, `FromStr`, `Ord`, `to_ascii_uppercase`, `contains_rect`) is its member, in place of a rebuild from parts
 - Derive a value from its owner. Keep an independent constant at the narrowest scope that shares it
 - Correct a defective project rule at its source. Resolve compiler and library findings without lowering levels
-- Functions carry no `#[inline]`, `#[cold]`, `hint::cold_path`, or `likely`, as LTO and rustc decide, and a hint enters beside its benchmark
+- Keep a codegen hint beside the benchmark that justifies it
 
 Values differing per platform or build are one `cfg_select!` around the differing part, in item, expression, or type position:
 
@@ -55,24 +55,9 @@ pub fn raised() -> io::Result<()> {
 }
 ```
 
-- `#[cfg]` twins repeating a signature and `if cfg!(P) { a } else { b }` are one `cfg_select!`, and an item one platform alone holds takes `#[cfg]`
-- `cfg!(P)` stays as an operand of portable code (`cfg!(panic = "abort") && owned`), type-checking both operands on every target
+- Use `#[cfg]` for an item available only on that target. `cfg!(P)` yields a value and leaves both branches subject to type checking
 
-Members repeating one body over a type, literal, or flag are one generic item, blanket impl, or function taking it as a parameter. Members differing only in names a generic cannot carry (a method name, a module path, a unit, a variant) are one table `macro_rules!`:
-
-```rust
-macro_rules! unit {
-    ($($quantity:ident in $module:ident),+) => {$(
-        impl Unit<$quantity> {
-            pub fn new<N>() -> Self where N: $module::Unit + Conversion<f64, T = f64> { Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation() } }
-        }
-    )+};
-}
-
-unit!(Length in length, Area in area);
-```
-
-Keep module declarations visible to source readers. Generate the repeated implementations or dispatch from their common declaration.
+Consolidate repeated bodies into a generic item, blanket impl, or function with value parameters. Use a table `macro_rules!` where identifiers or item syntax differ. Keep module declarations visible and generate the repeated implementations or dispatch from their common declaration.
 
 Keep a function for a distinct algorithm, resource lifetime or recovery decision even with one caller.
 
@@ -92,7 +77,7 @@ Total functions produce a declared output for each declared input, a partial one
 
 ### [01.2]-[PURITY]
 
-Pure functions take no `async`, `&mut`, or capability trait, and the composition root passes clock readings and host state in:
+Supply observations such as time and host state as values. A pure calculation can reuse private scratch storage. Its result depends on its arguments, and callers observe no change to external state.
 
 ```rust
 #[must_use]
@@ -140,83 +125,64 @@ impl From<&[Reading]> for Profile {
 }
 ```
 
-- Bodies end in one expression and hold no `return`, labeled-block `break`, or let-else, a refusal yielding `Err` or `None` before `?`
-- Named `let` steps hold a value read twice, or a `&mut` call's result ahead of a call borrowing the same place
-- Values read beside their parts bind once by `@` (`let first @ (value, file) = next?;`) when `Copy` or borrowed, an owned one failing to compile
-- Values read once stay in the expression reading them, and each fact one source decides binds in one tuple from one call
+- Return the result as the tail expression. Use `?` at the step that can stop the calculation with a typed residual
+- Bind once where a value is reused, a name makes the next calculation readable, or evaluation order shortens a conflicting borrow
 - Types inference cannot reach sit once on a seed or constructor (`IndexMap::<_, NEVec<_>>::new()`), and bindings a callee's bound fixes take none
 - Iterator pipelines hold every traversal through a named adapter (`minmax`, `counts_by`, `dedup`), and `fold` a reduction no member names
 - Set operations yielding a set take their operator (`&held & &stated`, `|`, `-`, `^`)
-- Match a tuple when its values decide one outcome together. Independent optional steps compose in order as `[a, b, c].into_iter().flatten()`
-- Tuple scrutinees evaluate every member before any arm, and a removal runs in its arm's guard (`Ready if let Some(item) = queue.pop_last()`)
-- Conditions making one value optional or fallible lift into it: `then` defers the value, and `bool::ok_or` names the failure
-- Comparisons choosing a value are `cmp`, `max`, `clamp`, `abs_diff`, or `saturating_sub`, and a sign taken from another value is `copysign`
-- `cmp::max_by` returns its second argument on a tie and `min_by` its first, so `max_by(b, a, ..)` matches `if d(a) < d(b) { b } else { a }`
+- Match a tuple of already available values when they jointly decide the outcome. A tuple scrutinee evaluates every operand before selecting an arm
+- Choose `min`, `max`, `clamp`, `abs_diff`, `saturating_sub`, or `copysign` when the named operation is the required result. `cmp::max_by` gives a tie to the second argument and `cmp::min_by` to the first
 - Postfix calls chain straight off a block-like `match { .. }` in statement position, with no binding or parentheses
 
-Start with the data that decides a choice. Keep a typed value through the choice so the selected arm can use it.
+Start with who knows the answer. Change the input or the result at that point so subsequent code has fewer cases to handle.
 
-| [INDEX] | [DECISION]                             | [FORM]                                                                   |
-| :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | Compare values                         | `left.cmp(&right)`, `min_by_key`, `clamp`                                |
-|  [02]   | Classify a range or input shape        | Range, tuple or slice pattern                                            |
-|  [03]   | Use a found element                    | `find_map`, `map_or_else`, `ok_or_else`                                  |
-|  [04]   | Choose an optional result              | `then` for deferred work, `then_some` for an available value             |
-|  [05]   | Combine independent failures           | `partition_result` or `Validated`                                        |
-|  [06]   | Combine sequences with different roles | Attach the role while each sequence still has its identity, then `chain` |
-
-Match the input that produced a flag. Keep a predicate when the caller needs the truth value. A boolean match, an artificial option or a mutable fold hides the same branch.
+| [INDEX] | [FOUND]                                  | [REBUILD]                                                   |
+| :-----: | :--------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | Mode flag dispatched at each call       | Operation selected once, passed as a capability or closure |
+|  [02]   | Length test followed by fixed indexing  | Array from construction or borrowed array at the boundary  |
+|  [03]   | Membership test followed by a lookup    | One lookup carrying the entry                              |
+|  [04]   | Input role recovered from position      | Roles attached at the producer, paired values in one record |
+|  [05]   | Same continuation in multiple arms      | Each arm supplies the continuation's input                 |
+|  [06]   | Boolean match or temporary `Option`    | Required value produced directly, distinct outcomes typed |
 
 ### [02.1]-[PATTERN_MATCHING]
 
-Pattern matching keeps recognition, extraction, guards, and results together:
+Match distinct domain cases once, where their payloads or behavior diverge.
 
 ```rust
-impl Notice {
-    #[must_use]
-    pub fn of(recent: SignedDuration, now: Timestamp, delivery: &Delivery) -> Option<Self> {
-        match delivery {
-            Delivery::Shipped { tracking, .. } => Some(Self::Track(tracking.clone())),
-            Delivery::Delivered { at } => (now.duration_since(*at) < recent).then_some(Self::Arrived),
-            Delivery::Returned { reason, .. } => Some(Self::Refund(*reason)),
-            Delivery::Pending => None,
+pub enum Notice<'a> {
+    Track(&'a Tracking),
+    Arrival(&'a Timestamp),
+    Refund(&'a ReturnReason),
+}
+
+impl Delivery {
+    pub fn notice(&self) -> Option<Notice<'_>> {
+        match self {
+            Self::Pending => None,
+            Self::Shipped { tracking, .. } => Some(Notice::Track(tracking)),
+            Self::Delivered { at } => Some(Notice::Arrival(at)),
+            Self::Returned { reason, .. } => Some(Notice::Refund(reason)),
         }
     }
 }
 ```
 
-- Matches over a crate's own enum list every variant, and `_` takes a foreign enum's unread variants, an or-pattern of all included (`Ok(_) | Err(_)`)
-- Patterns bind fields an arm reads and close with `..` in place of `field: _`, and code tracking each field of an owned struct destructures it whole
-- Match the original input and use a guard for a condition that depends on the pattern bindings
-- Arms whose body re-decides a value computed from their bindings take an `if let` guard, and one re-deciding a local in hand joins a tuple `match`
-- Arms read what their pattern and guard bind, guard bindings borrow, and a test on a binding is `then_some` in its arm where failure yields `None`
-- Refusal arms list each refused pair of state and input, binding the input by `refused @ ..` for the error
-- Arms no value reaches go with the shape allowing them, a type narrowed at construction replacing an `unreachable!` arm
-- Matches through `Box`, `Rc`, `Arc`, `Vec`, `String`, or `Cow` are deref patterns, nested boxed fields matched in one pattern
-- Decisions over a slice's length are slice patterns (`[] => .., [first, ..] => ..`, `whole @ [a, b]`) in place of `is_empty`, `len`, or fixed indices
-- Character classes in multi-arm or slice patterns are ranges (`'a'..='z'`, `[] | [b'0'..=b'9', ..]`), and a lone class test is `is_ascii_*`
-- Presence tests an arm reads are that read (`get(k).map_or_else(..)`, `collect::<Option<Vec<_>>>()`) in place of `contains` or `all` and a lookup
-- Cases share an arm or a table row where each input keeps its result, and a flag adjusting a value is a guarded arm
+`Notice<'_>` borrows its variant's payload. A separate consumer decides which notices qualify for an action, such as sending only recent arrivals.
+
+- Enumerate crate-owned variants so an added case requires a decision. Use a wildcard where an open foreign enum needs a fallback and an or-pattern for cases sharing one outcome
+- Bind the fields the arm reads and use `..` for the rest. Destructure the whole record when the calculation depends on accounting for every field
+- Use a guard when a case's data needs a further test. Bindings are shared borrows during the guard, and a guard can run more than once for overlapping or-patterns. Commit mutations after selecting the arm
+- Exclude impossible cases at construction. Use `whole @ [a, b]` to retain a borrowed array alongside the elements an arm reads
+- Use range or slice patterns when different input shapes drive different behavior. Use an array view when a later calculation accepts a fixed width
 
 ### [02.2]-[CONDITIONAL_EFFECTS]
 
-Conditions decide whether an effect is created, and the effect's shape selects the form:
+Let the producer return the work it actually decided, then run that work. A command that may emit several operations returns those operations in order. Use a single optional payload when a command can emit one operation or none.
 
-| [INDEX] | [EFFECT]                                | [FORM]                                                       |
-| :-----: | :-------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | Repeat changes nothing                  | Unconditional call                                           |
-|  [02]   | Callee takes an `Option`                | `Option` as its argument (`follows_from(parent.and(id))`)    |
-|  [03]   | Async, unit or optional output          | `OptionFuture::from(gate.map(effect)).await`                 |
-|  [04]   | Fallible and synchronous                | `gate.map(effect).transpose()?`                              |
-|  [05]   | Unit and synchronous, reading the value | `gate.into_iter().for_each(effect)`                          |
-|  [06]   | Unit and synchronous, under a `bool`    | `flag.then(effect)`                                          |
-|  [07]   | Reading a value one arm creates         | That arm, through `Either` and `.either(Ok, \|created\| ..)` |
-
-- Gates wrap the work they gate (`gate.map(|held| spawn_blocking(..))`), as a gate read inside `spawn_blocking` starts a task with none held
-- Match the state that requires an awaited result. Create and await the future in that arm so a cached value starts no work
-- `match` with an empty arm and `into_iter().for_each(|_| ..)` over a value the closure ignores restate a branch, and the table's form replaces them
-- Closures pass their result out through the return of the API calling them, and a value it cannot return takes one plain write to a captured slot
-- Captured-slot writes through `insert`, `replace`, or `get_or_insert` are that write renamed, and one plain assignment replaces them
+- Pass a meaningful `Option` directly to a callee accepting one. For a payload that requests work, use `Option::map` with `transpose` for a fallible call or `OptionFuture::from` for a future
+- Start a task only once its input exists. Create and await cache-miss work where the cache assigns it, so a hit starts no task
+- Pass callback output through the calling API. If it provides no output channel, bind the captured slot directly where the callback produces the result
 
 ### [02.3]-[RECURSION]
 
@@ -260,11 +226,10 @@ pub enum Delivery {
 - `IntoDiscriminant::discriminant` returns a fieldless `Stage` ranked in declaration order, and `EnumMap<Stage, V>` holds one value per stage
 - Data every variant shares goes in a struct beside a field holding the enum
 - Variants differing only by a tag are one struct keyed by a fieldless enum, and fields named per key (`early_start`, `late_start`) one `EnumMap`
-- Flags and `Option` fields one state reads become one variant per valid state, and fields read only together one `Option` of a record
+- Put fields read only together in one record. Put related flags and payloads in a variant for each state the domain can reach
 - Results of more than one kind about one value are one `Vec` of their enum
 - `Result` holds failure alone, and each refused input (a row no rule reads, a key no table holds) is one
-- Variants standing for absence (`Closed`, `Unset`) are an `Option` around the enum, and foreign sentinels (id 0) become `None` where they enter
-- Resolve an omitted flag to its default once. A distinct third mode (`Inherit`, `Enable`, `Disable`) calls for an enum
+- Use `Option` for absence and decode foreign sentinels at entry. Keep named cases for states that carry meaning, such as `Inherit` alongside `Enable` and `Disable`
 
 ### [03.2]-[CONSTRAINED_VALUES]
 
@@ -307,9 +272,8 @@ Ownership states who decides a value's lifetime:
 - Owned sources move into their result through `into_iter()`
 - Return `Cow<'_, T>` when an unchanged result can borrow from input the caller already retains
 - Readers of shared state project the fields they read through a closure (`read(|held| held.items.get(index).map(reader))`)
-- Checks over parts of one shared state run in one read, and per-event serializers derive `Serialize` on a record borrowing long-lived data
+- Read related shared fields through one snapshot or guard, and serialize through a record borrowing long-lived data
 - Keys computed per element borrow a path the item holds for its source lifetime, as a cloned key costs one clone per element
-- Rewrites add no copy: a guard borrows and its arm moves (`match earlier { earlier if fits => Ok(earlier), earlier => Err(earlier) }`)
 
 ### [03.4]-[IMMUTABILITY]
 
@@ -357,31 +321,12 @@ Every fallible function returns its outcome as a value, and one type serves one 
 |  [05]   | `ControlFlow<B, C>`                | Early exit from a fold with a value         |
 |  [06]   | `impl Stream<Item = Result<T, E>>` | Values over time, each failure one item     |
 
-Input boundaries select the result type, functions keep it, and one point converts it by the target's method (`ok_or`, `ok`, `transpose`).
-
 ### [04.1]-[COMPOSITION]
 
-Each step is a function, and its operator follows its signature and whether steps depend on each other:
-
-| [INDEX] | [SIGNATURE]                         | [OPERATOR]                                                 | [BEHAVIOR]                      |
-| :-----: | :---------------------------------- | :--------------------------------------------------------- | :------------------------------ |
-|  [01]   | `T -> Result<U, E>`                 | `?` in sequence, `and_then` in a chain                     | Continues with a dependent step |
-|  [02]   | `Option<T>` or `bool` to `Result`   | `ok_or`, `bool::ok_or`                                     | Names the error absence means   |
-|  [03]   | Slice or variant a later step reads | `as_array::<N>()`, `try_as_<variant>()`, then `ok_or(..)?` | Binds it or refuses             |
-|  [04]   | Independent `Result`s               | `Validated::from`, `map2` to `map4`                        | Joins every failure             |
-|  [05]   | Items with `T -> Result<U, E>`      | `collect::<Result<Vec<U>, _>>()`, `collect()` under a type | Stops at the first failure      |
-|  [06]   | Items with `T -> Result<U, E>`      | `collect::<Validated<Vec<U>, E>>()`                        | Joins every failure             |
-|  [07]   | Refusals of checks over one value   | `NEVec::try_from_vec(all).map_or(Ok(value), Err)`          | Value, or every refusal         |
-|  [08]   | Items, both sides read              | `partition_result`                                         | Splits successes from failures  |
-
-- Checks over one built value each return `impl Iterator<Item = E>`, chained and collected once
-- `NEVec` implements no `FromIterator`, and a `NonEmptyIterator` collects into it through `FromNonEmptyIterator`
-- Failures across elements are one variant over an `NEVec` of element and typed source pairs
-- Refusal arms moving a value the success path reads thread it through the success side (`derived.map(|kind| (kind, target)).ok_or_else(..)?`)
-- Map a successful tail with `x.await.map(Wrap)`. Use `a.and(b)` for an existing result and `a.and_then(|_| run())` to defer a call
-- Build owned diagnostics in `map_err` or `ok_or_else` so successful calls skip formatting and copying the input
-- Success effects between a `?` and the tail are `inspect` on the result (`bound.inspect(|(address, _)| tracing::info!(..)).map_err(..)`)
-- Infallible callbacks a foreign API types as fallible return `Ok::<_, !>(..)`, and the chain reads the value through `into_ok()`
+- Sequence dependent steps with `?` or `and_then`. Use `and` when the second outcome is already available. Use `map` for a successful transformation or `inspect` for an observation
+- Translate absence or failure at its consuming boundary. Build owned diagnostics inside `map_err` or `ok_or_else`. Move an input into either outcome at the point of selection
+- Collect a fallible traversal into `Result` when the first failure ends it, `Validated` when independent failures accumulate, or `partition_result` when both populations are read
+- Keep an infallible callback's error uninhabited (`Ok::<_, !>(..)`) and read it with `into_ok()` when the host API requires a `Result`
 
 ### [04.2]-[ERRORS]
 
@@ -397,41 +342,12 @@ pub enum LedgerError {
 }
 ```
 
-Choose an error by the recovery available to the caller. Preserve the concrete source and add facts the source lacks.
-- Failures differing only in subject share a variant carrying the subject's existing type. Split variants when callers handle them differently
-- Group failures at a boundary that shares a recovery decision. Independent operations can expose distinct errors
-- Borrow context or reuse a shared handle when errors would otherwise clone a record
+- Group failures by recovery and carry the existing type of the subject, operation, or location. A protocol can carry a retry directive as data
+- Preserve a foreign cause through a typed `source` field. Use it directly or use `#[error(transparent)]` if it already explains the entire failure
+- Borrow context or reuse a shared handle to avoid cloning a record. Render location from the decoder path or the argument's metadata
 - Box a rare payload when shrinking frequent `Result` values or futures offsets the allocation. `result_large_err` measures only the error
-- Messages render fields their source omits and branch through `fmt::from_fn`, `Report` printing each source after them
-- Fields named `source` hold the typed foreign error in place of `Box<dyn Error>`, and `FromStr` returns the parsing error
-- Refusals the crate decides are its own variant of typed facts, in place of a foreign or text error built from a string (`io::Error::other(..)`)
-- Take field names from the decoder path or the argument's own metadata. A second enum spelling those names can drift
-- Context one scope's failures share is one variant holding its `#[source]` fault
-- Quantities, sizes, and durations print with `uom` `into_format_args(<unit>, Abbreviation)`, `bytesize::ByteSize`, and `SignedDuration` under `{:#}`
-- Crates serving tools or commands add the retry or next call as data of their protocol error
-- Foreign errors describing the whole failure stay direct, or reach one variant through `#[error(transparent)]` and `#[from]`
-- Boundaries `map_err` a foreign error into its variant beside an operation field and the path, key, or position it omits, alike at every call
-- `thiserror` treats `#[from]` as a source. For an aggregate such as `NEVec<E>`, derive `From` separately or use `map_err` to supply it as data
-- Absence a foreign call reports as an error (`io::ErrorKind::NotFound`) becomes `Ok(None)` through one arm matching it alone
-- Discards are one arm naming each error variant they drop (`Err(strum::ParseError::VariantNotFound) => None`)
-
-### [04.3]-[EXIT]
-
-Entry points report each failure as `Report::new(&error)` (`error_reporter`), then convert it by value into `sysexits::ExitCode`:
-
-```rust
-impl From<LedgerError> for ExitCode {
-    fn from(value: LedgerError) -> Self {
-        match value {
-            LedgerError::Refused { reason: Refusal::Missing, .. } => Self::NoInput,
-            LedgerError::Refused { reason: Refusal::Overflow | Refusal::Frozen, .. } => Self::DataErr,
-            LedgerError::Store { source, .. } => source.into(),
-        }
-    }
-}
-```
-
-Inner layers return failures unreported, accumulated failures exit with their first item's status, and child status checks read `status.exit_ok()?` (`exit_status_error`), or `status.success().ok_or_else(|| <Variant> { status, stderr })?` where the refusal holds captured output.
+- `thiserror` treats `#[from]` as a source. Supply an aggregate such as `NEVec<E>` as data through `map_err` or a separate conversion
+- Recover only the foreign case the local contract covers. Match `io::ErrorKind::NotFound` to `Ok(None)` when it means absence and pass through other I/O errors
 
 ## [05]-[TRAITS]
 
@@ -472,7 +388,7 @@ Implementations a derive generates are derived, and a hand-written `impl` states
 |  [09]   | Impl no crate derives                | `macro_rules!` `derive()` rule (`macro_derive`)                                 |
 |  [10]   | Impls each stating one per-type fact | `macro_rules!` `attr()` rule (`macro_attr`) on each type, at any count          |
 
-- Exported non-generic types whose fields are all `Copy` derive `Copy`, small ones passing by value
+- Derive `Copy` when callers can duplicate the value freely. A handle that transfers authority or advances a protocol may need a consuming operation even when every field is `Copy`
 - Arrays listing every variant are `VariantArray::VARIANTS`, or `ValueEnum::value_variants()` where clap derives
 
 ## [06]-[EFFECTS]
@@ -480,12 +396,22 @@ Implementations a derive generates are derived, and a hand-written `impl` states
 Pure transitions return their effects as data beside the next state, and one async function interprets them through a closure its caller supplies:
 
 ```rust
-pub async fn run(apply: impl AsyncFn(Effect) -> Result<(), LedgerError>, bound: NonZero<usize>, account: Account, commands: impl Stream<Item = Command>) -> Result<Account, NEVec<LedgerError>> {
+pub async fn run(
+    apply: impl AsyncFn(Effect) -> Result<(), LedgerError>,
+    bound: NonZero<usize>,
+    account: Account,
+    commands: impl Stream<Item = Command>,
+) -> Result<Account, NEVec<LedgerError>> {
     commands
         .map(Ok)
         .try_fold(account, async |held, command| {
-            let (next, effects) = held.decided(command)?;
-            NEVec::try_from_vec(stream::iter(effects).map(|effect| apply(effect)).buffer_unordered(bound.get()).filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(next), Err)
+            let (next, effects) = held.decided(command).map_err(NEVec::new)?;
+            let failures = stream::iter(effects)
+                .map(|effect| apply(effect))
+                .buffer_unordered(bound.get())
+                .filter_map(async |outcome| outcome.err())
+                .collect().await;
+            NEVec::try_from_vec(failures).map_or(Ok(next), Err)
         })
         .await
 }
@@ -494,20 +420,8 @@ pub async fn run(apply: impl AsyncFn(Effect) -> Result<(), LedgerError>, bound: 
 `Account::decided` returns `Result<(Account, Vec<Effect>), LedgerError>`, and the run ends at the first refused command or failed effect, every effect of one command running to its outcome.
 
 Async functions hold I/O:
-- Libraries return futures and streams, and every task they spawn has an owner that joins it (`JoinQueue`, `JoinSet`, `TaskTracker`)
 - Blocking or CPU-bound work runs on `spawn_blocking` or the `rayon` pool, and a runtime worker runs futures alone
 - Acquisition and release pair in one scope through `Drop` or `mem::DropGuard`, and `DropGuard::dismiss(guard)` keeps the value once work commits
 - Independent releases each run and join their failures through `Validated`, where a `?` between them skips every later release
-- Guards around an `AsyncFn*` call (`catch_unwind`, `timeout`, `instrument`) wrap `async { f(x).await }`, as `f(x)` runs code before the guard exists
-- Synchronous scopes catch their own unwind (`panic::catch_unwind`), as routing them through `block_on` panics a body that enters an executor
-
-Effects are independent when the domain says so, a held collection sizing a batch and a bound the caller passes sizing a fan-out over input:
-
-| [INDEX] | [SCENARIO]                       | [FORM]                                               | [BEHAVIOR]                         |
-| :-----: | :------------------------------- | :--------------------------------------------------- | :--------------------------------- |
-|  [01]   | Fixed set of independent effects | `tokio::join!`, then `Validated` `map2` to `map4`    | Concurrent, joins every failure    |
-|  [02]   | Fixed set, one failure returned  | `tokio::join!`, then `?` at each outcome's use       | Concurrent, every branch finishes  |
-|  [03]   | Batch, one call per held item    | `join_all`, then `collect::<Validated<Vec<_>, _>>()` | Concurrent, joins every failure    |
-|  [04]   | Fan-out over input               | `buffer_unordered(bound.get())`                      | At most `bound`, every failure     |
-|  [05]   | Ordered results                  | `buffered(bound.get())`                              | At most `bound`, input order       |
-|  [06]   | Dependent effects                | `.await?` in sequence                                | Serial, stops at the first failure |
+- Apply timeouts, unwind handling, and instrumentation to `async { f(x).await }` when the `AsyncFn*` may be an ordinary callback that does work while constructing its future
+- Catch synchronous unwinds with `panic::catch_unwind` in the owning scope. Entering a runtime with `block_on` can panic on a worker already running it

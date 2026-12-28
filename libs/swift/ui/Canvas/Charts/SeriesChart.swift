@@ -10,7 +10,7 @@ public import SwiftUI
 struct SeriesText<Position: Plottable & Sendable>: Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
     let positions: ChartDimension<Position>
     let values: ChartDimension<Double>
-    let smallestStep: Double?
+    let domain: OrderedSet<Position.PrimitivePlottable>
     let locale: Locale
     let calendar: Calendar
 
@@ -28,10 +28,13 @@ struct SeriesText<Position: Plottable & Sendable>: Sendable where Position.Primi
     private func described(_ position: Position.PrimitivePlottable) -> String {
         switch position {
         case let date as Date:
-            Date.FormatStyle(date: .abbreviated, time: (smallestStep ?? 0) >= 82_800 ? .omitted : .standard, locale: locale, calendar: calendar, timeZone: calendar.timeZone).format(date)
-        case let value as any BinaryInteger: integer(value)
-        case let value as any BinaryFloatingPoint: number(value)
-        default: String(describing: position)
+            let index = domain.firstIndex(of: position) ?? domain.partitioningIndex { $0 >= position }
+            let nearby = domain[max(0, index - 1)..<min(domain.count, index + 2)]
+            let showsTime = domain.count < 2 || nearby.lazy.compactMap { $0 as? Date }.contains { $0 != date && calendar.isDate($0, inSameDayAs: date) }
+            return Date.FormatStyle(date: .abbreviated, time: showsTime ? .standard : .omitted, locale: locale, calendar: calendar, timeZone: calendar.timeZone).format(date)
+        case let value as any BinaryInteger: return integer(value)
+        case let value as any BinaryFloatingPoint: return number(value)
+        default: return String(describing: position)
         }
     }
 
@@ -67,11 +70,16 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, ~Se
     public func coordinate(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> CGFloat? { style.isVertical ? proxy.position(forY: position) : proxy.position(forX: position) }
 
     public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
-        let text = SeriesText(positions: dimensions.positions, values: dimensions.values, smallestStep: data.smallestStep, locale: locale, calendar: calendar)
+        let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar)
         let names = data.names
-        let entries = data.readings[position]?.map { observation in ChartReading.Entry(name: names[observation.series], text: text.value(observation.value)) }
-        let missing = ChartReading.Entry(text: LocalizedStringResource("Missing", bundle: .module).resolved(in: locale))
-        return data.supplied.contains(position) ? ChartReading(heading: text.heading(position), entries: entries ?? [missing]) : nil
+        let readings = (data.readings[position] ?? []).map { observation in ChartReading.Entry(name: names[observation.series], text: text.value(observation.value)) }
+        let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
+        let entries = readings + (data.missingSeries[position] ?? []).map { index in ChartReading.Entry(name: data.series[index].name, text: missing) }
+        return switch entries {
+        case [] where !data.supplied.contains(position): nil
+        case []: ChartReading(heading: text.heading(position), entries: [.init(text: missing)])
+        default: ChartReading(heading: text.heading(position), entries: entries)
+        }
     }
 
     public func marks(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
@@ -135,7 +143,9 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     public var body: some View {
         switch data.extremes {
         case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "chart.xyaxis.line")
-        case let extremes?: chart(over: valueRange(over: extremes)).accessibilityChartDescriptor(speech(over: valueRange(over: extremes), extremes: extremes))
+        case let extremes?:
+            let range = valueRange(over: extremes)
+            chart(over: range).accessibilityChartDescriptor(speech(over: range, extremes: extremes))
         }
     }
 
@@ -173,11 +183,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     }
 
     private func valueRange(over extremes: (min: ChartData<Position>.Observation, max: ChartData<Position>.Observation)) -> ClosedRange<Double> {
-        let startsAtZero: Bool =
-            switch style {
-            case .bars: true
-            case .line(_, let area, _, _, _): area
-            }
+        let startsAtZero = style.lineOptions?.area ?? true
         let stated = guides.compactMap { guide -> Double? in
             switch guide.anchor {
             case .value(let value) where value.isFinite: value
@@ -191,13 +197,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     // --- [SCROLLING]
 
     private var visibleLength: Double? {
-        let spacing: CGFloat? =
-            switch style {
-            case .bars: nil
-            case .line(_, _, let spacing, _, _): spacing
-            }
+        let width = style.lineOptions?.spacing.flatMap { data.scrollWidth(spacing: $0, limit: chartStyle.maximumScrollWidth) }
         let span = ChartData<Position>.isCategorical ? Double(data.positions.count) : data.extent.flatMap { extent in ChartData<Position>.distance(from: extent.lowerBound, to: extent.upperBound) }
-        let width = spacing.flatMap { spacing in data.scrollWidth(spacing: spacing, limit: chartStyle.maximumScrollWidth) }
         return width.flatMap { width in plot.size.width > 0 && plot.size.width < width ? span.map { span in span * Double(plot.size.width / width) } : nil }
     }
 
@@ -245,7 +246,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     // --- [SPEECH]
 
     private func speech(over range: ClosedRange<Double>, extremes: (min: ChartData<Position>.Observation, max: ChartData<Position>.Observation)) -> ChartSpeech {
-        let text = SeriesText(positions: positions, values: values, smallestStep: data.smallestStep, locale: locale, calendar: calendar)
+        let text = SeriesText(positions: positions, values: values, domain: data.positions, locale: locale, calendar: calendar)
         let lowest = (value: text.value(extremes.min.value), position: text.position(extremes.min.position))
         let highest = (value: text.value(extremes.max.value), position: text.position(extremes.max.position))
         let summary = LocalizedStringResource("Lowest \(lowest.value) at \(lowest.position), highest \(highest.value) at \(highest.position)", bundle: .module)
@@ -278,24 +279,30 @@ private struct SeriesValueScale: ViewModifier {
 
 extension ChartData {
     func spoken(as text: SeriesText<Position>, style: SeriesPlotStyle, columns: Int) -> (axis: ChartSpeech.Axis, series: [ChartSpeech.Series]) {
-        let marks = style.isLine ? lineMarks(in: nil, columns: columns) : nil
-        let drawn = Dictionary(grouping: marks.map { marks in marks.lines + marks.points } ?? observations, by: \.series)
-        let span = [positions.first, positions.last].compactMap { end in end.flatMap(offset(of:)) }
-        let isNumeric = !style.isVertical && !Self.isCategorical && span.count == 2 && span.allSatisfy(\.isFinite)
+        let domain = offsetRange
+        let numeric = style.isVertical || Self.isCategorical ? nil : domain
         let axis: ChartSpeech.Axis =
-            switch isNumeric {
-            case true: .numeric(range: span[0]...span[1]) { offset in position(at: offset).map(text.position) ?? text.value(offset) }
-            case false: .categorical((style.isVertical ? supplied : positions).map(text.position))
+            switch numeric {
+            case let range?: .numeric(range: range) { offset in position(at: offset).map(text.position) ?? text.value(offset) }
+            case nil: .categorical((style.isVertical ? supplied : positions).map(text.position))
             }
-        let spoken = series.compactMap { series in
-            drawn[series.id].map { observations in
-                let points = observations.sorted { lhs, rhs in lhs.offset < rhs.offset }.map { observation -> (x: ChartSpeech.Place, y: Double?) in
-                    (isNumeric ? .number(observation.offset) : .category(text.position(observation.position)), observation.value)
-                }
-                return ChartSpeech.Series(name: series.name, isContinuous: style.isLine && observations.count > 1, points: points)
+        func place(_ position: Position.PrimitivePlottable, at offset: Double) -> ChartSpeech.Place { numeric == nil ? .category(text.position(position)) : .number(offset) }
+        let spoken = series.lazy.filter { !$0.observations.isEmpty || !$0.gaps.isEmpty }.map { item in
+            let width = max(1, columns)
+            let kept = style.isLine ? item.thinned(Array(item.observations.indices), over: domain, columns: width, preservingRuns: true).map { item.observations[$0] } : item.observations
+            let runs = kept.chunked(on: \.run)
+            let continuous = style.isLine && runs.contains { $0.1.count > 1 } && runs.dropLast().allSatisfy { item.gaps[$0.0] != nil }
+            let missing = item.gaps.values.reduce(0) { count, gap in count + gap.count }
+            let stride = style.isLine && missing > width ? 1 + (missing - 1) / width : 1
+            func gap(after run: Int?) -> [(x: ChartSpeech.Place, y: Double?)] {
+                (item.gaps[run] ?? []).striding(by: stride).compactMap { position in offset(of: position).map { (place(position, at: $0), nil) } }
             }
+            let points =
+                gap(after: nil)
+                + runs.flatMap { run, observations in observations.map { observation in (x: place(observation.position, at: observation.offset), y: Optional(observation.value)) } + gap(after: run) }
+            return ChartSpeech.Series(name: item.name, isContinuous: continuous, points: points)
         }
-        return (axis, spoken)
+        return (axis, Array(spoken))
     }
 
     fileprivate func offset(atX x: CGFloat, in proxy: ChartProxy) -> Double? {

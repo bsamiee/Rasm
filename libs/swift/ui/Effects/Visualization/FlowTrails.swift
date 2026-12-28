@@ -13,6 +13,7 @@ public struct FlowTrails: Sendable {
     private let writing: any MTLTexture
     private let particles: (reading: any MTLBuffer, writing: any MTLBuffer)
     private let emission: shader_flow_emission
+    private let emissionRadius: Float?
     private let picture: (any MTLTexture)?
     private let frame: UInt32
     private let elapsed: Double
@@ -21,10 +22,12 @@ public struct FlowTrails: Sendable {
     public var lifetime: ClosedRange<Float> { emission.lifetime.x...emission.lifetime.y }
 
     public static func start(
-        device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32, starts: Scatter? = nil, picture: (texture: any MTLTexture, space: PixelColorSpace)? = nil
+        device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32, starts: Scatter? = nil, uniformRadius: Float = 1.5,
+        picture: (texture: any MTLTexture, space: PixelColorSpace)? = nil
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
         let scatter = starts?.record(at: 0) ?? shader_scatter()
+        let emissionRadius = scatter.elements.levels == 0 ? uniformRadius : nil
         let needsPicture = starts.map { $0.needsLight || $0.readsPicture } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
@@ -44,7 +47,9 @@ public struct FlowTrails: Sendable {
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))
         let clear = Pass.render(into: first, label: "FlowTrails.Clear")
         return (
-            Self(texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, picture: picture?.texture, frame: 0, elapsed: 0), [spawn, clear]
+            Self(
+                texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, emissionRadius: emissionRadius, picture: picture?.texture,
+                frame: 0, elapsed: 0), [spawn, clear]
         )
     }
 
@@ -52,6 +57,7 @@ public struct FlowTrails: Sendable {
         with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60,
         ageFalloff: Float = 1, feather: Float = 1
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
+        let radius = radius ?? emissionRadius
         let travel = deltaTime * speed
         let deposits = deltaTime * depositsPerSecond
         let reference = deltaTime * colorReferenceSpeed
@@ -65,30 +71,33 @@ public struct FlowTrails: Sendable {
             let tick = frame &+ 1
             let step = EffectLibrary.pass(
                 "flow_trails_step", textures: [velocity, picture],
-                buffers: [.buffer(particles.reading), .buffer(particles.writing), .value(SIMD2(travel, deltaTime)), .value(emission), .value(starts?.record(at: elapsed) ?? shader_scatter())],
-                grid: .threads(RasterVisualization.grid(count)))
+                buffers: [
+                    .buffer(particles.reading), .buffer(particles.writing), .value(shader_flow_step(travel: travel, elapsed: deltaTime)), .value(emission),
+                    .value(starts?.record(at: elapsed) ?? shader_scatter())
+                ], grid: .threads(RasterVisualization.grid(count)))
             let retention = fadeHalfLife > 0 ? exp2(-deltaTime / fadeHalfLife) : 0
             let fade = Pass.RenderCommand.draw(
                 .functions(vertex: "viewport_fullscreen_vertex", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangle, vertexCount: 3),
                 fragmentBindings: Pass.bindings([texture], buffers: [.value(retention), .value(tick)]))
-            let trails: [Pass.RenderCommand] =
-                deposits > 0
-                ? [
-                    .draw(
-                        .functions(vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
-                        .primitives(.triangleStrip, vertexCount: 4, instances: count),
-                        vertexBindings: Pass.bindings(buffers: [
-                            .buffer(particles.reading), .buffer(particles.writing), .value(SIMD4(emission.extent.x, emission.extent.y, radius ?? (starts == nil ? 1.5 : 0), reference)),
-                            .array(ramp.stops, accesses: []), .value(ramp.count), .value(SIMD2(ageFalloff.isFinite ? max(0, ageFalloff) : 1, feather.isFinite ? max(0, feather) : 1))
-                        ]), fragmentBindings: [.buffer(0): .value(deposits)])
-                ] : []
             let paint = Pass.render(into: writing, load: .dontCare, label: "FlowTrails") {
                 fade
-                trails
+                switch deposits {
+                case 0: []
+                default:
+                    let style = Pass.Argument.value(
+                        shader_trail_style(
+                            viewport: emission.extent, radius: radius ?? 0, reference: reference, age_falloff: RasterVisualization.nonnegative(ageFalloff, fallback: 1),
+                            feather: RasterVisualization.nonnegative(feather, fallback: 1), colors: ramp.count, reserved: 0))
+                    Pass.RenderCommand.draw(
+                        .functions(vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                        .primitives(.triangleStrip, vertexCount: 4, instances: count),
+                        vertexBindings: Pass.bindings(buffers: [.buffer(particles.reading), .buffer(particles.writing), style, .array(ramp.stops, accesses: [])]),
+                        fragmentBindings: Pass.bindings(buffers: [style, .value(deposits)]))
+                }
             }
             let next = Self(
-                texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed
-            )
+                texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, emissionRadius: emissionRadius,
+                picture: picture, frame: tick, elapsed: elapsed)
             return (next, [step, paint])
         }
     }

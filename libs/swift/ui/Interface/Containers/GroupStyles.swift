@@ -33,7 +33,7 @@ public struct ReadableFormStyle: FormStyle {
     @Environment(\.readableFormMetrics) private var formMetrics
 
     public func makeBody(configuration: Configuration) -> some View {
-        let resolvedMaxWidth = maxWidth.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? formMetrics.maxWidth
+        let resolvedMaxWidth = maxWidth?.positiveFinite ?? formMetrics.maxWidth
         let (card, padding) = (theme.surfaceShape(.card), theme.spacing.contentPadding)
         let form = VStack(alignment: .leading, spacing: theme.spacing.section) {
             ForEach(sections: configuration.content) { section in

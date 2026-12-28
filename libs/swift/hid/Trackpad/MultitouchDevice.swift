@@ -123,7 +123,8 @@ internal import Synchronization
         switch unsafe (device.getDeviceID(&id), id) {
         case (KERN_SUCCESS, 1...):
             self = withExtendedLifetime(device) {
-                Self(id: id, registryID: device.service.registryID, senderID: device.service.eventServiceID, isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce)
+                let identifiers = device.service.identifiers
+                return Self(id: id, registryID: identifiers.device, senderID: identifiers.sender, isBuiltIn: device.isBuiltIn, supportsForce: device.supportsForce)
             }
         default: return nil
         }
@@ -168,7 +169,8 @@ internal import Synchronization
     public func frames(bufferingPolicy: AsyncStream<Frame>.Continuation.BufferingPolicy = .bufferingNewest(1)) throws(TrackpadError) -> some AsyncSequence<Frame, Never> & Sendable {
         let (frames, continuation) = AsyncStream.makeStream(of: Frame.self, bufferingPolicy: bufferingPolicy)
         let subscription = try subscribe { frame in continuation.yield(frame) }
-        return frames.map { [subscription] frame in withExtendedLifetime(subscription) { frame } }
+        continuation.onTermination = { _ in subscription.cancel() }
+        return frames
     }
 
     // --- [HAPTICS]
@@ -217,15 +219,23 @@ extension io_registry_entry_t {
         return unsafe IORegistryEntryGetRegistryEntryID(self, &id) == KERN_SUCCESS ? id : nil
     }
 
-    fileprivate var eventServiceID: UInt64? {
+    fileprivate var identifiers: (device: UInt64?, sender: UInt64?) {
+        let id = registryID
+        return (id, isEventService ? id : ancestorSenderID)
+    }
+
+    private var ancestorSenderID: UInt64? {
         var iterator = io_iterator_t()
-        _ = unsafe IORegistryEntryCreateIterator(self, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents), &iterator)
-        defer { IOObjectRelease(iterator) }
-        let ancestors = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }.map { entry -> UInt64? in
-            defer { IOObjectRelease(entry) }
-            return entry.isEventService ? entry.registryID : nil
+        switch unsafe IORegistryEntryCreateIterator(self, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents), &iterator) {
+        case KERN_SUCCESS:
+            defer { IOObjectRelease(iterator) }
+            var senders = sequence(state: iterator) { iterator in IOIteratorNext(iterator) }.lazy.prefix { entry in entry != IO_OBJECT_NULL }.compactMap { entry -> UInt64? in
+                defer { IOObjectRelease(entry) }
+                return entry.isEventService ? entry.registryID : nil
+            }.makeIterator()
+            return senders.next()
+        default: return nil
         }
-        return isEventService ? registryID : ancestors.first { id in id != nil }.flatMap(\.self)
     }
 
     private var isEventService: Bool { unsafe IOObjectConformsTo(self, "IOHIDEventService") != 0 }

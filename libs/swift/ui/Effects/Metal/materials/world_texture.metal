@@ -4,9 +4,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/surface_location.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Tile_map : uint { color, opaque, encoded_normal, signed_normal };
+// --- [VALUES] --------------------------------------------------------------------------
 
 constant uint tile_map [[function_constant(0)]];
 
@@ -23,11 +21,11 @@ static inline auto projection_for(const float3 normal, const uint axis) -> metal
     return metal::float3x3(along(axis + 1U) * side, along(axis + 2U), along(axis) * side);
 }
 
-static inline auto maps_normals() -> bool { return tile_map >= uint(Tile_map::encoded_normal); }
+static inline auto maps_normals() -> bool { return tile_map == shader_tile_map_encoded_normal || tile_map == shader_tile_map_signed_normal; }
 
 static inline auto decoded(const float4 texel) -> float4 {
-    const float3 normal = tile_map == uint(Tile_map::encoded_normal) ? texel.rgb * 2.0F - 1.0F : texel.rgb;
-    return maps_normals() ? premultiply(float4(normal.xy, normal.z - 1.0F, texel.a)) : float4(texel.rgb, tile_map == uint(Tile_map::opaque) ? 1.0F : texel.a);
+    const float3 normal = tile_map == shader_tile_map_encoded_normal ? texel.rgb * 2.0F - 1.0F : texel.rgb;
+    return maps_normals() ? premultiply(float4(normal.xy, normal.z - 1.0F, texel.a)) : float4(texel.rgb, tile_map == shader_tile_map_opaque ? 1.0F : texel.a);
 }
 
 template <typename Tap>

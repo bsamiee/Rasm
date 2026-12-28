@@ -16,7 +16,8 @@ struct PixelContractTests {
 
     private func column(_ levels: [Float], headroom: Float = 0) throws -> CIImage {
         let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
-        let bytes = levels.map { level in SIMD4(level, level, level, 1) }.withUnsafeBytes { pixels in unsafe Data(pixels) }
+        let pixels = levels.map { level in SIMD4(level, level, level, 1) }
+        let bytes = pixels.withUnsafeBufferPointer { buffer in unsafe Data(buffer: buffer) }
         let image = CIImage(bitmapData: bytes, bytesPerRow: MemoryLayout<SIMD4<Float>>.stride, size: CGSize(width: 1, height: levels.count), format: .RGBAf, colorSpace: space)
         return image.settingContentHeadroom(headroom)
     }

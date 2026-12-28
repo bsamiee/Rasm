@@ -7,6 +7,11 @@ Functional, expression-oriented Swift with strict memory safety, Algorithms, Asy
 Use fields for independent values and enum cases for alternatives.
 
 ```swift
+import CasePaths
+import Foundation
+import IdentifiedCollections
+import Tagged
+
 struct Order: Identifiable, Sendable {
     let id: Tagged<Self, UUID>
     let lines: IdentifiedArrayOf<Line>
@@ -23,9 +28,9 @@ enum Phase: Equatable, Sendable {
 - Use generics for element types or stages, packs for varying arity, and value generics for dimensions known at compile time
 - Synthesize `Codable` where storage matches the wire shape. Decode through the validating initializer when construction enforces an invariant
 - `RawRepresentable` structs refuse a bad value in `init?(rawValue:)`, which decoding calls for `String`, `Bool`, integer, `Float`, or `Double` alone
-- `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft
+- `consuming func place() -> Cart<Placed> where Stage == Draft` consumes a noncopyable draft and exposes the operations of the placed stage
 - `@MemberwiseInit(.public)` generates the initializer clients call. Write one by hand where construction refuses or normalizes a value
-- Limits of an initializer a generated one replaces move to each field's type or reader, as a stored 0 otherwise reaches the arithmetic
+- Preserve construction constraints in the field type or its decoder when a macro supplies the initializer
 - Options are one `Sendable` struct of `var` fields with defaults, which callers copy and change
 - `Tagged<Self, UUID>` takes `Hashable`, `Comparable`, and `Codable` from its raw value and never unifies with another owner's ID
 - `IdentifiedArrayOf<Line>` preserves order and supports `lines[id: id]`. Its `ids` is an `OrderedSet`
@@ -47,16 +52,19 @@ struct Rule<Subject>: Sendable {
 }
 ```
 
-- `rules.reduce(Rule { _ in true }, &&)` folds rules, `large.pullback(\.total)` lifts one to `Order`, and `~=` matches `case express && !flagged:`
+- `large.pullback(\.total)` lifts a rule to `Order`. `express && !flagged` constructs both rules and skips the second test when the first fails
+- For a sequence of rules, `rules.allSatisfy { $0.test(order) }` stops at the first refusal. `contains(where:)` stops at the first acceptance
+- `~=` lets a rule match a subject directly in `case express && !flagged:`
 - Accept `some Sequence<Item>` for one pass and require `Collection` when the operation reuses indices
 - Default expressions infer generics left open by other arguments. Use a constrained overload when another argument can determine the type
 - Take a shared input once. Return related results as a tuple and use `inout` for exclusive updates to caller storage
 - `borrowing` lends a value, `consuming` takes ownership, and `borrow { }` lends stored data
 - Use `Span` for borrowed elements and `RawSpan` for borrowed bytes. Use `~Escapable` for a domain view that holds one or more spans
+- `RawSpan(bytesOf:)` requires `ConvertibleToBytes`. A writable view with `MutableRawSpan(bytesOf:)` also requires `ConvertibleFromBytes`
 - Call borrowed methods inside nonescaping closures (`map { operation($0) }`). Bound method values can capture `self` beyond its borrow
 - One-use bodies stay at the call unless the operation belongs to the type or expresses a recursive or generic relation
 
-`@_lifetime(copy self)` gives a subview the dependencies of its source view. Use `@_lifetime(borrow owner)` when the result borrows an owning parameter.
+With the experimental `Lifetimes` feature, `@_lifetime(copy self)` gives a subview the dependencies of its source view. Use `@_lifetime(borrow owner)` when the result borrows an owning parameter.
 
 ```swift
 struct TriangleMeshView: ~Escapable {
@@ -73,15 +81,21 @@ struct TriangleMeshView: ~Escapable {
 
 ## [03]-[BRANCHING]
 
-Match inputs with `switch` and compose optionals with `map` and `flatMap`.
+Choose the expression from the information the caller needs. A predicate answers a question. A projection reads a value. Match alternatives once when they carry different data or permit different work.
 
-| [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                        |
-| :-----: | :------------------------------------------ | :---------------------------------------------------------------------------------- |
-|  [01]   | `if let x { f(x) } else { b }`              | `x.map(f) ?? b`, or an optional `switch` for a suspending or typed throwing default |
-|  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a` for values, or a `switch` over a domain enum                    |
-|  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: .low; case 0..<10: .normal; default: .high }`                |
-|  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x` or `v[case: \.x]` on a case-pathable enum, `v.is(\.x)` for a `Bool`           |
-|  [05]   | `do { return try f() } catch { return b }`  | `switch Result(catching: f)` to answer by reason, with `await` for an async call    |
+| [INDEX] | [RESULT]                        | [EXPRESSION]                                                                           |
+| :-----: | :------------------------------ | :------------------------------------------------------------------------------------- |
+|  [01]   | Membership or eligibility       | `range.contains(amount)`, `eligible.test(order)`, `phase.is(\.draft)`                  |
+|  [02]   | One associated value            | `phase.placed` or `phase[case: \.placed]`                                              |
+|  [03]   | A value from an optional input  | `order?.total` for a member, `order.map(price)` for a transform                        |
+|  [04]   | A shared meaning of absence     | `order.flatMap(findReceipt)` when either missing value means no receipt                |
+|  [05]   | A default only on a miss        | `cached ?? compute()` for a synchronous default, a `nil` arm for `try await load()`    |
+|  [06]   | Several outputs chosen together | Match the mode once and return a labeled tuple, or carry the values in the case itself |
+|  [07]   | Independent requested fields    | `fields.filter { requested.contains($0.name) }.map(read)` in field order               |
+
+For `index: [Order.ID: Order]?`, `index.map { $0[id] }` yields `nil` for an unavailable index and `.some(nil)` for a missing order. Only the first triggers a fallback with `??`. Use `index?[id]` when both outcomes mean the same thing. [Layered lookup](../swift/Swift.html#expression-forms-and-representation)
+
+For an order transition, the phase and event jointly determine the result. A shipment dated before placement reaches the refusal case.
 
 ```swift
 extension Phase {
@@ -97,14 +111,16 @@ extension Phase {
 ```
 
 - List refused cases of closed enums, `default` for an open value domain, and `@unknown default` after known cases of nonfrozen imported enums
-- Arms that do nothing mark a value to leave absent, or a case to keep from its reader. Return effects from a transition, `[]` for none
-- Bind shared work before a `switch`. Each case yields a value or throws. Keep costly or failing reads in the case that needs them
+- A transition can return `(next: State, effects: [Effect])`. An empty list means the caller has no work to run
+- Swift evaluates every member of a subject tuple before matching. Bind shared reads once and keep conditional work in the arm that needs it
 - Each `where` guards one pattern, and `case let (cart?, carrier?)` unwraps both optionals together
+- Bind a `switch` result before passing it to another call. Give it a type when arms need context for `nil` or implicit members
+- Give each arm one expression or a throw. Multi-statement results require separate [Swift 6.5 experiments](../swift/Swift.html#toolchain-semantics-and-active-evolution)
 - Keep one SwiftUI view for changes to modifier values. Use a builder `switch` for distinct views and stable IDs for repeated content
 
 ## [04]-[ITERATION]
 
-Unfold successive states. Fold to accumulate a value.
+Choose how much input the operation needs. `map` keeps one output per input, `compactMap` drops missing outputs and `flatMap` concatenates groups. `first(where:)` stops at a matching input. Swift Algorithms’ [firstNonNil](https://github.com/apple/swift-algorithms/blob/87e50f483c54e6efd60e885f7f5aa946cee68023/Sources/Algorithms/FirstNonNil.swift#L34-L43) stops at the first non-nil output. A `reduce` that keeps returning the same accumulator still consumes the remaining input.
 
 | [INDEX] | [SHAPE]       | [MEMBER]                                                                                                                |
 | :-----: | :------------ | :---------------------------------------------------------------------------------------------------------------------- |
@@ -115,21 +131,27 @@ Unfold successive states. Fold to accumulate a value.
 |  [05]   | Join, nest    | `chain(_:_:)`, `joined(by:)`, `compacted()`, `product(_:_:)`, `combinations(ofCount:)`, `indexed()`                     |
 
 ```swift
+import HashTreeCollections
+
 func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -> [Node]) -> some Sequence<Node> {
-    sequence(first: (frontier: TreeSet([root]), seen: TreeSet([root]))) { level in
-        let next = TreeSet(level.frontier.flatMap(successors)).subtracting(level.seen)
-        return next.isEmpty ? nil : (next, level.seen.union(next))
-    }.lazy.flatMap(\.frontier)
+    let start = TreeSet([root])
+    return sequence(first: (frontier: start, seen: start)) { level in
+        let next = TreeSet(level.frontier.lazy.flatMap(successors)).subtracting(level.seen)
+        return (next, level.seen.union(next))
+    }.lazy.prefix(while: { !$0.frontier.isEmpty }).flatMap { $0.frontier }
 }
 ```
 
-- Use `TreeSet` when retained versions can share unchanged nodes
+The unfold computes a whole level only when the consumer asks for it. The [lazy prefix](https://github.com/swiftlang/swift/blob/76453fdde1c598a1fa9dd2e3139e422eecb9a1ed/stdlib/public/core/PrefixWhile.swift#L73-L109) stops before the first empty frontier. A match at the root calls no successor function. `seen` prevents revisits, including cycles. Nodes within a level have no guaranteed order.
+
+- Use `TreeSet` when retained versions can share unchanged nodes. Use an ordered frontier when ties depend on arrival order
 - Use `indexed()` for indices and `enumerated()` for offsets. Keep indices with their collection
 - `partitioningIndex(where:)` finds the first true element or `endIndex` in a false-then-true partition. Random access makes it logarithmic
 - Choose a collision policy for external keys. Unique-key initializers require unique input
-- Each retry changes what it asks for (a doubled capacity) or counts toward a limit, as the same input can bring the same answer for good
-- Test a value itself before bisecting toward its limit, as bisection stops at the first gap, short of a value that already fits
-- Hand elements to a search as its walk meets them, as a walk returning an array ends before the best match can narrow it
+- Bound retries by attempts or a deadline. Reuse the original deadline when all attempts share one budget
+- Binary search requires a monotone predicate. Try the requested value first when it may fit beyond an earlier gap
+- For a single chain, `sequence(first: root, next: parent).prefix(limit).first(where: matches)` counts the root against the limit
+- Keep one outcome per request, even for repeated keys, missing slots, nulls and decoding errors. `zip` truncates to the shorter input and `compactMap` closes gaps
 - Without guaranteed tail calls, unfolds replace deep recursion and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
 - Fold over `span.indices` and pass elements to borrowing operations
@@ -153,44 +175,47 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 }
 ```
 
-- `do throws(E)` binds `error` as `E`. A `catch where` recovers one reason and forwards unmatched failures
+- `do throws(E)` binds `error` as `E`. Recover only the cases the operation can answer. Let cancellation and other failures propagate
 - Classify external errors once. Keep the source error or domain value in the case
-- Pass a typed function or spell `throws(E) in`. Unconstrained throwing literals can infer `any Error`
-- Generic `throws(E)` transforms like `Sequence.map` preserve `E`. A `rethrows` overload widens a throwing argument's error
-- Throwing right operands of `??`, `&&`, or `||` widen `E`. Switch on presence to keep a default's typed failure
-- Preserve `E` with eager typed `map` before a total fold or lazy `Result` values to stop at the first match or failure
+- Pass a typed function to `map` or `filter`, or spell `{ item throws(E) in try read(item) }`. An unconstrained closure can infer `any Error`
+- `first(where:)`, `compactMap` and `reduce` use `rethrows` and can widen `E`. Map eagerly before a fold only when every input needs a read
+- `??`, `&&` and `||` take synchronous `rethrows` autoclosures. Match the optional to keep an async or typed throwing fallback in the missing case
+- A throwing transform after `.lazy` can select eager `map`. Search [lazy results](../swift/Swift.html#typed-failure-isolation-and-transfer) to stop at the first value or failure
+- Throw for a failed batch call, a missing or undecodable reply array for a nonempty request, or surplus replies. Derive the strict read `(repeat try (each replies).get())` from the same partial results `(repeat Result<each Value, E>)`
 - Nonthrowing async `map` preserves `Failure`. Terminal operations such as `first(where:)` can widen it
 
 ## [06]-[EFFECTS]
 
-Return decisions and effect descriptions as values. Execute them through supplied dependencies.
+Return decisions and effect descriptions as values. Execute independent operations through a supplied dependency. The [Concurrency collection extension](../../libs/swift/system/Concurrency/Collection.swift) bounds concurrent work and returns results in input order.
 
 ```swift
-struct Gateway: Sendable { let charge: @Sendable (Order) async throws(Declined) -> Receipt }
-func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
-    await withTaskGroup { group in
-        orders.forEach { order in
-            group.addTask {
-                let outcome = await Result { () async throws(Declined) in try await gateway.charge(order) }
-                return (order.id, outcome)
-            }
-        }
-        return await Dictionary(uniqueKeysWithValues: group)
+import Concurrency
+import IdentifiedCollections
+
+func chargeAll(
+    _ orders: IdentifiedArrayOf<Order>,
+    using charge: @escaping @Sendable (Order) async throws(Declined) -> Receipt
+) async -> [Order.ID: Result<Receipt, Declined>] {
+    let outcomes = await orders.concurrentMap { order in
+        (order.id, await Result { () async throws(Declined) in try await charge(order) })
     }
+    return Dictionary(uniqueKeysWithValues: outcomes)
 }
 ```
 
-- Use `async let` for fixed child tasks and task groups for variable counts. Return `Result` from children to preserve typed failures
-- Task groups yield completion order. Include an index or ID for ordered or keyed results
+`IdentifiedArray` guarantees unique order IDs. A `Result` per order keeps all outcomes, including each `Declined` error. `Receipt` must be `Sendable`. When the transform throws, `concurrentMap` requests cancellation of the remaining tasks at the first observed failure and waits for them to finish.
+
+- Use `async let` for fixed child tasks and task groups for dynamic work. Groups yield completion order, so carry an index or ID to restore identity
 - Async iterators return `nil` on subsequent reads after returning `nil` or throwing
 - `nonisolated(nonsending)` inherits caller isolation. `NonisolatedNonsendingByDefault` infers it
 - Use `@concurrent` to switch off the caller's actor. Reconcile actor state after an `await` before committing
-- Transfer disconnected values with `sending`. Return an action from `Mutex.withLock` to perform it unlocked
+- Transfer disconnected values with `sending`. `state.withLock { $0.observer.take() }?.invalidate()` claims one observer and calls it after unlocking
 - Release `~Copyable` handles in `deinit`. A consuming `close()` that already releases the handle uses `discard self`
-- Use `withTaskCancellationShield` for awaited cleanup that must finish after cancellation
+- Register `defer { await session.finish() }` after acquisition for nonthrowing cleanup on both return and throw
+- Use `withTaskCancellationShield` when cleanup must ignore cancellation. Keep both outcomes when the operation and cleanup can fail
 - `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
-- `try await operation?()` runs a selected async operation. `forEach` runs synchronous effects without collecting their results
+- `try await operation?()` invokes a capability supplied as an optional function. A transition can return the work for its caller to perform
 
 Build GPU passes from typed inputs and caller-owned destinations. Make each sampling domain hold its required inputs and let callers submit the work.
 
@@ -200,53 +225,49 @@ Build GPU passes from typed inputs and caller-owned destinations. Make each samp
 
 ## [07]-[DENSITY]
 
-Share repeated decisions through one table, derivation, or generic operation.
+Compute a classification once per input. Let the operation that combines equal keys express what the caller needs.
 
 ```swift
-enum Channel: UInt8, CaseIterable, Codable, Sendable {
-    case email = 0x01, push = 0x02, sms = 0x03
-    var traits: (limit: Int, retry: Duration) {
-        switch self {
-        case .email: (10_000, .seconds(30))
-        case .push: (1_000, .seconds(5))
-        case .sms: (160, .seconds(60))
-        }
-    }
+func totalsByPhase(_ orders: some Sequence<Order>) -> [PartialCaseKeyPath<Phase>: Decimal] {
+    Dictionary(orders.lazy.map { ($0.phase.case, $0.total) }, uniquingKeysWith: +)
 }
 ```
 
-- Use raw values for storage and `traits` for derived behavior. Eligible enums without raw values synthesize declaration-order `Comparable`
-- `phase.case` reads a hashable `PartialCaseKeyPath` that `grouped(by: \.phase.case)` buckets on, and `Phase.allCasePaths` lists every case
-- Combine successive builder components with `buildPartialBlock`, as in `[Effect] { shown.map(Effect.hide) }`
+[CasePaths](https://github.com/pointfreeco/swift-case-paths/blob/62b28ae0c444549f8a9ea398fbe3d809937737e8/Sources/CasePathsCore/CasePathable.swift#L53-L69) exposes `phase.case` independently of the associated values. Two orders shipped on different dates contribute to the same total. The dictionary retains one subtotal per observed phase. Use `orders.grouped(by: \.phase.case)` when callers also need the orders. `Phase.allCasePaths` includes cases absent from the input.
+
+- Use `mapValues` when only values change, `mapKeyedValues` when the transform also needs the key and `compactMapKeyedValues` to omit entries
+- Project related properties with one match. Keep inputs specific to a mode in its case and independent settings in shared fields
+- Use raw values for storage. Eligible enums without raw values synthesize declaration-order `Comparable`
+- Combine successive builder components with `buildPartialBlock` when each stage consumes the previous result
 - Members repeated across types become one protocol extension over the shared requirement, or an attached macro where they read declaration syntax
 
 ## [08]-[SMELLS]
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                              |
+| [INDEX] | [FOUND]                                                         | [REBUILD]                                                              |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `guard test else { return a }`, `if test { return a }` chains   | One `switch` with an arm per exit, `flatMap` chain                     |
+|  [01]   | `if`, `guard` or `switch` restating a Boolean predicate         | Return the predicate, `allSatisfy` or `contains(where:)`               |
 |  [02]   | Untyped domain failures, repeated host error conversion         | `throws(E)` and one conversion at the boundary                         |
-|  [03]   | `try?` or `catch` answering `nil` or `false` for a typed reason | `catch where` per answered reason, `switch Result(catching: f)`        |
-|  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`                               |
+|  [03]   | `try?` merging absence, failure and cancellation                | Recover the named reason and propagate the remaining errors            |
+|  [04]   | One unstructured task per event                                 | One consumer task over `makeStream(of:)`                               |
 |  [05]   | `addObserver` or `DispatchQueue` callbacks, `sleep` in a loop   | `notifications(named:)`, `Observations`, `actor`, `AsyncTimerSequence` |
-|  [06]   | `for`, `while`, `repeat`, `var` filled by a loop                | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `forEach`          |
+|  [06]   | Loop, `forEach` or `reduce(into:)` filling an output array      | `map`, `compactMap` or `flatMap` by output count per input             |
 |  [07]   | Index arithmetic to read neighbors, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(first:next:)`        |
-|  [08]   | ID wrapper, dictionary keyed by its value's ID, case reader     | `Tagged`, `IdentifiedArray`, `@CasePathable`                           |
+|  [08]   | ID wrapper, order plus ID lookup, case reader                   | `Tagged`, `IdentifiedArray`, `@CasePathable`                           |
 |  [09]   | One-use private helper, one-call wrapper over a standard member | Body or member at its caller (`partitioned(by:)`)                      |
 |  [10]   | `static` functions over one `inout` value, assign-only `init`   | Methods returning the next value, memberwise `init` when accessible    |
 |  [11]   | Fields one event sets together, dictionaries sharing a key      | One optional struct or enum case, one dictionary of structs            |
-|  [12]   | Dictionary edited by copying entries or building groups by hand | Subscript with default, `merging(_:uniquingKeysWith:)`, or `grouping`  |
-|  [13]   | One case tested across many members (`kind == .archive`)        | `traits` column or closure field per case                              |
+|  [12]   | Dictionary edited by copying entries or building groups by hand | `Dictionary(grouping:by:)` or `merging(_:uniquingKeysWith:)`           |
+|  [13]   | Ternaries or Boolean switches repeating one mode choice         | Match the mode once and return the related values together             |
 |  [14]   | Protocol per closure, wrapper restating a value's fields        | Struct of closures, `@dynamicMemberLookup` over a key path             |
 |  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
-|  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`           |
-|  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
+|  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)` for one element, `RawSpan(bytesOf:)` for its bytes     |
+|  [17]   | Rebuilding a dictionary with unchanged keys                     | `mapValues` or `mapKeyedValues`                                        |
 |  [18]   | `@MainActor` on a `View` or an `NSView` subclass                | Isolation the protocol or superclass gives                             |
-|  [19]   | `switch` over an optional or flag with an empty arm             | Field set at construction, effects from a transition, `compactMap`     |
+|  [19]   | Empty `switch` arm or discarded `map` result                    | Call an optional capability or return work from a transition           |
 |  [20]   | One value repeated in every case (`now:`)                       | Parameter of the reading function, or a struct beside the enum         |
-|  [21]   | Arm listing cases its function refuses                          | Enum per domain nested in the parent, each function taking its own     |
+|  [21]   | Each caller rules out the same impossible inputs                | Narrow the input type or constrain the operation to its valid stage    |
 |  [22]   | Initializer assigning each parameter to its field               | `@MemberwiseInit`, field defaults through `@Init(default:)`            |
 |  [23]   | Optional task beside an optional continuation or handle         | One owner holding them, absent as a whole                              |
-|  [24]   | `(test ? view : nil)?.close()`, `_ = value.map(act)`            | State without the decision, `switch` over an absence a host gives      |
-|  [25]   | Failed conversion hidden by `FilePath(url) ?? FilePath(path)`   | `nil` refused at the boundary                                          |
-|  [26]   | Predicate recording what it was asked                           | Stated set for the question, callback for the record                   |
+|  [24]   | Optional or singleton collection manufactured from a flag       | Model the actual alternatives or select from the requested fields      |
+|  [25]   | Failed conversion hidden by `FilePath(url) ?? FilePath(path)`   | Return the conversion failure at the boundary                          |
+|  [26]   | Predicate recording what it was asked                           | Select from a set and record events through a separate callback        |

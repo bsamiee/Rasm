@@ -30,7 +30,6 @@ public import SwiftUI
 }
 
 public struct RulerDial: View {
-    private let title: Text
     @Edited private var values: SIMD2<Double>
     private let part: AdjustableAxis
     private let tickColor: ((Double) -> PerceptualColor?)?
@@ -46,8 +45,8 @@ public struct RulerDial: View {
         format: some NumericFormatStyle = FloatingPointFormatStyle<Double>.number, unit: Text? = nil, tickColor: ((Double) -> PerceptualColor?)? = nil,
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
-        (self.title, self.tickColor) = (Text(title), tickColor)
-        part = AdjustableAxis(Text(title), on: scale, limits: limits, format: format, unit: unit).along(axis)
+        self.tickColor = tickColor
+        part = AdjustableAxis(title, on: scale, limits: limits, format: format, unit: unit).along(axis)
         _values = Edited(value.paired, onEditingChanged: onEditingChanged)
     }
 
@@ -58,7 +57,7 @@ public struct RulerDial: View {
         let pointer = AdjustmentPointer.steps(every: max(pixelLength, metrics.tickSpacing), movesScale: true)
         VStack(alignment: .leading, spacing: metrics.spacing ?? theme.spacing.xs) {
             HStack(spacing: theme.spacing.xs) {
-                title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled))
+                part.title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled))
                 Spacer(minLength: theme.spacing.xs)
                 part.describe(values.x, locale).font(theme.typography.code).monospacedDigit().foregroundStyle(.theme(.primary))
             }.accessibilityHidden(true)

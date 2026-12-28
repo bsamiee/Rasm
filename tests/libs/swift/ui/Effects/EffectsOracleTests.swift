@@ -7,6 +7,7 @@ internal import ImagingLayout
 internal import Interface
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import Testing
 
@@ -75,14 +76,31 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Flicker()), .buildExpression(Lightning().limited(mix: 0.5))])
-    func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
-        #expect(effect.withoutFlashes != effect)
-        expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)
-        expectNoDifference(effect.withoutFlashes.resolvedPasses(context: .idle, budget: .full).map(\.id), effect.resolvedPasses(context: .idle, budget: .full).map(\.id))
-        let bolt = Lightning().withoutFlashes
-        let records = [0, 0.1, 0.35].map { time in bolt.draw(in: CGSize(width: 100, height: 100), context: EffectContext(time: time), budget: .full).record }
-        #expect(records.allSatisfy { record in record == records[0] })
+    @Test(arguments: [Lightning(), MediaEffect.BlockGlitch(), MediaEffect.Flicker(), Lightning().limited(mix: 0.5)] as [any InlineSurfaceEffect]) func nothingFlashesForAPersonWhoAskedForNoFlashes(
+        _ source: any InlineSurfaceEffect
+    ) throws {
+        let effect = EffectChain.buildExpression(source)
+        let reduced = effect.withoutFlashes
+        let steady = source.withoutFlashes
+        #expect(effect.drivers.contains(.clock))
+        #expect(!reduced.drivers.contains(.clock))
+        expectNoDifference(reduced, EffectChain.buildExpression(steady))
+        expectNoDifference(reduced.withoutFlashes, reduced)
+        expectNoDifference(reduced.resolvedPasses(context: .idle, budget: .full).map(\.id), effect.resolvedPasses(context: .idle, budget: .full).map(\.id))
+        let size = CGSize(width: 100, height: 100)
+        let samples = [0, 0.1, 0.35].map { EffectContext(time: $0) }
+        switch steady {
+        case let glitch as MediaEffect.BlockGlitch:
+            let periods = try samples.map { context in
+                let draw = glitch.draw(in: size, context: context, budget: .full)
+                try #require(draw.record.count >= MemoryLayout<Glitch>.size)
+                return unsafe draw.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Glitch.self).blocks.seed.period }
+            }
+            #expect(periods.allSatisfy { $0 == periods.first })
+        default:
+            let shaders = try samples.map { context in try #require(steady.inlinePass(in: size, context: context, budget: .full).configuration?.shader) }
+            #expect(shaders.allSatisfy { $0 == shaders.first })
+        }
     }
 
     // --- [BLURS]
@@ -141,7 +159,7 @@ struct EffectsOracleTests {
     @Test func theBandsOfAnOutlineLightAddUpToItsBeam() {
         let light = OutlineLight(beam: [.init(location: 0.1, strength: 0), .init(location: 0.5, strength: 0.8), .init(location: 0.6, strength: 0)], bands: 64)
         let shares = [(0.05, 0), (0.3, 0.4), (0.5, 0.8), (0.55, 0.4), (0.9, 0)].map { place, strength in
-            let clear = light.dashes.filter { dash in dash.start <= place && place <= dash.start + dash.length }.reduce(1) { clear, dash in clear * (1 - dash.opacity) }
+            let clear = light.dashes.lazy.filter { dash in dash.start <= place && place <= dash.start + dash.length }.reduce(1) { clear, dash in clear * (1 - dash.opacity) }
             return abs((1 - clear) - strength)
         }
         #expect(shares.allSatisfy { error in error <= 0.8 / 64 + 1e-9 })
@@ -151,15 +169,16 @@ struct EffectsOracleTests {
 
     @Test(arguments: [WarpEffect.Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: WarpEffect.Ripple.Style) throws {
         let size = CGSize(width: 320, height: 200)
-        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100), startTime: 2)
+        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: size.width / 2, y: size.height / 2), startTime: 2)
         let window = try #require(WarpEffect.Ripple(waves: [wave]).animationWindows(in: size, budget: .full)?.first)
         func strongest(after elapsed: Double) -> Double {
-            let radii = stride(from: 0, through: hypot(160, 100), by: 0.5).filter { radius in radius <= Double(style.speed) * elapsed }
-            let heights = radii.map { radius in exp(-(Double(style.speed) * elapsed - radius) / Double(style.trail)) }
-            return Double(style.amplitude) * exp(-elapsed * style.damping) * (heights.max() ?? 0)
+            let front = Double(style.speed) * elapsed
+            let farthest = hypot(Double(size.width), Double(size.height)) / 2
+            let behind = max(0, front - farthest)
+            return Double(style.amplitude) * exp(-elapsed * style.damping - behind / Double(style.trail))
         }
         let duration: Double = window.upperBound - window.lowerBound
-        expectNoDifference(window.lowerBound, 2)
+        expectNoDifference(window.lowerBound, wave.startTime)
         #expect(strongest(after: duration - 0.1) > Double(style.threshold))
         #expect(strongest(after: duration + 0.1) < Double(style.threshold))
     }

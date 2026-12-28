@@ -202,12 +202,11 @@ public enum Density: String, CaseIterable, Codable, CodingKeyRepresentable, Hash
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        func readable(_ length: CGFloat?) -> CGFloat? { length.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } }
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encodeIfPresent(density, forKey: .density)
-        try fields.encodeIfPresent(readable(itemSpacing), forKey: .itemSpacing)
-        try fields.encodeIfPresent(readable(contentPadding), forKey: .contentPadding)
-        let radii = radii.compactMapValues(readable)
+        try fields.encodeIfPresent(itemSpacing?.nonnegativeFinite, forKey: .itemSpacing)
+        try fields.encodeIfPresent(contentPadding?.nonnegativeFinite, forKey: .contentPadding)
+        let radii = radii.compactMapValues(\.nonnegativeFinite)
         let shadows = shadows.mapValues { shadows in shadows.filter(\.isReadable) }
         try fields.encodeIfPresent(radii.isEmpty ? nil : radii, forKey: .radii)
         try fields.encodeIfPresent(shadows.isEmpty ? nil : shadows, forKey: .shadows)

@@ -25,22 +25,24 @@ private struct Item: Codable, Equatable {
 
 private enum Side: String, Codable { case left, right }
 
-private struct Moded: Codable, Equatable {
+private enum Moded: Codable, Equatable {
     enum CodingKeys: CodingKey { case mode, extra }
 
-    var mode: String
-    var size: Int?
+    case plain(String)
+    case nested(size: Int)
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try fields.decode(forKey: .mode)
-        size = mode == "nested" ? try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .extra).decode(Int.self, forKey: "size") : nil
+        let mode = try fields.decode(String.self, forKey: .mode)
+        self = mode == "nested" ? .nested(size: try fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .extra).decode(Int.self, forKey: "size")) : .plain(mode)
     }
 
     func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(mode, forKey: .mode)
-        try size.map { size in
+        switch self {
+        case .plain(let mode): try fields.encode(mode, forKey: .mode)
+        case .nested(let size):
+            try fields.encode("nested", forKey: .mode)
             var extra = fields.nestedContainer(keyedBy: StringCodingKey.self, forKey: .extra)
             try extra.encode(size, forKey: "size")
         }
@@ -60,16 +62,18 @@ private struct Extensions: Codable, Equatable {
 
 private let objects: Generator<[String: JSONValue], some SendableSequenceType> = {
     let scalar = Gen.frequency(
-        (1, Gen.always(JSONValue.null)), (2, Gen.bool.map { value in JSONValue.bool(value) }), (4, Gen<Int64>.value().map { value in JSONValue.integer(Int128(value)) }),
-        (4, Gen.lowercaseLetter.string(of: 0...6).map { value in JSONValue.string(value) }))
+        (1, Gen.always(JSONValue.null)), (2, Gen.bool.map(JSONValue.bool)), (4, Gen<Int64>.value().map { JSONValue.integer(Int128($0)) }),
+        (4, Gen.lowercaseLetter.string(of: 0...6).map(JSONValue.string)))
     let name = Gen.oneOf(Gen.element(of: ["login", "overflow", "accessToken", "expiresAt"]).map { name in "other_\(name ?? "")" }, Gen.lowercaseLetter.string(of: 1...4).map { name in "x\(name)" })
     let nested = zip(name, scalar.array(of: 0...3)).map { name, values in JSONValue.object([name: .array(values)]) }
-    return zip(name, Gen.oneOf(scalar, nested)).array(of: 0...5).map { fields in Dictionary(fields.map { ($0.0, $0.1) }) { first, _ in first } }
+    return zip(name, Gen.oneOf(scalar, nested)).array(of: 0...5).map { fields in Dictionary(fields) { first, _ in first } }
 }()
 
-private func json(_ value: some Encodable) throws -> String { String(decoding: try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(value), as: UTF8.self) }
+func json(_ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])) throws -> String {
+    String(decoding: try encoder.encode(value), as: UTF8.self)
+}
 
-private func decoded<Value: Decodable>(_ type: Value.Type, _ text: String) throws -> Value { try JSONDecoder().decode(type, from: Data(text.utf8)) }
+func decoded<Value: Decodable>(_ type: Value.Type, _ text: String, using decoder: JSONDecoder = JSONDecoder()) throws -> Value { try decoder.decode(type, from: Data(text.utf8)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -81,9 +85,8 @@ struct JSONDocumentTests {
                 let token = inner.merging(["accessToken": .string("a"), "scopes": .object(deepest)]) { _, known in known }
                 let file: JSONValue = .object(outer.merging(["login": .object(token), "overflow": .object(deepest)]) { _, known in known })
                 let text = try json(file)
-                expectNoDifference(try json(decoded(JSONDocument<Item>.self, text)), text)
-
                 var changed = try decoded(JSONDocument<Item>.self, text)
+                expectNoDifference(try json(changed), text)
                 changed.known.login?.known.accessToken = "b"
                 changed.known.overflow = nil
                 let expected = outer.merging(["login": .object(token.merging(["accessToken": .string("b")]) { _, new in new })]) { _, known in known }
@@ -109,8 +112,8 @@ struct JSONDocumentTests {
     @Test(arguments: [#"{"accessToken":"a","refresh_token":1}"#, #"{"access_token":"a","accessToken":"b"}"#, #"{"access_token":"a"}"#]) func refusesAStrategyThatRenamesAField(text: String) throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        #expect(throws: DecodingError.self) { try decoder.decode(JSONDocument<Token>.self, from: Data(text.utf8)) }
-        expectNoDifference(try decoder.decode(JSONDocument<Token>.self, from: Data(#"{"accessToken":"a","theme":"dark"}"#.utf8)).unknown, ["theme": .string("dark")])
+        #expect(throws: DecodingError.self) { try decoded(JSONDocument<Token>.self, text, using: decoder) }
+        expectNoDifference(try decoded(JSONDocument<Token>.self, #"{"accessToken":"a","theme":"dark"}"#, using: decoder).unknown, ["theme": .string("dark")])
     }
 
     @Test func writesAModelThatIsNoObjectUnderAPositionOfItsOwn() throws {
@@ -122,8 +125,7 @@ struct JSONDocumentTests {
 
     @Test func writesTheFieldOfItsModelOverTheOneItKept() throws {
         var document = try decoded(JSONDocument<Moded>.self, #"{"mode":"plain","extra":7,"theme":"dark"}"#)
-        document.known.mode = "nested"
-        document.known.size = 3
+        document.known = .nested(size: 3)
         expectNoDifference(try json(document), #"{"extra":{"size":3},"mode":"nested","theme":"dark"}"#)
     }
 
@@ -147,7 +149,7 @@ struct JSONValueTests {
     {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        expectNoDifference(try decoder.decode(JSONValue.self, from: Data(text.utf8)), value)
+        expectNoDifference(try decoded(JSONValue.self, text, using: decoder), value)
         expectNoDifference(try json(value), text)
     }
 
@@ -186,14 +188,14 @@ struct JSONLineTests {
 
     @Test func writesFractionsOfASecond() throws {
         let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
-        expectNoDifference(String(decoding: try encoder.encode([Date(timeIntervalSince1970: 0.25)]), as: UTF8.self), #"["1970-01-01T00:00:00.250Z"]"#)
+        expectNoDifference(try json([Date(timeIntervalSince1970: 0.25)], using: encoder), #"["1970-01-01T00:00:00.250Z"]"#)
     }
 
     @Test func takesEveryStrategyItIsGiven() throws {
         let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
-        expectNoDifference(try decoder.decode(Token.self, from: Data(#"{"access_token":"a"}"#.utf8)), Token(accessToken: "a"))
+        expectNoDifference(try decoded(Token.self, #"{"access_token":"a"}"#, using: decoder), Token(accessToken: "a"))
         let encoder = JSONEncoder(outputFormatting: [], nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
-        expectNoDifference(String(decoding: try encoder.encode([Double.infinity]), as: UTF8.self), #"["inf"]"#)
+        expectNoDifference(try json([Double.infinity], using: encoder), #"["inf"]"#)
     }
 
     @Test func refusesAnEncoderThatSplitsLines() {

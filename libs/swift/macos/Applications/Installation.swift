@@ -119,14 +119,18 @@ private struct BundleInfo: Decodable {
     public let name: String
     public let executable: URL?
     public let architectures: Set<Int32>?
-    public let quarantine: Quarantine?
     private let info: Info
     private let plist: Data
-    private let scriptability: Result<Bool, ApplicationError>
-    private let intents: Result<[AppIntent], ApplicationError>
 
-    public var isScriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
-    public var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
+    private var quarantineInfo: Result<Quarantine?, ApplicationError> {
+        Result { () throws(ApplicationError) in
+            try ApplicationError.catching { try url.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties.map(Quarantine.init) }
+        }
+    }
+
+    public var quarantine: Quarantine? { quarantineInfo[case: \.success].flatMap(\.self) }
+    public var isScriptable: Bool { get throws(ApplicationError) { try ApplicationError.catching { try url.resourceValues(forKeys: [.applicationIsScriptableKey]).applicationIsScriptable == true } } }
+    public var appIntents: [AppIntent] { get throws(ApplicationError) { try Bundle(url: url).map(AppIntent.declared(by:)) ?? [] } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
 
@@ -135,10 +139,15 @@ private struct BundleInfo: Decodable {
         hasher.combine(plist)
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) {
+    public func encode(to encoder: any Encoder) throws(any Error) { try encode(to: encoder, includingAppIntents: true) }
+
+    package func encode(to encoder: any Encoder, includingAppIntents: Bool) throws(any Error) {
         try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let unreadable: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let scriptable = Result { () throws(ApplicationError) in try isScriptable }
+        let quarantine = quarantineInfo
+        let intents = includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil
+        let unreadable = [scriptable[case: \.failure], quarantine[case: \.failure], intents?[case: \.failure]].compactMap(\.self)
         let policy: String =
             switch info.activationPolicy {
             case .regular: "regular"
@@ -150,10 +159,10 @@ private struct BundleInfo: Decodable {
         try fields.encodeIfPresent(executable, forKey: .executable)
         try fields.encode(identifier, forKey: .identifier)
         try fields.encode(name, forKey: .name)
-        try fields.encodeIfPresent(scriptability[case: \.success], forKey: .scriptable)
+        try fields.encodeIfPresent(scriptable[case: \.success], forKey: .scriptable)
         try fields.encode(policy, forKey: .activationPolicy)
-        try fields.encodeIfPresent(quarantine, forKey: .quarantine)
-        try fields.encodeIfPresent(intents[case: \.success], forKey: .appIntents)
+        try fields.encodeIfPresent(quarantine[case: \.success].flatMap(\.self), forKey: .quarantine)
+        try fields.encodeIfPresent(intents?[case: \.success], forKey: .appIntents)
         try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
     }
 }
@@ -175,21 +184,15 @@ extension Installation {
                 try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
             }
         }
-        let values: Result<URLResourceValues, ApplicationError> = Result { () throws(ApplicationError) in
-            try ApplicationError.catching { try bundle.resourceValues(forKeys: [.applicationIsScriptableKey, .quarantinePropertiesKey]) }
-        }
         let name =
             application?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? application?.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String
             ?? bundle.deletingPathExtension().lastPathComponent
-        let quarantine = values[case: \.success]?.quarantineProperties.map(Quarantine.init)
-        let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {
             case ((let plist, let info)?, let identifier?):
                 Self(
                     url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL },
-                    architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, quarantine: quarantine, info: info, plist: plist,
-                    scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
+                    architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, info: info, plist: plist)
             case (nil, _), (_, nil): throw .absent
             }
     }

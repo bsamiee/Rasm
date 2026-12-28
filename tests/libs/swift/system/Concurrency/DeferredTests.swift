@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CustomDump
 internal import Foundation
 internal import Synchronization
@@ -65,7 +66,7 @@ struct Refusal: CancellableError, Equatable {
         (0..<4).forEach { _ in Thread.detachNewThread { woke.yield(deferred.wait().get()) } }
         _ = await AsyncStream { await Task.yield() }.first { _ in deferred.state.withLock { held in held.waiters.count } == 4 }
         deferred.resolve(7)
-        let values = await waking.prefix(4).reduce(into: [Int]()) { values, value in values.append(value) }
+        let values = await Array(waking.prefix(4))
         expectNoDifference(values, [7, 7, 7, 7])
     }
 }

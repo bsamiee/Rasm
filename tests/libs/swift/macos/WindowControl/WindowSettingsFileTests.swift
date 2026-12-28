@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Desktop
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import Keyboard
 internal import System
@@ -12,11 +13,9 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.temporaryFolder) struct WindowSettingsFileTests {
-    private func file(defaults: WindowSettings = WindowSettings()) throws -> WindowSettingsFile {
-        try WindowSettingsFile(path: FilePath(TemporaryFolder.current.url.appending(component: "window-settings.json").path(percentEncoded: false)), defaults: defaults)
-    }
+    private func file() throws -> WindowSettingsFile { try WindowSettingsFile(path: TemporaryFolder.current.path.appending("window-settings.json"), defaults: WindowSettings()) }
 
-    private func stored(in file: WindowSettingsFile) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: URL(filePath: file.path.string))) }
+    private func stored(in file: WindowSettingsFile) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file.path.url)) }
 
     @Test func savingSettingsNobodyChangedStoresNothing() throws {
         let file = try file()
@@ -43,7 +42,7 @@ internal import Testing
 
     @Test func aFileThatNamesOneFieldOfAPolicyLoads() throws {
         let file = try file()
-        try Data(#"{policy: {stripDynamics: {response: 0.5}}, /* wider */ }"#.utf8).write(to: URL(filePath: file.path.string))
+        try Data(#"{policy: {stripDynamics: {response: 0.5}}, /* wider */ }"#.utf8).write(to: file.path.url)
         expectNoDifference(try file.load()?.settings.policy.stripDynamics.response, 0.5)
     }
 
@@ -58,8 +57,7 @@ internal import Testing
 
     @Test func aPersonWritesDurationsAsSecondsAndValuesWithinTheirLimits() throws {
         let file = try file()
-        try Data(#"{policy: {flashDuration: 2.5, undoDepth: 3}, motion: {frame: {timing: {duration: 0.2, interval: 0.01}}}, input: {eventTap: {holdLimit: -4}}}"#.utf8).write(
-            to: URL(filePath: file.path.string))
+        try Data(#"{policy: {flashDuration: 2.5, undoDepth: 3}, motion: {frame: {timing: {duration: 0.2, interval: 0.01}}}, input: {eventTap: {holdLimit: -4}}}"#.utf8).write(to: file.path.url)
         let loaded = try #require(try file.load())
         expectNoDifference(loaded.refused, nil)
         expectNoDifference(loaded.settings.policy.flashDuration, .milliseconds(2_500))
@@ -81,7 +79,7 @@ internal import Testing
 
     @Test func aSettingThisVersionCannotReadIsReportedAndLeavesTheOthersInForce() throws {
         let file = try file()
-        try Self.partlyRead.write(to: URL(filePath: file.path.string))
+        try Self.partlyRead.write(to: file.path.url)
         var expected = WindowSettings()
         (expected.policy.undoDepth, expected.overlays.notchToasts) = (7, true)
         let loaded = try #require(try file.load())
@@ -91,7 +89,7 @@ internal import Testing
 
     @Test func savingKeepsTheTextOfASettingThisVersionCannotRead() throws {
         let file = try file()
-        try Self.partlyRead.write(to: URL(filePath: file.path.string))
+        try Self.partlyRead.write(to: file.path.url)
         var settings = try #require(try file.load()).settings
         settings.policy.undoDepth = 9
         try file.save(settings)

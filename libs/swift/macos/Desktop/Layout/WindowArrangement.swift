@@ -19,7 +19,7 @@ public enum WindowArrangement: Hashable, Sendable {
     public func frames<ID: Hashable>(
         of windows: [(id: ID, frame: CGRect)], in bounds: CGRect, gap: Double = 0, minimumSize: (ID) -> CGSize = { _ in .zero }, maximumSize: (ID) -> CGSize? = { _ in nil }
     ) -> [ID: CGRect] {
-        let sized = bounds.isFiniteNonEmpty ? windows.map { window in (id: window.id, least: minimumSize(window.id), most: maximumSize(window.id)) } : []
+        var sized: [(id: ID, least: CGSize, most: CGSize?)] { bounds.isFiniteNonEmpty ? windows.map { window in (window.id, minimumSize(window.id), maximumSize(window.id)) } : [] }
         let placed: [(ID, CGRect)] =
             switch self {
             case .tile(let columns): tiled(sized, in: bounds, columns: columns ?? Int(Double(windows.count).squareRoot().rounded(.up)), gap: max(0, gap))
@@ -31,9 +31,9 @@ public enum WindowArrangement: Hashable, Sendable {
 
     private func tiled<ID>(_ windows: [(id: ID, least: CGSize, most: CGSize?)], in bounds: CGRect, columns: Int, gap: Double) -> [(ID, CGRect)] {
         let track = { (constraints: [SpanConstraint], start: CGFloat, extent: CGFloat) in constraints.spans(in: extent, gap: gap).stacked(from: start, gap: gap) }
-        let rows = Array(windows.chunks(ofCount: max(1, columns)))
+        let rows = windows.chunks(ofCount: max(1, columns))
         let lines = track(
-            rows.map { row in SpanConstraint(min: Double(row.map(\.least.height).max() ?? 0), max: Double(row.compactMap(\.most?.height).min() ?? .infinity)) }, bounds.minY, bounds.height)
+            rows.map { row in SpanConstraint(min: Double(row.lazy.map(\.least.height).max() ?? 0), max: Double(row.lazy.compactMap(\.most?.height).min() ?? .infinity)) }, bounds.minY, bounds.height)
         return zip(rows, lines).flatMap { row, line in
             zip(row, track(row.map { window in SpanConstraint(min: window.least.width, max: Double(window.most?.width ?? .infinity)) }, bounds.minX, bounds.width)).map { window, column in
                 (window.id, CGRect(x: column.start, y: line.start, width: column.length, height: line.length))

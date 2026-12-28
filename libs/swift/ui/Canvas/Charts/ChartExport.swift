@@ -27,7 +27,13 @@ public struct ChartExport: Sendable {
     public var text: String { table().map { row in row.map(Self.field).joined(separator: ",") }.joined(separator: "\r\n") }
 
     @MainActor public func data(as type: UTType) throws(CocoaError) -> Data {
-        switch type == .commaSeparatedText ? Data(text.utf8) : picture(type) {
+        let encoded: Data? =
+            switch type {
+            case .commaSeparatedText: Data(text.utf8)
+            case .pdf, .png: picture(type)
+            default: nil
+            }
+        switch encoded {
         case let data?: return data
         case nil: throw CocoaError(.fileWriteUnknown)
         }
@@ -62,7 +68,6 @@ extension ChartExport: Transferable {
 
 private struct ChartExporting<Picture: View>: ViewModifier {
     @Environment(\.self) private var environment
-    @Environment(\.locale) private var locale
     @State private var isExporting = false
 
     let title: LocalizedStringResource
@@ -72,26 +77,10 @@ private struct ChartExporting<Picture: View>: ViewModifier {
     @ContentBuilder func body(content: Content) -> some View {
         switch environment.chartStyle.export {
         case let style?:
-            let export = ChartExport(title.resolved(in: locale), style: style, table: table) { [environment, picture] in picture().environment(\.self, environment) }
+            let export = ChartExport(title.resolved(in: environment.locale), style: style, table: table) { [environment, picture] in picture().environment(\.self, environment) }
             content.copyable([export]).draggable(export).contextMenu {
-                Button {
-                    copy(export)
-                } label: {
-                    Label {
-                        Text("Copy Chart", bundle: .module)
-                    } icon: {
-                        Image(systemName: "doc.on.doc")
-                    }
-                }
-                Button {
-                    isExporting = true
-                } label: {
-                    Label {
-                        Text("Export Chart…", bundle: .module)
-                    } icon: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                }
+                Button(LocalizedStringResource("Copy Chart", bundle: .module), systemImage: "doc.on.doc") { copy(export) }
+                Button(LocalizedStringResource("Export Chart…", bundle: .module), systemImage: "square.and.arrow.up") { isExporting = true }
             }.fileExporter(isPresented: $isExporting, item: export, contentTypes: ChartExport.types, defaultFilename: export.name) { outcome in
                 switch outcome {
                 case .success: ()
@@ -104,8 +93,12 @@ private struct ChartExporting<Picture: View>: ViewModifier {
 
     private func copy(_ export: ChartExport) {
         let item = NSPasteboardItem()
-        ChartExport.types.forEach { type in _ = (try? export.data(as: type)).map { data in item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) } }
-        item.setString(export.text, forType: .string)
+        let text = export.text
+        ChartExport.types.lazy.compactMap { type in
+            let data = type == .commaSeparatedText ? Data(text.utf8) : (try? export.data(as: type))
+            return data.map { (NSPasteboard.PasteboardType(type.identifier), $0) }
+        }.forEach { type, data in item.setData(data, forType: type) }
+        item.setString(text, forType: .string)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([item])
     }

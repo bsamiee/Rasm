@@ -13,22 +13,21 @@ private struct Change: Equatable, Sendable {
 private struct Lost: Error {}
 
 private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
-    let (source, continuation) = AsyncStream<Change>.makeStream()
     let taken = Deferred<Void, Never>()
-    let coalesced = source.coalesced(
+    let coalesced = (changes.map(Optional.some) + [nil]).async.coalesced(
         by: { change in
-            (change.key == -1 ? taken : nil)?.resolve()
-            return change.key
+            switch change {
+            case let change?: return change.key
+            case nil:
+                taken.resolve()
+                return nil
+            }
         }, limit: limit)
-    changes.forEach { change in continuation.yield(change) }
-    continuation.yield(Change(key: -1, value: 0))
-    var iterator = coalesced.makeAsyncIterator()
-    let first = await iterator.next(isolation: nil)
-    _ = await taken.outcome()
-    continuation.finish()
-    var rest: [Change] = []
-    while let change = await iterator.next(isolation: nil) { rest.append(change) }
-    return ([first].compactMap(\.self) + rest).filter { change in change.key != -1 }
+    return await Array(
+        coalesced.compactMap { change in
+            _ = await taken.outcome()
+            return change
+        })
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -53,13 +52,11 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
 
     @Test func readsAgainPastItsLimitOnceWhatWaitedIsTaken() async {
         let (source, continuation) = AsyncStream<Int>.makeStream()
-        var received: [Int] = []
         var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
         await (0..<3).async.forEach { value in
             continuation.yield(value)
-            received += [await iterator.next(isolation: nil)].compactMap(\.self)
+            #expect(await iterator.next(isolation: nil) == value)
         }
-        expectNoDifference(received, [0, 1, 2])
     }
 
     @Test func releasingItEndsItsSource() async {

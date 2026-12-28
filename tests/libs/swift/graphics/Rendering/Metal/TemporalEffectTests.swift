@@ -11,7 +11,7 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Scene {
+private struct Scene: Sendable {
     static let side = 64
     static let limit = Duration.milliseconds(500)
 
@@ -101,12 +101,13 @@ extension Trait where Self == Scoped<GPU> {
     @Test func framesSentAtOnceShowWhatFramesAwaitedInTurnShow() async throws {
         let device = try GPU.current.device
         let (together, inTurn) = (try Scene(on: device), try Scene(on: device))
-        let frames = try await (0..<3).async.reduce(into: [(sent: (command: GPUSubmission, picture: any MTLTexture), expected: [Float])]()) { frames, index in
-            let (time, previous) = (Double(index), index == 0 ? nil : Double(index - 1))
-            let sent = try await together.board(index, at: time, after: previous)
-            frames.append((sent, try await Self.shown(inTurn.board(index, at: time, after: previous))))
-        }
-        let differences = try await frames.async.reduce(into: [Float]()) { differences, frame in differences.append(meanDifference(try await Self.shown(frame.sent), frame.expected)) }
+        let frames = try await Array(
+            (0..<3).async.map { index in
+                let (time, previous) = (Double(index), index == 0 ? nil : Double(index - 1))
+                let sent = try await together.board(index, at: time, after: previous)
+                return (sent: sent, expected: try await Self.shown(inTurn.board(index, at: time, after: previous)))
+            })
+        let differences = try await Array(frames.async.map { frame in meanDifference(try await Self.shown(frame.sent), frame.expected) })
         #expect(differences.filter { $0 >= 0.001 } == [])
     }
 

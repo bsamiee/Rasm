@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Encoding
 public import Files
 internal import Foundation
@@ -115,34 +116,18 @@ public struct JSONLogHandler: LogHandler {
     }
 
     public func log(event: LogEvent) {
-        let system = unified.isEnabled(event.level.logType) ? unified : nil
-        let stored = (level ?? filter.level(for: scope)) <= event.level ? event : nil
-        let emit: (() -> Void)? =
-            switch (system, stored) {
-            case (nil, nil): nil
-            case (let system, let stored):
-                {
-                    let attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes(configuration: configuration)].reduce(into: metadata) { merged, next in
-                        merged.merge(next) { _, last in last }
-                    }
-                    let writeUnified: (() -> Void)? = system.map { unified in
-                        {
-                            let fields = attributes.sorted { first, second in first.key < second.key }.reduce(into: (visible: "", masked: "")) { fields, field in
-                                let text = " \(field.key)=\(field.value)"
-                                switch LogPrivacy.of(field.value) {
-                                case .public: fields.visible += text
-                                case .private: fields.masked += text
-                                }
-                            }
-                            unified.write(event.level.logType, event.message.description, fields.visible, fields.masked)
-                        }
-                    }
-                    let writeStored: (() -> Void)? = stored.map { event in { record(event, attributes: attributes, at: .now) } }
-                    writeUnified?()
-                    writeStored?()
-                }
-            }
-        emit?()
+        func write(_ attributes: Logging.Logger.Metadata) {
+            let fields = attributes.sorted { first, second in first.key < second.key }.lazy.map { (text: " \($0.key)=\($0.value)", privacy: LogPrivacy.of($0.value)) }
+            let (visible, masked) = fields.partitioned { $0.privacy == .private }
+            unified.write(event.level.logType, event.message.description, visible.lazy.map(\.text).joined(), masked.lazy.map(\.text).joined())
+        }
+        let sinks: [(enabled: Bool, emit: (Logging.Logger.Metadata) -> Void)] = [
+            (unified.isEnabled(event.level.logType), write), ((level ?? filter.level(for: scope)) <= event.level, { record(event, attributes: $0, at: .now) })
+        ]
+        lazy var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes(configuration: configuration)].reduce(metadata) { merged, next in
+            merged.merging(next) { _, last in last }
+        }
+        sinks.lazy.filter(\.enabled).forEach { sink in sink.emit(attributes) }
     }
 
     private func record(_ event: LogEvent, attributes: consuming Logging.Logger.Metadata, at now: Date) {
@@ -152,16 +137,19 @@ public struct JSONLogHandler: LogHandler {
             traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init), attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
             resource: resource)
         func accepting(_ sink: (any LogHandler)?) -> (any LogHandler)? { sink.flatMap { sink in sink.logLevel <= event.level ? sink : nil } }
-        accepting(terminal)?.log(event: event)
-        let exportAction: (() -> Void)? = accepting(export).map { sink in
-            {
-                var exported = event
-                exported.error = nil
-                exported.metadata = attributes.mapValues { value in LogPrivacy.of(value) == .public ? value : .string(configuration.redactionMarker) }
-                sink.log(event: exported)
+        func exported() -> LogEvent {
+            var copy = event
+            copy.error = nil
+            copy.metadata = attributes.mapValues { value in
+                switch LogPrivacy.of(value) {
+                case .public: value
+                case .private: .string(configuration.redactionMarker)
+                }
             }
+            return copy
         }
-        exportAction?()
+        accepting(terminal)?.log(event: event)
+        accepting(export)?.log(event: exported())
         let reported = file?.failure != nil
         do {
             let line = try encoder.encodeLine(record)

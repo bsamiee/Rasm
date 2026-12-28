@@ -29,14 +29,15 @@ internal import ShadingLayout
         shape.count = UInt32(curve.count)
         withUnsafeMutableBytes(of: &shape.knots) { held in curve.withUnsafeBytes { knots in unsafe held.copyMemory(from: knots) } }
         return try unsafe material_field(
-            image: image.map(library.opaque), kind: kind, property: property, lane: lane, radius: radius, scale: scale, offset: packed_float3(x: offset.x, y: offset.y, z: offset.z), octaves: octaves,
-            seed: seed, least: range.lowerBound, most: range.upperBound, curve: shape, space: space)
+            image: image.map(library.opaque), kind: kind, property: property, lane: lane, radius: radius, scale: scale, offset: packed_float3(offset), octaves: octaves, seed: seed,
+            least: range.lowerBound, most: range.upperBound, curve: shape, space: space)
     }
 }
 
 @MemberwiseInit(.public) public struct Material: Sendable {
     @MemberwiseInit(.public) public struct Control: Sendable {
         @Init(label: "_") public var parameter: String
+        public var lanes: Range<Int>? = nil
         @Init(label: "from") public var least: SIMD4<Float>
         @Init(label: "to") public var most: SIMD4<Float>
         @Init(label: "over") public var pattern: MaterialPattern
@@ -81,10 +82,7 @@ internal import ShadingLayout
         return Self(nodes: both + [Node(stage, record, varying: varying, before: nodes.count, second: both.count, base: base, name: name)], formed: formed)
     }
 
-    public func weathered(by next: Self) -> Self {
-        let finished = Self(nodes: nodes, formed: nodes.count)
-        return finished.then(next)
-    }
+    public func weathered(by next: Self) -> Self { Self(nodes: nodes, formed: nodes.count).then(next) }
 
     private func moved(by count: Int, attaching root: Int? = nil) -> [Node] {
         nodes.enumerated().map { index, node in
@@ -107,8 +105,11 @@ internal import ShadingLayout
             let varying = try unsafe node.varying.map { control throws(RenderingError) in
                 switch library.stages[node.stage]?.parameters[control.parameter] {
                 case let place?:
-                    try unsafe material_varying(
-                        least: control.least, most: control.most, offset: UInt32(place.offset), lanes: UInt32(place.lanes), scalar: place.scalar, reserved: 0,
+                    let available = 0..<place.lanes
+                    let lanes = control.lanes ?? available
+                    try RenderingError.require(!lanes.isEmpty && lanes.clamped(to: available) == lanes, .parameters)
+                    return try unsafe material_varying(
+                        least: control.least, most: control.most, offset: UInt32(place.byteOffset(of: lanes.lowerBound)), lanes: UInt32(lanes.count), scalar: place.scalar, reserved: 0,
                         field: control.pattern.record(in: library))
                 case nil: throw .functionNotFound(["\(node.stage).\(control.parameter)"])
                 }
@@ -117,9 +118,9 @@ internal import ShadingLayout
                 unsafe material_entry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString))
             }
             return unsafe material_node(
-                stage: arena.copy(node.stage.utf8CString), record: UnsafeRawPointer(arena.copy(node.record)), size: node.record.count, varying: arena.copy(varying), varying_count: varying.count,
-                before: before, second: second, base: node.base.map { unsafe arena.copy($0.utf8CString) }, name: node.name.map { unsafe arena.copy($0.utf8CString) },
-                entries: entries.isEmpty ? nil : arena.copy(entries), entry_count: entries.count)
+                stage: arena.copy(node.stage.utf8CString), record: UnsafeRawPointer(arena.copy(node.record)), size: node.record.count, varying: arena.buffer(varying), varying_count: varying.count,
+                before: before, second: second, base: node.base.map { unsafe arena.copy($0.utf8CString) }, name: node.name.map { unsafe arena.copy($0.utf8CString) }, entries: arena.buffer(entries),
+                entry_count: entries.count)
         }
         return unsafe arena.copy(CollectionOfOne(material_graph(nodes: arena.copy(records), count: records.count, formed: formed)))
     }
@@ -163,9 +164,7 @@ internal import ShadingLayout
             }
         }
         let graph = try unsafe material.graph(in: library, arena: arena)
-        let made = try unsafe library.runtime.made { design, error in
-            unsafe library.runtime.design_create(library.handle, graph, images.isEmpty ? nil : arena.copy(images), images.count, design, error)
-        }
+        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_create(library.handle, graph, arena.buffer(images), images.count, design, error) }
         unsafe self.init(made, in: library, relativeTo: directory)
     }
 
@@ -183,7 +182,7 @@ internal import ShadingLayout
             let control = unsafe UnsafeBufferPointer(start: node.varying, count: node.varying_count)[image.varying]
             let offset = unsafe Int(control.offset)
             let stage = unsafe library.stages[String(cString: node.stage)]
-            let color = stage?.parameters.values.contains { $0.isColor && $0.bytes.contains(offset) } ?? false
+            let color = stage?.parameters.values.contains { $0.containsColor(at: offset) } ?? false
             return unsafe Image(path: path, url: URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, isColor: color, node: image.node, control: image.varying)
         }
         places = unsafe (0..<graph.count).map { node in unsafe String(cString: runtime.design_place_read(handle, node)) }

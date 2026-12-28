@@ -43,7 +43,7 @@ extension FileError {
         do { return try body() } catch { throw error as? Self ?? Self(classifying: error, at: path) }
     }
 
-    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.filePath) { try file.ifPresent(read) } }
+    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching(at: file.localPath) { try file.ifPresent(read) } }
 }
 
 extension Result {

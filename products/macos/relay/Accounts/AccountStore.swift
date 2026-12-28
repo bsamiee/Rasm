@@ -40,8 +40,9 @@ internal import Tracing
     private(set) var phase = Phase.restored
     private(set) var resetNotices: [AccountNotice] = []
     private(set) var signInsCheckedAt: Date
+    @ObservationIgnored private var operations: [UUID: AccountOperation.Run] = [:]
     @ObservationIgnored private var clients: [Provider: any ProviderClient] = [:]
-    @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
+    private var unreadProviders = Set(Provider.allCases)
     @ObservationIgnored private var schedule = RefreshSchedule()
     @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var saved: (records: Data?, directory: URL?) = (nil, nil)
@@ -52,7 +53,7 @@ internal import Tracing
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
     private let tracer: any Tracer
-    private let now: () -> Date
+    let now: () -> Date
     private let logger = Logger(label: String(reflecting: AccountStore.self))
 
     init(state: URL, concurrentReads: Int = 2, tracer: any Tracer = InstrumentationSystem.tracer, now: @escaping () -> Date = { .now }) {
@@ -76,50 +77,65 @@ internal import Tracing
     func canActivate(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.canActivate(at: now()) }
     func canSignIn(_ model: AccountModel) -> Bool { canAddAccount && model.acceptsOperation }
     func canRemove(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.acceptsOperation }
+    var isRefreshing: Bool { accounts.contains { $0.running?.kind == .refresh } }
     var canCheckUsage: Bool { accounts.contains(where: canCheckUsage(_:)) }
     func canCheckUsage(_ model: AccountModel) -> Bool { phase.is(\.ready) && model.running == nil && !unreadProviders.contains(model.provider) }
 
-    private func models(_ provider: Provider) -> [AccountModel] { accounts.filter { model in model.provider == provider } }
-    private func active(_ provider: Provider) -> AccountModel? { accounts.first { model in model.provider == provider && model.isActive } }
-    private func matching(_ identity: AccountIdentity, provider: Provider) -> AccountModel? {
-        accounts.first { model in model.provider == provider && model.account.identity.isSameAccount(as: identity) }
-    }
+    private func models(_ provider: Provider) -> some Collection<AccountModel> { accounts.lazy.filter { $0.provider == provider } }
+    private func active(_ provider: Provider) -> AccountModel? { models(provider).first(where: \.isActive) }
+    private func matching(_ identity: AccountIdentity, provider: Provider) -> AccountModel? { models(provider).first { $0.account.identity.isSameAccount(as: identity) } }
 
     // --- [REQUESTS]
 
     private func settled(_ id: UUID) async throws(AccountError) -> AccountModel {
-        _ = await Observations { [self] in !phase.is(\.restored) && !phase.is(\.connecting) }.first { @Sendable isSettled in isSettled }
+        let settled = await Observations { [self] in !phase.is(\.restored) && !phase.is(\.connecting) }.contains(true)
+        try AccountError.checkCancellation()
         switch (phase, accounts[id: id]) {
         case (.unavailable(let error), _): throw error
-        case (_, let model?): return model
-        case (_, nil): throw .accountEntryMissing
+        case (.ready, let model?) where settled: return model
+        case (.ready, nil): throw .accountEntryMissing
+        default: throw .cancelled
         }
     }
 
-    func switchAccount(to id: UUID) async throws(AccountError) {
-        let model = try await settled(id)
-        switch (model.isActive, model.signInPresentation(at: now()).cause) {
-        case (true, _): ()
-        case (false, let cause?): throw .signInRequired(model.provider, cause)
-        case (false, nil):
-            activate(model)
-            await model.running?.task.value
-            switch model.isActive {
-            case true: ()
-            case false: throw model.signIn.map { cause in .signInRequired(model.provider, cause) } ?? model.failure?.cause ?? .cancelled
+    private func requested<Value: Sendable>(_ task: Task<Result<Value, AccountError>, Never>?) async throws(AccountError) -> Value {
+        switch task {
+        case let task?:
+            let outcome = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                task.cancel()
             }
+            try AccountError.checkCancellation()
+            return try outcome.get()
+        case nil: throw .cancelled
+        }
+    }
+
+    @discardableResult func switchAccount(to id: UUID) async throws(AccountError) -> AccountModel {
+        let model = try await settled(id)
+        try await (withTurn(model.provider, readActiveLocked) ?? .failure(.cancelled)).get()
+        try AccountError.checkCancellation()
+        switch (model.loginStore, model.signInPresentation(at: now()).cause) {
+        case (_, let cause?): throw .signInRequired(model.provider, cause)
+        case (.active, nil) where !model.acceptsOperation: throw .cancelled
+        case (.active, nil): break
+        case (.saved, nil): try await requested(activate(model))
+        }
+        switch accounts[id: id] {
+        case let selected? where selected === model && selected.isActive: return selected
+        default: throw .activeAccountChanged(model.provider)
         }
     }
 
     func readUse(of id: UUID) async throws(AccountError) -> Double {
         let model = try await settled(id)
-        checkUsage(model)
-        await model.running?.task.value
-        switch (model.signIn, model.failure) {
+        let reading = try await requested(checkUsage(model))
+        let now = now()
+        return switch (model.signInPresentation(at: now).cause, reading.usedFraction(at: now)) {
         case (let cause?, _): throw .signInRequired(model.provider, cause)
-        case (nil, let failure?) where failure.operation == .refresh: throw failure.cause
-        case (nil, _) where model.usage != nil && !model.usageIsStale: return model.usedFraction(at: now())
-        case (nil, _): throw .usageUnavailable(model.provider)
+        case (nil, let fraction?): fraction
+        case (nil, nil): throw .usageUnavailable(model.provider)
         }
     }
 
@@ -148,7 +164,10 @@ internal import Tracing
     private func work(
         clients connect: () async throws(AccountError) -> [any ProviderClient], conditions: some AsyncSequence<RefreshSchedule.Conditions, Never> & Sendable, clock: any Clock<Duration>
     ) async {
-        do throws(AccountError) { clients = Dictionary(uniqueKeysWithValues: try await connect().map { client in (client.provider, client) }) } catch {
+        do throws(AccountError) {
+            clients = Dictionary(uniqueKeysWithValues: try await connect().map { client in (client.provider, client) })
+            try AccountError.checkCancellation()
+        } catch where Task.isCancelled { return } catch {
             phase = .unavailable(error)
             logger.error("provider clients not started", error: error)
             return
@@ -160,12 +179,12 @@ internal import Tracing
         case .restored, .unavailable, .ready, .stopping: return
         }
         await withDiscardingTaskGroup { group in
-            group.addTask(name: "Save accounts") { await self.saves.stream.forEach { _ in await self.save() } }
+            group.addTask(name: "Save accounts") { await self.saves.stream.filter { _ in await !self.isRefreshing }.forEach { _ in await self.save() } }
             group.addTask(name: "Refresh schedule") { await AsyncStream(unfolding: { await self.nextTurn(on: clock) }).filter { @Sendable isDue in isDue }.forEach { _ in await self.readAccounts() } }
             group.addTask(name: "Refresh conditions") { await conditions.forEach { conditions in await self.apply(conditions) } }
             clients.values.forEach { client in
                 group.addTask(name: "\(client.provider) active store") {
-                    await self.observe("active store", of: client, { () async throws(AccountError) in try await client.activeLoginChanges() }, self.readActiveLocked)
+                    await self.observe("active store", of: client, { () async throws(AccountError) in try await client.activeLoginChanges() }) { client in await self.readActiveLocked(client) }
                 }
                 group.addTask(name: "\(client.provider) switch conditions") { await self.observe("switch conditions", of: client, { await client.switchConditionChanges() }, self.checkSwitchLocked) }
             }
@@ -203,25 +222,33 @@ internal import Tracing
 
     private func deleteOrphan(_ id: UUID) async {
         do throws(AccountError) {
-            let released = await clients.keys.concurrentMap { provider in
-                await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } } ?? .failure(.cancelled)
+            let failures = await clients.keys.concurrentMap { provider -> AccountError? in
+                let released = await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } }
+                return switch released {
+                case .success?: nil
+                case .failure(let error)?: error
+                case nil: .cancelled
+                }
             }
-            _ = try released.mapCollectingErrors { result throws(AccountError) in try result.get() }
-            _ = try AccountError.catching { try locations.accountDirectory(id).remove() }
+            switch AccountError(failures) {
+            case let error?: throw error
+            case nil: _ = try AccountError.catching { try locations.accountDirectory(id).remove() }
+            }
         } catch { logger.error("orphan private store delete failed", error: error, metadata: ["account": "\(id, privacy: .public)"]) }
     }
 
     private func stop(_ work: Task<Void, Never>, within limit: Duration) async {
         phase = .stopping
         logger.notice("stopping account work")
-        let connected = clients.values.map(\.self)
-        clients = [:]
-        let tasks = [work, signIn?.task].compactMap(\.self) + accounts.compactMap(\.running?.task)
-        tasks.forEach { task in task.cancel() }
+        let running = operations.values
+        work.cancel()
+        running.forEach { $0.cancel() }
         let ended = Deferred<Void, Never>()
-        Task(name: "Accounts shutdown") {
-            await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
-            _ = await connected.concurrentMap { client in await client.shutdown() }
+        Task(name: "Accounts shutdown") { [self] in
+            await work.value
+            await running.async.forEach { await $0.wait() }
+            let connected = exchange(&clients, with: [:]).values
+            await withDiscardingTaskGroup { group in connected.forEach { client in group.addTask { await client.shutdown() } } }
             ended.resolve()
         }
         switch await Task.withDeadline(in: limit, { await ended.outcome() }) {
@@ -237,94 +264,110 @@ internal import Tracing
         do throws(CancellationError) {
             return try await turns.withLock(for: provider) { () async throws(CancellationError) in
                 switch clients[provider] {
-                case let client?: await work(client)
-                case nil: nil
+                case let client? where !phase.is(\.stopping): await work(client)
+                case .some, nil: nil
                 }
             }
         } catch { return nil }
     }
 
     @discardableResult private func withUrgentTurn<Value>(_ provider: Provider, for model: AccountModel?, _ work: @MainActor (any ProviderClient) async -> Value) async -> Value? {
-        let interrupted = models(provider).filter { other in other !== model && other.running?.kind == .refresh }
-        interrupted.forEach { other in other.running?.task.cancel() }
-        defer { interrupted.forEach(checkUsage) }
+        let interrupted: [(account: AccountModel, run: AccountOperation.Run)] = models(provider).compactMap { other in
+            switch other.running {
+            case let run? where other !== model && run.kind == .refresh: (other, run)
+            default: nil
+            }
+        }
+        interrupted.forEach { $0.run.cancel() }
+        defer { interrupted.filter { account, run in account.running == nil || account.running?.token == run.token }.forEach { checkUsage($0.account) } }
         return await withTurn(provider, work)
     }
 
-    @discardableResult private func launch(
-        _ operation: AccountOperation, of model: AccountModel?, id: UUID, provider: Provider, _ work: @escaping @MainActor (UUID) async -> [AccountModel]
-    ) -> Task<Void, Never> {
+    @discardableResult private func launch<Value: Sendable>(
+        _ operation: AccountOperation, of model: AccountModel?, id: UUID, provider: Provider, _ work: @escaping @MainActor (UUID) async throws(AccountError) -> Value
+    ) -> Task<Result<Value, AccountError>, Never> {
         let token = UUID()
-        let previous = model?.running?.task
-        let awaited = operation.traits.awaitsPrevious ? previous : nil
-        previous?.cancel()
-        let task = Task(name: operation.rawValue) { [self] in
-            await awaited?.value
-            let due: [AccountModel]
+        let awaited: [AccountOperation.Run] =
+            switch operation {
+            case .refresh, .remove: operations.values.filter { $0.account == id && (operation == .remove || $0.kind == .refresh) }
+            case .activate, .signIn: []
+            }
+        model?.running?.cancel()
+        let task = Task(name: operation.rawValue) { [self] () -> Result<Value, AccountError> in
+            defer {
+                operations[token] = nil
+                model?.finish(token)
+                signIn = signIn?.run.token == token && signIn?.isRunning == true ? nil : signIn
+                reschedule()
+                saves.continuation.yield()
+            }
+            await awaited.async.forEach { await $0.wait() }
             switch phase {
             case .ready where !Task.isCancelled && accounts[id: id] === model:
                 let fields: Logger.Metadata = ["operation": "\(operation.rawValue, privacy: .public)"]
-                logger.log(level: operation.traits.level, "account operation started", metadata: model?.account.metadata(fields) ?? provider.metadata(id, fields))
-                due = await tracer.withSpan(operation.rawValue) { span in
+                logger.log(level: operation == .refresh ? .debug : .notice, "account operation started", metadata: model?.account.metadata(fields) ?? provider.metadata(id, fields))
+                return await tracer.withSpan(operation.rawValue) { span in
                     span.attributes["account.id"] = id.uuidString
-                    return await Self.$span.withValue(span) { await work(token) }
+                    return await Self.$span.withValue(span) { await Result { () async throws(AccountError) in try await work(token) } }
                 }
-            default: due = []
-            }
-            model?.finish(token)
-            signIn = signIn?.id == id && signIn?.isRunning == true ? nil : signIn
-            due.forEach(checkUsage)
-            reschedule()
-            switch accounts.first(where: { model in model.running?.kind == .refresh }) {
-            case .some: ()
-            case nil: saves.continuation.yield()
+            default: return .failure(.cancelled)
             }
         }
-        model?.running = (token, operation, task)
+        let run = AccountOperation.Run(account: id, token: token, kind: operation, cancel: { task.cancel() }, wait: { _ = await task.value })
+        operations[token] = run
+        model?.running = run
+        switch operation {
+        case .signIn: signIn = SignInAttempt(id: id, provider: provider, run: run)
+        case .activate, .refresh, .remove: break
+        }
         return task
     }
 
     // --- [ACTIVE_ACCOUNTS]
 
-    func activate(_ model: AccountModel) {
+    @discardableResult func activate(_ model: AccountModel) -> Task<Result<Void, AccountError>, Never>? {
         switch phase {
         case .ready where model.canActivate(at: now()):
-            models(model.provider).filter { other in other !== model && other.running?.kind == .activate }.forEach { other in other.running?.task.cancel() }
-            launch(.activate, of: model, id: model.id, provider: model.provider) { [self] token in
+            models(model.provider).filter { $0 !== model && $0.running?.kind == .activate }.forEach { $0.running?.cancel() }
+            return launch(.activate, of: model, id: model.id, provider: model.provider) { [self] token async throws(AccountError) in
+                let store = model.loginStore
                 switch await readUsage(of: model, token: token) {
-                case let store? where model.signIn == nil:
-                    await withUrgentTurn(model.provider, for: model) { client in
-                        switch currentStore(of: model, token: token) {
-                        case store where model.signIn == nil: await activateLocked(model, through: client)
-                        case .some, nil: ()
+                case .failure(let error) where error.signIn != nil || error.isCancellation: throw error
+                case .success, .failure:
+                    let switched = await withUrgentTurn(model.provider, for: model) { client -> Result<Void, AccountError> in
+                        switch (currentStore(of: model, token: token), model.signInPresentation(at: now()).cause) {
+                        case (store, nil): await activateLocked(model, through: client)
+                        case (_, let cause?): .failure(.signInRequired(model.provider, cause))
+                        default: .failure(.cancelled)
                         }
                     }
-                case .some, nil: ()
+                    try (switched ?? .failure(.cancelled)).get()
                 }
-                return []
             }
-        case .ready, .restored, .unavailable, .connecting, .stopping: ()
+        default: return nil
         }
     }
 
-    private func activateLocked(_ model: AccountModel, through client: any ProviderClient) async {
+    private func activateLocked(_ model: AccountModel, through client: any ProviderClient) async -> Result<Void, AccountError> {
         do throws(AccountError) {
             try await relaunching(client) { () async throws(AccountError) in
                 do throws(AccountError) { try await self.switchLocked(to: model, through: client) } catch where error.cause.is(\.activeAccountChanged) {
-                    await self.readActiveLocked(client)
+                    try await self.readActiveLocked(client).get()
                     try await self.switchLocked(to: model, through: client)
                 }
             }
+            return .success(())
         } catch {
             record(error, of: .activate, for: model)
-            await withTaskCancellationShield { await readActiveLocked(client) }
+            _ = await withTaskCancellationShield { await readActiveLocked(client) }
+            return .failure(error)
         }
     }
 
     private func switchLocked(to model: AccountModel, through client: any ProviderClient) async throws(AccountError) {
         try AccountError.checkCancellation()
         try model.update(await client.activate(model.account, outgoing: active(client.provider)?.account))
-        clearFailure(for: model)
+        clearFailure(model.switchFailure.take(), for: model)
         select(model, provider: client.provider)
         saves.continuation.yield()
         logger.notice("switched account", metadata: model.account.metadata())
@@ -338,30 +381,49 @@ internal import Tracing
         return value
     }
 
-    private func readActiveAccounts() async { _ = await Provider.allCases.concurrentMap { provider in await self.withTurn(provider, self.readActiveLocked) } }
+    private func readActiveAccounts() async { await withDiscardingTaskGroup { group in clients.keys.forEach { provider in group.addTask { await self.withTurn(provider, self.readActiveLocked) } } } }
 
-    private func readActiveLocked(_ client: any ProviderClient) async {
+    @discardableResult private func readActiveLocked(_ client: any ProviderClient) async -> Result<Void, AccountError> {
         let provider = client.provider
+        defer { reschedule() }
         do throws(AccountError) {
             let login = try await client.activeLogin(replacing: active(provider)?.account)
+            switch phase {
+            case .connecting, .ready: break
+            default: return .failure(.cancelled)
+            }
             let selected = try login.map { login throws(AccountError) in
                 let model = matching(login.identity, provider: provider) ?? register(login.identity, provider: provider)
                 try model.update(login.identity)
                 return model
             }
             let recovered = unreadProviders.remove(provider)
-            select(selected, provider: provider).forEach(checkUsage)
+            select(selected, provider: provider).forEach { checkUsage($0) }
             switch (selected, login?.signIn) {
-            case (let selected?, let cause?): record(.signInRequired(provider, cause), of: .refresh, for: selected)
-            case (let selected?, nil) where selected.signIn != nil && login?.isNew == true: checkUsage(selected)
+            case (let selected?, let cause?):
+                switch selected.running {
+                case let run? where run.kind == .refresh: run.cancel()
+                default: break
+                }
+                record(.signInRequired(provider, cause), of: .refresh, for: selected)
+            case (let selected?, nil) where login?.isNew == true && (selected.signIn != nil || selected.running?.kind == .refresh): checkUsage(selected)
             case (.some, nil), (nil, _): ()
             }
-            refresh(recovered.map(models) ?? [selected].compactMap(\.self))
+            switch recovered {
+            case let provider?: refresh(models(provider))
+            case nil: refresh([selected].compactMap(\.self))
+            }
             saves.continuation.yield()
-        } catch where !error.isCancellation {
+            return .success(())
+        } catch where error.isCancellation && Task.isCancelled {
+            logger.debug("active account read canceled", metadata: ["provider": "\(provider, privacy: .public)"])
+            return .failure(error)
+        } catch {
             unreadProviders.insert(provider)
+            models(provider).compactMap(\.running).filter { $0.kind == .refresh }.forEach { $0.cancel() }
             logger.error("active account read failed", error: error, metadata: ["provider": "\(provider, privacy: .public)"])
-        } catch { logger.debug("active account read canceled", metadata: ["provider": "\(provider, privacy: .public)"]) }
+            return .failure(error)
+        }
     }
 
     private func register(_ identity: AccountIdentity, provider: Provider) -> AccountModel {
@@ -402,24 +464,22 @@ internal import Tracing
         case let client? where canAddAccount && existing?.acceptsOperation != false:
             let storeID = UUID()
             let id = existing?.id ?? storeID
-            let task = launch(.signIn, of: existing, id: id, provider: provider) { [self] _ in
+            launch(.signIn, of: existing, id: id, provider: provider) { [self] token in
                 let outcome = await Result { () async throws(AccountError) in try await connect(existing, as: storeID, through: client) }
                 await releaseStore(storeID, through: client)
-                return finishSignIn(outcome, of: existing, provider: provider)
+                existing?.finish(token)
+                finishSignIn(outcome, of: existing, provider: provider)
             }
-            signIn = SignInAttempt(id: id, provider: provider, task: task)
         case .some, nil: ()
         }
     }
 
-    private func finishSignIn(_ outcome: Result<AccountModel, AccountError>, of existing: AccountModel?, provider: Provider) -> [AccountModel] {
+    private func finishSignIn(_ outcome: Result<AccountModel, AccountError>, of existing: AccountModel?, provider: Provider) {
         switch (outcome, existing) {
         case (.success(let model), _):
             signIn = existing == nil ? signIn?.ended(.connected, id: model.id) : nil
-            return [model]
-        case (.failure(let error), _) where error.isCancellation || Task.isCancelled:
-            logger.notice("sign-in canceled", metadata: ["provider": "\(provider, privacy: .public)"])
-            return []
+            checkUsage(model)
+        case (.failure(let error), _) where error.isCancellation || Task.isCancelled: logger.notice("sign-in canceled", metadata: ["provider": "\(provider, privacy: .public)"])
         case (.failure(let error), let model?):
             record(error, of: .signIn, for: model)
             signIn = signIn?.ended(.refused(error))
@@ -428,14 +488,13 @@ internal import Tracing
             trace(error)
             logger.error("sign-in failed for new account", error: error, metadata: ["provider": "\(provider, privacy: .public)"])
         }
-        return []
     }
 
     func cancelSignIn() {
         switch signIn?.phase {
         case .pending:
             signIn?.phase = .cancelling
-            signIn?.task.cancel()
+            signIn?.run.cancel()
         case .cancelling, .connected, .refused, nil: ()
         }
     }
@@ -445,14 +504,14 @@ internal import Tracing
     private func connect(_ existing: AccountModel?, as storeID: UUID, through client: any ProviderClient) async throws(AccountError) -> AccountModel {
         let identity = try await client.signIn(id: storeID, as: existing?.account.identity)
         let connected = await withUrgentTurn(client.provider, for: existing) { client in
-            await readActiveLocked(client)
-            let connect = { @Sendable () async throws(AccountError) -> AccountModel in try await self.connectLocked(identity, from: storeID, existing: existing, through: client) }
-            let target = existing ?? matching(identity, provider: client.provider)
-            let entersActive = active(client.provider) == nil || target?.isActive == true && target?.account.identity.isSameAccount(as: identity) == true
-            return await Result { () async throws(AccountError) in
-                switch entersActive {
-                case true: try await relaunching(client, connect)
-                case false: try await connect()
+            await Result { () async throws(AccountError) in
+                try await readActiveLocked(client).get()
+                try AccountError.checkCancellation()
+                let target = existing ?? matching(identity, provider: client.provider)
+                let connect = { @Sendable () async throws(AccountError) -> AccountModel in try await self.connectLocked(identity, from: storeID, existing: target, through: client) }
+                return switch active(client.provider) {
+                case let active? where active !== target: try await connect()
+                default: try await relaunching(client, connect)
                 }
             }
         }
@@ -462,8 +521,7 @@ internal import Tracing
     private func connectLocked(_ identity: AccountIdentity, from id: UUID, existing: AccountModel?, through client: any ProviderClient) async throws(AccountError) -> AccountModel {
         let new = Account(id: id, provider: client.provider, identity: identity)
         let connected: AccountModel
-        switch existing ?? matching(identity, provider: client.provider) {
-        case let target? where !target.account.identity.isSameAccount(as: identity): throw AccountError.signedInToOtherAccount(new.identifyingName)
+        switch existing {
         case let target?:
             try await client.renew(target.account, in: target.loginStore, from: id)
             try target.update(identity)
@@ -495,24 +553,26 @@ internal import Tracing
 
     // --- [REMOVAL]
 
-    func remove(_ model: AccountModel) {
+    func remove(_ model: AccountModel, from store: LoginStore) {
         switch phase {
-        case .ready where model.acceptsOperation:
+        case .ready where model.acceptsOperation && model.loginStore == store:
             launch(.remove, of: model, id: model.id, provider: model.provider) { [self] _ in
                 await withUrgentTurn(model.provider, for: model) { client in
-                    await readActiveLocked(client)
                     do throws(AccountError) {
+                        try await readActiveLocked(client).get()
                         try AccountError.checkCancellation()
-                        try await client.signOut(model.account, from: model.loginStore)
+                        switch model.loginStore {
+                        case store: try await client.signOut(model.account, from: store)
+                        default: throw AccountError.activeAccountChanged(model.provider)
+                        }
                         try await withTaskCancellationShield { () async throws(AccountError) in try await deletePrivateStore(model.id, through: client) }
                         accounts.remove(id: model.id)
                         signIn = signIn?.id == model.id && signIn?.isRunning == false ? nil : signIn
                         saves.continuation.yield()
                         logger.notice("removed account", metadata: model.account.metadata())
                     } catch { record(error, of: .remove, for: model) }
-                    await withTaskCancellationShield { await readActiveLocked(client) }
+                    _ = await withTaskCancellationShield { await readActiveLocked(client) }
                 }
-                return []
             }
         case .ready, .restored, .unavailable, .connecting, .stopping: ()
         }
@@ -529,66 +589,62 @@ internal import Tracing
     private func refresh(_ candidates: some Sequence<AccountModel>) {
         let now = now()
         let spacing = schedule.usageSpacing(at: now)
-        candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) }.forEach(checkUsage)
+        candidates.filter { model in schedule.canRefresh && !Task.isCancelled && model.needsUsage(at: now, spacing: spacing) }.forEach { checkUsage($0) }
     }
 
-    func checkUsage(_ model: AccountModel) {
+    @discardableResult func checkUsage(_ model: AccountModel) -> Task<Result<AccountUsage, AccountError>, Never>? {
         switch phase {
         case .ready where accounts[id: model.id] === model && model.acceptsOperation && !unreadProviders.contains(model.provider):
-            launch(.refresh, of: model, id: model.id, provider: model.provider) { [self] token in
-                _ = await Result { () async throws(AccountError) in try await readers.withLock { () async throws(AccountError) in await readUsage(of: model, token: token) } }
-                return []
+            return launch(.refresh, of: model, id: model.id, provider: model.provider) { [self] token async throws(AccountError) in
+                try await readers.withLock { () async throws(AccountError) in try await readUsage(of: model, token: token).get() }
             }
-        default: ()
+        default: return nil
         }
     }
 
-    func checkUsage() { accounts.filter(canCheckUsage(_:)).forEach(checkUsage(_:)) }
+    func checkUsage() { accounts.filter(canCheckUsage(_:)).forEach { checkUsage($0) } }
 
     func checkUsage(of provider: Provider) async {
-        await withTurn(provider, readActiveLocked)
-        models(provider).filter(canCheckUsage(_:)).forEach(checkUsage(_:))
-        await models(provider).compactMap { model in model.running.flatMap { running in running.kind == .refresh ? running.task : nil } }.async.forEach { reading in await reading.value }
+        switch await withTurn(provider, readActiveLocked) {
+        case .success? where !Task.isCancelled:
+            models(provider).filter(canCheckUsage(_:)).forEach { checkUsage($0) }
+            await models(provider).compactMap(\.running).filter { $0.kind == .refresh }.async.forEach { await $0.wait() }
+        default: break
+        }
     }
 
     private func currentStore(of model: AccountModel, token: UUID) -> LoginStore? { model.running?.token == token && accounts[id: model.id] === model && !Task.isCancelled ? model.loginStore : nil }
 
-    private func readUsage(of model: AccountModel, token: UUID) async -> LoginStore? {
+    private func readUsage(of model: AccountModel, token: UUID) async -> Result<AccountUsage, AccountError> {
         let prepared = await withTurn(model.provider) { client in
             let store = model.loginStore
             return (store: store, read: await Result { () async throws(AccountError) in try await client.usage(of: model.account, in: store) })
         }
         let result = await Result { () async throws(AccountError) in try await (prepared?.read ?? .failure(.cancelled)).get()() }
         switch currentStore(of: model, token: token) {
-        case let store? where store == prepared?.store:
-            await applyUsage(result, to: model)
-            return currentStore(of: model, token: token)
-        case .some, nil: return nil
+        case let store? where store == prepared?.store: break
+        default: return .failure(.cancelled)
         }
-    }
-
-    private func applyUsage(_ result: Result<(AccountIdentity, AccountUsage), AccountError>, to model: AccountModel) async {
         do throws(AccountError) {
             let (identity, usage) = try result.get()
             try model.update(identity)
             model.recordUsage(usage, at: now())
             mark(model, signIn: nil)
-            switch model.failure?.operation {
-            case .activate: ()
-            case .refresh, .signIn, .remove, nil: clearFailure(for: model)
-            }
+            clearFailure(model.lastFailure.take(), for: model)
             logger.debug("account usage read", metadata: model.account.metadata())
+            return .success(usage)
         } catch {
-            model.recordRefusedUsage(at: now())
-            switch error.cause {
+            let refusal = model.recordRefusedUsage(error, at: now())
+            switch refusal.cause {
             case .activeAccountChanged, .unmanagedActiveLogin: await withTurn(model.provider, readActiveLocked)
             default: ()
             }
-            switch error.cause {
-            case .cancelled: ()
-            case .activeAccountChanged where !model.isActive, .unmanagedActiveLogin where !model.isActive: ()
-            default: record(error, of: .refresh, for: model)
+            switch (currentStore(of: model, token: token), refusal.cause) {
+            case (nil, _): return .failure(.cancelled)
+            case (.saved, .activeAccountChanged), (.saved, .unmanagedActiveLogin): break
+            default: record(refusal, of: .refresh, for: model)
             }
+            return .failure(error)
         }
     }
 
@@ -622,7 +678,7 @@ internal import Tracing
     func menuClosed() {
         schedule.closeMenu()
         signIn = signIn?.phase.is(\.connected) == true ? nil : signIn
-        accounts.filter { model in model.failure?.operation == .activate && model.running == nil }.forEach(clearFailure(for:))
+        accounts.filter { model in model.switchFailure != nil && model.running?.kind != .activate }.forEach { model in clearFailure(model.switchFailure.take(), for: model) }
         reschedule()
     }
 
@@ -647,11 +703,14 @@ internal import Tracing
         signInsCheckedAt = now
         resetNotices = AccountNotice.resets(of: accounts, at: now).keepingDelivered(resetNotices, at: now)
         let hasReader = !accounts.isEmpty || schedule.isOverdue
-        let resets = accounts.filter(canCheckUsage(_:)).compactMap(\.pendingReset)
+        let idle = accounts.filter(canCheckUsage(_:)).map(\.pendingUsage)
+        let resets = idle.compactMap(\.reset)
+        let retry = idle.compactMap(\.retry).min()
+        let changes = accounts.compactMap(\.knownSignInExpiry) + accounts.compactMap { $0.currentUsage(at: now)?.nextReset(after: now) }
         let next: (wait: Duration, reads: Bool)? =
             switch resets.min() {
             case let reset? where schedule.canRefresh && reset <= now: (.zero, true)
-            case .some, nil: hasReader ? schedule.next(resets: resets, signInEnds: accounts.compactMap(\.knownSignInExpiry), now: now) : nil
+            case .some, nil: hasReader ? schedule.next(resets: resets, retryAt: retry, changes: changes, now: now) : nil
             }
         let wakesEarly: Bool? =
             switch next {
@@ -688,10 +747,11 @@ internal import Tracing
     }
 
     func neighbor(of model: AccountModel, toward edge: VerticalEdge) -> AccountModel? {
-        let pairs = canReorderAccounts ? models(model.provider).adjacentPairs().map { above, below in (above: above, below: below) } : []
-        return switch edge {
-        case .top: pairs.first { pair in pair.below === model }?.above
-        case .bottom: pairs.first { pair in pair.above === model }?.below
+        let pairs = models(model.provider).adjacentPairs()
+        return switch (canReorderAccounts, edge) {
+        case (false, _): nil
+        case (true, .top): pairs.first { _, below in below === model }?.0
+        case (true, .bottom): pairs.first { above, _ in above === model }?.1
         }
     }
 
@@ -726,10 +786,10 @@ internal import Tracing
     // --- [FAILURES]
 
     private func record(_ error: AccountError, of operation: AccountOperation, for model: AccountModel) {
-        let failure = FailureRecord(operation: operation, cause: error, after: model.failure)
+        let failure = FailureRecord(operation: operation, cause: error, after: operation == .activate ? model.switchFailure : model.lastFailure)
         let fields: Logger.Metadata = ["operation": "\(operation.rawValue, privacy: .public)"]
         switch error.signIn {
-        case nil where error.is(\.cancelled): return
+        case nil where error.isCancellation: return
         case let cause?: mark(model, signIn: cause)
         case nil where failure.isNews: logger.error("account operation failed", error: error, metadata: model.account.metadata(fields))
         case nil where !failure.isConfirmed: logger.info("usage read failed once", error: error, metadata: model.account.metadata(fields))
@@ -737,7 +797,10 @@ internal import Tracing
         }
         trace(error)
         model.confirmUsage(!(error.signIn != nil || operation == .refresh && failure.isConfirmed))
-        model.failure = operation == .refresh && model.failure?.operation == .activate ? model.failure : failure
+        switch operation {
+        case .activate: model.switchFailure = failure
+        case .refresh, .signIn, .remove: model.lastFailure = failure
+        }
     }
 
     private func trace(_ error: AccountError) {
@@ -745,8 +808,8 @@ internal import Tracing
         Self.span?.setStatus(SpanStatus(code: .error))
     }
 
-    private func clearFailure(for model: AccountModel) {
-        switch model.failure.take() {
+    private func clearFailure(_ failure: FailureRecord?, for model: AccountModel) {
+        switch failure {
         case let cleared? where cleared.isConfirmed && cleared.cause.signIn == nil:
             logger.notice("account failure cleared", metadata: model.account.metadata(["repeats": .stringConvertible(cleared.repeats)]))
         case .some, nil: ()

@@ -81,6 +81,17 @@ public import SwiftUI
 
 extension [CGFloat] { var visible: Self { filter { length in length.isFinite && length >= 0.1 } } }
 
+extension PointerStyle {
+    static func interactive(isEnabled: Bool, canActivate: Bool, canDrag: Bool = false, isDragging: Bool = false) -> Self? {
+        switch (isEnabled, canDrag, isDragging, canActivate) {
+        case (true, true, true, _): .grabActive
+        case (true, true, false, _): .grabIdle
+        case (true, false, _, true): .link
+        default: nil
+        }
+    }
+}
+
 extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
 
 extension View { public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) } }

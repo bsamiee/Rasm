@@ -29,8 +29,11 @@ struct ChartTests {
     @Test func dateChartSpeaksTheDayOfItsOwnTimeZone() throws {
         let tokyo = calendar(in: try #require(TimeZone(identifier: "Asia/Tokyo")))
         let midnight = try #require(tokyo.date(from: DateComponents(year: 2026, month: 12, day: 24)))
-        let text = SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), smallestStep: 3_600, locale: .testPOSIX, calendar: tokyo)
-        #expect(text.position(midnight).contains("24"))
+        let nextHour = try #require(tokyo.date(byAdding: .hour, value: 1, to: midnight))
+        let text = SeriesText<Date>(positions: ChartDimension("Time"), values: ChartDimension("Load"), domain: [midnight, nextHour], locale: .testPOSIX, calendar: tokyo)
+        let label = text.position(midnight)
+        #expect(label.contains("24"))
+        #expect(label != text.position(nextHour))
     }
 
     @Test @MainActor func tableKeepsNamesWithSeparatorsInOneColumn() {
@@ -56,14 +59,14 @@ struct ChartTests {
     @Test(arguments: [nil, Int.max]) func histogramStaysWithinItsLargestNumberOfBins(binCount: Int?) {
         let data = HistogramData([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
         #expect(data.bins.count <= 52)
-        expectNoDifference(data.bins.map(\.count).reduce(0) { total, count in total + count }, 4)
+        expectNoDifference(data.bins.reduce(0) { total, bin in total + bin.count }, 4)
     }
 
     @Test(arguments: [[-Double.greatestFiniteMagnitude, 0, Double.greatestFiniteMagnitude], [1, 1.0.nextUp], [0, Double.leastNonzeroMagnitude]]) func histogramHoldsSpansNoStrideDivides(
         samples: [Double]
     ) {
         let data = HistogramData(samples)
-        expectNoDifference(data.bins.map(\.count).reduce(0) { total, count in total + count }, samples.count)
+        expectNoDifference(data.bins.reduce(0) { total, bin in total + bin.count }, samples.count)
         expectNoDifference(samples.filter { sample in data.index(containing: sample) == nil }, [])
     }
 

@@ -11,46 +11,6 @@ internal import Testing
 
 @testable import Relay
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension Raster<SIMD4<UInt8>> {
-    private func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
-        let pixel = self[x, y]
-        return max(pixel.x, pixel.y, pixel.z) > threshold
-    }
-
-    fileprivate func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
-        let matchingRows: [(y: Int, minX: Int, maxX: Int)] = (0..<height).compactMap { row in
-            longestLitRun(inRow: row, threshold: threshold).flatMap { run in run.maxX - run.minX + 1 >= minimumRunWidth ? (row, run.minX, run.maxX) : nil }
-        }
-        let runs = Dictionary(grouping: matchingRows.enumerated()) { row in row.element.y - row.offset }
-        return runs.sorted { earlier, later in earlier.key < later.key }.compactMap { _, run in
-            let rows = run.lazy.map(\.element)
-            return switch (rows.map(\.minX).min(), rows.map(\.maxX).max(), rows.first?.y, rows.last?.y) {
-            case (let minX?, let maxX?, let minY?, let maxY?): RenderedBand(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
-            default: nil
-            }
-        }
-    }
-
-    private func longestLitRun(inRow row: Int, threshold: UInt8) -> (minX: Int, maxX: Int)? {
-        (0..<width).split { column in !isLit(x: column, y: row, threshold: threshold) }.max { lhs, rhs in lhs.count < rhs.count }.flatMap { run in
-            run.first.flatMap { first in run.last.map { last in (first, last) } }
-        }
-    }
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-private struct RenderedBand: Equatable, Sendable {
-    let minX: Int
-    let maxX: Int
-    let minY: Int
-    let maxY: Int
-
-    var width: Int { maxX - minX + 1 }
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor @Suite(.temporaryFolder) struct MenuBarExtraContentTests {
@@ -94,15 +54,23 @@ private struct RenderedBand: Equatable, Sendable {
         expectNoDifference(host.bounds.width, 384)
         #expect(host.bounds.height > 200)
 
-        let bars = try offscreen.raster(of: host).meterTrackBands(minimumRunWidth: 400)
-        expectNoDifference(bars.count, 7)
-
-        let firstBar = try #require(bars.first)
-        bars.forEach { bar in
-            expectNoDifference(bar.minX, firstBar.minX)
-            expectNoDifference(bar.maxX, firstBar.maxX)
-            expectNoDifference(bar.width, firstBar.width)
+        let image = try offscreen.raster(of: host)
+        let rows = (0..<image.height).map { y -> Range<Int> in
+            let runs = (0..<image.width).split { x in
+                let pixel = image[x, y]
+                return max(pixel.x, pixel.y, pixel.z) <= 2
+            }
+            return runs.max { first, second in first.count < second.count } ?? (0..<0)
         }
+        let minimumTrackWidth = Int((200 * offscreen.scale).rounded(.up))
+        let tracks = rows.split { $0.count < minimumTrackWidth }.compactMap { band -> Range<Int>? in
+            switch (band.lazy.map(\.lowerBound).min(), band.lazy.map(\.upperBound).max()) {
+            case (let left?, let right?): left..<right
+            default: nil
+            }
+        }
+        let first = try #require(tracks.first)
+        expectNoDifference(tracks, Array(repeating: first, count: 7))
     }
 
     @Test func menuWithoutAccountsStaysCompact() throws {

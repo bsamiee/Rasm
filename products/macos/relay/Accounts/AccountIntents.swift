@@ -11,11 +11,14 @@ struct AccountEntity: AppEntity {
     @Property(title: "Name") var name: String
     @Property(title: "Service") var service: String
     @Property(title: "Active") var isActive: Bool
-    @Property(title: "Used") var used: Double
+    @Property(title: "Used") var used: Double?
 
-    init(id: UUID, name: String, service: String, isActive: Bool, used: Double) {
-        self.id = id
-        (self.name, self.service, self.isActive, self.used) = (name, service, isActive, used)
+    @MainActor init(_ model: AccountModel, at now: Date) {
+        id = model.id
+        name = model.account.identifyingName
+        service = model.provider.name
+        isActive = model.isActive
+        used = model.currentUsage(at: now)?.usedFraction(at: now)
     }
 
     var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)", subtitle: "\(service)") }
@@ -45,9 +48,9 @@ struct SwitchAccountIntent: AppIntent {
     @Parameter(title: "Account", description: "The account to use from now on.") var account: AccountEntity
     @Dependency private var store: AccountStore
 
-    func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<AccountEntity> {
-        try await store.switchAccount(to: account.id)
-        return .result(value: account)
+    @MainActor func perform() async throws(AccountError) -> some IntentResult & ReturnsValue<AccountEntity> {
+        let selected = try await store.switchAccount(to: account.id)
+        return .result(value: AccountEntity(selected, at: store.now()))
     }
 }
 
@@ -79,7 +82,7 @@ nonisolated extension AccountError: CustomLocalizedStringResourceConvertible {
 
 extension AccountStore {
     fileprivate var entities: [AccountEntity] {
-        accounts.map { model in AccountEntity(id: model.id, name: model.account.identifyingName, service: model.provider.name, isActive: model.isActive, used: model.usedFraction(at: signInsCheckedAt))
-        }
+        let date = now()
+        return accounts.map { AccountEntity($0, at: date) }
     }
 }

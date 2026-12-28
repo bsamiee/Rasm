@@ -1,6 +1,6 @@
 # [SUITES]
 
-`cargo nextest` builds every test binary of a workspace, lists its tests, and runs each test in a process of its own under `.config/nextest.toml` at the workspace root. Doctests run under `cargo test --doc` alone, and a nextest run passes over a broken one.
+`cargo nextest` builds and lists the selected test binaries, then runs each test in its own process using the workspace's `.config/nextest.toml`. Run rustdoc examples and `compile_fail` doctests separately with `cargo test --doc`.
 
 ## [01]-[TARGETS]
 
@@ -8,8 +8,8 @@ Test packages compile their cases into one `[[test]]` target, as each target lin
 - Set the integration target path to a file named for its subject. Declare modules beside it. Cargo also discovers `tests/*.rs` and `tests/*/main.rs` by default
 - `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which unit tests inside a library lack
 - Second targets hold cases needing a binary of their own: a `#[global_allocator]`, which binds one per binary, or `harness = false`
-- Features of `<crate>` unify across packages a plain `cargo nextest run` builds, so a second test package sets none of its own
-- Each case starts the peer it needs. When Nx already builds a peer as a dependency, consume that artifact directly and leave the build out of nextest setup
+- Declare the features the test consumer uses. A combined build can unify features across packages and conceal an undeclared requirement
+- Each case starts the peer it needs from the artifact built by its target or the invoking build graph
 - Use `rust:build` for manifests, catalog rows, and artifact dependencies of test packages and support crates
 
 ## [02]-[SUPPORT_CRATES]

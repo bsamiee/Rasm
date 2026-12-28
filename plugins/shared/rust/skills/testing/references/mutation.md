@@ -38,6 +38,7 @@ cargo metadata --format-version 1 --no-deps | jq -r --arg crate '<crate>' '.pack
 - `cap_lints = true` puts `--cap-lints=warn` in `CARGO_ENCODED_RUSTFLAGS`, replacing `build.rustflags`, so `warn`-level workspaces leave it unset
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
 - Profile `mutants` ends each mutant's run at its first failing test, which decides the mutant
+- Confirm the caught case reaches the intended assertion. A missing fixture, incorrect feature set, or panic before the operation also fails the run
 
 Scope flags narrow which mutants a run takes:
 - `--iterate` skips mutants an earlier run caught or found unviable, and `--shard <k>/<n>` counts `<k>` from 0
@@ -74,7 +75,7 @@ Each genre of mutant names the case that catches it:
 `<output>/mutants.out/` holds `caught.txt`, `missed.txt`, `timeout.txt`, `unviable.txt`, `outcomes.json`, a diff per mutant, and a nextest log per mutant under `log/`:
 - Exit status 4 means a failing baseline, 3 a timeout, 2 a missed mutant, 1 a usage error, and 0 none, read in that order of precedence
 - Timeouts mark a mutant hanging a test (a loop bound flipped), and a test's own `slow-timeout` deadline turns it into a catch
-- Unviable mutants fail to build and take no case
+- Unviable mutants fail to build. An unviable result supplies no evidence about runtime assertions. Use a caller-side compiler case when the rejection itself is a public contract
 
 Logs of one whole-suite run with `-- --no-fail-fast` give each test's caught count, then per test the count of mutants no other test catches:
 
@@ -89,5 +90,5 @@ rg -P -o -H "$LINE" -r '$1' <output>/mutants.out/log/*.log | jq -Rrn '
 - `LINE` matches every failing nextest status (a failure, a leak, its own timeout, a crash signal) except a timeout kill's `SIGTERM` and `SIGKILL`
 - Nextest prints a failing test as it fails and again in its summary, so both commands count a test once per log
 - Tests absent from the first count catch nothing, and a test in the second holds a catch no other test makes
-- Missed mutants take one verdict each: a case red against it, deletion of code with no effect, or a rebuild of a form both versions compute alike
+- Read a missed mutant's diff against the oracle. Add a case when it changes a promised behavior. Simplify equivalent code when the expression is redundant, and leave a deliberate difference outside the contract to its owning performance or diagnostic suite
 - Mutants over code with cost or log events as its contract (a capacity hint, a cache, an audit line) take a counted-work or `tracing-test` case

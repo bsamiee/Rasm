@@ -37,7 +37,7 @@ struct Radial_form {
     const float middle = centered ? metal::max(menu.commit_radius, menu.deadzone_radius + 0.5F * menu.border_width) : 0.0F;
     const float outer = metal::max3(menu.outer_radius, corner, middle) * form.scale + reach;
     const float inner = form.open && !centered ? metal::max(menu.inner_radius * form.scale - reach, 0.0F) : 0.0F;
-    const uint count = metal::max(menu.segment_count, 3U);
+    const uint count = metal::max(menu.segment_count, static_cast<uint>(overlay_minimum_segments));
     const float turn = 2.0F * float((vertex_id >> 1U) % count) / float(count);
     const float radius = metal::select(outer / metal::cospi(1.0F / float(count)), inner, bool(vertex_id & 1U));
     return overlay_vertex(menu.frame, menu.center + float2(metal::sinpi(turn), -metal::cospi(turn)) * radius, 0U);
@@ -70,9 +70,12 @@ struct Radial_form {
             const float line = metal::abs(place - metal::rint(place)) * menu.ring_step_width;
             const float tick = float(visited) * field_stroke(line, metal::min(pixel, menu.ring_step_width), pixel);
             const float current = float(menu.max_visited_ring > 0U && metal::floor(place) == float(menu.ring_index));
-            const float crest = 1.0F - metal::smoothstep(0.0F, menu.ripple_width, metal::abs(metal::fract(place - menu.time) - 0.5F));
-            const float ripple = (flags & overlay_flags_reduce_motion) != 0U ? 0.0F : menu.ripple_amplitude * metal::mix(crest, menu.ripple_width, metal::saturate(pixel / menu.ring_step_width));
-            return ripple + tick * menu.tick_strength + current * menu.step_strength;
+            const auto ripple = [&] {
+                const float crest = 1.0F - metal::smoothstep(0.0F, menu.ripple_width, metal::abs(metal::fract(place - menu.time) - 0.5F));
+                return menu.ripple_amplitude * metal::mix(crest, menu.ripple_width, metal::saturate(pixel / menu.ring_step_width));
+            };
+            const float wave = (flags & overlay_flags_reduce_motion) == 0U && menu.ripple_width > 0.0F && menu.ripple_amplitude > 0.0F ? ripple() : 0.0F;
+            return wave + tick * menu.tick_strength + current * menu.step_strength;
         };
         const float pointer = field_coverage(metal::distance(offset, (menu.pointer - menu.center) * shrunk) - menu.pointer_radius, pixel) * float(menu.pointer_radius > 0.0F);
         return float2(chosen, metal::saturate((menu.ring_step_width > 0.0F ? stepped() : 0.0F) * chosen + pointer * menu.pointer_strength));

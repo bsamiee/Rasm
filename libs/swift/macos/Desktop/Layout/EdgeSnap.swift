@@ -8,8 +8,10 @@ internal import MemberwiseInit
 public struct EdgeSnap: Hashable, Sendable {
     @MemberwiseInit(.public) public struct Area: Hashable, Codable, Sendable {
         public static let halvesAndThirds: [Self] =
-            [Direction.left, .right].flatMap { edge in strip(edge, [edge.snapRegions.low, edge.snapRegions.side, edge.snapRegions.side, edge.snapRegions.high]) }
-            + strip(.up, (0..<3).map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
+            [Direction.left, .right].flatMap { edge in
+                let regions = edge.snapRegions
+                return strip(edge, [regions.low, regions.side, regions.side, regions.high])
+            } + strip(.up, (0..<3).map { column in WindowPlacement.gridRegion(columns: 3, column: column) })
             + strip(.down, (0..<2).map { column in WindowPlacement.gridRegion(columns: 2, column: column) })
 
         public let edge: Direction
@@ -86,14 +88,15 @@ public struct EdgeSnap: Hashable, Sendable {
         }
         let side = { (edge: Direction) -> (region: CGRect, edge: Direction) in
             let position = normalized.applying(edge.outward).y
-            let retained = previous.map { prior in prior.displayID == display.id && prior.edge == edge && prior.region == edge.snapRegions.third } ?? false
+            let regions = edge.snapRegions
+            let retained = previous.map { prior in prior.displayID == display.id && prior.edge == edge && prior.region == regions.third } ?? false
             let centered = policy.centerHysteresis.contains(position) || retained && policy.retainedCenterHysteresis.contains(position)
-            return (policy.squareAspectRange.contains(usable.width / max(1, usable.height)) && centered ? edge.snapRegions.third : edge.snapRegions.side, edge)
+            return (policy.squareAspectRange.contains(usable.width / max(1, usable.height)) && centered ? regions.third : regions.side, edge)
         }
         let detected: (region: CGRect, edge: Direction)? =
             switch mode {
             case .edgeAndCorner where eligible:
-                [Direction.up, .down, .left, .right].lazy.filter { edge in near(edge, 0) }.compactMap(corner).first ?? Direction.allCases.first { edge in near(edge, 0) }.map(side)
+                [Direction.up, .down, .left, .right].lazy.filter { edge in near(edge, 0) }.firstNonNil(corner) ?? Direction.allCases.first { edge in near(edge, 0) }.map(side)
             case .areas(let areas) where eligible:
                 areas.first { area in near(area.edge, policy.areaStripFraction) && area.triggerRange.contains(normalized.applying(area.edge.outward).y) }.map { area in (area.region, area.edge) }
             case .edgeAndCorner, .areas, .zones: nil

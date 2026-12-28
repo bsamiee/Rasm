@@ -125,7 +125,7 @@ public actor PipelineLibrary {
 
     public init(device: any MTLDevice, bundle: ShaderBundle? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let bundle = bundle ?? .rendering
-        try self.init(device: device, library: Self.loadEffectsLibrary(device: device, bundle: bundle), digest: bundle.digest, capture: capture, lookupArchives: lookupArchives)
+        try self.init(device: device, library: Self.open(bundle, on: device), digest: bundle.digest, capture: capture, lookupArchives: lookupArchives)
     }
 
     public init(
@@ -164,11 +164,15 @@ public actor PipelineLibrary {
         self.lookupArchives = Mutex(lookupArchives)
     }
 
-    public static func loadEffectsLibrary(device: any MTLDevice, bundle: ShaderBundle? = nil) throws(RenderingError) -> any MTLLibrary {
-        let bundle = bundle ?? .rendering
+    private static func open(_ bundle: ShaderBundle, on device: any MTLDevice) throws(RenderingError) -> any MTLLibrary {
         let resources = bundle.resources
         let mapError: (NSError) -> RenderingError = { error in .libraryNotFound(resources.bundleURL, error) }
-        let library = try RenderingError.bridging(as: mapError) { try device.makeDefaultLibrary(bundle: resources) }
+        return try RenderingError.bridging(as: mapError) { try device.makeDefaultLibrary(bundle: resources) }
+    }
+
+    public static func loadEffectsLibrary(device: any MTLDevice, bundle: ShaderBundle? = nil) throws(RenderingError) -> any MTLLibrary {
+        let bundle = bundle ?? .rendering
+        let library = try open(bundle, on: device)
         switch ShaderBundle.refusal(of: library.functionNames, for: bundle.digest) {
         case let refusal?: throw .unmet(refusal)
         case nil: return library

@@ -7,9 +7,9 @@ public struct PixelStepAccumulator: Equatable, Sendable {
     public private(set) var remainder: CGFloat = 0
 
     public init?(stepSize: CGFloat) {
-        switch stepSize {
-        case 0... where stepSize > 0 && stepSize.isFinite: self.stepSize = stepSize
-        default: return nil
+        switch stepSize.positiveFinite {
+        case let size?: self.stepSize = size
+        case nil: return nil
         }
     }
 

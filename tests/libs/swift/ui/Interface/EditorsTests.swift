@@ -14,8 +14,6 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@MainActor private final class HeldQuery { var query = FindQuery(pattern: "a") }
-
 struct EditorsTests {
     @MainActor private func mounted(
         _ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init(), find: Binding<FindQuery>? = nil
@@ -58,7 +56,7 @@ struct EditorsTests {
         let (_, blocks) = await MarkdownSourceRendering.render(source, configuration: configuration)
         styled.withLock { count in count = 0 }
         let (whole, _) = await MarkdownSourceRendering.render(source.replacing("paragraph 50", with: "paragraph 50x"), configuration: configuration, reusing: blocks)
-        expectNoDifference(styled.withLock { count in count }, 1)
+        expectNoDifference(styled.withLock(\.self), 1)
         expectNoDifference(whole.runs.count, 100)
     }
 
@@ -72,19 +70,20 @@ struct EditorsTests {
         }
         let isShown = await Observations { rendering.sections != nil }.contains(true)
         stream.cancel()
+        await stream.value
         #expect(isShown)
     }
 
     @Test(arguments: ["# a\n\nb [c]\n\n- d\n\n- e\n\n[c]: https://c.example\n\nf", "```\na\n\nb\n```\n\nc\n\n> d\n\n| a | b |\n| - | -: |\n| 1 | 2 |\n"])
     func markdownReadInPiecesGivesTheSectionsOfTheWhole(_ source: String) async {
-        let known = await source.indices.async.reduce(into: [MarkdownBlock: [MarkdownNode]]()) { known, end in
-            known = await MarkdownSection.sections(of: String(source[..<end]), baseURL: nil, reusing: known).blocks
+        let known = await source.indices.async.reduce([MarkdownBlock: [MarkdownNode]]()) { known, end in await MarkdownSection.sections(of: String(source[..<end]), baseURL: nil, reusing: known).blocks
         }
         let (streamed, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: known)
         let (whole, _) = await MarkdownSection.sections(of: source, baseURL: nil, reusing: [:])
         expectNoDifference(streamed.map(\.offset), whole.map(\.offset))
-        expectNoDifference(streamed.flatMap(\.nodes).map(\.text), whole.flatMap(\.nodes).map(\.text))
-        expectNoDifference(streamed.flatMap(\.nodes).flatMap(\.children).map(\.kind), whole.flatMap(\.nodes).flatMap(\.children).map(\.kind))
+        let (pieces, complete) = (streamed.flatMap(\.nodes), whole.flatMap(\.nodes))
+        expectNoDifference(pieces.map(\.text), complete.map(\.text))
+        expectNoDifference(pieces.flatMap(\.children).map(\.kind), complete.flatMap(\.children).map(\.kind))
     }
 
     @Test func aTaskNamesTheCharacterBetweenItsBrackets() async {
@@ -108,10 +107,10 @@ struct EditorsTests {
     }
 
     @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() {
-        let held = HeldQuery()
-        held.query.search("a b a")
-        held.query.step(by: 1)
-        let controller = mounted("a b a", find: Binding(get: { held.query }, set: { query in held.query = query })).controller
+        @Binding(storing: FindQuery(pattern: "a")) var query: FindQuery
+        query.search("a b a")
+        query.step(by: 1)
+        let controller = mounted("a b a", find: $query).controller
         let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
         next.tag = NSTextFinder.Action.nextMatch.rawValue
         let isEnabled = withExtendedLifetime(controller) {
@@ -120,7 +119,7 @@ struct EditorsTests {
             return view.validateUserInterfaceItem(next)
         }
         #expect(isEnabled)
-        expectNoDifference(held.query.activeIndex, 1)
+        expectNoDifference(query.activeIndex, 1)
     }
 
     @MainActor @Test func undoTakesBackARunOfTypingAndThenTheLineBeforeIt() {
@@ -151,12 +150,12 @@ struct EditorsTests {
         expectNoDifference(session.document.text, source)
     }
 
-    @Test(arguments: [("  let a = 1", "\n  "), ("\tlet a", "\n\t"), ("a", "\n")]) func aNewLineStartsUnderTheOneAboveIt(_ line: String, _ expected: String) {
-        expectNoDifference(Indentation.spaces(4).newline(after: line, in: line), expected)
-    }
-
-    @Test(arguments: [(.spaces(2), "  if a { ", "\n    "), (.tabs, "\tcall(", "\n\t\t"), (.automatic, "   a [", "\n      "), (.spaces(2), "  {}", "\n  ")] as [(Indentation, String, String)])
-    func aNewLineAfterAnOpenBracketStandsOneLevelDeeper(_ indentation: Indentation, _ line: String, _ expected: String) { expectNoDifference(indentation.newline(after: line, in: line), expected) }
+    @Test(
+        arguments: [
+            (.spaces(4), "  let a = 1", "\n  "), (.spaces(4), "\tlet a", "\n\t"), (.spaces(4), "a", "\n"), (.spaces(2), "  if a { ", "\n    "), (.tabs, "\tcall(", "\n\t\t"),
+            (.automatic, "   a [", "\n      "), (.spaces(2), "  {}", "\n  ")
+        ] as [(Indentation, String, String)]) func aNewLineKeepsIndentationAndDeepensAfterAnOpenBracket(_ indentation: Indentation, _ line: String, _ expected: String)
+    { expectNoDifference(indentation.newline(after: line, in: line), expected) }
 
     @Test(arguments: [("- a", "- "), ("9. nine", "10. "), ("  - [x] done", "  - [ ] "), ("> > q", "> > "), ("---", nil), ("-dash", nil)]) func returnContinuesAListOrQuote(
         _ line: String, _ expected: String?
@@ -165,7 +164,7 @@ struct EditorsTests {
     @Test func anEditedLineIndexEqualsAFreshOne() async {
         let pieces = ["a", "\n", "\r", "\r\n", "🚀"]
         await propertyCheck(
-            input: Gen.int(in: 0..<5).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: 0..<5).array(of: 0...6),
+            input: Gen.int(in: pieces.indices).array(of: 0...40), Gen.int(in: 0..<100_000).array(of: 1...12), Gen.int(in: pieces.indices).array(of: 0...6),
             perform: { start, places, typed in
                 let text = start.map { piece in pieces[piece] }.joined()
                 let insertion = typed.map { piece in pieces[piece] }.joined()

@@ -27,9 +27,8 @@ private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
     let areas = xs.indices.flatMap { (left: Int) -> [CGFloat] in
         xs[(left + 1)...].map { (right: CGFloat) -> CGFloat in
             let blocking = obstacles.filter { obstacle in obstacle.minX < right && obstacle.maxX > xs[left] }
-            let heights = ys.map { (top: CGFloat) -> CGFloat in
-                let floor: CGFloat = blocking.filter { obstacle in obstacle.maxY > top }.map(\.minY).min() ?? display.maxY
-                let bottom: CGFloat = ys.last { edge in edge <= floor } ?? top
+            let heights = ys.lazy.map { top in
+                let bottom = blocking.lazy.filter { obstacle in obstacle.maxY > top }.map(\.minY).min() ?? display.maxY
                 return max(0, bottom - top)
             }
             return (right - xs[left]) * (heights.max() ?? 0)
@@ -40,9 +39,9 @@ private func largestFreeArea(avoiding obstacles: [CGRect]) -> CGFloat {
 
 private func isLargestFree(_ frame: CGRect?, avoiding obstacles: [CGRect]) -> Bool {
     let frame = frame ?? .null
-    let covered = obstacles.filter { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
+    let covered = obstacles.contains { obstacle in obstacle.insetBy(dx: 1e-6, dy: 1e-6).intersects(frame) }
     let missing = largestFreeArea(avoiding: obstacles) - frame.width * frame.height
-    return covered.isEmpty && display.contains(frame) && abs(missing) < 1
+    return !covered && display.contains(frame) && abs(missing) < 1
 }
 
 private func fillsDisplay(_ frames: [CGRect]) -> Bool {
@@ -119,7 +118,8 @@ let benchmarks: @Sendable () -> Void = {
             return onDivider == expected && steps.allSatisfy { step in step.zone != nil && step.frames.count == count && fillsDisplay(Array(step.frames.values)) }
         }.register()
     }
-    BenchmarkCase("swipe-strip", "scrolled", 32, "columns", moves: [.instructions, .counted, .timed], input: { columns in Swipe(columns: columns) }, run: \.frames) { swipe, frames in
-        frames == swipe.offsets.map { offset in stripFrames(32, at: offset) }
+    let columns = 32
+    BenchmarkCase("swipe-strip", "scrolled", columns, "columns", moves: [.instructions, .counted, .timed], input: { Swipe(columns: $0) }, run: \.frames) { swipe, frames in
+        frames.elementsEqual(swipe.offsets) { observed, offset in observed == stripFrames(columns, at: offset) }
     }.register()
 }
