@@ -7,38 +7,42 @@ internal import SchedulingLayout
 struct QueueClock: Sendable {
     struct Turn: Sendable {
         fileprivate let pace: scheduling_pace
-        fileprivate var claim: Int64 = 0
-
-        init(_ pace: scheduling_pace) { self.pace = scheduling_pace_resolve(pace) }
+        fileprivate let claim: Int64
+        fileprivate let committed: Int64
     }
 
     let queue: any MTL4CommandQueue
 
     private var now: Int64 { Int64(clamping: clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) }
 
-    func enter(_ pace: scheduling_pace) async throws(RenderingError) -> Turn {
-        var turn = Turn(pace)
-        let wait = unsafe scheduling_clock_enter(scheduling_clock_of(queue), turn.pace, now, &turn.claim)
-        switch wait {
-        case 0: return turn
-        default:
-            do { try await Task.sleep(for: .seconds(wait)) } catch { throw .cancelled }
-            return try await enter(pace)
-        }
+    func claim(_ pace: scheduling_pace) -> (turn: Turn?, delay: Duration) {
+        var claim: Int64 = 0
+        let instant = now
+        let wait = unsafe scheduling_clock_enter(scheduling_clock_of(queue), pace, instant, &claim)
+        let committed = wait == 0 && (unsafe scheduling_clock_commit(scheduling_clock_of(queue), pace, instant, &claim) != 0)
+        let interval = min(wait, Double(max(pace.command, scheduling_pace.shared.command)))
+        return (committed ? Turn(pace: pace, claim: claim, committed: instant) : nil, .seconds(interval))
     }
 
-    func commit(_ turn: Turn) -> Turn {
-        var held = turn
-        switch unsafe scheduling_clock_commit(scheduling_clock_of(queue), held.pace, now, &held.claim) {
-        case 0:
-            var unclaimed = Turn(scheduling_pace.frame)
-            _ = unsafe scheduling_clock_commit(scheduling_clock_of(queue), unclaimed.pace, now, &unclaimed.claim)
-            return unclaimed
-        default: return held
+    func enter(_ stated: scheduling_pace) async throws(RenderingError) -> Turn {
+        let pace = scheduling_pace_resolve(stated)
+        let timeout = Duration.seconds(Double(pace.timeout))
+        let deadline = ContinuousClock.now + timeout
+        func attempt() throws(RenderingError) -> (turn: Turn?, delay: Duration)? {
+            try RenderingError.checkCancellation()
+            return ContinuousClock.now < deadline ? claim(pace) : nil
         }
+        while let next = try attempt() {
+            switch next.turn {
+            case let turn?: return turn
+            case nil:
+                do { try await Task.sleep(until: min(deadline, ContinuousClock.now + next.delay), clock: .continuous) } catch { throw .cancelled }
+            }
+        }
+        throw .renderTimedOut(timeout)
     }
 
     func land(_ turn: Turn, after seconds: TimeInterval) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, now, turn.claim, seconds) }
 
-    func leave(_ turn: Turn) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, 0, turn.claim, 0) }
+    func leave(_ turn: Turn) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, turn.committed, turn.claim, 0) }
 }

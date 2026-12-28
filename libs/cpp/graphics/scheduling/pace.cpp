@@ -238,8 +238,7 @@ extern "C" auto scheduling_cost_estimate(scheduling_cost cost, double work) noex
 }
 
 extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, double seconds) noexcept -> std::uint32_t {
-    const auto fixed = scheduling::fixed(cost);
-    return work <= 2.0 * cost.proven && fixed + cost.rate * work <= std::fmax(seconds, 2.0 * fixed) ? 1U : 0U;
+    return known(cost) && work <= 2.0 * cost.proven && scheduling_cost_estimate(cost, work) <= seconds ? 1U : 0U;
 }
 
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {

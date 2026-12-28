@@ -23,21 +23,13 @@ struct CommandCosts: Sendable {
         }
     }
 
-    private static let trial = (first: 4_096.0, growth: 4.0)
-
     private var costs = BoundedCache<Kind, scheduling_cost>(capacity: 1_024)
 
     private func cost(of kind: Kind) -> scheduling_cost { costs.peek(kind) ?? scheduling_cost() }
 
     private func expected(_ work: Work) -> TimeInterval { scheduling_cost_estimate(cost(of: work.kind), work.amount) }
 
-    func permits(_ work: Work, within seconds: TimeInterval) -> Bool {
-        let cost = cost(of: work.kind)
-        return switch cost.work > 0 {
-        case true: scheduling_cost_permits(cost, work.amount, seconds) != 0 || (work.amount <= Self.trial.growth * cost.proven && expected(work) <= seconds)
-        case false: work.amount <= Self.trial.first
-        }
-    }
+    func permits(_ work: Work, within seconds: TimeInterval) -> Bool { scheduling_cost_permits(cost(of: work.kind), work.amount, seconds) != 0 }
 
     func count(of works: some Collection<Work>, within seconds: TimeInterval) -> Int {
         let times = works.lazy.map { work -> TimeInterval in work.amount > cost(of: work.kind).proven ? .infinity : expected(work) }

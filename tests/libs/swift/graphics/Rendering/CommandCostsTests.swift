@@ -57,9 +57,10 @@ struct CommandCostsTests {
                     return seconds
                 }
             })
-        #expect(commands[0] <= pace)
-        #expect(commands.count { seconds in seconds > pace } <= 1)
-        #expect(Double(commands.count) <= 1.05 * Double(threads) * nanoseconds * 1e-9 / pace + 8)
+        #expect(commands[0] == Double(group) * nanoseconds * 1e-9)
+        #expect(commands.allSatisfy { $0 <= pace })
+        let growth = ceil(log2(Double(threads / group) + 1))
+        #expect(Double(commands.count) <= 1.05 * Double(threads) * nanoseconds * 1e-9 / pace + growth)
     }
 
     @Test func measuresAPassAgainOnceItIsMuchLarger() {
