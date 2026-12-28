@@ -26,6 +26,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
+#include "settings.h"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
 extern "C" auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;

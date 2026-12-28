@@ -42,6 +42,7 @@
 #include "rhino/viewport/picks.hpp"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
+#include "rhino/viewport/settings.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/hosts/attachments.h"
@@ -203,10 +204,6 @@ extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_h
 
 extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&Session::events>(session, values::borrowed(handle), std::bind_back(&events::Watchers::watch, callbacks), values::borrowed(watch));
-}
-
-extern "C" rhino_status rhino_watch_document_register(rhino_session* session, const rhino_watch* watch, uint32_t document, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
-    return entry<&Session::events>(session, values::borrowed(handle), std::bind_back(&events::Watchers::watch_document, document, callbacks), values::borrowed(watch));
 }
 
 // --- [RENDER_UPDATES]

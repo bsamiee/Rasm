@@ -1,3 +1,5 @@
+#include "scenes.h"
+
 #include <boost/scope/scope_exit.hpp>
 #include <opennurbs_plus_idimage.h>
 
@@ -16,7 +18,6 @@
 #include <variant>
 #include <vector>
 
-#include "depth.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -364,28 +365,6 @@ auto render_band(const rhino_depth_scene& scene, const rhino_depth_band& request
         });
 }
 
-}
-
-extern "C" rhino_status rhino_depth_scene_render(const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count) noexcept {
-    return rhino_depth_scene_render_interruptible(scene, top, rows, depths, ids, pixel_count, {});
-}
-
-extern "C" rhino_status rhino_depth_scene_render_interruptible(
-    const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count, rhino_cancellation cancellation) noexcept {
-    return values::boundary(
-        [=](const rhino_depth_scene& captured) {
-            return values::require(std::in_range<int>(top) && std::in_range<int>(rows) && ids != nullptr, values::Rhino_error::invalid).and_then([&] {
-                return render_band(captured,
-                    {.area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(captured.width), .height = static_cast<int>(rows)},
-                        .comparison = rhino_depth_comparison_nearer,
-                        .facing = rhino_depth_facing_both,
-                        .depths = depths,
-                        .ids = ids,
-                        .count = pixel_count,
-                        .cancellation = cancellation});
-            });
-        },
-        values::borrowed(scene));
 }
 
 extern "C" rhino_status rhino_depth_scene_sample(const rhino_depth_scene* scene, const rhino_depth_band* band) noexcept {
