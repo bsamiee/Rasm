@@ -38,7 +38,7 @@ from rasm.records.transactions import remove_on_exit
 from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.execution.render import reads_render
 from rasm.render.previews.studio import CameraPose, PreviewLighting
-from rasm.render.resolution.overscan import state_rasters
+from rasm.render.resolution.framing import state_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-"""Render any part of a scene and learn which files it wrote."""
+"""Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from functools import partial
 from itertools import chain, pairwise
 import os
-from typing import Final, TypeGuard
+from typing import Final, Protocol, TypeGuard
 
 import bpy
 from expression import Error, Ok
@@ -26,7 +26,7 @@ from rasm.records.faults import accumulated, combined, completed, Fault, Outcome
 from rasm.records.iterables import reachable
 from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
-from rasm.render.resolution.regions import Framing, RenderRegion
+from rasm.render.resolution.framing import bordered, Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -73,6 +73,18 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
                         return Error(Fault.of(Reason.OUTSIDE, scene, tuple(frames), member="movie frames at one step"))
                     case _:
                         return Ok(tuple(range(frame, frame + 1) for frame in frames))
+
+
+class Renderer(Protocol):
+    """Runs render calls as `render` does, with work of its own beside Blender's."""
+
+    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+        """Whether the scene needs work Blender alone leaves out, so a worker rendering it needs this renderer."""
+        ...
+
+    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+        """Renders part of a scene and returns every file it wrote."""
+        ...
 
 
 _RENDERING: Final = ContextVar[frozenset[int]](f"{__name__}_rendering", default=frozenset())
@@ -246,8 +258,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
 
 def framed_region(scope: ExitStack, settings: bpy.types.RenderSettings, region: Rectangle, /, *, crop: bool | None = None) -> Outcome[None]:
     """Renders part of the frame until the scope unwinds, cropped to it where `crop` or else the scene says so."""
-    border = RenderRegion(region=region, crop=settings.use_crop_to_border if crop is None else crop)
-    return write(settings, border.members, scope=scope).map(lambda _: None)
+    return write(settings, bordered(region, crop=settings.use_crop_to_border if crop is None else crop), scope=scope).map(lambda _: None)
 
 
 # --- [SCENES]
@@ -278,10 +289,27 @@ def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scen
         return Ok(None)
     framing = Framing.of(scene.render)
     width, height = framing.size
-    border = framing.extent.members if isinstance(framing.extent, RenderRegion) else {"use_border": False}
-    return write(source.render, {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100, **border}, scope=scope).map(lambda _: None)
+    size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100}
+    return write(source.render, {**size, **bordered(framing.border, crop=framing.crop)}, scope=scope).map(lambda _: None)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+class NativeRenderer(msgspec.Struct, frozen=True):
+    """Renders through Blender alone."""
+
+    render = staticmethod(render)
+
+    @staticmethod
+    def prepares(_scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+        """Needs nothing beyond Blender."""
+        del namespace
+        return Ok(False)
+
+
+NATIVE_RENDERER: Final = NativeRenderer()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "listening", "private", "private_scenes", "render", "render_scope", "rendered_as", "rendered_scenes"]
+__all__ = ["FrameFinished", "RenderCall", "Renderer", "listening", "private", "private_scenes", "render", "render_scope", "rendered_as", "rendered_scenes"]

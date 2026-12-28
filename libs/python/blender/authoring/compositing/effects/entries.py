@@ -36,7 +36,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, t
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
 from rasm.render.compositor_effects import drop_lost_curves, Enabled
-from rasm.render.resolution.overscan import stated_rasters
+from rasm.render.resolution.framing import stated_rasters
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

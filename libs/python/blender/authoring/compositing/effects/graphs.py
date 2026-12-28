@@ -32,8 +32,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
-from rasm.render.resolution.overscan import base_framing, render_rasters, stated_rasters
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import base_framing, Framing, render_rasters, stated_rasters
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import rendered_layers
 

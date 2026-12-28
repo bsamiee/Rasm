@@ -29,8 +29,7 @@ from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
-from rasm.render.execution.render import render_scope, RenderCall
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
 from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
@@ -38,7 +37,7 @@ from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
 from rasm.render.queues.progress import no_trailing, PrepareArguments, Refused
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import Output

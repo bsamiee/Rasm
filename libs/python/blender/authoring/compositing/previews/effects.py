@@ -51,7 +51,7 @@ from rasm.render.previews.feeds import PreviewFeed, PreviewJob, PreviewPriority
 from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
-from rasm.render.resolution.overscan import render_rasters
+from rasm.render.resolution.framing import render_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

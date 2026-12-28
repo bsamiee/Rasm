@@ -24,11 +24,11 @@ from rasm.rasters.analysis import temporal
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.cameras.views import view_cameras
+from rasm.render.cameras import view_cameras
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, PassSource, ScenePasses, Tile
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.outputs import NumberKey
 from rasm.render_jobs.queues.inventory import Frames, JobCamera

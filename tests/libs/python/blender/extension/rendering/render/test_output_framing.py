@@ -13,10 +13,10 @@ from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Reason
-from rasm.render.cameras.framing import framed
+from rasm.render.cameras import framed
 from rasm.render.errors import RenderReason
 from rasm.render.execution.preflight import file_audit, preflight
-from rasm.render.resolution.overscan import add_overscan, remove_overscan
+from rasm.render.resolution.framing import add_overscan, remove_overscan
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

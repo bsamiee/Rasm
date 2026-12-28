@@ -1,6 +1,7 @@
-"""Size of a scene's frame, the part of it that renders, and the pixel grids both stand on."""
+"""Size of a scene's frame, the part of it that renders, overscan past its edges, and the pixel grids it stands on."""
 
 from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
 from fractions import Fraction
 from functools import partial
 from itertools import chain, combinations
@@ -9,7 +10,7 @@ from typing import ClassVar, Final, Self
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Vector
 import msgspec
 import numpy
@@ -19,10 +20,13 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.recovery import RevertibleEdit
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
-from rasm.records.structs import Case
+from rasm.records.transactions import unwrap
+from rasm.render.cameras import render_cameras
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -32,26 +36,11 @@ EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Whole(Case, frozen=True, kw_only=True):
-    """Whole frame grown on each side by overscan."""
-
-    overscan: NonNegative = 0.0
-
-
-class RenderRegion(Case, frozen=True, kw_only=True):
-    """Render border, which renders one part of the frame, cropped to it where `crop` is set."""
-
-    region: Rectangle = Rectangle()
-    crop: bool = False
-
-    @property
-    def members(self) -> Mapping[str, Value]:
-        """Render settings of the border."""
-        return {**{member: getattr(self.region, field) for field, member in EDGES}, "use_crop_to_border": self.crop, "use_border": True}
-
-
 class Framing(msgspec.Struct, frozen=True, kw_only=True):
-    """Frame size, aspect, density, and render extent, each size member named as the host names it."""
+    """Size, aspect and density of a frame, each member named as Blender names it, and how much of it renders.
+
+    All of it renders, grown on each side by the share `overscan`, or the part inside `border`, whose picture is cropped to it where `crop` is set.
+    """
 
     native: ClassVar[tuple[str, ...]] = ("resolution_x", "resolution_y", "resolution_percentage", "pixel_aspect_x", "pixel_aspect_y")
     resolution_x: int
@@ -60,13 +49,16 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
     pixel_aspect_x: float
     pixel_aspect_y: float
     density: float
-    extent: Whole | RenderRegion = Whole()
+    overscan: NonNegative = 0.0
+    border: Rectangle | None = None
+    crop: bool = False
 
     @classmethod
     def of(cls, render: bpy.types.RenderSettings, overscan: float = 0.0) -> Self:
-        """Reads native framing, its render border when on, else the whole frame grown by `overscan`."""
-        extent = RenderRegion(region=Rectangle(**{field: getattr(render, member) for field, member in EDGES}), crop=render.use_crop_to_border) if render.use_border else Whole(overscan=overscan)
-        return cls(**{member: getattr(render, member) for member in cls.native}, density=render.ppm_factor / render.ppm_base, extent=extent)
+        """Reads the frame of a scene, grown by `overscan` where it renders no border alone."""
+        border = Rectangle(**{field: getattr(render, member) for field, member in EDGES}) if render.use_border else None
+        size = {member: getattr(render, member) for member in cls.native}
+        return cls(**size, density=render.ppm_factor / render.ppm_base, overscan=overscan if border is None else 0.0, border=border, crop=render.use_crop_to_border)
 
     @property
     def size(self) -> tuple[int, int]:
@@ -87,22 +79,17 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def padding(self) -> tuple[int, int]:
         """Overscan pixels beyond each edge per axis."""
-        width, height = self.size
-        match self.extent:
-            case Whole(overscan=overscan):
-                fraction = Fraction(overscan)
-                return round(width * fraction), round(height * fraction)
-            case RenderRegion():
-                return 0, 0
+        (width, height), share = self.size, Fraction(self.overscan if self.border is None else 0)
+        return round(width * share), round(height * share)
 
     @property
     def bounds(self) -> tuple[tuple[int, int], OpenImageIO.ROI]:
         """Canvas the render writes and the window of it the camera frame's rendered pixels fill, rows top first, borders in Blender's float32 region arithmetic."""
         (width, height), (pad_x, pad_y) = self.size, self.padding
-        match self.extent:
-            case Whole():
+        match self.border:
+            case None:
                 return (width + 2 * pad_x, height + 2 * pad_y), OpenImageIO.ROI(pad_x, pad_x + width, pad_y, pad_y + height)
-            case RenderRegion(region=region):
+            case region:
                 across, up = numpy.float32(width), numpy.float32(height)
                 low, high = int(numpy.float32(region.bottom) * up), int(numpy.float32(region.top) * up)
                 return (width, height), OpenImageIO.ROI(int(numpy.float32(region.left) * across), int(numpy.float32(region.right) * across), height - high, height - low)
@@ -110,12 +97,12 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
     def pixels(self) -> tuple[int, int]:
         """Returns the pixels a render covers, the canvas of a whole frame and the window of a border."""
         canvas, window = self.bounds
-        return (window.width, window.height) if isinstance(self.extent, RenderRegion) else canvas
+        return canvas if self.border is None else (window.width, window.height)
 
     @property
     def picture_size(self) -> tuple[int, int]:
         """Pixels of the picture a render writes, the full frame around a border that does not crop it."""
-        return self.size if isinstance(self.extent, RenderRegion) and not self.extent.crop else self.pixels()
+        return self.pixels() if self.border is None or self.crop else self.size
 
     def rasters(self, camera: Self) -> tuple[Raster, Raster]:
         """Builds data and original camera rasters from positive native dimensions and pixel windows."""
@@ -132,12 +119,12 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
                 shape=shape,
             )
 
-        match self.extent:
-            case Whole():
+        match self.border:
+            case None:
                 current = data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
-            case RenderRegion(crop=True):
+            case _ if self.crop:
                 current = data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
-            case RenderRegion():
+            case _:
                 current = data((0, 0, width, height), (height, width))
         return current, original
 
@@ -154,7 +141,7 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
             case _ if not any(self.padding):
                 return Ok(self)
             case pixels if RESOLUTION.hard_min <= min(pixels) <= max(pixels) <= RESOLUTION.hard_max:
-                return Ok(msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, extent=Whole()))
+                return Ok(msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, overscan=0.0))
             case pixels:
                 return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member=f"{RESOLUTION.hard_min} to {RESOLUTION.hard_max} pixels per side with overscan"))
 
@@ -171,13 +158,19 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         return Some(fitted(width + 2 * pad_x, height + 2 * pad_y) / base) if base else NOTHING
 
     def snapshot(self, ppm_base: float) -> Snapshot:
-        """Returns native framing settings keeping user's density unit."""
-        extent = self.extent.members if isinstance(self.extent, RenderRegion) else {"use_border": False}
+        """Returns the render settings of the frame and its border, the density in the unit the scene states it in."""
         native: dict[str, Value] = {member: getattr(self, member) for member in self.native}
-        return Snapshot.of(bpy.types.RenderSettings, {**native, "ppm_factor": self.density * ppm_base, **extent})
+        return Snapshot.of(bpy.types.RenderSettings, {**native, "ppm_factor": self.density * ppm_base, **bordered(self.border, crop=self.crop)})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [BORDER]
+
+
+def bordered(border: Rectangle | None, /, *, crop: bool) -> Mapping[str, Value]:
+    """Returns the render settings of a border, cropped to it where `crop` is set, or those that turn it off for `None`."""
+    return {"use_border": False} if border is None else {**{member: getattr(border, field) for field, member in EDGES}, "use_crop_to_border": crop, "use_border": True}
 
 
 def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
@@ -216,6 +209,99 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
     return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, BlenderReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
+# --- [OVERSCAN]
+
+
+def _edit(namespace: str, /) -> RevertibleEdit[Framing]:
+    return RevertibleEdit.of(namespace, "framing_recovery", Framing)
+
+
+def _widened(camera: bpy.types.Camera, factor: float, /) -> Option[Snapshot]:
+    """Returns a wider camera that keeps the center of its view and its stereo convergence, Nothing for a panoramic one."""
+    match camera.type, camera.sensor_fit:
+        case "ORTHO", _:
+            optics = ("ortho_scale",)
+        case "PERSP", "VERTICAL":
+            optics = ("sensor_width", "sensor_height")
+        case "PERSP", _:
+            optics = ("sensor_width",)
+        case _:
+            return NOTHING
+    return Some(Snapshot.of(bpy.types.Camera, {**{name: getattr(camera, name) * factor for name in optics}, "shift_x": camera.shift_x / factor, "shift_y": camera.shift_y / factor}))
+
+
+def add_overscan(scene: bpy.types.Scene, share: float, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[Framing]:
+    """Grows the frame of a scene past every edge, so an effect that moves or blurs the picture finds something to draw there.
+
+    Every camera the scene renders through widens to keep its view, and the camera frame stays the same pixels in the middle. The scene keeps what it was in the file, so `remove_overscan`
+    takes it back in a later session too. A scene that is grown already, or renders a border alone, stays as it is.
+
+    Args:
+        scene: Scene to grow.
+        share: Part of each side added past its two edges, 0.1 for a tenth.
+        namespace: Owner of the stored state, an add-on's `manifest.id` or a script's own.
+        scope: Scope that takes the change back when it closes.
+
+    Returns:
+        The framing the scene renders now, or the fault of a size Blender refuses or a scene without a camera.
+    """
+
+    def grown(before: Option[Framing]) -> Outcome[Framing]:
+        current = Framing.of(scene.render, share)
+        base = current if before.is_none() else msgspec.structs.replace(current, overscan=0.0)
+
+        def widen(cameras: Iterable[bpy.types.Camera]) -> Iterable[tuple[bpy.types.Camera, Snapshot]]:
+            return ((camera, lens) for camera in cameras for factor in base.growth(camera).to_list() for lens in _widened(camera, float(factor)).to_list())
+
+        def written(frame: Framing) -> Outcome[Framing]:
+            if not any(base.padding):
+                return Ok(frame)
+            size = (scene.render, frame.snapshot(scene.render.ppm_base))
+            return render_cameras(scene).bind(lambda cameras: _edit(namespace).apply(scene, (size, *widen(cameras)), detail=base, scope=scope)).map(lambda _: frame)
+
+        return base.rendered().bind(written)
+
+    return _edit(namespace).detail(scene).bind(grown)
+
+
+def remove_overscan(scene: bpy.types.Scene, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Gives a scene and its cameras the frame they had before overscan, apart from what someone changed since, answering whether it was grown."""
+    return _edit(namespace).revert(scene, scope=scope).map(lambda report: report is not None)
+
+
+def base_framing(scene: bpy.types.Scene, namespace: str, /) -> Outcome[Framing | None]:
+    """Returns the framing a scene had before overscan grew it, `None` where nothing did."""
+    return _edit(namespace).detail(scene).map(lambda held: held.to_optional())
+
+
+# --- [PIXEL_GRIDS]
+
+
+def _stated(namespace: str, /) -> RecordProperty[tuple[Raster, Raster]]:
+    return RecordProperty.of(namespace, "stated_rasters", msgspec.msgpack.Decoder(tuple[Raster, Raster]))
+
+
+def state_rasters(scope: ExitStack, scene: bpy.types.Scene, namespace: str, rasters: tuple[Raster, Raster], /) -> Outcome[None]:
+    """States a scene's data and camera grids until the scope unwinds, for one that shows a part of another scene's frame."""
+    held = _stated(namespace)
+    return held.write(scene, rasters).map(lambda _: scope.callback(lambda: unwrap(held.remove(scene)))).map(lambda _: None)
+
+
+def stated_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[Raster, Raster] | None]:
+    """Returns the data and camera grids a scene states, `None` for one that renders its own frame."""
+    return _stated(namespace).read(scene).map(lambda held: held.to_optional())
+
+
+def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[Raster, Raster]]:
+    """Returns the data and camera grids a scene states, else those of the pixels it renders, overscan around the camera frame included."""
+
+    def framed() -> Outcome[tuple[Raster, Raster]]:
+        current = Framing.of(scene.render)
+        return combined(current.rendered(), base_framing(scene, namespace)).map(lambda _, base: current.rasters(base or current))
+
+    return stated_rasters(scene, namespace).bind(lambda stated: option.of_optional(stated).map(Ok).default_with(framed))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Framing", "RenderRegion", "Whole", "projected_region"]
+__all__ = ["Framing", "add_overscan", "base_framing", "projected_region", "remove_overscan", "render_rasters", "stated_rasters"]

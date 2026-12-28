@@ -40,16 +40,15 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
-from rasm.render.cameras.framing import framed
+from rasm.render.cameras import framed
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.engines import ENGINE_SAMPLES
-from rasm.render.execution.render import private, RenderCall
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, private, RenderCall, Renderer
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
 from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
 from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS
-from rasm.render.resolution.regions import RESOLUTION
+from rasm.render.resolution.framing import RESOLUTION
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

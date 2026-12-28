@@ -30,7 +30,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames

@@ -16,7 +16,7 @@ import OpenImageIO
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, combined, Outcome
-from rasm.render.cameras.views import render_views
+from rasm.render.cameras import render_views
 from rasm.render.files.nodes import FileItems, FileLabels
 from rasm.render.formats import file_format_owner, OutputFormat
 from rasm.render.paths.images import file_output_path, frame_file, frame_views, image_path, path_suffix

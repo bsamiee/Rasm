@@ -21,7 +21,6 @@ from rasm.render.execution.preflight import Preflight
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.temporal import temporal_denoise
-from rasm.render.sets.categories import CATEGORIES
 from rasm.render.sets.controls import RenderSet
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 
@@ -76,7 +75,7 @@ def draw_run(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpySt
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon), categories=CATEGORIES)
+sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon))
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
 items: Final = (Button(batch.send, text="Render in Background..."), Layout(draw_run, prerequisites=(batch,)))
 queue: Final = Panel(

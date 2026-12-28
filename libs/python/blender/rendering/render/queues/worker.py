@@ -20,8 +20,7 @@ from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, RENDERS
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.execution.render import FrameFinished, RenderCall, rendered_scenes
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import FrameFinished, NATIVE_RENDERER, RenderCall, rendered_scenes, Renderer
 from rasm.render.execution.replay import PassSource
 from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written

@@ -31,7 +31,7 @@ from rasm.nodes.settings.curves import ColorRamp, ColorStop
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.cameras.views import camera_type
+from rasm.render.cameras import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------

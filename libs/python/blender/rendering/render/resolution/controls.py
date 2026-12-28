@@ -20,7 +20,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
-from rasm.render.resolution.regions import Framing, projected_region, RenderRegion
+from rasm.render.resolution.framing import Framing, projected_region
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ class Overscan(bpy.types.PropertyGroup):
 
 
 def _bordered(scene: bpy.types.Scene, region: Rectangle, /) -> Outcome[OperatorResult]:
-    framing = msgspec.structs.replace(Framing.of(scene.render), extent=RenderRegion(region=region, crop=scene.render.use_crop_to_border))
+    framing = msgspec.structs.replace(Framing.of(scene.render), border=region)
     return Finished.of(framing.snapshot(scene.render.ppm_base).apply(scene.render), unchanged="Render region covers area", reports=(("INFO", "Render region set"),))
 
 

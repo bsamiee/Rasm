@@ -38,7 +38,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder
 from rasm.records.transactions import commit, unwrap
-from rasm.render.cameras.views import render_views
+from rasm.render.cameras import render_views
 from rasm.render.paths.edits import Bump, output_replace, output_version, Replace
 from rasm.render.paths.images import frame_file, NATIVE, project_path_variable
 from rasm.render_jobs.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, TextField, TextKey
