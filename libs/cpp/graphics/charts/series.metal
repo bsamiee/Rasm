@@ -36,7 +36,7 @@ struct Bucket_sum {
 
 namespace charts {
 
-static inline auto sample_at(const chart_rows series, const uint row) -> chart_sample {
+static inline auto sample_at(const device chart_rows& series, const uint row) -> chart_sample {
     const bool held = row < series.count;
     return {held ? column_value(series.across, row) : NAN, held ? column_value(series.up, row) : NAN, row};
 }
@@ -95,18 +95,20 @@ struct Bucket_line {
     const uint2 group [[threadgroup_position_in_grid]]) {
     constexpr uint capacity = 1U << 19U;
     constexpr uint chunks = 1U + (~0U - 1U) / capacity;
-    const chart_rows own = series[group.y];
+    const device chart_rows& own = series[group.y];
+    const chart_column across = own.across;
+    const chart_column up = own.up;
     const float edge = plan.first + float(group.x);
     const auto starting = [&](const float place) {
         const float value = value_scale_at_coordinate(frame.across, place * plan.size);
-        return partition_point(0U, own.count, [&](const uint row) { return charts::column_value(own.across, row) < value; });
+        return partition_point(0U, own.count, [&](const uint row) { return charts::column_value(across, row) < value; });
     };
     const uint start = starting(edge);
     const uint end = starting(edge + 1.0F);
     const uint length = end - start;
     const Worker worker = Worker::active();
     const auto observed = [&](const uint row) {
-        const float number = charts::column_value(own.up, row);
+        const float number = charts::column_value(up, row);
         return metal::isfinite(number) ? Bucket_sum{float2(number, -number), uint2(row), uint2(row, ~row), float2(number, number * number), 1U} : Bucket_sum::none();
     };
     const Bucket_sum lane = fold(Steps<chunks>(length / capacity + uint(length % capacity != 0U)), Bucket_sum::none(), [&](const uint chunk, const Bucket_sum held) {

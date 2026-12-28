@@ -77,7 +77,7 @@ typedef struct chart_column {
     uint32_t first MEANING("Place of row 0 in the memory. Rows run on from its end to its start");
     uint32_t capacity MEANING("Numbers the memory holds, 0 where rows never run on");
     chart_scalar scalar;
-    uint32_t count MEANING("Rows it states. Any past them is missing, so two states of a chart can differ in length. 0 for no limit");
+    uint32_t count MEANING("Rows it states. Any past them is missing. 0 for no limit");
 } chart_column;
 
 typedef struct chart_channel {
@@ -85,7 +85,7 @@ typedef struct chart_channel {
     metal_table_texture ranks MEANING("Values in rising order, for a ranked scale");
     value_scale scale;
     uint32_t first MEANING("Its first knot among those bound. They hold what the drawing takes at each share of the scale: a size, a turn or a color");
-    uint32_t knots MEANING("Knots it has, 0 to take the number itself");
+    uint32_t knots MEANING("Knots it has. Without any the drawing takes the share itself, which a scale from 0 to 1 makes the number");
     field_blend blend;
 } chart_channel;
 
@@ -99,7 +99,7 @@ typedef struct chart_rows {
     chart_channel turn MEANING("Radians from upright toward the right, as a compass reads a heading");
     chart_channel color MEANING("Straight linear color");
     chart_channel opacity;
-    uint32_t count MEANING("Rows drawn");
+    uint32_t count MEANING("Rows drawn, which can differ between two states of a chart");
     uint32_t anchored PARAMETER(parameter_unit_one, 0U, 1U, "1 measures a line on from the picture before, 0 from where it enters the page, as a taper needs");
 } chart_rows;
 
@@ -107,7 +107,7 @@ typedef struct chart_rows {
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_ink_role : uint32_t {
     chart_ink_role_picture MEANING("Target the marks, bars or band are laid over"),
-    chart_ink_role_knots MEANING("The field_knot rows of every channel, one after another"),
+    chart_ink_role_knots MEANING("The field_knot rows of every channel, one after another. Not read where no channel has any"),
     chart_ink_role_shapes MEANING("A chart_shape for each shape the marks name"),
     chart_ink_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
     chart_ink_role_cushions MEANING("A chart_cushion for each bar. Bars lie flat without them"),
