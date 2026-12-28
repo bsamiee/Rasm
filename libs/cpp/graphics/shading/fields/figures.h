@@ -15,7 +15,8 @@
 
 typedef struct field_figure {
     metal_field_instruction_parameters shape MEANING("A shape in a frame of its own, or in a list with joins of its own, how the shapes before it join");
-    float carried MEANING("Number it brings along, as the height, color or opacity of what it cuts out. Figures that run together mix theirs") SUBJECT(pattern);
+    float carried PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Number it brings along, as the height, color or opacity of what it cuts out. Figures that run together mix theirs")
+        USUAL(0.0F, 1.0F) SUBJECT(pattern);
 } field_figure;
 
 ROWS(field_figure);
