@@ -68,22 +68,22 @@ typedef struct SUBJECT(motion) effect_transition_frame {
     packed_float4 window PARAMETER(
         parameter_unit_one, -INFINITY, INFINITY, "Rectangle of the output the pictures fill, as origin and size in shares of it, beside which the output stays clear. Empty for the whole output")
         USUAL(0.0F, 1.0F);
-    metal_pixel_encoding source MEANING("Form of the first picture. One with mip levels is linear and premultiplied");
-    metal_pixel_encoding destination;
-    metal_pixel_encoding output;
+    metal_pixel_encoding source SUPPLIED("Form of the first picture. One with mip levels is linear and premultiplied");
+    metal_pixel_encoding destination SUPPLIED("Form of the second picture");
+    metal_pixel_encoding output SUPPLIED("Form of the finished one");
     picture_fit fit MEANING("How a picture of another shape meets the frame");
     float side PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of the short side, which every other length is measured against. 0 for one meter") USUAL(0.02F, 10.0F);
     float highlights PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Weight brighter light gains in a blur, per unit of luminance") USUAL(0.0F, 4.0F);
     uint32_t taps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_taps, "Moments and lens points one pixel averages") USUAL(1U, 32U);
     uint32_t seed SEED("Draw of every random choice");
-    uint32_t index MEANING("Number of the shown frame, so noise moves between frames");
+    uint32_t index SUPPLIED("Number of the shown frame, so noise moves between frames");
     uint32_t mirrored MEANING("1 to run the change from right to left, with the pictures upright");
     uint32_t reserved[3];
 } effect_transition_frame;
 
 typedef struct SUBJECT(motion) effect_transition_timing {
-    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition done, eased by the host. 0 is the first picture and 1 the second");
-    float rate PARAMETER(parameter_unit_per_second, -__FLT_MAX__, __FLT_MAX__, "Change of progress in a second at this moment, which motion blur follows. 0 at rest");
+    float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the transition done, eased by the host. 0 is the first picture and 1 the second") SUPPLIED("Moment shown");
+    float rate PARAMETER(parameter_unit_per_second, -__FLT_MAX__, __FLT_MAX__, "Change of progress in a second at this moment, which motion blur follows. 0 at rest") SUPPLIED("Pace of that moment");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the transition the last piece waits, where the picture moves in pieces");
     packed_float2 ease PARAMETER(parameter_unit_one, -2.0F, 1.0F, "How far each place slows as it starts and ends its own change. 0 is even, 1 comes to rest, below 0 rushes");
     packed_float3 delay PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Start of red, green and blue, in shares of the transition");
