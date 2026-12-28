@@ -349,12 +349,12 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                 };
                 const auto frayed = [&] { return patch.edge + rough(local, 5.7F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
                 const Dual<2> edge = fade > 0.0F && metal::abs(patch.edge.value) < border ? frayed() : patch.edge;
-                const Dual<2> inside = shape_coverage(-edge, fade);
+                const Dual<2> lift = circling || fade <= 0.0F ? Dual<2>(1.0F) : smoothstep(-fade, metal::min(half_size.x, half_size.y), half_size.x - abs(patch.path.along));
+                const Dual<2> inside = shape_coverage(-edge, fade) * lift;
                 const Lane run = run_at(patch);
                 const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
                 const bool thirsty = dry * streak > 0.0F && reaching.value < dry;
-                const Dual<2> lift = circling || fade <= 0.0F ? Dual<2>(1.0F) : smoothstep(-fade, metal::min(half_size.x, half_size.y), half_size.x - abs(patch.path.along));
-                const Dual<2> held = (thirsty ? max(run.load, dry) : run.load) * lift;
+                const Dual<2> held = thirsty ? max(run.load, dry) : run.load;
                 const Dual<2> touched = thirsty ? inside * patches(streaked(streak, 2U), reaching * (1.0F / dry)) : compliance > 0.0F ? inside * positive_share(reaching) : inside;
                 const Dual<2> visible = (1.0F - below.cover) * touched;
                 const Dual<2> amount = visible.without_unresolved_variance() * held;
