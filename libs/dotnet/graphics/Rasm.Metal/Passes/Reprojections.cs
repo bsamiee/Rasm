@@ -23,7 +23,7 @@ internal static class Reprojections {
 
     internal static PlannedOperation Stated(DifferenceMap difference)
         => PlannedOperation.Of(nameof(Planners.imaging_difference_plan), new imaging_difference {
-            encoding = difference.Encoding.Stored, alignment = difference.Alignment, reach = difference.Reach,
+            encoding = difference.Encoding.Stored, alignment = difference.Alignment, reach = difference.Reach, pixels_per_degree = difference.PixelsPerDegree,
             region = difference.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)),
         }, imaging_difference_role.picture, [
             (imaging_difference_role.first, difference.First), (imaging_difference_role.second, difference.Second),

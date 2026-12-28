@@ -20,15 +20,15 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { imaging_difference_most_reach = 8U };
+enum : uint32_t { imaging_difference_most_reach = 8U, imaging_difference_most_density = 1024U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_difference_role : uint32_t {
     imaging_difference_role_first,
     imaging_difference_role_second,
-    imaging_difference_role_picture
-    MEANING("Distance of the two colors in Oklab in x, their step in lightness in y, above 0 where the second is lighter, and the coverage of either in w. A scale over x or y colors it"),
+    imaging_difference_role_picture MEANING("Distance of the two colors in Oklab in x, their step in lightness in y, above 0 where the second is lighter, edge or point contrast in z, and coverage of "
+                                            "either in w. A scale over x or y colors it"),
     imaging_difference_role_selection MEANING("Share of each pixel compared, in red, from a picture of any size over the first one. Where it is 0 neither picture shows anything"),
     imaging_difference_role_motion MEANING("Forward optical flow before the alignment, in pixels of the flow picture. Confidence in blue, nonpositive for no correspondence")
 } imaging_difference_role;
@@ -39,9 +39,13 @@ typedef struct imaging_difference {
     uint32_t reach PARAMETER(
         parameter_unit_pixel, 0U, imaging_difference_most_reach, "Pixels around each place searched for its match in the other picture, so an edge moved by less makes no difference") USUAL(0U, 3U);
     shading_sample_region region MEANING("Pixels of the picture of differences that are compared, all 0 for every one. No place finds its match beyond them");
+    float pixels_per_degree PARAMETER(parameter_unit_pixel,
+        0.0F,
+        imaging_difference_most_density,
+        "Pixels across one visual degree. Zero compares unfiltered Oklab. Above zero, contrast sensitivity and local features weight the distance") USUAL(20.0F, 120.0F);
 } imaging_difference;
 
-static_assert(sizeof(imaging_difference) == 48U && alignof(imaging_difference) == 4U);
+static_assert(sizeof(imaging_difference) == 52U && alignof(imaging_difference) == 4U);
 
 #ifndef __METAL_VERSION__
 

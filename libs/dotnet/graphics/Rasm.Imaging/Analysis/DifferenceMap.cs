@@ -12,6 +12,8 @@ namespace Rasm.Imaging.Analysis;
 public sealed record DifferenceMap(Picture First, Picture Second) : PictureGenerator {
     public ColorEncoding Encoding { get; init; } = ColorEncoding.LinearSrgb;
     public Matrix3x2 Alignment { get; init; } = Matrix3x2.Identity;
+    [Description("Pixels per degree at the eye. Zero compares unfiltered colors")]
+    public float PixelsPerDegree { get; init; }
     public uint Reach { get; init; }
     public Option<Rectangle> Region { get; init; }
     public Option<Picture> Selection { get; init; }
