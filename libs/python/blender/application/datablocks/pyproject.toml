@@ -1,7 +1,7 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-datablocks"
+name              = "rasm-blender-datablocks"
 version           = "0.1.0"
 description       = "Blender ID and RNA access, ownership, evaluation, animation and snapshots"
 classifiers       = ["Private :: Do Not Upload"]
@@ -24,7 +24,7 @@ requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
-dev-mode-dirs              = ["../../../../../.config/python/rasm-datablocks"]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-datablocks"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/datablocks" }
