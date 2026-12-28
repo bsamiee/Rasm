@@ -150,12 +150,14 @@ struct Outline_pen {
         const bool moves = verb == vector_verb_move;
         sound = sound && (placed || moves) && needs.points <= points.size() && needs.weights <= weights.size()
                 && std::ranges::all_of(weights.first(std::min(needs.weights, weights.size())), [](float weight) static { return std::isfinite(weight) && weight > 0.0F; });
-        std::ranges::for_each(sound ? curve(verb) : std::nullopt, [&](const vector_curve& drawn) { draw(drawn); });
-        std::ranges::for_each(sound && needs.lifts ? std::optional{!moves} : std::nullopt, [&](bool closed) { lift(closed); });
-        std::ranges::for_each(sound && moves ? std::optional{simd_float2(points[0])} : std::nullopt, [&](simd_float2 place) {
-            start = at = place;
+        const auto drawn = sound ? curve(verb) : std::nullopt;
+        const auto restarted = [&] {
+            start = at = simd_float2(points[0]);
             placed = resting = true;
-        });
+        };
+        drawn ? draw(*drawn) : void();
+        (sound && needs.lifts) ? lift(!moves) : void();
+        (sound && moves) ? restarted() : void();
         points = points.subspan(sound ? needs.points : 0U);
         weights = weights.subspan(sound ? needs.weights : 0U);
     }
