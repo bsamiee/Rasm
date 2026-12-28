@@ -1,77 +1,46 @@
 internal import Algorithms
 public import Foundation
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct EffectFrameDemand: Equatable, Hashable, Sendable {
-    public var renderActivity: RenderActivity
-    public var isVisible: Bool
-    public var windowVisibility: WindowVisibility?
-    public var scenePhase: ScenePhase
-    public var preferredFrameRate: Int?
-    public var motionPolicy: Motion.Policy
-    public var load: PowerMonitor.Load
-    public var capabilities: SurfaceCapabilities?
-    public var requiresInteractiveMetal: Bool
-
-    public init(
-        renderActivity: RenderActivity = .active, isVisible: Bool = true, windowVisibility: WindowVisibility? = nil, scenePhase: ScenePhase = .active, preferredFrameRate: Int? = nil,
-        motionPolicy: Motion.Policy = .system, load: PowerMonitor.Load = .nominal, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false
-    ) {
-        self.renderActivity = renderActivity
-        self.isVisible = isVisible
-        self.windowVisibility = windowVisibility
-        self.scenePhase = scenePhase
-        self.preferredFrameRate = preferredFrameRate.flatMap { hz in hz > 0 ? hz : nil }
-        self.motionPolicy = motionPolicy
-        self.load = load
-        self.capabilities = capabilities
-        self.requiresInteractiveMetal = requiresInteractiveMetal
-    }
+@MemberwiseInit(.public) public struct EffectFrameDemand: Hashable, Sendable {
+    public var renderActivity: RenderActivity = .active
+    public var isVisible: Bool = true
+    public var windowVisibility: WindowVisibility? = nil
+    public var scenePhase: ScenePhase = .active
+    public var preferredFrameRate: Int? = nil
+    public var motionPolicy: Motion.Policy = .system
+    public var load: PowerMonitor.Load = .nominal
+    public var capabilities: SurfaceCapabilities? = nil
+    public var requiresInteractiveMetal: Bool = false
 
     public var isEffectivelyVisible: Bool { isVisible && (windowVisibility?.isEffectivelyVisible ?? true) }
 }
 
 public struct EffectBudget: Hashable, Sendable {
-    public struct Configuration: Equatable, Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Configuration: Hashable, Sendable {
         public static let standard = Self()
 
-        public var full: EffectBudget
-        public var balanced: EffectBudget
-        public var paused: EffectBudget
-        public var reduced: EffectBudget
-        public var still: EffectBudget
-        public var minimal: EffectBudget
-        public var occludedActivity: RenderActivity
-        public var backgroundSceneActivity: RenderActivity
-        public var inactiveSceneActivity: RenderActivity
-        public var preferredMaximumFrameRate: Int?
-        public var respectsRendererCapabilities: Bool
-
-        public init(
-            full: EffectBudget = .full, balanced: EffectBudget = .balanced, paused: EffectBudget = .paused, reduced: EffectBudget = .reduced, still: EffectBudget = .still,
-            minimal: EffectBudget = .minimal, occludedActivity: RenderActivity = .paused, backgroundSceneActivity: RenderActivity = .paused, inactiveSceneActivity: RenderActivity = .active,
-            preferredMaximumFrameRate: Int? = nil, respectsRendererCapabilities: Bool = true
-        ) {
-            self.full = full
-            self.balanced = balanced
-            self.paused = paused
-            self.reduced = reduced
-            self.still = still
-            self.minimal = minimal
-            self.occludedActivity = occludedActivity
-            self.backgroundSceneActivity = backgroundSceneActivity
-            self.inactiveSceneActivity = inactiveSceneActivity
-            self.preferredMaximumFrameRate = preferredMaximumFrameRate.flatMap { hz in hz > 0 ? hz : nil }
-            self.respectsRendererCapabilities = respectsRendererCapabilities
-        }
+        public var full: EffectBudget = .full
+        public var balanced: EffectBudget = .balanced
+        public var paused: EffectBudget = .paused
+        public var reduced: EffectBudget = .reduced
+        public var still: EffectBudget = .still
+        public var minimal: EffectBudget = .minimal
+        public var occludedActivity: RenderActivity = .paused
+        public var backgroundSceneActivity: RenderActivity = .paused
+        public var inactiveSceneActivity: RenderActivity = .active
+        public var preferredMaximumFrameRate: Int? = nil
+        public var respectsRendererCapabilities: Bool = true
     }
 
     public static let readsPerPixel = 8...256
 
     public static let full = Self()
+    public static let export = Self(readsPerFrame: .max)
     public static let balanced = Self(activity: .throttled(hz: 60), readsPerFrame: 31_000_000, sampleScale: 0.75, transitionDuration: 0.22)
     public static let paused = Self(activity: .paused, readsPerFrame: 62_000_000, sampleScale: 0.75, transitionDuration: Motion().reducedDuration)
     public static let reduced = Self(activity: .paused, readsPerFrame: 20_000_000, sampleScale: 0.5, transitionDuration: Motion().reducedDuration, prefersTransitionCrossfade: true)
@@ -131,7 +100,7 @@ public struct EffectBudget: Hashable, Sendable {
         let effectiveActivity = demand.renderActivity.merged(with: visibilityActivity)
         let resolved = metalUnavailable ? configuration.minimal : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
         let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.display.maximumFramesPerSecond : nil
-        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().lazy.filter { $0 > 0 }.min()
+        let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().filter { hz in hz > 0 }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved
     }
 }
