@@ -42,8 +42,8 @@
         "ink_drop": {
             "base": "plain",
             "synonyms": ["dye", "drop in water"],
-            "source": "Ink 3 percent heavier than the water it falls in, an estimate",
-            "shape": { "radius": 0.004, "extent": [0.004, 0.004, 0.004] },
+            "source": "The metric drop of pharmacy, 20 to the milliliter. Ink 3 percent heavier than the water it falls in is an estimate",
+            "shape": { "radius": 0.0023, "extent": [0.0023, 0.0023, 0.0023] },
             "matter": { "smoke": 30.0, "color": [0.02, 0.03, 0.12] },
             "rates": { "smoke": 1000.0 },
             "active": [0.0, 0.05]
