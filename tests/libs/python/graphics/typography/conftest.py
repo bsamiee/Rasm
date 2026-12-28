@@ -1,4 +1,4 @@
-"""Immutable empty corpus, planned-rule application, and independent contour measurements over the harness probe fonts."""
+"""An empty corpus, single drawing steps over the harness's probe fonts, and contours measured apart from the library."""
 
 from collections.abc import Callable
 import functools
@@ -9,45 +9,42 @@ import pathops
 import pytest
 
 from rasm.testing.outcomes import settled
-from rasm.typography.faces.declaration import Faces
-from rasm.typography.faces.glyphs import Source
-from rasm.typography.faces.importing import imported
-from rasm.typography.faces.joining import Joinings
-from rasm.typography.rules.plans import planned, Rules
-from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
+from rasm.typography.builds import drawn, Step
+from rasm.typography.compiled import CompiledFont
+from rasm.typography.corpora import Corpus
+from rasm.typography.faces import Face, OrnamentFace
+from rasm.typography.sources.glyphs import Source
+from rasm.typography.sources.importing import imported
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
 def corpus() -> Corpus:
-    """Returns an empty corpus to which cases add their shaping runs."""
-    return Corpus(prose=frozendict({"fa": ()}), marked=(), annotated=(), deep=(), words=(), digits=(), punctuation=(), joins=(), seam=(), zwnj=(), ligatures=(), letters=(), vowel_stacks=(), stacks=())
+    """Returns a corpus of no text, shaped as Persian, to which cases add their runs."""
+    return Corpus(prose=frozendict(fa=()))
 
 
 @pytest.fixture(scope="session")
-def rebuilt(corpus: Corpus) -> functools.partial[Source]:
-    """Returns the planned rule application over a freshly imported probe."""
-    return functools.partial(_rebuild, corpus=corpus)
+def stepped(corpus: Corpus) -> functools.partial[Source]:
+    """Returns the drawing of one step over a freshly imported probe font."""
+    return functools.partial(_stepped, corpus=corpus)
 
 
-def _rebuild(face: Faces, data: bytes, kind: type[Rules], /, *, corpus: Corpus, joinings: Joinings = frozendict()) -> Source:
-    original = Binary(data=data)
-    rule = next(step for step in planned(face) if isinstance(step, kind))
-    with original.tables:
-        return settled(rule.applied(settled(imported(original, face, joinings)), original=original, corpus=corpus, joinings=joinings))
+def _stepped(face: Face | OrnamentFace, data: bytes, step: Step, /, *, corpus: Corpus) -> Source:
+    original = CompiledFont(data=data)
+    return settled(drawn(settled(imported(original, face)), original, corpus=corpus, steps=(step,)))
 
 
 @pytest.fixture(scope="session")
 def outers() -> Callable[[Source, str], tuple[tuple[float, float], ...]]:
-    """Returns the area and elongation of each outer contour, smallest first."""
+    """Returns the area and elongation of each outer contour of a glyph, smallest first."""
     return _outers
 
 
 def _outers(source: Source, name: str, /) -> tuple[tuple[float, float], ...]:
     path = pathops.Path()
-    source.drawn(name).draw(path.getPen())
+    source.drawn(name).outline.draw(path.getPen())
     return tuple(sorted(_measured(contour.draw) for contour in pathops.simplify(path, fix_winding=True, clockwise=False).contours if not contour.clockwise))
 
 
