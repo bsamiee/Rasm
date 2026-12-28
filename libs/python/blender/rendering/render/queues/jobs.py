@@ -30,7 +30,7 @@ from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
 from rasm.render.execution.preflight import file_audit
 from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
-from rasm.render.files.controls import FileOutputs, PassRouting
+from rasm.render.files.controls import FileOutputs
 from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
@@ -87,11 +87,11 @@ def captured_queue(addon: Addon, renderer: Renderer, plan: Plan, folder: Path, /
     """Saves the file of each job of a plan into a folder, from the file captured as the plan was sent, which is open. Every output gets its version first."""
     capture, source = Path(bpy.data.filepath), Path(plan.source or bpy.data.filepath)
 
-    def saved(held: Plan, routing: PassRouting) -> Outcome[RenderQueue]:
-        jobs = (captured_job(routing, renderer, capture, source, folder / job_name(part, scope), held.moment.astimezone().date(), scope) for part, scope in enumerate(held.scopes))
+    def saved(held: Plan) -> Outcome[RenderQueue]:
+        jobs = (captured_job(addon, renderer, capture, source, folder / job_name(part, scope), held.moment.astimezone().date(), scope) for part, scope in enumerate(held.scopes))
         return accumulated(jobs).bind(partial(queued, extension=addon.manifest.version))
 
-    return combined(reserved(plan, addon, source=source), FileOutputs.bound(addon)).bind(saved)
+    return reserved(plan, addon, source=source).bind(saved)
 
 
 def queued(jobs: tuple[SavedJob, ...], /, *, extension: str) -> Outcome[RenderQueue]:
@@ -168,14 +168,14 @@ def job_name(part: int, scope: JobScope, /) -> str:
     return f"{part}_{name}{f' v{scope.version}' if scope.raw_frames or scope.raw_source is not None else ''}.blend"
 
 
-def captured_job(routing: PassRouting, renderer: Renderer, capture: Path, source: Path, file: Path, day: datetime.date, scope: JobScope, /) -> Outcome[SavedJob]:
+def captured_job(addon: Addon, renderer: Renderer, capture: Path, source: Path, file: Path, day: datetime.date, scope: JobScope, /) -> Outcome[SavedJob]:
     """Opens the captured file, refused for what it lacks on this machine, sets up what the job renders and where it writes, and saves the job's file."""
-    addon, namespace = routing.addon, routing.addon.manifest.id
+    namespace = addon.manifest.id
 
     def opened(scene: bpy.types.Scene) -> Outcome[SavedJob]:
         def saved(placed: OutputPath, active: bpy.types.ViewLayer) -> Outcome[SavedJob]:
             if scope.raw_source is not None:
-                separate_effect_files(scene, routing.held(scene).to_optional())
+                separate_effect_files(scene, FileOutputs.ownership.find(namespace, source=scene).to_optional())
             prepares = renderer.prepares(scene, namespace=namespace).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
             return combined(prepares, accumulated(placed.template(active.name, output) for output in Output)).bind(
                 lambda required, texts: save_job(
@@ -192,7 +192,7 @@ def captured_job(routing: PassRouting, renderer: Renderer, capture: Path, source
 
         def located(path: OutputPath) -> Outcome[SavedJob]:
             placed = (path if scope.version is None else path.versioned(scope.version)).resolved
-            return routing.set_up(scene, placed).bind(lambda _: context_member(bpy.context, bpy.types.ViewLayer)).bind(partial(saved, placed))
+            return FileOutputs.set_up(addon, scene, placed).bind(lambda _: context_member(bpy.context, bpy.types.ViewLayer)).bind(partial(saved, placed))
 
         with ExitStack() as held:
             ready = hold_scope(held, scene, scope).bind(lambda _: hold_paths(held, scene, source))

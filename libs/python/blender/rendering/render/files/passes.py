@@ -4,12 +4,13 @@ from collections import Counter
 from collections.abc import Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
-import functools
+from functools import partial, reduce
+from operator import add
 from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
@@ -17,6 +18,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, set_alpha
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import Graph, Node
@@ -24,7 +26,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit
@@ -33,6 +35,7 @@ from rasm.render.files.nodes import FileItem, FileItems, FileLabels, render_laye
 from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import OutputPath
 from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, enable_passes, Family, named_entities, PassFlags
+from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.outputs import Output, TextKey
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -106,28 +109,17 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types.Object]) -> Expr:
-    """Converts vector to reader axes, in camera space when given a camera."""
-    rotated = camera.map(
-        lambda held: Expr(
-            kind=bpy.types.FunctionNodeRotateVector,
-            inputs=(
-                ("Vector", vector),
-                (
-                    "Rotation",
-                    Expr(
-                        kind=bpy.types.FunctionNodeInvertRotation,
-                        inputs=(("Rotation", Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", IdName.of(held)),), socket="Rotation")),),
-                        socket="Rotation",
-                    ),
-                ),
-            ),
-            socket="Vector",
-            socket_type=bpy.types.NodeSocketVector,
-        )
-    ).default_value(vector)
+def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], /) -> Expr:
+    """Converts a vector to the axes of a reader."""
     names: Mapping[int, Literal["X", "Y", "Z"]] = {1: "X", 2: "Y", 3: "Z"}
-    return rotated if axes == (1, 2, 3) else combine_xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
+    return combine_xyz(*(-vector[names[-axis]] if axis < 0 else vector[names[axis]] for axis in axes))
+
+
+def seen_from(vector: Expr, camera: bpy.types.Object, /) -> Expr:
+    """Turns a vector of the world into the space of a camera."""
+    stand = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", IdName.of(camera)),), socket="Rotation")
+    back = Expr(kind=bpy.types.FunctionNodeInvertRotation, inputs=(("Rotation", stand),), socket="Rotation")
+    return Expr(kind=bpy.types.FunctionNodeRotateVector, inputs=(("Vector", vector), ("Rotation", back)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
 
 
 def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, live: bpy.types.Node, files: PassFiles, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
@@ -139,9 +131,6 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
     def key(owner: type[object], member: str | None) -> Identifier:
         return f"i{content_hash(owner, member).hex()}"
 
-    def missing(name: str) -> Faults:
-        return Fault.of(Reason.ABSENT, live.outputs, member=name)
-
     def enabled(name: str) -> bool:
         return name not in files.outputs or files.outputs[name] is not None
 
@@ -152,9 +141,9 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         read = outputs[name]
         match spaces.get(name), files.nuke:
             case VectorSpace.CAMERA, nuke:
-                return present(scene, "camera", scene.camera).map(lambda held: turned(read, NUKE_AXES[VectorSpace.CAMERA] if nuke else (1, 2, 3), Some(held)))
+                return present(scene, "camera", scene.camera).map(partial(seen_from, read)).map(lambda held: turned(held, NUKE_AXES[VectorSpace.CAMERA]) if nuke else held)
             case VectorSpace() as space, True:
-                return Ok(turned(read, NUKE_AXES[space], NOTHING))
+                return Ok(turned(read, NUKE_AXES[space]))
             case None, True if name == "Vector":
                 return Ok(combine_color(read["Blue"], read["Alpha"], read["Red"], read["Green"]))
             case _:
@@ -170,7 +159,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         return (
             flags
             .lobed(family, outputs)
-            .bind(lambda found: found.to_result_with(lambda: missing(family.total)))
+            .bind(partial(present, live.outputs, family.total))
             .map(lambda summed: sourced(summed, key(type(family), family.name), family.total, bpy.types.NodeSocketColor, Output.BEAUTY))
         )
 
@@ -178,9 +167,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         match kind:
             case Derived.DEPTH_MAP | Derived.INVERSE_DEPTH:
                 return (
-                    option
-                    .of_optional(outputs.get(flags.depth.prop.name))
-                    .to_result_with(functools.partial(missing, flags.depth.prop.name))
+                    present(live.outputs, flags.depth.prop.name, outputs.get(flags.depth.prop.name))
                     .map(lambda read: Expr(kind=bpy.types.CompositorNodeNormalize, inputs=(("Value", read),)) if kind is Derived.DEPTH_MAP else 1.0 / read)
                     .map(lambda term: sourced(term, key(Derived, kind.name), kind.label, bpy.types.NodeSocketFloat, Output.DATA))
                 )
@@ -189,7 +176,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
                 return (
                     accumulated(flags.lobed(family, outputs, lighting=lighting) for family in Family)
                     .map(lambda found: tuple(light for held in found for light in held.to_list()))
-                    .map(lambda lit: sourced(sum(lit[1:], lit[0]), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
+                    .map(lambda lit: sourced(reduce(add, lit), key(Derived, kind.name), kind.label, bpy.types.NodeSocketColor, Output.BEAUTY) if lit else None)
                 )
 
     def identified(entity: CryptomatteKind, name: str) -> Outcome[FileSocket | None]:
@@ -202,7 +189,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
         ).map(
             lambda covers: (
                 sourced(
-                    set_alpha(functools.reduce(Expr.__add__, (cover * (*color, 1.0) for cover, color in covers)), functools.reduce(Expr.__add__, (cover for cover, _ in covers))),
+                    set_alpha(reduce(add, (cover * (*color, 1.0) for cover, color in covers)), reduce(add, (cover for cover, _ in covers))),
                     key(type(entity), entity.name),
                     name,
                     bpy.types.NodeSocketColor,
@@ -269,7 +256,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
             node_paths(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
             OutputFormat.exr(storage, layered=layered),
             data,
-        ).map(functools.partial(node, output, selected))
+        ).map(partial(node, output, selected))
         for output in classes
         for selected in (found if split is FileSplit.ONE else tuple(source for source in found if source.output is output),)
         if selected
@@ -327,10 +314,7 @@ def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Ou
 
 def reconcile_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Outcome[OutputPath], namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
     """Does the work of `write_passes`, a refused path counting once a layer has a pass to write."""
-    flags = PassFlags.of()
-    tree = PASS_FILES.find(namespace, source=scene).to_optional()
-    layers = tuple(layer for layer in scene.view_layers if layer.name in files)
-    unknown = accumulated(Error(Fault.of(Reason.ABSENT, scene.view_layers, member=name)) for name in files if name not in {layer.name for layer in layers})
+    flags, tree = PassFlags.of(), PASS_FILES.find(namespace, source=scene).to_optional()
     requests = tuple(msgspec.structs.replace(flags.request(chosen.totals, chosen.derived, chosen.ids), layer=name) for name, chosen in files.items())
 
     with ExitStack() as rollback:
@@ -341,14 +325,17 @@ def reconcile_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], pat
             return group.install(namespace, source=scene, scope=rollback).bind(run)
 
         def run(group: bpy.types.NodeTree) -> Outcome[bool]:
-            if any(effect.node_group == group for effect in scene.compositor_effects):
+            """Runs the group. A copied scene runs that of the scene it is from, which would render that scene again over its files, so the effect takes the group of its own."""
+            effects = tuple(effect for effect in scene.compositor_effects if effect.node_group is not None and PASS_FILES.tag(namespace, effect.node_group).is_some())
+            if any(effect.node_group == group for effect in effects):
                 return Ok(False)
+            if effects:
+                return write(effects[0], {"node_group": group}, scope=rollback).map(bool)
             return add_effect(scene, group, enables=frozenset({Enabled.RENDER}), scope=rollback).map(lambda _: True)
 
         return commit(
-            unknown
-            .bind(lambda _: enable_passes(scene, requests, scope=rollback))
-            .bind(lambda _: add_used_passes(scene, layers=layers, scope=rollback))
+            accumulated(layer_of(scene, name) for name in files)
+            .bind(lambda layers: enable_passes(scene, requests, scope=rollback).bind(lambda _: add_used_passes(scene, layers=layers, scope=rollback)))
             .bind(lambda _: _pass_group(scene, files, path, tree, namespace, flags))
             .bind(installed),
             rollback,

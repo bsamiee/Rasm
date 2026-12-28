@@ -4,7 +4,6 @@ from contextlib import ExitStack
 from enum import auto, Enum
 from functools import cached_property, partial
 import inspect
-import operator
 from typing import Annotated, ClassVar, Final
 
 import bpy
@@ -45,7 +44,6 @@ from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.render.view_layers.selection import (
     colors,
     Extent,
-    layer_listing,
     layer_of,
     LAYER_TAG,
     LayerTag,
@@ -53,12 +51,12 @@ from rasm.render.view_layers.selection import (
     rename_layers,
     render_alone,
     rendered_layers,
+    RenderedLayers,
     restrict_collection,
     RESTRICTIONS,
     Role,
     SATURATION,
     split_layers,
-    spread,
     VALUE,
 )
 
@@ -303,19 +301,24 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
 # --- [FREESTYLE]
 
 
-def _freestyle_written(addon: Addon, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[WriteReport]:
-    return freestyle.write(layer, addon.manifest.id)
+def _freestyle_read(_addon: Addon, context: bpy.types.Context, /) -> Outcome[Freestyle]:
+    return context_member(context, bpy.types.ViewLayer).bind(Freestyle.read)
+
+
+def _freestyle_written(addon: Addon, context: bpy.types.Context, freestyle: Freestyle, /) -> Outcome[OperatorResult]:
+    """Writes Freestyle settings to every layer that renders and holds others."""
+
+    def written(layers: tuple[bpy.types.ViewLayer, ...], held: tuple[Freestyle, ...]) -> Outcome[OperatorResult]:
+        reports = tuple(freestyle.write(layer, addon.manifest.id) for layer, own in zip(layers, held, strict=True) if own != freestyle)
+        return Finished.of(reports, unchanged="Used view layers match Freestyle settings")
+
+    return RenderedLayers.owners(context).bind(lambda layers: accumulated(map(Freestyle.read, layers)).bind(partial(written, layers)))
 
 
 @Operator.of()
 def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
-
-    def copied(scene: bpy.types.Scene, active: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        others = tuple(layer for layer in rendered_layers(scene) if layer != active)
-        return Freestyle.read(active).bind(lambda held: spread(held, others, Freestyle.read, operator.eq, partial(_freestyle_written, call.addon), "Used view layers match Freestyle settings"))
-
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(copied)
+    return _freestyle_read(call.addon, call.context).bind(partial(_freestyle_written, call.addon, call.context))
 
 
 # --- [LINE_ART]
@@ -406,7 +409,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def freestyle(self) -> Panel:
         """Freestyle presets, and the active layer's settings copied to the others."""
-        presets = layer_listing(Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), Freestyle.read, operator.eq, _freestyle_written)
+        presets = PresetList(preset=Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), current=_freestyle_read, apply=_freestyle_written)
         return Panel(key="freestyle", items=(Layout(presets, Button(self.copy_freestyle), prerequisites=(self,)),), default_closed=True)
 
     @cached_property

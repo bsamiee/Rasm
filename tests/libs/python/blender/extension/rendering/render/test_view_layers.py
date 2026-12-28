@@ -98,11 +98,10 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert "denoising_pass_use_albedo_roughness_weighting" not in flag_ids
 
     active = registered((ScenePaths(), FileOutputs()))
-    routing = settled(FileOutputs.bound(active))
     layer = scene.view_layers[0]
-    layer_routing = routing.routing.struct(layer)
+    layer_routing = settled(FileOutputs.settings.read(active, layer))
     scene.render.engine = "BLENDER_EEVEE"
-    listing = routing.listing()
+    listing = settled(FileOutputs.presets(active))
     settled(listing.apply(active, bpy.context, listing.preset.stock["EEVEE Material Rebuild"]))
     assert Family.TRANSMISSION in enum_flag(Family, layer_routing.totals)
     settled(enable_passes(scene, (PassRequest.denoising(),)))
@@ -117,15 +116,15 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     def outputs(tree: bpy.types.NodeTree) -> tuple[bpy.types.CompositorNodeOutputFile, ...]:
         return tuple(node for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
 
-    settled(routing.reconciled(scene, Ok(explicit)))
-    tree = routing.held(scene)
+    settled(FileOutputs.reconcile(active, scene, Ok(explicit)))
+    tree = FileOutputs.ownership.find(active.manifest.id, source=scene)
     assert tree.is_some()
     assert {node.file_name for node in outputs(tree.value)} == {""}
     assert {f"{layer.name}/Image/####", f"{layer.name}/Depth/####"} <= {item.name for node in outputs(tree.value) for item in node.file_output_items}
 
     layer_routing.split = "CLASSES"
-    refused(routing.reconciled(scene, Ok(shared)), BlenderReason.REQUIRED)
-    settled(routing.reconciled(scene, Ok(explicit)))
+    refused(FileOutputs.reconcile(active, scene, Ok(shared)), BlenderReason.REQUIRED)
+    settled(FileOutputs.reconcile(active, scene, Ok(explicit)))
     (source,) = (node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
     assert (source.scene, source.layer) == (scene, layer.name)
     before = set(map(endpoints, tree.value.links))
@@ -139,8 +138,8 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     bad_obj = bpy.data.objects.new("Bad, Name", bpy.data.meshes.new("BadMesh"))
     scene.collection.objects.link(bad_obj)
     layer_routing.ids = {"OBJECT"}
-    refused(routing.reconciled(scene, Ok(explicit)), Reason.INVALID)
-    assert routing.held(scene) == tree
+    refused(FileOutputs.reconcile(active, scene, Ok(explicit)), Reason.INVALID)
+    assert FileOutputs.ownership.find(active.manifest.id, source=scene) == tree
     assert set(map(endpoints, tree.value.links)) == before
     assert not layer.use_pass_cryptomatte_object
 

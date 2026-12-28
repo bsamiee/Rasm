@@ -306,7 +306,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             """Renders frames of a scene under the output root given after the record."""
 
             def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-                ready = combined(FileOutputs.bound(addon), ScenePaths.path(addon, scene)).bind(lambda routing, path: routing.set_up(scene, path.under(root)))
+                ready = ScenePaths.path(addon, scene).bind(lambda path: FileOutputs.set_up(addon, scene, path.under(root)))
                 return ready.bind(lambda _: delivery().deliver(scene, RenderCall(frames=arguments.frames), RunCommand.RENDER, frames=len(arguments.frames)))
 
             match trailing:

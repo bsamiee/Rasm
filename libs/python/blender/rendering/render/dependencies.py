@@ -67,7 +67,7 @@ UNSEEN: Final = frozenset(
 
 UNSEEN_LEAVES: Final = frozenset({
     *("active_index", "active_material", "active_material_index", "active_shape_key_index", "hide_select", "hide_viewport", "select", "show_expanded"),
-    *("stamp_note_text", "use_overwrite", "use_placeholder", "use_stamp_note"),
+    *("stamp_note_text", "use_lock_interface", "use_overwrite", "use_placeholder", "use_single_layer", "use_stamp_note"),
 })
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,6 +90,11 @@ def dependencies(*parts: tuple[bpy.types.Scene, str | None]) -> Outcome[tuple[Ma
     return accumulated(
         (Ok(rendered_layers(scene)) if name is None else layer_of(scene, name).map(lambda layer: (layer,))).bind(lambda layers, scene=scene: pictured(scene, layers)) for scene, name in parts
     )
+
+
+def settings_fingerprint(scene: bpy.types.Scene, /) -> Outcome[ContentHash]:
+    """Hashes the settings of a scene that a picture shows, those of its layers and all it refers to left out."""
+    return _reader()(scene).map(lambda held: held.digest)
 
 
 @overload
