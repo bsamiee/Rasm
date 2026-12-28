@@ -63,6 +63,11 @@ def objects_in(owners: Iterable[bpy.types.Scene | bpy.types.ViewLayer | bpy.type
     return tuple(dict.fromkeys(item for owner in owners for item in ((owner,) if isinstance(owner, bpy.types.Object) else owner.objects)))
 
 
+def light_group(name: str, /) -> str:
+    """Returns a name as `ViewLayer.lightgroups` holds it, which replaces dots with underscores."""
+    return name.replace(".", "_")
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["emitters", "emitting", "objects_in", "strengths"]
+__all__ = ["emitters", "emitting", "light_group", "objects_in", "strengths"]

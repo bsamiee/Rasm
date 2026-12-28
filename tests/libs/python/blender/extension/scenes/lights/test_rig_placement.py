@@ -100,11 +100,11 @@ def test_a_later_call_changes_the_rig_that_stands_there(scene: bpy.types.Scene) 
     key = Light(azimuth=0.5, elevation=0.5)
     first = Rig(lights=(key, Light(role=LightRole.FILL, azimuth=-0.5)), ambient=AmbientLight(), cards=(Card(),))
 
-    lamp, _ = settled(place_rig(scene, first, namespace="studio", reach=1.0))
+    lamp, _ = settled(place_rig(scene, first, namespace="studio", reach=1.0)).lights
     placed = {item.name for item in scene.objects}
     assert scene.world != home
     for turn in (0.4, 0.8):
-        assert settled(place_rig(scene, first.turned(turn), namespace="studio", reach=1.0))[0] == lamp
+        assert settled(place_rig(scene, first.turned(turn), namespace="studio", reach=1.0)).lights[0] == lamp
     assert {item.name for item in scene.objects} == placed
     scene.view_layers[0].update()
     right, up, back = key.turned(0.8).direction
@@ -112,9 +112,32 @@ def test_a_later_call_changes_the_rig_that_stands_there(scene: bpy.types.Scene) 
     assert tuple(lamp.matrix_world.to_3x3().col[2]) == pytest.approx((right, -back, up), abs=1e-6)
 
     sun = Rig(lights=(Light(emitter=Sun(), elevation=0.5),))
-    assert settled(place_rig(scene, sun, namespace="studio", reach=1.0)) == (lamp,)
+    assert settled(place_rig(scene, sun, namespace="studio", reach=1.0)).lights == (lamp,)
     assert isinstance(lamp.data, bpy.types.SunLight)
     assert scene.world == home
 
     settled(remove_rig(scene, namespace="studio"))
     assert tuple(map(len, stores)) == before
+
+
+def test_a_rig_is_measured_around_its_target_and_lights_it_alone_on_request(scene: bpy.types.Scene) -> None:
+    """Stand the lamp out from the middle of an object by the reach of its corners, and let it reach everything again once no receiver is named."""
+    mesh = bpy.data.meshes.new("Box")
+    mesh.from_pydata([(x, y, z) for x in (2.0, 4.0) for y in (-1.0, 1.0) for z in (0.0, 2.0)], (), ())
+    box = bpy.data.objects.new("Box", mesh)
+    scene.collection.objects.link(box)
+    rig = Rig(distance=3.0, lights=(Light(azimuth=0.5, elevation=0.5),))
+
+    standing = settled(place_rig(scene, rig, namespace="studio", target=box, receivers=(box,)))
+    (lamp,) = standing.lights
+    scene.view_layers[0].update()
+    right, up, back = rig.lights[0].direction
+    away = 3.0 * math.sqrt(3.0)
+    assert tuple(standing.center.matrix_world.translation) == pytest.approx((3.0, 0.0, 1.0), abs=1e-5)
+    assert tuple(lamp.matrix_world.translation) == pytest.approx((3.0 + away * right, -away * back, 1.0 + away * up), abs=1e-5)
+    receivers = lamp.light_linking.receiver_collection
+    assert receivers is not None
+    assert tuple(receivers.objects) == (box,)
+
+    assert settled(place_rig(scene, rig, namespace="studio", target=box)).lights == (lamp,)
+    assert lamp.light_linking.receiver_collection is None

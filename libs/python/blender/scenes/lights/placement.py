@@ -1,39 +1,50 @@
 """A rig standing in a scene: its lamps, cards and even sky, which each later call changes where they stand."""
 
+from collections.abc import Iterable
 from contextlib import ExitStack
+from enum import auto
 from functools import partial
 import math
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from bpy_extras.io_utils import axis_conversion
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
-from mathutils import Matrix
+from mathutils import Matrix, Quaternion, Vector
 import msgspec
 import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.expressions.values import Expr, Input, mix
-from rasm.nodes.groups.graphs import Graph
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
+from rasm.datablocks.evaluation.transforms import frame_delta
 from rasm.datablocks.ids.blocks import build_id, remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName, IdReference
 from rasm.datablocks.objects.collections import created
 from rasm.datablocks.objects.creation import owned_object, spawned
-from rasm.datablocks.objects.geometry import shaped
+from rasm.datablocks.objects.geometry import bound_corners, shaped
+from rasm.datablocks.objects.selection import descendants
 from rasm.datablocks.objects.state import ObjectState, StackEntry
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import assigned, written
+from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.screens.areas import AreaQuery, EditorArea
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
-from rasm.lights.photometry import emitted
+from rasm.lights.emitters import light_group
+from rasm.lights.linking import link_light, LINK_SETS, Linked, RECEIVERS, unlink_light
+from rasm.lights.photometry import write_light
+from rasm.lights.surfaces import show_surface
+from rasm.nodes.expressions.values import Expr, Input, mix
+from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.colorimetry import Rgb
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.records.fields import Positive
 from rasm.records.names import label
 from rasm.records.transactions import commit
 
@@ -41,7 +52,6 @@ from rasm.records.transactions import commit
 
 UPRIGHT: Final = Matrix.Rotation(math.pi / 2.0, 4, "X").freeze()
 
-LIGHT_TYPE: Final = Descriptor(root=bpy.types.Light, prop=bpy.types.Light.bl_rna.properties["type"])
 RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", persistence=Persistence.USED)
 RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", persistence=Persistence.USED)
 RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED, single=False)
@@ -51,67 +61,123 @@ RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object,
 CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="rig_card", persistence=Persistence.USED, single=False)
 CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="rig_card", persistence=Persistence.USED)
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class RigFocus(DescribedEnum):
+    """Middle of a rig."""
+
+    BOUNDS = auto(), "Midpoint of the evaluated bounds of what the rig lights"
+    ORIGIN = auto(), "Origin of the target"
+    BONE = auto(), "Head of a pose bone of an armature target"
+    CURSOR = auto(), "3D cursor"
+
+
+class RigAxes(DescribedEnum):
+    """What the angles of a rig are counted from."""
+
+    CAMERA = auto(), "Scene camera"
+    VIEW = auto(), "3D view"
+    TARGET = auto(), "Target, seen from its -Y"
+    WORLD = auto(), "World, seen from -Y"
+
+
+class StandingRig(msgspec.Struct, frozen=True, kw_only=True):
+    """Objects of a rig in a scene. Moving or turning `center` takes its lamps and cards along."""
+
+    center: bpy.types.Object
+    lights: tuple[bpy.types.Object, ...]
+    cards: tuple[bpy.types.Object, ...]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [RIGS]
 
 
 def place_rig(
-    scene: bpy.types.Scene, rig: Rig, /, *, namespace: str, reach: float, pose: Matrix = UPRIGHT, target: bpy.types.Object | None = None, gel: Rgb = (1.0, 1.0, 1.0), scope: Option[ExitStack] = NOTHING
-) -> Outcome[tuple[bpy.types.Object, ...]]:
+    scene: bpy.types.Scene,
+    rig: Rig,
+    /,
+    *,
+    namespace: str,
+    target: bpy.types.Object | None = None,
+    reach: float | None = None,
+    pose: Matrix | None = None,
+    receivers: Iterable[Linked] | None = None,
+    gel: Rgb = (1.0, 1.0, 1.0),
+    center: bpy.types.Object | None = None,
+    scope: Option[ExitStack] = NOTHING,
+) -> Outcome[StandingRig]:
     """Stands a rig in a scene, or changes the one the namespace already stands there.
 
     Args:
         scene: Scene the lamps, the cards and the sky go in.
         rig: Lamps, cards and sky by angle, in lux and stops.
         namespace: Name the rig's data-blocks are stored under.
-        reach: Meters from the middle of what the rig lights to its edge.
-        pose: Middle of the rig, its axes the camera's right, up and back. The world's middle seen from -Y unless given.
-        target: Object the rig follows. Each target in a scene has a rig of its own.
+        target: Object the rig lights and follows, with its children. Everything that shades and shows in the scene when left out.
+        reach: Meters from the middle of the rig to the edge of what it lights, measured when left out.
+        pose: Middle of the rig, its axes the camera's right, up and back. Left out, it is measured with the reach, and stands in the world's middle seen from -Y where the reach is stated.
+        receivers: Objects the lamps alone reach. They reach everything when left out.
         gel: Color every lamp and the sky shine through.
+        center: Rig to change where its target has several.
         scope: Removes what this call added when it closes.
 
     Returns:
-        Lamps in the order the rig states them.
+        Objects of the rig, the lamps in the order the rig states them.
     """
     owner = scene if target is None else target
     name, source = f"{owner.name} Rig", Some(owner)
-    state = ObjectState(
-        values=Some(Snapshot.of(bpy.types.Object, {("empty_display_type",): "SPHERE", ("empty_display_size",): reach})),
-        placement=Some(pose),
-        constraints=Some(
-            {} if target is None else {"Follow": StackEntry(kind="CHILD_OF", values=Some(Snapshot.of(bpy.types.ChildOfConstraint, {("target",): IdName.of(target), ("set_inverse_pending",): True})))}
-        ),
-    )
+
+    def measure() -> Outcome[tuple[Matrix, float]]:
+        layer = next((held for held in scene.view_layers if target is None or held.objects.get(target.name) == target), scene.view_layers[0])
+        members = (target, *descendants(target, layer)) if target is not None else tuple(item for item in layer.objects if item.visible_camera and item.visible_shadow and not item.hide_render)
+
+        def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
+            if pose is None:
+                return rig_frame(depsgraph, members, target=target, axes=RigAxes.WORLD if scene.camera is None else RigAxes.CAMERA)
+            return object_bounds(depsgraph, members).bind(lambda bounds: rig_reach(bounds, pose.to_translation())).map(lambda held: (pose, held))
+
+        return evaluated_depsgraph(layer).bind(frame)
+
+    def place(at: Matrix, meters: float) -> Outcome[StandingRig]:
+        return (
+            combined(rig.place(meters, PyOpenColorIO.GetCurrentConfig()), RIG_COLLECTION.acquire(namespace, lambda: created(Some(scene.collection), name), source=source, scope=Some(rollback)))
+            .bind(lambda placed, home: place_center(home, at, meters).bind(partial(place_parts, placed.filtered(gel), home)))
+            .bind(lambda standing: purge_rigs(namespace).map(lambda _: standing))
+        )
+
+    def place_center(home: bpy.types.Collection, at: Matrix, meters: float) -> Outcome[bpy.types.Object]:
+        state = ObjectState(
+            values=Some(Snapshot.of(bpy.types.Object, {("empty_display_type",): "SPHERE", ("empty_display_size",): meters})),
+            placement=Some(at),
+            constraints=Some(
+                {}
+                if target is None
+                else {"Follow": StackEntry(kind="CHILD_OF", values=Some(Snapshot.of(bpy.types.ChildOfConstraint, {("target",): IdName.of(target), ("set_inverse_pending",): True})))}
+            ),
+        )
+        held: Outcome[bpy.types.Object] = Ok(center) if center is not None else RIG_EMPTY.acquire(namespace, lambda: spawned(name, None, home), source=source, scope=Some(rollback))
+        return held.bind(lambda item: state.apply(item).map(lambda _: item))
+
+    def place_parts(placed: PlacedRig, home: bpy.types.Collection, middle: bpy.types.Object) -> Outcome[StandingRig]:
+        undo, reached = Some(rollback), None if receivers is None else tuple(receivers)
+        lights = accumulated(place_light(middle, home, slot, light, namespace, receivers=reached, scope=undo) for slot, light in enumerate(placed.lights))
+        cards = accumulated(place_card(middle, home, slot, card, namespace, scope=undo) for slot, card in enumerate(placed.cards))
+        stale = tuple(
+            item for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards))) for item, tag in row.blocks(namespace, source=middle) if tag.slot.default_value(count) >= count
+        )
+        return combined(lights, cards, place_sky(scene, placed.background, namespace, scope=undo)).bind(
+            lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags))
+        )
 
     with ExitStack() as rollback:
-        undo = Some(rollback)
-
-        def place_center(home: bpy.types.Collection) -> Outcome[bpy.types.Object]:
-            return RIG_EMPTY.acquire(namespace, lambda: spawned(name, None, home), source=source, scope=undo).bind(lambda center: state.apply(center).map(lambda _: center))
-
-        def place_parts(placed: PlacedRig, home: bpy.types.Collection, center: bpy.types.Object) -> Outcome[tuple[bpy.types.Object, ...]]:
-            lamps = accumulated(place_light(center, home, slot, light, namespace, scope=undo) for slot, light in enumerate(placed.lights))
-            cards = accumulated(place_card(center, home, slot, card, namespace, scope=undo) for slot, card in enumerate(placed.cards))
-            stale = tuple(
-                item
-                for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards)))
-                for item, tag in row.blocks(namespace, source=center)
-                if tag.slot.default_value(count) >= count
-            )
-            return combined(lamps, cards, place_sky(scene, placed.background, namespace, scope=undo)).bind(
-                lambda lights, *_: remove_ids(stale).bind(lambda _: purge_rigs(namespace)).map(lambda _: lights)
-            )
-
-        def place(placed: PlacedRig) -> Outcome[tuple[bpy.types.Object, ...]]:
-            collection = RIG_COLLECTION.acquire(namespace, lambda: created(Some(scene.collection), name), source=source, scope=undo)
-            return collection.bind(lambda home: place_center(home).bind(partial(place_parts, placed, home)))
-
-        return commit(rig.place(reach, PyOpenColorIO.GetCurrentConfig()).map(partial(apply_gel, gel)).bind(place), rollback, scope)
+        frame: Outcome[tuple[Matrix, float]] = measure() if reach is None else Ok((UPRIGHT if pose is None else pose, reach))
+        return commit(frame.bind(lambda held: place(*held)), rollback, scope)
 
 
 def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.Object | None = None) -> Outcome[int]:
-    """Takes down the rig of a scene or of a target in it, gives the scene its own world back, and returns the count of data-blocks it removed."""
+    """Takes down the rigs of a scene or of a target in it, gives the scene its own world back, and returns the count of data-blocks it removed."""
     owner = scene if target is None else target
     centers = tuple(center for center, _ in RIG_EMPTY.blocks(namespace, source=owner))
     parts = (
@@ -123,21 +189,96 @@ def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.O
 
 
 def purge_rigs(namespace: str, /) -> Outcome[int]:
-    """Removes the lamp data, meshes, materials and worlds no rig uses any more, and returns their count."""
-    return accumulated(row.purge(namespace) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, RIG_WORLD)).map(sum)
+    """Removes the lamp data, meshes, materials, worlds and link collections no rig uses any more, and returns their count."""
+    return accumulated(row.purge(namespace) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, RIG_WORLD, LINK_SETS[RECEIVERS])).map(sum)
 
 
-def apply_gel(gel: Rgb, placed: PlacedRig, /) -> PlacedRig:
-    """Returns the rig with a color over every lamp and the sky."""
+# --- [FRAMES]
 
-    def through(color: Rgb) -> Rgb:
-        return color[0] * gel[0], color[1] * gel[1], color[2] * gel[2]
 
-    return msgspec.structs.replace(
-        placed,
-        lights=tuple(msgspec.structs.replace(held, light=msgspec.structs.replace(held.light, color=through(held.light.color))) for held in placed.lights),
-        background=option.of_optional(placed.background).map(lambda sky: msgspec.structs.replace(sky, color=through(sky.color))).to_optional(),
-    )
+def rig_frame(
+    depsgraph: bpy.types.Depsgraph,
+    members: Iterable[bpy.types.Object],
+    /,
+    *,
+    target: bpy.types.Object | None = None,
+    focus: RigFocus = RigFocus.BOUNDS,
+    bone: str = "",
+    axes: RigAxes = RigAxes.CAMERA,
+    view: Quaternion | None = None,
+) -> Outcome[tuple[Matrix, float]]:
+    """Measures where a rig stands around some objects.
+
+    Args:
+        depsgraph: Evaluated state of the scene.
+        members: Objects the rig lights.
+        target: Object whose origin, bones and axes count. The world stands in for a missing one.
+        focus: Middle of the rig.
+        bone: Name of the pose bone a bone focus takes.
+        axes: What the rig's angles are counted from.
+        view: Rotation of a 3D view for view axes, that of the largest open one when left out.
+
+    Returns:
+        The `pose` and `reach` that `place_rig` takes.
+    """
+    scene, evaluated = depsgraph.scene, None if target is None else target.evaluated_get(depsgraph)
+    world = Matrix.Identity(4) if evaluated is None else evaluated.matrix_world.copy()
+
+    def middle(bounds: NDArray[numpy.float64]) -> Outcome[Vector]:
+        match focus:
+            case RigFocus.BOUNDS:
+                return Ok(Vector(bounds.mean(axis=0).tolist()))
+            case RigFocus.ORIGIN:
+                return Ok(world.to_translation())
+            case RigFocus.CURSOR:
+                return Ok(scene.cursor.location.copy())
+            case RigFocus.BONE:
+                return (
+                    option
+                    .of_optional(evaluated)
+                    .bind(lambda item: option.of_optional(item.pose))
+                    .bind(lambda armature: option.of_optional(armature.bones.get(bone)))
+                    .map(lambda held: world @ held.head)
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, target or scene, member=bone or "pose bone"))
+                )
+
+    def facing(at: EditorArea) -> Outcome[Matrix]:
+        match at.area.spaces.active:
+            case bpy.types.SpaceView3D(region_3d=bpy.types.RegionView3D(view_rotation=rotation)):
+                return Ok(rotation.to_matrix())
+            case space:
+                return Error(Fault.of(Reason.OUTSIDE, f"{at.area!r}.spaces.active.region_3d", type(space).__name__, member=bpy.types.SpaceView3D))
+
+    def orientation() -> Outcome[Matrix]:
+        match axes:
+            case RigAxes.CAMERA:
+                return (
+                    option
+                    .of_optional(scene.camera)
+                    .map(lambda camera: camera.evaluated_get(depsgraph).matrix_world.to_quaternion().to_matrix())
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
+                )
+            case RigAxes.VIEW:
+                shown = AreaQuery(space=bpy.types.SpaceView3D)
+                return Ok(view.to_matrix()) if view is not None else shown.largest(where=lambda at: at.window.view_layer == depsgraph.view_layer).bind(facing)
+            case RigAxes.TARGET | RigAxes.WORLD:
+                return frame_delta(axis_conversion(to_forward="-Z", to_up="Y"), world.to_quaternion().to_matrix() if axes is RigAxes.TARGET else Matrix.Identity(3))
+
+    def frame(bounds: NDArray[numpy.float64]) -> Outcome[tuple[Matrix, float]]:
+        return combined(middle(bounds), orientation()).bind(lambda center, turned: rig_reach(bounds, center).map(lambda reach: (Matrix.LocRotScale(center[:], turned, None).freeze(), reach)))
+
+    return object_bounds(depsgraph, members).bind(frame)
+
+
+def object_bounds(depsgraph: bpy.types.Depsgraph, members: Iterable[bpy.types.Object], /) -> Outcome[NDArray[numpy.float64]]:
+    """Returns the least and the most corner of some objects in the world, with a fault where none has an extent."""
+    corners = bound_corners(members, depsgraph)
+    return Ok(numpy.stack((corners.min(axis=0), corners.max(axis=0)))) if corners.size else Error(Fault.of(Reason.ABSENT, depsgraph.scene, member="object with an extent to light"))
+
+
+def rig_reach(bounds: NDArray[numpy.float64], center: Vector, /) -> Outcome[float]:
+    """Returns the meters from a point to the farthest corner of some bounds."""
+    return converted_value(Positive, f"bounds {bounds.tolist()}", float(numpy.linalg.norm(numpy.abs(bounds - center[:]).max(axis=0))))
 
 
 # --- [PARTS]
@@ -149,45 +290,23 @@ def aim_at(center: bpy.types.Object, location: tuple[float, float, float], value
     return ObjectState(parent=Some(IdReference.of(center)), values=Some(values), placement=Some(Matrix.Translation(location)), constraints=Some({"Aim": StackEntry(kind="TRACK_TO", values=Some(aim))}))
 
 
-def place_light(center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedLight, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
+def place_light(
+    center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedLight, namespace: str, /, *, receivers: tuple[Linked, ...] | None = None, scope: Option[ExitStack] = NOTHING
+) -> Outcome[bpy.types.Object]:
     """Places one lamp of a rig, or changes the one in its slot, whatever kind either is."""
-    light, name = placement.light, f"{center.name} {label(placement.light.role.name.lower())}"
+    name = f"{center.name} {label(placement.light.role.name.lower())}"
 
-    def install(power: float) -> Outcome[bpy.types.Object]:
-        kind, values = emitted(placement, power)
+    def limit(item: bpy.types.Object) -> Outcome[None]:
+        if receivers is None:
+            return unlink_light(item, RECEIVERS, center, namespace, scope=scope)
+        return link_light(item, RECEIVERS, receivers, center, namespace, replace=True, scope=scope).map(lambda _: None)
 
-        def configure(item: bpy.types.Object, data: bpy.types.Light) -> Outcome[bpy.types.Object]:
-            state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("lightgroup",): item.name.replace(".", "_")}))
-            return (
-                LIGHT_TYPE
-                .write(data, kind)
-                .bind(lambda _: state.apply(item))
-                .bind(lambda _: assigned(data.type_recast(), values))
-                .bind(lambda _: Ok(None) if light.normalize else assigned(data.type_recast(), {("energy",): power / data.area(matrix_world=Matrix.Identity(4))}))
-                .bind(lambda _: apply_ies(data, light.ies_profile, namespace, scope=scope))
-                .map(lambda _: item)
-            )
+    def configure(item: bpy.types.Object, light: bpy.types.Light) -> Outcome[bpy.types.Object]:
+        state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("lightgroup",): light_group(item.name)}))
+        return write_light(light, placement, namespace, scope=scope).bind(lambda _: state.apply(item)).bind(lambda _: limit(item)).map(lambda _: item)
 
-        new_light = partial(bpy.data.lights.new, name, kind)
-        return owned_object((RIG_LIGHTS, LIGHT_DATA), name, new_light, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
-
-    return placement.power.bind(install)
-
-
-def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
-    """Shapes a lamp's beam by the IES file of a fixture, or gives it back an even beam. A node tree someone else made stays as it is."""
-    strength: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile else 1.0
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
-    output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-
-    def shape_beam(tree: bpy.types.ShaderNodeTree) -> Outcome[None]:
-        return (
-            Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: None)
-            if profile or KeyedTree.of(tree, namespace).nodes
-            else Ok(None)
-        )
-
-    return tree_of(light).bind(shape_beam)
+    new_light = partial(bpy.data.lights.new, name, "POINT")
+    return owned_object((RIG_LIGHTS, LIGHT_DATA), name, new_light, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
 
 
 def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, placement: PlacedCard, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
@@ -195,22 +314,10 @@ def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, 
     name, half = f"{center.name} Card", placement.width / 2.0
     corners = numpy.asarray(numpy.array((half, half / placement.card.aspect, 0.0)) * ((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)), dtype=numpy.float32)
     surface = Expr(kind=bpy.types.ShaderNodeBsdfDiffuse, inputs=(("Color", (*placement.card.color, 1.0)),), socket="BSDF")
-    output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})
-
-    def new_material() -> Outcome[bpy.types.Material]:
-        return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
-
-    def paint(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
-        return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
 
     def configure(item: bpy.types.Object, mesh: bpy.types.Mesh) -> Outcome[bpy.types.Object]:
         state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("visible_camera",): False}))
-        return (
-            shaped(mesh, corners, ((0, 1, 2, 3),))
-            .bind(lambda _: CARD_MATERIAL.acquire(namespace, new_material, source=Some(item), filled=paint, scope=scope))
-            .bind(lambda material: msgspec.structs.replace(state, material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),))).apply(item))
-            .map(lambda _: item)
-        )
+        return shaped(mesh, corners, ((0, 1, 2, 3),)).bind(lambda _: show_surface(item, surface, CARD_MATERIAL, namespace, scope=scope)).bind(lambda _: state.apply(item)).map(lambda _: item)
 
     new_mesh = partial(bpy.data.meshes.new, name)
     return owned_object((RIG_CARDS, CARD_MESH), name, new_mesh, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
@@ -225,12 +332,9 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, namespace: str, /,
         return build_id(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
     def fill(background: Background, world: bpy.types.World) -> Outcome[bpy.types.World]:
-        gel = (*background.color, 1.0)
-        color: Input = (
-            gel
-            if background.temperature is None
-            else mix(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", background.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), gel, blend="MULTIPLY")
-        )
+        tint = (*background.color, 1.0)
+        blackbody = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", background.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
+        color: Input = tint if background.temperature is None else mix(1.0, blackbody, tint, blend="MULTIPLY")
         surface = Expr.of(bpy.types.ShaderNodeBackground, color, background.strength, socket_type=bpy.types.NodeSocketShader)
         output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
         return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(world)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: world)
@@ -245,4 +349,4 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, namespace: str, /,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["UPRIGHT", "place_rig", "remove_rig"]
+__all__ = ["RigAxes", "RigFocus", "StandingRig", "place_rig", "remove_rig", "rig_frame"]

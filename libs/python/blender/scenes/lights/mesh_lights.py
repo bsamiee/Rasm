@@ -11,8 +11,6 @@ from expression.extra.result import catch
 from mathutils import Color
 import msgspec
 import numpy
-from rasm.nodes.expressions.values import Expr, mix
-from rasm.nodes.groups.graphs import Graph
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
@@ -23,7 +21,7 @@ from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.ids.references import IdName, IdReference
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.objects.creation import spawned
 from rasm.datablocks.objects.geometry import shaped, VERTEX
 from rasm.datablocks.objects.state import ObjectState
@@ -37,8 +35,8 @@ from rasm.editors.interface.forms import Form
 from rasm.editors.interface.menus import Append
 from rasm.editors.interface.panels import Panel
 from rasm.lights.photometry import TEMPERATURE
-from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.lights.surfaces import show_surface
+from rasm.nodes.expressions.values import Expr, mix
 from rasm.records.faults import combined, Fault, Outcome, typed
 from rasm.records.history import Retention
 
@@ -79,7 +77,7 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Returns mesh light panel of active object."""
+        """Settings of the active mesh light."""
         return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)
 
 
@@ -108,32 +106,12 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
     visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
     vertices = storable_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
 
-    def built() -> Outcome[bpy.types.Material]:
-        return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, BlenderReason.REFUSED, f"{item.name} material")), emptied)
-
     return (
-        typed(bpy.types.Mesh, f"{item!r}.data", item.data)
-        .bind(
-            lambda mesh: combined(Graph.of(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})), vertices).bind(
-                lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph)
-            )
-        )
-        .bind(
-            lambda wanted: MeshLights.material.acquire(
-                addon.manifest.id,
-                built,
-                source=Some(item),
-                filled=lambda material: (
-                    combined(
-                        tree_of(material).bind(lambda tree: reconcile_tree(wanted, tree, addon.manifest.id)),
-                        written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"),
-                    )
-                    .bind(lambda *_: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)).apply(item))
-                    .map(lambda _: material)
-                ),
-            )
-        )
-        .map(lambda _: None)
+        combined(typed(bpy.types.Mesh, f"{item!r}.data", item.data), vertices)
+        .bind(lambda mesh, corners: shaped(mesh, corners, (range(len(corners)),)))
+        .bind(lambda _: show_surface(item, surface, MeshLights.material, addon.manifest.id))
+        .bind(lambda material: written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"))
+        .bind(lambda _: visibility.apply(item).outcome)
     )
 
 

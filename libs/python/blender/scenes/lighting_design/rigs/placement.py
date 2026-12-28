@@ -92,6 +92,16 @@ class PlacedRig(msgspec.Struct, frozen=True, kw_only=True):
     cards: tuple[PlacedCard, ...] = ()
     background: Background | None = None
 
+    def filtered(self, gel: Rgb, /) -> Self:
+        """Puts a color over every lamp and the sky, each primary multiplied by its own number."""
+
+        def through(color: Rgb) -> Rgb:
+            return color[0] * gel[0], color[1] * gel[1], color[2] * gel[2]
+
+        lights = tuple(msgspec.structs.replace(held, light=msgspec.structs.replace(held.light, color=through(held.light.color))) for held in self.lights)
+        sky = self.background
+        return msgspec.structs.replace(self, lights=lights, background=None if sky is None else msgspec.structs.replace(sky, color=through(sky.color)))
+
 
 # --- [RIGS]
 

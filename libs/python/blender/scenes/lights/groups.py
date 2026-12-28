@@ -39,7 +39,7 @@ from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.data_paths import DataPath
 from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import Property
-from rasm.lights.emitters import emitting, objects_in
+from rasm.lights.emitters import emitting, light_group, objects_in
 from rasm.lights.panels.lists import picked
 from rasm.lights.worlds.environment import effective_worlds
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, Outcome, Reason
@@ -130,7 +130,7 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Returns active object light group field and operators."""
+        """Light group of the active object, with its operators."""
         return Panel(
             key="light_groups",
             items=(
@@ -148,11 +148,6 @@ class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
 
 def _active_object(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
     return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
-
-
-def light_group(name: str, /) -> str:
-    """Returns name as `ViewLayer.lightgroups` holds it, which replaces dots with underscores."""
-    return name.replace(".", "_")
 
 
 def selected_lights(view_layer: bpy.types.ViewLayer) -> dict[bpy.types.Object, bpy.types.Light]:
@@ -304,4 +299,4 @@ def light_unsplit(call: Call) -> Outcome[OperatorResult]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_group", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]
+__all__ = ["Assignment", "Grouping", "LightGroupEdits", "Lobe", "Split", "light_groups_assign", "light_split", "light_split_toggle", "light_unsplit"]

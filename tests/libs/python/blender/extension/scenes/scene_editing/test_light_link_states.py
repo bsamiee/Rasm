@@ -5,16 +5,14 @@ from contextlib import ExitStack
 import bpy
 from expression import Some
 
-from rasm.blender_host.addons import Registered
-from rasm.lights.linking import LightLinks, linked, RECEIVERS
+from rasm.lights.linking import link_light, RECEIVERS
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(registered: Registered, scene: bpy.types.Scene) -> None:
+def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(scene: bpy.types.Scene) -> None:
     """Restore the original include and exclude states of every receiver."""
-    addon = registered(tuple(LightLinks.sets.values()))
     emitter = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "AREA"))
     subject = bpy.data.objects.new("Subject", None)
     bounce = bpy.data.objects.new("Bounce", None)
@@ -23,9 +21,9 @@ def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(regist
     for item in (emitter, subject, bounce):
         scene.collection.objects.link(item)
 
-    receivers = settled(linked(emitter, RECEIVERS, (subject,), emitter, addon))
+    receivers = settled(link_light(emitter, RECEIVERS, (subject,), emitter, "studio"))
     with ExitStack() as restore:
-        settled(linked(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, addon, scope=Some(restore)))
+        settled(link_light(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, "studio", scope=Some(restore)))
         assert emitter.light_linking.receiver_collection == receivers
         assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "EXCLUDE", bounce: "INCLUDE"}
         assert {member: entry.light_linking.link_state for member, entry in zip(receivers.children, receivers.collection_children, strict=True)} == {flag: "INCLUDE"}

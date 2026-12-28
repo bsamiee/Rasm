@@ -1,29 +1,18 @@
-"""Choose light receivers and shadow blockers with Blender's native collection editor."""
+"""Which objects a light reaches and which block its shadows, by Blender's light linking collections."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final
+from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
-import msgspec
+from expression import NOTHING, Ok, Option, Some
 
-from rasm.addons.addon import Addon
-from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Call, Draw, Operator
-from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.collections import collection_entries, created, relinked
-from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import BpyStruct, context_member, struct_at
+from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import edited
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Layout
 from rasm.records.faults import completed, Outcome
 from rasm.records.transactions import commit
 
@@ -32,78 +21,57 @@ from rasm.records.transactions import commit
 LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, ("link_state",), bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
 BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
-LINKERS: Final = MappingProxyType({RECEIVERS: bpy.ops.object.light_linking_receivers_link, BLOCKERS: bpy.ops.object.light_linking_blockers_link})
+LINK_SETS: Final[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
+    link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, persistence=Persistence.USED) for link in (RECEIVERS, BLOCKERS)
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class Unlinking(bpy.types.PropertyGroup):
-    """Linking set the selected objects leave."""
-
-    collection: Annotated[
-        str, bpy.props.EnumProperty(name="Set", description="Light or shadow linking set", items=enum_items((link.prop.identifier, link.prop.name, link.prop.description) for link in LINKERS))
-    ]
-
-
-class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
-    """Receiver and blocker sets using native `LightLinking` rows, stock link operators, and one unlink operator."""
-
-    sets: ClassVar[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
-        link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, persistence=Persistence.USED) for link in LINKERS
-    })
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns set ownerships and the unlink operator."""
-        return *self.sets.values(), light_linking_unlink
-
-    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Returns the draw of every set, one under the other."""
-        return Layout(*(partial(self._draw_set, link) for link in self.sets)).drawn(addon)
-
-    @staticmethod
-    def _draw_set(link: Descriptor, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        """Draws the collection of a set on the active object beside the buttons that link and unlink the selected ones."""
-        for emitter in context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)).to_list():
-            row = layout.row()
-            row.column().template_light_linking_collection(row, emitter.light_linking, link.prop.identifier)
-            buttons = row.column(align=True)
-            Button(OperatorCall(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), text="", icon="ADD").draw(buttons, context, addon)
-            Button(bpy.ops.object.light_linking_unlink_from_collection, text="", icon="REMOVE").draw(buttons, context, addon)
-            Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier})).draw(buttons, context, addon)
-
+type Linked = bpy.types.Object | bpy.types.Collection
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def linked(
-    emitter: bpy.types.Object,
+def link_light(
+    light: bpy.types.Object,
     link: Descriptor,
-    members: tuple[bpy.types.Object | bpy.types.Collection, ...] | Mapping[bpy.types.Object | bpy.types.Collection, str],
+    members: Iterable[Linked] | Mapping[Linked, str],
     owner: bpy.types.Object,
-    addon: Addon,
+    namespace: str,
     /,
     *,
-    state: str = LINK_STATE.prop.default,
     replace: bool = False,
     scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.Collection]:
-    """Writes one default state or independent states for members of a native linking collection."""
-    slot, ownership = emitter.light_linking, LightLinks.sets[link]
-    origin = Some(owner)
-    wanted = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, state)
+    """Limits a light, or its shadows, to some objects.
 
-    def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
-        replace_owned = replace and ownership.tag(addon.manifest.id, collection).filter(lambda mark: mark.source == origin).is_some()
-        stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
+    Args:
+        light: Object that emits, a lamp or a mesh.
+        link: `RECEIVERS` for what it lights, `BLOCKERS` for what casts its shadows.
+        members: Objects and collections, included unless each states `INCLUDE` or `EXCLUDE` for itself.
+        owner: Object the collection is made for. Lights of one owner share it.
+        namespace: Name the collection is stored under.
+        replace: Whether members of the owner's collection that are not named leave it.
+        scope: Takes the change back when it closes.
 
-        def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[tuple[None, ...]]:
+    Returns:
+        Collection the light holds, the one it already had included.
+    """
+    slot, ownership, source = light.light_linking, LINK_SETS[link], Some(owner)
+    states = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, LINK_STATE.prop.default)
+
+    def fill(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
+        mine = ownership.tag(namespace, collection).filter(lambda tag: tag.source == source).is_some()
+        stale = tuple(item for item in collection_entries(collection) if item not in states) if replace and mine else ()
+
+        def set_states() -> Outcome[tuple[None, ...]]:
             entries = collection_entries(collection)
-            return completed(edited(rollback, entries[item].light_linking, {LINK_STATE.prop.identifier: membership}) for item, membership in wanted.items())
+            return completed(edited(rollback, entries[item].light_linking, {LINK_STATE.prop.identifier: state}) for item, state in states.items())
 
         return (
             relinked(collection, stale, linked=False, scope=Some(rollback))
-            .bind(lambda _: relinked(collection, tuple(wanted), linked=True, scope=Some(rollback)))
-            .bind(set_states)
+            .bind(lambda _: relinked(collection, tuple(states), linked=True, scope=Some(rollback)))
+            .bind(lambda _: set_states())
             .bind(lambda _: edited(rollback, slot, {link.prop.identifier: collection}))
             .map(lambda _: collection)
         )
@@ -112,28 +80,19 @@ def linked(
         collection = (
             struct_at(slot, link.path, bpy.types.Collection)
             .map(Ok)
-            .default_with(lambda: ownership.acquire(addon.manifest.id, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=origin, scope=Some(rollback)))
+            .default_with(lambda: ownership.acquire(namespace, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=source, scope=Some(rollback)))
         )
-        return commit(collection.bind(configured), rollback, scope)
+        return commit(collection.bind(fill), rollback, scope)
 
 
-@Operator.of(Unlinking)
-def light_linking_unlink(call: Call[Unlinking]) -> Outcome[OperatorResult]:
-    """Unlinks selected objects other than the active emitter from its light or shadow linking set."""
-
-    def unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object) -> Outcome[OperatorResult]:
-        link = next(link for link in LINKERS if link.prop.identifier == call.properties.collection)
-        return (
-            struct_at(emitter.light_linking, link.path, bpy.types.Collection)
-            .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Finished() if changes else Cancelled(reason=f"No selected object is in {collection.name}")))
-            .default_value(Ok(Cancelled(reason=f"{emitter.name} holds no {link.prop.name}")))
-            if (selected := tuple(item for item in layer.objects.selected if item != emitter))
-            else Ok(Cancelled(reason="No object besides emitter is selected"))
-        )
-
-    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
+def unlink_light(light: bpy.types.Object, link: Descriptor, owner: bpy.types.Object, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Lets a light reach everything again where the owner's collection limits it. A collection a person chose stays."""
+    slot = light.light_linking
+    mine = struct_at(slot, link.path, bpy.types.Collection).bind(lambda held: LINK_SETS[link].tag(namespace, held)).filter(lambda tag: tag.source == Some(owner))
+    with ExitStack() as rollback:
+        return commit(edited(rollback, slot, {link.prop.identifier: None}) if mine.is_some() else Ok(None), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BLOCKERS", "LINK_STATE", "RECEIVERS", "LightLinks", "linked"]
+__all__ = ["BLOCKERS", "LINK_SETS", "LINK_STATE", "RECEIVERS", "link_light", "unlink_light"]
