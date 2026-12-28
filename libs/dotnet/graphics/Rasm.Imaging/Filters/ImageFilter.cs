@@ -263,7 +263,7 @@ public closed record ImageFilter {
         [Description("Directions the lines join along, as Printing.Form measures them. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
     }
     public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
-    public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+    public sealed record Hatched(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
         [Description("What the rows follow, stop at and move with")] public FormLead Lead { get; init; } = new();
