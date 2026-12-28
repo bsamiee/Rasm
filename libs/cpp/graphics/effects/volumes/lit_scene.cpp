@@ -475,11 +475,14 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
             return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) { return effect_volume_bent(lens, scene.view.backdrop, pixel, {limit * way.x, limit * way.y}); });
         };
         const bool stands = !lit.volumes.empty();
-        plan.output({.function = "effect_volume_picture"},
-            as_role(effect_volume_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {plan.supplied(effect_volume_role_scene), stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none, deflection},
-                .records = {Record{lit.frame}},
-                .reach = {bends ? strayed() : Reach{}}});
+        const auto behind = plan.supplied(effect_volume_role_scene);
+        const auto seen = [&](std::uint32_t role, Resource light, Resource transmission) {
+            plan.output({.function = "effect_volume_picture"},
+                as_role(role, plan.picture(scheduling_format_any)),
+                {.resources = {behind, light, transmission, deflection}, .records = {Record{lit.frame}}, .reach = {bends ? strayed() : Reach{}}});
+        };
+        seen(effect_volume_role_picture, stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none);
+        seen(effect_volume_role_bent, Resource::none, Resource::none);
 
         // --- [FROXELS]
 

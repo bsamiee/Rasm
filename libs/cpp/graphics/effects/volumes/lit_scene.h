@@ -66,7 +66,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_volume_role : uint
     effect_volume_role_sprites MEANING("effect_sprite rows a volume of sprites takes its light from, placed by the camera of the view") = effect_volume_role_shade + effect_volume_most_shades,
     effect_volume_role_sprite_count MEANING("How many there are, where the GPU counted them. Without it the buffer is full"),
     effect_volume_role_whole_depth
-    MEANING("Depth of the whole picture at any size, coded as its camera states, which the caller gives for a tile where surfaces cut shafts. Without it the tile's own depth cuts them")
+    MEANING("Depth of the whole picture at any size, coded as its camera states, which the caller gives for a tile where surfaces cut shafts. Without it the tile's own depth cuts them"),
+    effect_volume_role_bent MEANING("The scene as hot air bends it, without the volumes over it, for a host that draws sprites among them, as embers, and lays the light over both")
 } effect_volume_role;
 
 // --- [MATTER]
@@ -164,7 +165,7 @@ typedef struct SUBJECT(light) effect_volume_view {
     uint32_t frame SUPPLIED("Number that moves every sample, so frames average");
 } effect_volume_view;
 
-static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_whole_depth < 64);
+static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_bent < 64);
 static_assert(sizeof(effect_volume) == sizeof(field_noise) + 916U && alignof(effect_volume) == 8U);
 static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 652U
               && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 792U);
