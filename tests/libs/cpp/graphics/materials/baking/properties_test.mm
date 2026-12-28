@@ -819,6 +819,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh" || name == "material_sheet_metal";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
+                                             : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
                                              : name == "material_dressing"                                                           ? "material_concrete_form/steel"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : name == "material_ground"                                                             ? "material_flow/folded_marble"
