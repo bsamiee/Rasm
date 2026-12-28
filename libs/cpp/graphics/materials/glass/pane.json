@@ -78,12 +78,12 @@
         }
     },
     "material_glass_roller": {
-        "reeded": { "figure": { "pitch": [0.0127, 0.0], "depth": 0.0016, "fillet": 0.0002 } },
-        "fluted": { "figure": { "pitch": [0.025, 0.0], "depth": -0.0022, "fillet": 0.00025 } },
-        "cross_reeded": { "figure": { "pitch": [0.0127, 0.0127], "depth": 0.0012, "fillet": 0.0002 } },
-        "prismatic": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.011, 0.0], "depth": 0.0042, "fillet": 0.00025 } },
+        "reeded": { "source": "Ribs 12 mm wide and 0.7 mm deep, sold as half-inch reeded by one maker (hhglass.com, Narrow Reeded). Fillet estimated", "figure": { "pitch": [0.012, 0.0], "depth": 0.0007, "fillet": 0.0002 } },
+        "fluted": { "source": "Estimated", "figure": { "pitch": [0.025, 0.0], "depth": -0.0022, "fillet": 0.00025 } },
+        "cross_reeded": { "source": "Estimated", "figure": { "pitch": [0.0127, 0.0127], "depth": 0.0012, "fillet": 0.0002 } },
+        "prismatic": { "source": "Estimated", "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.011, 0.0], "depth": 0.0042, "fillet": 0.00025 } },
         "pyramid": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.024, 0.024], "depth": 0.0035, "fillet": 0.0009 } },
-        "basket": { "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } }
+        "basket": { "source": "Estimated", "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } }
     },
     "material_strands": { "glass_threads": { "length": 0.6, "width": 0.003, "depth": 0.0005, "orientation": 1.5708, "density": 1.0, "pitch": 0.024 }, "glass_drops": { "base": "glass_threads", "length": 0.012, "length_spread": 0.3, "width": 0.0105, "width_spread": 0.3, "depth": 0.0014, "taper": 0.6, "gap": 0.058 } },
     "material_glass_trails": { "raindrop": { "threads": "glass_threads", "drops": "glass_drops", "sway": 0.0008, "reach": 0.04 } },
