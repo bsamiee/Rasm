@@ -56,7 +56,7 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     public Option<Vector3d> Direction => Base.Map(start => Point - start);
 
-    // --- [ON_THE_WAY]
+    // --- [MOUSE_MOVEMENT]
 
     internal static PointPick Passing(RhinoDoc doc, GetPointMouseEventArgs args)
         => new(args.Point, Viewports.Units(doc, Some(args.Viewport)), ViewFrame.Of(args.Viewport)) { WindowPoint = args.WindowPoint };

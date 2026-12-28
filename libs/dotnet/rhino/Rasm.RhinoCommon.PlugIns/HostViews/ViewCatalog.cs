@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.PlugIns.HostViews;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ViewCatalog(Seq<HostView> Rows) {
-    public Option<string> Help { get; init; }
+    internal Option<string> Help { get; init; }
 
     private static readonly ConditionalWeakTable<HostSession, Ref<Option<Owned<ViewCatalog>>>> s_loaded = [];
 
@@ -29,7 +29,7 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
             select catalog)).Map(unit).Scoped().OnMainThread;
 
-    public static IO<Unit> ResetMessageBoxes
+    internal static IO<Unit> ResetMessageBoxes
         => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).IterM(static shows => shows.Write(value: true)));
 
     private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();

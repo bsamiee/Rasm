@@ -96,7 +96,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     private readonly HostView.Section _view;
     private readonly HostedSection _hosted;
 
-    public DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<RowScope>> scope) {
+    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<RowScope>> scope) {
         _view = view;
         _hosted = new HostedSection(this, view, scope(this), visible: false);
     }

@@ -39,7 +39,7 @@ public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args
 [Description("Where a pressed pen touches a view, in its pixels, how firmly from 0 to 1, how far it leans to the right and up, and whether its other end touches. A mouse presses fully")]
 public readonly record struct PenSample(uint View, Point2d Client, double Pressure, Vector2d Tilt, bool Eraser);
 
-internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
+file sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
     protected override void OnMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.Move, e);
 
     protected override void OnEndMouseMove(MouseCallbackEventArgs e) => Raised(MouseEventKind.EndMove, e);

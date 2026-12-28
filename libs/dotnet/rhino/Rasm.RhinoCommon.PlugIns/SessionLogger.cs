@@ -13,12 +13,12 @@ internal sealed class SessionLogger : ILogger, IDisposable {
     private readonly EnvIO _scope;
     private readonly Lazy<Fin<ILogger>> _composed;
 
-    internal SessionLogger(IO<ILogger> compose) {
+    private SessionLogger(IO<ILogger> compose) {
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
         (_scope, _composed) = (scope, new Lazy<Fin<ILogger>>(() => compose.RunSafe(scope)));
     }
 
-    internal Fin<ILogger> Composed => _composed.Value;
+    private Fin<ILogger> Composed => _composed.Value;
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => Composed.Match(Succ: held => held.BeginScope(state), Fail: static _ => null);
 
@@ -26,8 +26,6 @@ internal sealed class SessionLogger : ILogger, IDisposable {
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         => ignore(Composed.Iter(held => held.Log(logLevel, eventId, state, exception, formatter)));
-
-    public void Dispose() => _scope.Dispose();
 
     internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, IO<ILogger> compose, Func<HostSession, IO<Unit>> configure)
         => Session.Run(Scopes.Transfer(() => new SessionLogger(compose), logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
@@ -41,6 +39,8 @@ internal sealed class SessionLogger : ILogger, IDisposable {
 
     internal static IO<Unit> Realized
         => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
+
+    public void Dispose() => _scope.Dispose();
 }
 
 [ProviderAlias("CommandWindow")]
@@ -60,15 +60,15 @@ public sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     public ILogger CreateLogger(string categoryName) => new CommandWindowLogger(categoryName, _lines.Writer);
 
-    public void Dispose() {
-        _ = _closed.Swap(static _ => true);
-        _ = _lines.Writer.TryComplete();
-    }
-
     public static IO<ILogger> Logger(Assembly assembly)
         => from name in IO.lift(() => Conversions.Required(assembly.GetName().Name))
            from provider in use(static () => new CommandWindowLoggerProvider())
            select provider.CreateLogger(name);
+
+    public void Dispose() {
+        _ = _closed.Swap(static _ => true);
+        _ = _lines.Writer.TryComplete();
+    }
 }
 
 file sealed class CommandWindowLogger(string category, ChannelWriter<string> lines) : ILogger {
