@@ -207,6 +207,30 @@
                     "leveling": 0.5,
                     "blend": 0.004,
                     "with": [{ "stage": "material_bed", "base": "crushed_stone" }]
+                },
+                {
+                    "stage": "material_litter",
+                    "base": "stray_gravel",
+                    "debris": [
+                        {
+                            "name": "stone",
+                            "heap": {
+                                "clustering": {
+                                    "rich": {
+                                        "field": "wheels",
+                                        "knots": [
+                                            [0.0, 0.3],
+                                            [0.1, 1.5],
+                                            [0.3, 2.5],
+                                            [0.7, 0.3],
+                                            [1.0, 0.05]
+                                        ],
+                                        "blend": "linear"
+                                    }
+                                }
+                            }
+                        }
+                    ]
                 }
             ]
         },
@@ -306,13 +330,67 @@
             "fields": { "holes": { "stage": "material_patches", "share": 0.04, "size": 0.9, "hurst": 0.8, "seed": 4 } },
             "stages": [{ "chain": "alligator_cracked_asphalt" }, { "stage": "material_layer", "name": "base", "share": { "field": "holes" }, "thickness": -0.035, "leveling": 1.0, "blend": 0.0, "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }]
         },
+        "trench_reinstatement": {
+            "width": 4.0,
+            "synonyms": ["utility trench in a road", "filled trench", "patched asphalt", "road repair"],
+            "source": "studies/evidence/masonry/ground.md [04]: a sound patch ruts by up to 6 mm, so it is left 4 mm proud, and its joint is wiped 100 mm wide and 3 mm thick. The trench is 0.6 m wide. Hand the chain another trench, in meters from its middle line",
+            "fields": { "trench": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [4.0, 0.0, 0.0] }, "other": 2.9, "share": 1.0 } },
+            "stages": [
+                {
+                    "stage": "material_mixture",
+                    "name": "trench",
+                    "share": {
+                        "field": "trench",
+                        "knots": [
+                            [0.299, 1.0],
+                            [0.301, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_bed", "base": "new_asphalt" },
+                        { "stage": "material_displacement", "height": 0.004 }
+                    ]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "overband",
+                    "share": {
+                        "field": "trench",
+                        "knots": [
+                            [0.249, 0.0],
+                            [0.251, 1.0],
+                            [0.349, 1.0],
+                            [0.351, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.003,
+                    "leveling": 0.3,
+                    "blend": 0.0,
+                    "with": [{ "stage": "material_matrix", "body": "crack_sealant" }]
+                }
+            ]
+        },
+        "patched_road": {
+            "width": 4.0,
+            "synonyms": ["old street", "worn carriageway"],
+            "source": "studies/evidence/masonry/ground.md [04]: wheel paths polished over 20 years, cracks sealed 75 to 125 mm wide and a trench filled after them",
+            "fields": { "wheels": { "stage": "material_wheel_paths", "base": "road_wheels" }, "trench": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [4.0, 0.0, 0.0] }, "other": 2.9, "share": 1.0 } },
+            "stages": [
+                { "chain": "polished_road", "fields": { "wheels": "wheels" } },
+                { "stage": "material_fractures", "base": "sealed_cracks" },
+                { "chain": "trench_reinstatement", "fields": { "trench": "trench" } }
+            ]
+        },
         "mended_road": {
             "width": 4.0,
-            "synonyms": ["utility trench in a road", "patched asphalt", "road repair", "road marking", "painted line"],
-            "source": "studies/evidence/masonry/ground.md [04]: wheel paths polished over 20 years, cracks sealed 75 to 125 mm wide, a trench filled and its joint wiped over 100 mm, and a line of thermoplastic 2.3 mm thick laid last. The places are a choice. Hand the chain other fields for the trench and the line",
+            "synonyms": ["road marking", "painted line"],
+            "source": "studies/evidence/masonry/ground.md [04]: a line of thermoplastic 2.3 mm thick laid last over a patched road. The places are a choice. Hand the chain other fields for the wheels, the trench and the line",
             "fields": {
                 "wheels": { "stage": "material_wheel_paths", "base": "road_wheels" },
-                "trench": { "stage": "field_shape", "figures": [{ "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-2.9, 0.0] } }, "first": [0.3, 40.0, 0.0, 0.0] } }] },
+                "trench": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [4.0, 0.0, 0.0] }, "other": 2.9, "share": 1.0 },
                 "line": {
                     "stage": "field_stroke",
                     "waypoints": [
@@ -327,42 +405,7 @@
                 }
             },
             "stages": [
-                { "chain": "polished_road", "fields": { "wheels": "wheels" } },
-                { "stage": "material_fractures", "base": "sealed_cracks" },
-                {
-                    "stage": "material_layer",
-                    "name": "trench",
-                    "share": {
-                        "field": "trench",
-                        "knots": [
-                            [-0.001, 1.0],
-                            [0.001, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
-                    "thickness": 0.004,
-                    "leveling": 1.0,
-                    "blend": 0.0,
-                    "with": [{ "stage": "material_bed", "base": "new_asphalt" }]
-                },
-                {
-                    "stage": "material_layer",
-                    "name": "overband",
-                    "share": {
-                        "field": "trench",
-                        "knots": [
-                            [-0.051, 0.0],
-                            [-0.049, 1.0],
-                            [0.049, 1.0],
-                            [0.051, 0.0]
-                        ],
-                        "blend": "linear"
-                    },
-                    "thickness": 0.003,
-                    "leveling": 0.3,
-                    "blend": 0.0,
-                    "with": [{ "stage": "material_matrix", "body": "crack_sealant" }]
-                },
+                { "chain": "patched_road", "fields": { "wheels": "wheels", "trench": "trench" } },
                 {
                     "stage": "material_layer",
                     "name": "line",
@@ -381,6 +424,487 @@
                         { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
                         { "stage": "material_beads", "base": "road" }
                     ]
+                }
+            ]
+        },
+        "kerbed_street": {
+            "width": 9.0,
+            "synonyms": ["street section", "kerbed road", "footway and carriageway", "pavement and road"],
+            "source": "Newcastle, Design and Construction of Roads and Accesses to Adoptable Standards: a kerb stands 100 mm over its channel. Edinburgh, detail 11002: a kerb of 150 by 300 mm. The breadth of each strip is a choice. The street runs to the right, its driving line at 0",
+            "fields": {
+                "across": { "stage": "field_ramp", "past": "repeated", "start": [0.0, -1.8, 0.0], "end": [0.0, 7.2, 0.0] },
+                "trench": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [9.0, 0.0, 0.0] }, "other": 6.2, "share": 1.0 },
+                "beside_path": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 3.1, 0.0], "end": [0.0, 12.1, 0.0] }
+            },
+            "stages": [
+                { "chain": "patched_road", "fields": { "trench": "trench" } },
+                {
+                    "stage": "material_mixture",
+                    "name": "gutter",
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [3.5995, 0.0],
+                            [3.6005, 1.0],
+                            [4.0495, 1.0],
+                            [4.0505, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [{ "chain": "granite_setts" }, { "stage": "material_displacement", "height": -0.012 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "kerb",
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [4.0495, 0.0],
+                            [4.0505, 1.0],
+                            [4.1995, 1.0],
+                            [4.2005, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [{ "chain": "granite_kerb" }, { "stage": "material_displacement", "height": 0.1 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "footway",
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [4.1995, 0.0],
+                            [4.2005, 1.0],
+                            [5.9995, 1.0],
+                            [6.0005, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [{ "chain": "broken_flags" }, { "stage": "material_displacement", "height": 0.1 }]
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "margin",
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [5.9995, 0.0],
+                            [6.0005, 1.0],
+                            [6.5995, 1.0],
+                            [6.6005, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [
+                        { "stage": "material_bed", "base": "hoggin" },
+                        { "stage": "material_displacement", "height": 0.09 }
+                    ]
+                },
+                {
+                    "stage": "material_mixture",
+                    "name": "verge",
+                    "share": {
+                        "field": "across",
+                        "knots": [
+                            [6.5995, 0.0],
+                            [6.6005, 1.0],
+                            [8.9995, 1.0],
+                            [9.0, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "contrast": 1.0,
+                    "with": [
+                        { "chain": "grass_path", "fields": { "across": "beside_path" } },
+                        { "stage": "material_displacement", "height": 0.09 }
+                    ]
+                }
+            ]
+        },
+        "winter": {
+            "width": 3.0,
+            "synonyms": ["October to March", "from leaf fall to thaw", "a winter over any ground"],
+            "source": "Every event reads the ground the ones before it left, so the chain follows any ground. Thaw at 2.74 mm of water a degree and a day, snow and slush by studies/evidence/masonry/ground.md [05], salt by the National Salt Spreading Research Group, and a lift under the 20 mm at which East Sussex repairs a footway. The dates and the depths are choices. Hand it another day, in years since 1 October, or another line for the eave",
+            "fields": {
+                "today": { "stage": "field_value", "value": 0.375, "least": 0.0, "most": 0.5, "unit": "year" },
+                "eave": { "stage": "field_combination", "operation": "apart", "first": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [0.0, 3.0, 0.0] }, "other": 0.6, "share": 1.0 },
+                "ways": { "stage": "material_wheel_paths", "lanes": { "base": "car_lane", "spacing": 8.0, "gauge": 1.4, "wander": 0.05, "reach": 5.0, "seed": 8 }, "width": 0.12 },
+                "lifted": { "stage": "field_combination", "operation": "above", "first": { "stage": "material_identity", "source": "element", "seed": 8 }, "other": 0.94, "share": 1.0 },
+                "leaning": { "stage": "field_combination", "operation": "product", "first": "lifted", "second": { "stage": "material_piece_side", "base": "upper" }, "second_lane": "y", "share": 1.0 },
+                "frozen": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "leaning",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.2, 0.0],
+                            [0.23, 1.0],
+                            [0.4, 1.0],
+                            [0.45, 0.4]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "dripping": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.012 }, "second": "eave", "share": 1.0, "softness": 0.03 },
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.33, 0.0],
+                            [0.36, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "slushy": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "ways",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.355, 0.0],
+                            [0.365, 1.0],
+                            [0.39, 1.0],
+                            [0.4, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                },
+                "dry": { "stage": "field_combination", "operation": "above", "first": { "stage": "field_value", "value": 0.3 }, "second": { "stage": "material_reading", "base": "moisture" }, "share": 1.0, "softness": 0.2 },
+                "salted": {
+                    "stage": "field_combination",
+                    "operation": "product",
+                    "first": "dry",
+                    "other": {
+                        "field": "today",
+                        "knots": [
+                            [0.42, 0.0],
+                            [0.46, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "share": 1.0
+                }
+            },
+            "stages": [
+                {
+                    "stage": "material_litter",
+                    "base": "wet_leaves",
+                    "name": "leaf_fall",
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.03, 0.0],
+                            [0.53, 0.5]
+                        ],
+                        "blend": "linear"
+                    },
+                    "moisture": {
+                        "field": "today",
+                        "knots": [
+                            [0.08, 0.1],
+                            [0.1, 0.95],
+                            [0.42, 0.95],
+                            [0.47, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "blown": {
+                        "field": "today",
+                        "knots": [
+                            [0.02, 1.0],
+                            [0.09, 0.0],
+                            [0.125, 0.1],
+                            [0.18, 0.85]
+                        ],
+                        "blend": "linear"
+                    },
+                    "staining": {
+                        "field": "today",
+                        "knots": [
+                            [0.08, 0.0],
+                            [0.18, 0.5]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_displacement",
+                    "name": "lifted_slab",
+                    "height": {
+                        "field": "frozen",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.014]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "fresh",
+                    "name": "first_fall",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.1999, 0.0],
+                            [0.2, 0.12]
+                        ],
+                        "blend": "linear"
+                    },
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.2, 0.0],
+                            [0.5, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "snow": {
+                        "moisture": {
+                            "field": "today",
+                            "knots": [
+                                [0.34, 0.0],
+                                [0.36, 0.35]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "crust",
+                    "name": "frozen_crust",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.2249, 0.0],
+                            [0.225, 0.004]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "walkers",
+                    "name": "people",
+                    "lanes": {
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2299, 0.0],
+                                [0.23, 0.6]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "breaking": { "base": "crushed", "depth": 0.004 }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "bicycle",
+                    "name": "bicycle",
+                    "lanes": {
+                        "spacing": 4.0,
+                        "wander": 0.25,
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2399, 0.0],
+                                [0.24, 1.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "crossings": 1,
+                    "breaking": { "base": "crushed", "depth": 0.004 }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "fresh",
+                    "name": "second_fall",
+                    "fall": {
+                        "field": "today",
+                        "knots": [
+                            [0.2849, 0.0],
+                            [0.285, 0.06]
+                        ],
+                        "blend": "linear"
+                    },
+                    "age": {
+                        "field": "today",
+                        "knots": [
+                            [0.285, 0.0],
+                            [0.585, 0.3]
+                        ],
+                        "blend": "linear"
+                    },
+                    "snow": {
+                        "moisture": {
+                            "field": "today",
+                            "knots": [
+                                [0.34, 0.0],
+                                [0.36, 0.35]
+                            ],
+                            "blend": "linear"
+                        },
+                        "seed": 4
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "walkers",
+                    "name": "people_again",
+                    "lanes": {
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2899, 0.0],
+                                [0.29, 0.4]
+                            ],
+                            "blend": "linear"
+                        },
+                        "seed": 31
+                    }
+                },
+                {
+                    "stage": "material_tracks",
+                    "base": "cart",
+                    "name": "cart",
+                    "lanes": {
+                        "spacing": 8.0,
+                        "share": {
+                            "field": "today",
+                            "knots": [
+                                [0.2929, 0.0],
+                                [0.293, 1.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "passes": 1.0
+                },
+                {
+                    "stage": "material_litter",
+                    "base": "winter_grit",
+                    "name": "gritting",
+                    "debris": {
+                        "grit": {
+                            "heap": {
+                                "share": {
+                                    "field": "today",
+                                    "knots": [
+                                        [0.2999, 0.0],
+                                        [0.3, 0.04]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        },
+                        "salt": {
+                            "heap": {
+                                "share": {
+                                    "field": "today",
+                                    "knots": [
+                                        [0.2999, 0.0],
+                                        [0.3, 0.0084],
+                                        [0.34, 0.0]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "stage": "material_thaw",
+                    "base": "mild_night",
+                    "name": "icicle_drip",
+                    "melt": {
+                        "field": "dripping",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.03]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_thaw",
+                    "base": "mild_night",
+                    "name": "thaw",
+                    "melt": {
+                        "field": "today",
+                        "knots": [
+                            [0.345, 0.0],
+                            [0.375, 0.0145],
+                            [0.41, 0.04]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_snow",
+                    "base": "slush",
+                    "name": "slush",
+                    "fall": {
+                        "field": "slushy",
+                        "knots": [
+                            [0.3, 0.0],
+                            [0.8, 0.012]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_liquid",
+                    "base": "puddle",
+                    "name": "meltwater",
+                    "level": {
+                        "field": "today",
+                        "knots": [
+                            [0.35, -0.2],
+                            [0.36, -0.003],
+                            [0.42, -0.003],
+                            [0.46, -0.2]
+                        ],
+                        "blend": "linear"
+                    },
+                    "film": {
+                        "field": "today",
+                        "knots": [
+                            [0.355, 0.0],
+                            [0.36, 2e-5],
+                            [0.43, 2e-5],
+                            [0.44, 0.0]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_dust",
+                    "base": "road_salt",
+                    "name": "salt",
+                    "fall": {
+                        "field": "salted",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 20000.0]
+                        ],
+                        "blend": "linear"
+                    }
                 }
             ]
         }

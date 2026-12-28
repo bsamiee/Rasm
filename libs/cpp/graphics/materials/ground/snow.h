@@ -131,7 +131,7 @@ MEANING("Meters a leaf or a grain of grit stands over the snow beneath it, as mu
         const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, body.transmission.a);
         const auto flakes = shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
         const Surface_state pored = face.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::flakes>(
-            (older * ground.pores + thickness * (1.0F - settled)) / loose, loose, Dual<2>(metal::saturate(snow.moisture * (1.0F + warmed))), flakes);
+            (older * ground.pores + thickness * (1.0F - settled)) / loose, loose, (older * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / loose, flakes);
         const Surface_state skin = pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::height, &Surface_state::coat>(
             seen, host.surroundings, firm, firm + face.height, added(ground.coat, thickness, -1.0F) + face.height);
         return covered(host, skin, shape_coverage(-left, seam));
