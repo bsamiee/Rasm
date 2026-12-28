@@ -50,6 +50,12 @@ struct Folded_sheet {
     float2 drawn MEANING("Step from here, in the frame of the slopes, to the matter that lay here before") = 0.0F;
     float open MEANING("Share of the pixel torn open") = 0.0F;
     float worn MEANING("Share of the face broken") = 0.0F;
+    float away MEANING("Meters to the nearest crease or crushed ridge") = INFINITY;
+
+    auto tented() const -> float {
+        constexpr float spanned = 4.0F;
+        return rise.value > 0.0F && metal::isfinite(away) ? rise.value * metal::exp(-squared(away / (spanned * rise.value))) : 0.0F;
+    }
 };
 #endif
 
@@ -209,7 +215,7 @@ inline auto material_folding::laid(const Surface_state held) const -> Folded_she
     const float bent = crease_wear * metal::saturate(safe_div(fallen.value, creases.depth));
     const float lined = companion_wear * metal::saturate(safe_div(beside.value, companions.depth));
     const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - lined) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);
-    return {.rise = found.height + (beside + fallen) * left - pressed, .outside = gash.outside, .drawn = found.drawn, .open = gash.share.value, .worn = worn};
+    return {.rise = found.height + (beside + fallen) * left - pressed, .outside = gash.outside, .drawn = found.drawn, .open = gash.share.value, .worn = worn, .away = metal::abs(found.away.value)};
 }
 
 inline auto material_folding::over(const Surface_state held, const Folded_sheet folded) const -> Surface_state {

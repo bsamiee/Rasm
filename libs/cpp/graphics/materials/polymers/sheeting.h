@@ -179,7 +179,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Dual<2> ironed = held.height * (1.0F - flattening);
         const auto bare = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
-        const Sheet_rest rest = contact.met(held, own, seed, creases.rise, stuck);
+        const Sheet_rest rest = contact.met(held, own, seed, creases.tented(), stuck);
         const float between =
             laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.kind(0U, seed), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (wound.layers.value - 1.0F) * between;
