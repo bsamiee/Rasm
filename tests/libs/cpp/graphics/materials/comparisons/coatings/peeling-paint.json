@@ -216,7 +216,7 @@
                             "base": "aged_paint",
                             "pattern": {
                                 "network": {
-                                    "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
                                     "spacing": 0.01,
                                     "length": 0.14,
                                     "attitude": { "strike": 1.5708 },
@@ -285,7 +285,7 @@
                             "base": "aged_paint",
                             "pattern": {
                                 "network": {
-                                    "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
                                     "spacing": 0.03,
                                     "length": 0.09,
                                     "attitude": { "strike": 1.5708 },

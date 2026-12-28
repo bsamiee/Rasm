@@ -505,7 +505,7 @@
             "source": "The same plaques: cracks straight across a band of glass every 1 to 2.5 mm. Their opening is an estimate",
             "synonyms": ["crazed enamel"],
             "base": "stained_crazing",
-            "network": { "walls": { "amplitude": 2e-5, "wavelength": 0.002 }, "spacing": 0.0035, "length": 0.0035, "turn": 0.3, "spread": 0.5, "bend": 0.2, "aperture": 2e-5, "zone": 0.0, "zoning": 0.0, "finest": 0.0018, "seed": 412 }
+            "network": { "walls": { "amplitude": 2e-5, "wavelength": 0.00691 }, "spacing": 0.0035, "length": 0.0035, "turn": 0.3, "spread": 0.5, "bend": 0.2, "aperture": 2e-5, "zone": 0.0, "zoning": 0.0, "finest": 0.0018, "seed": 412 }
         }
     },
     "material_layer": {

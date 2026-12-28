@@ -9,11 +9,11 @@
         "whole": { "base": "bend", "spine": -1.0, "nape": 0.1, "limbs": [0.5, 1.75] },
         "crocodile": { "base": "crocodile_belly", "heading": 1.5708, "spine": -0.25, "nape": 0.05, "neck": 0.15, "limbs": [0.22, 0.85], "reach": 0.08, "gathering": 0.35 }
     },
-    "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.006, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.03, "hurst": 0.8, "ductility": 1.0 } },
+    "material_roughness": { "grain": { "amplitude": 0.000254, "wavelength": 0.0197, "hurst": 0.7, "ductility": 1.0 }, "fold": { "amplitude": 0.00196, "wavelength": 0.0985, "hurst": 0.8, "ductility": 1.0 } },
     "material_patches": {
-        "folded": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
-        "rolls": { "share": 0.4, "size": 0.0707, "finest": 0.0354, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 },
-        "reticulated": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 }
+        "folded": { "share": 0.33, "size": 0.105, "finest": 0.0525, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
+        "rolls": { "share": 0.4, "size": 0.164, "finest": 0.0822, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 },
+        "reticulated": { "share": 0.72, "size": 0.154, "finest": 0.0771, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 }
     },
     "material_creases": {
         "folded": {
@@ -36,7 +36,7 @@
             "fullness": 1.0,
             "strain": 0.2
         },
-        "crushed": { "base": "crossed", "lines": { "spacing": 0.008, "length": 0.026, "rounding": 0.06, "branches": 2, "branch_angle": 0.55, "branch_length": 0.36, "seed": 7, "bands": { "share": 0.62, "size": 0.0255, "finest": 0.0127, "hurst": 0.5, "border": 0.00209, "stretch": 3.61 }, "finest": 0.0018 } },
+        "crushed": { "base": "crossed", "lines": { "spacing": 0.008, "length": 0.026, "rounding": 0.06, "branches": 2, "branch_angle": 0.55, "branch_length": 0.36, "seed": 7, "bands": { "share": 0.62, "size": 0.0592, "finest": 0.0295, "hurst": 0.5, "border": 0.00209, "stretch": 3.61 }, "finest": 0.0018 } },
         "horn": {
             "lines": { "walls": "grain", "spacing": 0.003, "length": 0.012, "turn": 0.2, "spread": 0.8, "bend": 0.5, "share": 0.4, "aperture": 0.0002, "aperture_spread": 0.5, "scaling": 0.4, "zone": 0.01, "zoning": 1.0, "division": 0.8, "seed": 5, "shortest": 0.7, "finest": 0.0015, "taper": 0.5 },
             "steepness": 0.12,

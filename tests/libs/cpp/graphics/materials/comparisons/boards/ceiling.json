@@ -4,7 +4,7 @@
         "reference": "Ceiling Interior_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "speckle": 0.0, "relief": 0.0002, "pitch": 0.01 }, "swell": { "amplitude": 0.00097, "wavelength": 0.4 } },
+            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "speckle": 0.0, "relief": 0.0002, "pitch": 0.01 }, "swell": { "amplitude": 0.00097, "wavelength": 1.31 } },
             { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.035, "steepness": 0.09, "direction": 2.2, "run": 1.6, "spread": 0.55, "repose": 0.45, "sorting": 0.0 }
         ]
     },

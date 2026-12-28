@@ -945,7 +945,7 @@ inline auto material_shakes::opened(const Grain_point& at, const float scale, co
 inline auto material_log_stain::reached(const Grain_point& at, const float radius, const uint field) const -> float2 {
     const Dual<2> outline = with<&material_patches::seed>(places, field).level(at.wedged(radius, radial).location());
     const Dual<2> metric = metric_relief(at.location(), outline);
-    const float beside = 0.5F * line * metal::max(metal::sqrt(metal::length_squared(metric.slope) + metric.slope_variance()), 0.5F / places.size);
+    const float beside = 0.5F * line * metal::max(metal::sqrt(metal::length_squared(metric.slope) + metric.slope_variance()), 0.5F * patch_distance / places.size);
     const auto beyond = [&](const float shift) { return patches(outline + shift, places.share).value; };
     return float2(places.covered(outline).value, line > 0.0F ? beyond(beside) - beyond(-beside) : 0.0F);
 }

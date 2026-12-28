@@ -445,7 +445,7 @@
                     "name": "water",
                     "body": "water",
                     "level": "depth",
-                    "waves": { "base": "wind_waves", "amplitude": 0.0003, "wavelength": 0.06 },
+                    "waves": { "base": "wind_waves", "amplitude": 0.0003, "wavelength": 0.197 },
                     "film": {
                         "field": "drenched",
                         "knots": [

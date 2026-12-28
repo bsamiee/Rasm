@@ -543,7 +543,7 @@
             "synonyms": ["galvanized lamp post", "zinc runs and drips", "white rust", "wet storage stain"],
             "source": "ISO 1461: a mean coat of 70 um on steel 3 to 6 mm thick. Runs, drops and the places water stood are estimates",
             "width": 0.3,
-            "fields": { "down": { "stage": "field_ramp", "start": [0.0, -0.15, 0.0], "end": [0.0, 0.15, 0.0] }, "stood": { "stage": "material_patches", "share": 0.25, "size": 0.05, "hurst": 0.7, "border": 0.004, "direction": 1.5708, "stretch": 2.0, "seed": 1 } },
+            "fields": { "down": { "stage": "field_ramp", "start": [0.0, -0.15, 0.0], "end": [0.0, 0.15, 0.0] }, "stood": { "stage": "material_patches", "share": 0.25, "size": 0.116, "hurst": 0.7, "border": 0.004, "direction": 1.5708, "stretch": 2.0, "seed": 1 } },
             "stages": [
                 { "chain": "galvanized_steel" },
                 {
@@ -639,7 +639,7 @@
                                     ],
                                     "blend": "linear"
                                 },
-                                "size": 0.0006,
+                                "size": 0.00139,
                                 "hurst": 0.7,
                                 "seed": 93
                             }

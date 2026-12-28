@@ -6,7 +6,7 @@
             "bulge": 0.005,
             "fullness": 2.4,
             "stray": 0.0012,
-            "drag": { "amplitude": 0.0003, "wavelength": 0.004, "hurst": 0.86, "ductility": 0.5, "stretch": 8.0 },
+            "drag": { "amplitude": 0.0003, "wavelength": 0.0143, "hurst": 0.86, "ductility": 0.5, "stretch": 8.0 },
             "seed": 2,
             "paste": {
                 "matrix": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "hurst": 0.86, "mottle": 0.045, "patch": 0.6, "mottle_hurst": 0.51, "porosity": 0.14, "seed": 1, "skin": { "thickness": 0.0004, "leveling": 0.5 } }
@@ -22,7 +22,7 @@
             "sag": 0.15,
             "pulse": 0.06,
             "surge": 0.0004,
-            "drag": { "amplitude": 0.00012, "wavelength": 0.002 },
+            "drag": { "amplitude": 0.00012, "wavelength": 0.00716 },
             "seed": 3
         },
         "coarse_concrete": {
@@ -33,7 +33,7 @@
             "fullness": 2.0,
             "sag": 0.3,
             "stray": 0.003,
-            "drag": { "amplitude": 0.0009, "wavelength": 0.011, "stretch": 4.0 },
+            "drag": { "amplitude": 0.0009, "wavelength": 0.0394, "stretch": 4.0 },
             "seed": 4,
             "paste": { "aggregate": { "base": "concrete", "packing": { "grading": "fine_gravel", "volume": 0.4, "film": 0.0004, "seed": 41 } }, "exposure": { "hold": 0.2, "hold_spread": 0.1 } }
         },
@@ -44,7 +44,7 @@
             "bulge": 0.0016,
             "fullness": 14.0,
             "stray": 0.0003,
-            "drag": { "amplitude": 0.00015, "wavelength": 0.006, "stretch": 30.0 },
+            "drag": { "amplitude": 0.00015, "wavelength": 0.0215, "stretch": 30.0 },
             "seed": 5
         },
         "knitted": { "base": "fine_mortar", "source": "A path that swings half a step from bead to bead. Amplitude and length are a designer's choice", "weave": 0.012, "wavelength": 0.05, "shift": 0.5, "seed": 6 },
@@ -55,7 +55,7 @@
             "bulge": 0.0025,
             "fullness": 2.0,
             "sag": 0.25,
-            "drag": { "amplitude": 6e-5, "wavelength": 0.0012 },
+            "drag": { "amplitude": 6e-5, "wavelength": 0.0043 },
             "seed": 7,
             "paste": { "matrix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.9, "hardness": 0.12 }, "porosity": 0.35 } }
         },

@@ -290,7 +290,7 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
 [[gnu::always_inline]] inline auto material_detachment::lost(const Surface_state ground, const Layer_hold hold) const -> Layer_loss {
     enum Stream : uint { plates = 2U, crumbs = 3U };
 
-    constexpr float quarter_wave = 0.25F;
+    constexpr float quarter_wave = 0.25F / patch_distance;
     constexpr float uniform = 12.0F;
     const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
     const auto receded = [&] {

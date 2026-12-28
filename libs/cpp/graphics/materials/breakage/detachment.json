@@ -2,15 +2,15 @@
     "material_detachment": {
         "flaking": { "source": "studies/evidence/masonry/coats.md 5: gesso 1 mm thick parts into plates about 10 mm wide. Distances are estimates", "breakage": 0.6, "scatter": 0.006, "crazing": 0.02 },
         "scaling": { "source": "A crust of a few tenths of a millimeter that lifts in sheets. Every number is an estimate", "edge": 2.0, "crumbling": 0.0006, "sheet": 0.0001, "tread": 0.003 },
-        "slab": { "source": "Render that came off in one piece and left its keys in the joints. Every number is an estimate", "torn": { "share": 0.35, "size": 1.2, "hurst": 0.8, "seed": 41 }, "clinging": 1.0, "edge": 0.5 }
+        "slab": { "source": "Render that came off in one piece and left its keys in the joints. Every number is an estimate", "torn": { "share": 0.35, "size": 2.79, "hurst": 0.8, "seed": 41 }, "clinging": 1.0, "edge": 0.5 }
     },
     "material_rind": {
-        "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "torn": { "share": 0.4, "size": 0.11, "hurst": 0.51, "seed": 6 } } },
-        "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "torn": { "share": 0.55, "size": 0.45, "hurst": 0.86, "seed": 31 } } },
-        "spalled": { "tint": [0.94, 0.92, 0.89], "thickness": 0.009, "loss": { "torn": { "share": 0.45, "size": 0.4, "hurst": 1.0, "seed": 37 } } },
-        "patina": { "tint": [1.15, 1.32, 1.5], "thickness": 0.0004, "loss": { "torn": { "share": 0.68, "size": 0.18, "hurst": 0.56, "seed": 38 } } },
-        "salt_bloom": { "tint": [2.6, 2.9, 3.4], "thickness": 0.0004, "loss": { "torn": { "share": 0.55, "size": 0.06, "hurst": 0.47, "seed": 39 } } },
-        "dried_film": { "source": "Assumed: the last fines to settle, pale as they dry over dark clay", "tint": [4.2, 4.8, 5.2], "thickness": 0.0012, "loss": { "torn": { "share": 0.95, "size": 0.07, "hurst": 1.0, "seed": 9 } } },
+        "silt": { "tint": [1.2, 1.22, 1.24], "thickness": 0.0007, "loss": { "torn": { "share": 0.4, "size": 0.255, "hurst": 0.51, "seed": 6 } } },
+        "bitumen": { "tint": [0.22, 0.215, 0.23], "thickness": 0.001, "loss": { "torn": { "share": 0.55, "size": 1.05, "hurst": 0.86, "seed": 31 } } },
+        "spalled": { "tint": [0.94, 0.92, 0.89], "thickness": 0.009, "loss": { "torn": { "share": 0.45, "size": 0.929, "hurst": 1.0, "seed": 37 } } },
+        "patina": { "tint": [1.15, 1.32, 1.5], "thickness": 0.0004, "loss": { "torn": { "share": 0.68, "size": 0.418, "hurst": 0.56, "seed": 38 } } },
+        "salt_bloom": { "tint": [2.6, 2.9, 3.4], "thickness": 0.0004, "loss": { "torn": { "share": 0.55, "size": 0.139, "hurst": 0.47, "seed": 39 } } },
+        "dried_film": { "source": "Assumed: the last fines to settle, pale as they dry over dark clay", "tint": [4.2, 4.8, 5.2], "thickness": 0.0012, "loss": { "torn": { "share": 0.95, "size": 0.163, "hurst": 1.0, "seed": 9 } } },
         "fallen_coats": {
             "source": "studies/evidence/masonry/coats.md 4: old painted trim holds up to 1 mm of coats. Fronts and age are estimates",
             "tint": [1.0, 1.0, 1.0],

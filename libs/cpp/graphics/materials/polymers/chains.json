@@ -51,7 +51,7 @@
             "width": 0.3,
             "stages": [
                 { "stage": "material_composite", "base": "boat_hull" },
-                { "stage": "material_fractures", "base": "hairlines", "network": { "walls": { "amplitude": 0.0004, "wavelength": 0.01 }, "spacing": 0.03, "length": 0.05, "depth": 0.0005, "aperture": 5e-5, "segment": 0.02, "seed": 24 }, "filling": { "open": 1.0 } }
+                { "stage": "material_fractures", "base": "hairlines", "network": { "walls": { "amplitude": 0.0004, "wavelength": 0.0388 }, "spacing": 0.03, "length": 0.05, "depth": 0.0005, "aperture": 5e-5, "segment": 0.02, "seed": 24 }, "filling": { "open": 1.0 } }
             ]
         },
         "sawn_hull": {
@@ -96,7 +96,7 @@
                         { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.1665, -0.168] } }, "first": [0.0011, 0.016, 0.0, 0.0] } }
                     ]
                 },
-                "rubbed": { "stage": "material_patches", "share": 0.22, "size": 0.05, "hurst": 0.6, "border": 0.02, "seed": 21 }
+                "rubbed": { "stage": "material_patches", "share": 0.22, "size": 0.116, "hurst": 0.6, "border": 0.02, "seed": 21 }
             },
             "stages": [
                 { "stage": "material_paper", "base": "kraft" },
@@ -459,7 +459,7 @@
             "synonyms": ["bubble bath", "soap foam", "dish suds", "lather"],
             "source": "A raft of suds parting over a quarter of a meter of water in a white tub. Reach and share of the raft assumed",
             "width": 0.3,
-            "fields": { "raft": { "stage": "material_patches", "share": 0.75, "size": 0.25, "finest": 0.01, "hurst": 0.8, "border": 0.004, "seed": 31 } },
+            "fields": { "raft": { "stage": "material_patches", "share": 0.75, "size": 0.581, "finest": 0.0232, "hurst": 0.8, "border": 0.004, "seed": 31 } },
             "stages": [
                 { "stage": "material_compound", "base": "abs_white" },
                 { "stage": "material_liquid", "body": "water", "level": 0.25, "contact": 0.35, "capillary": 0.0027 },

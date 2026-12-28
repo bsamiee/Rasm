@@ -16,9 +16,11 @@
 
 typedef struct SUBJECT(relief) material_roughness {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of the height") SUBJECT(relief);
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Longest distance between rises, 0 for a flat face") SUBJECT(pattern) PER_PIECE;
-    float finest PARAMETER(
-        parameter_unit_meter, 0.0F, 1000.0F, "Shortest distance between rises, the longest for lumps of one size and 0 for detail down to 0.1 mm, where the roughness of the substance takes over")
+    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance from crest to crest of its broadest rises, with finer ones lying on them, 0 for a flat face") SUBJECT(pattern) PER_PIECE;
+    float finest PARAMETER(parameter_unit_meter,
+        0.0F,
+        1000.0F,
+        "Distance from crest to crest of its finest rises, that of the broadest for lumps of one size and 0 for detail down to 0.2 mm, where the roughness of the substance takes over")
         SUBJECT(pattern);
     float hurst PARAMETER(
         parameter_unit_one, 0.0F, 2.0F, "Hurst exponent of the height between those distances, 0.45 for sandstone, 0.8 for broken stone, 1 for smooth swells and 2 for a melt its own tension leveled")
@@ -37,9 +39,13 @@ typedef struct SUBJECT(relief) material_roughness {
 
 typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face they cover") SUBJECT(pattern);
-    float size PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Longest distance from one patch to the next, across their direction") USUAL(0.005F, 2.0F) SUBJECT(pattern) PER_PIECE;
-    float finest PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Shortest distance between two bays of an outline, the longest for round patches of one size and 0 for a border frayed down to 0.1 mm")
-        SUBJECT(pattern);
+    float size PARAMETER(
+        parameter_unit_meter, 0.0F, 1000.0F, "Distance from one patch to the next across their direction, where they cover half the face. Fewer lie farther apart, 1.4 times at a share of 0.2")
+        USUAL(0.01F, 5.0F) SUBJECT(pattern) PER_PIECE;
+    float finest PARAMETER(parameter_unit_meter,
+        0.0F,
+        1000.0F,
+        "Distance from one bay of an outline to the next where it is finest, that between patches for round ones of one size and 0 for a border frayed down to 0.2 mm") SUBJECT(pattern);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the outline, 1 for smooth bays and 0.4 for a ragged border that breaks into islands") USUAL(0.4F, 1.0F) SUBJECT(relief);
     float border PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which a patch thins out at its edge, 0 for a sharp one") USUAL(0.0F, 0.05F) SUBJECT(pattern);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction patches run in") SUBJECT(pattern) PER_PIECE;
@@ -61,8 +67,16 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size stated for its patches, which then rise 3.3 sizes apart") = M_SQRT2_F;
-constexpr constant float patch_distance MEANING("Distance between neighboring patches of a noise over its wavelength") = 2.3F;
+MEANING("Distance from crest to crest of a noise over its wavelength, by the squared slope it states for itself") static constexpr auto rise_distance(const float steepness) -> float {
+    constexpr float begun = 2.5F;
+    const float square = math_tau * math_tau / steepness;
+    const float nearer = 0.5F * (begun + square / begun);
+    return 0.5F * (nearer + square / nearer);
+}
+
+constexpr constant float patch_distance MEANING("That distance for a noise that flows") = rise_distance(gradient_steepness);
+constexpr constant float facet_distance MEANING("That distance for one of facets") = rise_distance(facet_steepness);
+constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size of its patches, the mean width of those that cover a quarter of the face") = 4.0F / (1.2554F * patch_distance);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,12 +117,13 @@ inline auto material_roughness::volume(const Surface_location& at, const uint se
         const auto axes = lay_axes(oblique, 1.0F) * lay_axes(direction, stretch);
         const Surface_location place = axes * at;
         const float2 shares = metal::normalize(float2(ductility, 1.0F - ductility));
-        const auto noise = field_of([=](const auto octave) __attribute__((always_inline)) {
-            const Dual<decltype(octave)::variables> flat;
-            return (shares.x > 0.0F ? gradient_noise(seed)(octave) * shares.x : flat) + (shares.y > 0.0F ? facet_noise(seed)(octave) * shares.y : flat);
-        });
-        const float steepness = metal::dot(shares * shares, float2(gradient_steepness, facet_steepness));
-        const auto level = self_affine<shading_octaves_limit_count>(placed(place), place.tile(), wavelength * patch_wavelength, hurst, finest * patch_wavelength, 0.0F, steepness, noise).height;
+        const auto risen = [&](const auto noise, const float share, const float distance, const float steepness) __attribute__((always_inline)) -> Dual<3> {
+            const auto level = [&] {
+                return self_affine<shading_octaves_limit_count>(placed(place), place.tile(), wavelength / distance, hurst, finest / distance, 0.0F, steepness, noise).height * share;
+            };
+            return share > 0.0F ? level() : Dual<3>();
+        };
+        const Dual<3> level = risen(gradient_noise(seed), shares.x, patch_distance, gradient_steepness) + risen(facet_noise(seed), shares.y, facet_distance, facet_steepness);
         return skewed(level, skew).pulled_back(axes) * amplitude;
     };
     return active() ? drawn() : Dual<3>();
@@ -133,9 +148,9 @@ MEANING("Share of a face that ink or paint laid on it meets, missing hollows dee
 
 // --- [PATCHES]
 
-inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, finest); }
+inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size / patch_distance, hurst, seed, finest / patch_distance); }
 
-inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size, hurst)); }
+inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size / patch_distance, hurst)); }
 
 inline auto material_patches::operator()(const Surface_location& at, const Dual<2> lean) const -> Dual<2> { return share > 0.0F && size > 0.0F ? covered(level(at) + lean) : Dual<2>(); }
 

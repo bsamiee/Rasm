@@ -5,7 +5,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "glass_blocks", "size": [0.198, 0.198] },
-            { "stage": "material_glass", "base": "block_wall", "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000992, "wavelength": 0.05 } }] } },
+            { "stage": "material_glass", "base": "block_wall", "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000992, "wavelength": 0.164 } }] } },
             { "stage": "material_pointing", "base": "block_mortar", "mortar": { "matrix": { "body": { "color": [0.8, 0.8, 0.79] } } } }
         ]
     },

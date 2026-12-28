@@ -114,8 +114,8 @@
         "gypsum_hollow": { "base": "lime", "source": "studies/evidence/masonry/bonds.md, Joints: the face of an ordinary joint is hollow, tu-gerd", "mortar": "gypsum", "joint": "concave" }
     },
     "material_forming": {
-        "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
-        "chiseled": { "name": "chiseled", "pores": { "marks": { "base": "specks", "share": 0.01207, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 2, "seed": 5 } }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
+        "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.197, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
+        "chiseled": { "name": "chiseled", "pores": { "marks": { "base": "specks", "share": 0.01207, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 2, "seed": 5 } }, "swell": { "amplitude": 0.0007, "wavelength": 0.116, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
     },
     "material_clay": {
         "white_slip": { "name": "slip", "source": "Slip of quartz and frit. Color, pores and hardness are estimates", "body": { "matrix": { "body": { "color": [0.82, 0.8, 0.74], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 }, "porosity": 0.3 } } },
@@ -922,13 +922,13 @@
         },
         "honey": { "base": "clear", "source": "An iron glaze of lead", "glazes": [{ "glaze": "honey" }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
-        "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
+        "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.0697, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
         "old_glazed_headers": {
             "base": "glazed_headers",
             "source": "One end in fifteen never glazed, and a fifth of the glaze worn off the rest. Estimates",
-            "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }]
+            "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.0697, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }]
         },
-        "muaqqali": { "base": "glazed_headers", "source": "Letters in cobalt on a ground of plain brick", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": "cobalt_blue" }] },
+        "muaqqali": { "base": "glazed_headers", "source": "Letters in cobalt on a ground of plain brick", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.02, "size": 0.0465, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": "cobalt_blue" }] },
         "star_mosaic": {
             "base": "cut_mosaic",
             "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate",

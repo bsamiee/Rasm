@@ -268,7 +268,7 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
 
     const auto blistered = [&] {
         const float sheet = layup.laid(0U, stack).ply.thickness;
-        const auto domed = with<&material_layup::dry>(layup, with<&material_patches::border>(layup.dry, 0.25F * layup.dry.size));
+        const auto domed = with<&material_layup::dry>(layup, with<&material_patches::border>(layup.dry, 0.25F / patch_distance * layup.dry.size));
         return domed.missed(at, held.element, 0U, parting) * shape_coverage(level - sheet) * damp.blister;
     };
     const Dual<2> lifted = damp.blister > 0.0F && stack.count > 1U ? blistered() : Dual<2>();

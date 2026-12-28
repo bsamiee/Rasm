@@ -95,7 +95,7 @@ typedef struct SUBJECT(pattern) material_fracture_network {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fractures that opened");
     float aperture PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean opening of the oldest fractures");
     float aperture_spread PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of openings before the available space limits them");
-    float mismatch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance along a fracture below which its two walls run each its own way, 0 for walls that would fit together again")
+    float mismatch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from crest to crest below which the rises of its two walls are not the same, 0 for walls that would fit together again")
         USUAL(0.001F, 0.05F);
     float scaling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Exponent of opening against length, 0.5 for cracks held at their ends and 1 for free ones");
     float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Loss of opening in fractures lying across the set");
@@ -679,10 +679,10 @@ struct Filled {
     const auto across = metal::transpose(axes);
     const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return set.walls.volume(sample, branch(branch(set.seed, walls), uint(axis))); });
     const Dual<2> uneven_wall =
-        set.walls.wavelength > 0.0F ? rough<4U>(sample, patch_wavelength * set.walls.wavelength, set.walls.hurst, branch(branch(set.seed, walls), 3U)).pulled_back(step) : Dual<2>();
+        set.walls.wavelength > 0.0F ? rough<4U>(sample, set.walls.wavelength / patch_distance, set.walls.hurst, branch(branch(set.seed, walls), 3U)).pulled_back(step) : Dual<2>();
     const float unmatched = set.unmatched();
     const auto pinched = [&]() __attribute__((always_inline)) {
-        return unmatched * rough<4U>(sample, float3(patch_wavelength * metal::min(set.mismatch, set.walls.wavelength)), set.walls.hurst, branch(set.seed, mismatches)).pulled_back(step);
+        return unmatched * rough<4U>(sample, metal::min(set.mismatch, set.walls.wavelength) / patch_distance, set.walls.hurst, branch(set.seed, mismatches)).pulled_back(step);
     };
     const auto drawn_over = [&](const uint stream) __attribute__((always_inline)) { return rough<2U>(sample, float3(set.zone), brownian, branch(set.seed, stream)).pulled_back(step); };
     const auto bent = [&](const int axis) { return float3(int3(0, 1, 2) == axis) + float3(strayed[0].slope[axis], strayed[1].slope[axis], strayed[2].slope[axis]); };

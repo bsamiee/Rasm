@@ -25,7 +25,7 @@
         "blots": { "source": "That blot, level over 8 mm and gone at 14, the color of the sheet assumed. Spacing estimated", "base": "specks", "halo": [0.73, 0.53, 0.35], "rusting": 0.0, "browning": 1.0, "spacing": 0.03, "size": 0.014, "least": 0.4 }
     },
     "material_cockling": {
-        "damp": { "waves": { "amplitude": 0.0008, "wavelength": 0.04, "finest": 0.04, "hurst": 1.0, "ductility": 1.0, "stretch": 3.0 }, "fluting": 1.5, "reach": 0.04, "damp": 0.5 },
+        "damp": { "waves": { "amplitude": 0.0008, "wavelength": 0.131, "finest": 0.131, "hurst": 1.0, "ductility": 1.0, "stretch": 3.0 }, "fluting": 1.5, "reach": 0.04, "damp": 0.5 },
         "dried": { "base": "damp", "waves": { "amplitude": 0.0005 }, "damp": 0.0, "seed": 1 },
         "waterlogged": { "base": "damp", "waves": { "amplitude": 0.0014 }, "damp": 1.0, "fluting": 0.5, "seed": 2 }
     }

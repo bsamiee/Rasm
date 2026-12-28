@@ -376,7 +376,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
 
 [[gnu::always_inline]] inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
     const auto meshed = [&]() __attribute__((always_inline)) {
-        const float reach = 4.0F * net.ways.first[0].pitch;
+        const float reach = 13.0F * net.ways.first[0].pitch;
         const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
         const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
         const auto wire = with<&shading_surface_properties::anisotropy>(

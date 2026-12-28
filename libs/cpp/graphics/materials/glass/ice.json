@@ -13,7 +13,7 @@
             "seed": 2
         }
     },
-    "material_roughness": { "ice": { "amplitude": 0.00425, "wavelength": 0.2, "hurst": 0.8, "ductility": 0.45 } },
+    "material_roughness": { "ice": { "amplitude": 0.00425, "wavelength": 0.73, "hurst": 0.8, "ductility": 0.45 } },
     "material_solid": {
         "black_ice": {
             "matrix": "ice",
@@ -23,7 +23,7 @@
                 {
                     "cracks": {
                         "network": {
-                            "walls": { "amplitude": 0.0145, "wavelength": 0.5, "hurst": 0.8, "ductility": 0.35 },
+                            "walls": { "amplitude": 0.0145, "wavelength": 1.89, "hurst": 0.8, "ductility": 0.35 },
                             "attitude": { "strike": 0.4, "lean": 0.15 },
                             "spacing": 0.75,
                             "length": 0.8,
@@ -76,7 +76,7 @@
                     "contrast": 1.5
                 }
             ],
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000207, "wavelength": 0.15 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.3 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000207, "wavelength": 0.493 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.985 } }],
             "thickness": 0.8
         },
         "clear_ice": {
@@ -85,7 +85,7 @@
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "content": { "clouds": { "size": 0.05, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
             "inclusions": [{ "base": "bubbles", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00505 }, "[1]": { "opening": 0.000958 } } }, "volume": 0.002, "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.8 } }, "shallowest": 0.2, "deepest": 0.9 }],
             "clefts": [{ "base": "healed_crack", "cracks": { "network": { "attitude": { "strike": 0.7, "lean": 0.45 }, "spacing": 0.16, "length": 0.22, "depth": 0.12, "share": 0.3, "aperture": 0.0002 } }, "depth": 0.07, "air": 0.35, "hackle": 0.024, "contrast": 1.3 }],
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.09 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.12 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.296 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.394 } }],
             "thickness": 0.12
         },
         "cloudy_ice": {
@@ -96,20 +96,20 @@
             "clefts": [
                 {
                     "base": "healed_crack",
-                    "cracks": { "network": { "walls": { "amplitude": 0.00172, "wavelength": 0.05, "hurst": 0.8, "ductility": 0.5 }, "attitude": { "strike": 2.1, "lean": 0.6 }, "spacing": 0.035, "length": 0.03, "depth": 0.03, "turn": 0.8, "bend": 0.6, "aperture": 0.00015 } },
+                    "cracks": { "network": { "walls": { "amplitude": 0.00172, "wavelength": 0.179, "hurst": 0.8, "ductility": 0.5 }, "attitude": { "strike": 2.1, "lean": 0.6 }, "spacing": 0.035, "length": 0.03, "depth": 0.03, "turn": 0.8, "bend": 0.6, "aperture": 0.00015 } },
                     "depth": 0.014,
                     "air": 0.4,
                     "hackle": 0.0128
                 }
             ],
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.05 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.05 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.164 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.164 } }],
             "thickness": 0.04
         },
         "snow_ice": {
             "source": "Cyclic strengthening of lake ice, Svalbard blocks cut 1.2 by 0.7 by 0.5 m and viewed here from the long edge. Clouds and melt estimated",
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.05, "content": { "clouds": { "size": 0.05, "stretch": 5.0, "contrast": 1.4, "hurst": 0.6 } } },
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000496, "wavelength": 0.06 }, "roughness": 0.09 }, { "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.2 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.000496, "wavelength": 0.197 }, "roughness": 0.09 }, { "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.657 } }],
             "thickness": 0.7
         },
         "glacier_ice": {
@@ -129,7 +129,7 @@
             "clefts": [
                 {
                     "base": "healed_crack",
-                    "cracks": { "network": { "walls": { "amplitude": 0.00517, "wavelength": 0.3, "hurst": 0.8, "ductility": 0.5 }, "attitude": { "strike": 0.3, "lean": 0.5 }, "spacing": 0.35, "length": 0.6, "depth": 0.4, "bend": 0.3, "aperture": 0.0006, "aperture_spread": 0.8, "sheets": 2 } },
+                    "cracks": { "network": { "walls": { "amplitude": 0.00517, "wavelength": 1.07, "hurst": 0.8, "ductility": 0.5 }, "attitude": { "strike": 0.3, "lean": 0.5 }, "spacing": 0.35, "length": 0.6, "depth": 0.4, "bend": 0.3, "aperture": 0.0006, "aperture_spread": 0.8, "sheets": 2 } },
                     "depth": 0.16,
                     "air": 0.3,
                     "hackle": 0.064,
@@ -137,7 +137,7 @@
                     "groove": 0.0008
                 }
             ],
-            "faces": [{ "base": "scalloped" }, { "swell": { "base": "melt", "amplitude": 0.00413, "wavelength": 0.4 } }],
+            "faces": [{ "base": "scalloped" }, { "swell": { "base": "melt", "amplitude": 0.00413, "wavelength": 1.31 } }],
             "thickness": 1.6
         },
         "frazil_ice": {
@@ -152,19 +152,19 @@
                 },
                 { "base": "stones", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00158 }, "[1]": { "opening": 0.000227 } } }, "volume": 0.0006, "clustering": { "reach": [0.168, 0.168, 0.168], "contrast": 2.6 } }, "matter": { "color": [0.2, 0.16, 0.11] }, "shallowest": 0.02, "deepest": 0.4 }
             ],
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.14 }, "roughness": 0.22 }, { "swell": { "base": "melt", "amplitude": 0.00248, "wavelength": 0.2 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.46 }, "roughness": 0.22 }, { "swell": { "base": "melt", "amplitude": 0.00248, "wavelength": 0.657 } }],
             "thickness": 0.35
         },
         "rink_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.02, "content": { "clouds": { "size": 0.04, "stretch": 4.0, "contrast": 0.8, "hurst": 0.6 } } },
-            "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.25 }, "roughness": 0.07 }, {}],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.821 }, "roughness": 0.07 }, {}],
             "thickness": 0.032
         },
         "thawing_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.12, "content": { "clouds": { "size": 0.06, "stretch": 0.3, "contrast": 0.9, "hurst": 0.6 } } },
-            "faces": [{ "swell": { "base": "melt", "amplitude": 0.00124, "wavelength": 0.18 }, "roughness": 0.16 }, { "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.2 } }],
+            "faces": [{ "swell": { "base": "melt", "amplitude": 0.00124, "wavelength": 0.591 }, "roughness": 0.16 }, { "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.657 } }],
             "thickness": 0.25
         }
     },
@@ -256,5 +256,5 @@
             "source": "Skates about 3 mm wide, arXiv 1507.02896. Number and length of the cuts are chosen"
         }
     },
-    "material_liquid": { "refrozen": { "body": "ice", "level": -0.0001, "film": 0.00028, "waves": { "base": "wind_waves", "amplitude": 2.77e-5, "wavelength": 0.3 }, "roughness": 0.05, "seed": 12, "source": "Flood of 0.28 mm of water between games, arXiv 1507.02896. Level and waves are chosen" } }
+    "material_liquid": { "refrozen": { "body": "ice", "level": -0.0001, "film": 0.00028, "waves": { "base": "wind_waves", "amplitude": 2.77e-5, "wavelength": 0.985 }, "roughness": 0.05, "seed": 12, "source": "Flood of 0.28 mm of water between games, arXiv 1507.02896. Level and waves are chosen" } }
 }

@@ -17,7 +17,7 @@
                 "matrix": { "body": { "color": [0.548, 0.531, 0.503] } },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.35, "hurst": 0.5, "border": 0.04, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.813, "hurst": 0.5, "border": 0.04, "seed": 51 },
                         "knots": [
                             [0.0, -0.15],
                             [1.0, 0.225]
@@ -25,7 +25,7 @@
                         "blend": "linear"
                     }
                 },
-                "form": { "tears": { "share": 0.2, "size": 0.4, "hurst": 1.0, "border": 0.002 }, "depth": 0.0004 }
+                "form": { "tears": { "share": 0.2, "size": 0.929, "hurst": 1.0, "border": 0.002 }, "depth": 0.0004 }
             }
         ]
     },
@@ -40,7 +40,7 @@
                 "matrix": { "body": { "color": [0.392, 0.396, 0.4] }, "relief": 0.0012, "pitch": 0.03 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.35, "size": 0.6, "hurst": 0.5, "border": 0.1, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.35, "size": 1.39, "hurst": 0.5, "border": 0.1, "seed": 51 },
                         "knots": [
                             [0.0, -0.096],
                             [1.0, 0.179]
@@ -48,7 +48,7 @@
                         "blend": "linear"
                     }
                 },
-                "form": { "tears": { "share": 0.12, "size": 0.6, "hurst": 1.0, "border": 0.004 }, "depth": 0.002 }
+                "form": { "tears": { "share": 0.12, "size": 1.39, "hurst": 1.0, "border": 0.004 }, "depth": 0.002 }
             },
             {
                 "stage": "material_fractures",
@@ -138,7 +138,7 @@
                 "matrix": { "body": { "color": [0.203, 0.192, 0.173] }, "relief": 0.003, "pitch": 0.02 },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.4, "hurst": 0.5, "border": 0.08, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.929, "hurst": 0.5, "border": 0.08, "seed": 51 },
                         "knots": [
                             [0.0, -0.09],
                             [1.0, 0.19]
@@ -147,7 +147,7 @@
                     }
                 },
                 "air": { "volume": 0.025 },
-                "form": { "tears": { "share": 0.08, "size": 0.05, "stretch": 2.4 }, "depth": 0.004 }
+                "form": { "tears": { "share": 0.08, "size": 0.116, "stretch": 2.4 }, "depth": 0.004 }
             }
         ]
     },
@@ -163,7 +163,7 @@
                 "matrix": { "body": { "color": [0.474, 0.371, 0.294] } },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.16, "size": 0.16, "hurst": 0.5, "border": 0.04, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.16, "size": 0.372, "hurst": 0.5, "border": 0.04, "seed": 51 },
                         "knots": [
                             [0.0, -0.057],
                             [1.0, 0.298]
@@ -186,7 +186,7 @@
                 "matrix": { "body": { "color": [0.35, 0.326, 0.294] } },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.4, "hurst": 0.5, "border": 0.08, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.32, "size": 0.929, "hurst": 0.5, "border": 0.08, "seed": 51 },
                         "knots": [
                             [0.0, -0.096],
                             [1.0, 0.204]
@@ -213,7 +213,7 @@
                 "matrix": { "body": { "color": [0.089, 0.091, 0.085] } },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 1.1, "hurst": 0.5, "border": 0.2, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 2.55, "hurst": 0.5, "border": 0.2, "seed": 51 },
                         "knots": [
                             [0.0, -0.109],
                             [1.0, 0.164]
@@ -238,7 +238,7 @@
                 "matrix": { "body": { "color": [0.352, 0.272, 0.207] } },
                 "cement": {
                     "dryness": {
-                        "field": { "stage": "material_patches", "share": 0.4, "size": 0.8, "hurst": 0.5, "border": 0.2, "seed": 51 },
+                        "field": { "stage": "material_patches", "share": 0.4, "size": 1.86, "hurst": 0.5, "border": 0.2, "seed": 51 },
                         "knots": [
                             [0.0, -0.145],
                             [1.0, 0.218]

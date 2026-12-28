@@ -283,7 +283,7 @@
             "width": 0.5,
             "stages": [
                 { "stage": "material_units", "base": "sawn_ice", "size": [0.9, 0.2] },
-                { "stage": "material_solid", "base": "black_ice", "clefts": [{ "depth": 0.0 }, { "depth": 0.0 }], "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.05 }, "roughness": 0.12 }, {}], "thickness": 0.3 },
+                { "stage": "material_solid", "base": "black_ice", "clefts": [{ "depth": 0.0 }, { "depth": 0.0 }], "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.164 }, "roughness": 0.12 }, {}], "thickness": 0.3 },
                 { "stage": "material_ice_bubbles", "base": "methane", "growth": { "strike": 0.0, "lean": 0.0 } },
                 { "stage": "material_ice_bubbles", "base": "methane_beads", "growth": { "strike": 0.0, "lean": 0.0 } },
                 { "stage": "material_ice_candling", "base": "sawn_edge", "breadth": 0.03, "roughness": 0.125 }

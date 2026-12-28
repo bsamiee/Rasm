@@ -677,7 +677,7 @@
             "width": 0.5,
             "fields": { "edge": { "stage": "material_reading", "property": "edge_distance" } },
             "stages": [
-                { "stage": "material_panel", "base": "birch", "layup": { "waves": { "amplitude": 0.00016, "wavelength": 0.16, "finest": 0.05 } } },
+                { "stage": "material_panel", "base": "birch", "layup": { "waves": { "amplitude": 0.00016, "wavelength": 0.526, "finest": 0.164 } } },
                 {
                     "stage": "material_abrasion",
                     "base": "orbital_sanded",

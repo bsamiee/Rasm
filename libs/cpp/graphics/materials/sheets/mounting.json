@@ -1,13 +1,13 @@
 {
     "material_mounting": {
         "pasted": { "share": 1.0, "contact": { "following": 0.7 }, "returning": 1.0 },
-        "blistered": { "base": "pasted", "contact": { "air": [{ "share": 0.02, "size": 0.06, "hurst": 1.0, "border": 0.008, "seed": 1 }], "lift": 0.0004 }, "seed": 1 },
+        "blistered": { "base": "pasted", "contact": { "air": [{ "share": 0.02, "size": 0.139, "hurst": 1.0, "border": 0.008, "seed": 1 }], "lift": 0.0004 }, "seed": 1 },
         "lifted_edges": {
             "synonyms": ["peeling wallpaper", "lifting label", "loose veneer"],
             "source": "Glue that dried out from the edge of each piece inward. Distances and height estimated",
             "base": "pasted",
             "contact": {
-                "air": [{ "share": 0.04, "size": 0.05, "hurst": 1.0, "border": 0.006, "seed": 2 }],
+                "air": [{ "share": 0.04, "size": 0.116, "hurst": 1.0, "border": 0.006, "seed": 2 }],
                 "pressure": {
                     "field": { "stage": "material_edge" },
                     "knots": [

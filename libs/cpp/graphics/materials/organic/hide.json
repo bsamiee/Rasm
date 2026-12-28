@@ -251,7 +251,7 @@
         "handling": { "source": "Hands and cloth on the high grain. Depth and roughness estimated", "tool": { "share": 1.0, "removal": 6e-6, "bridging": 0.003 }, "roughness": 0.5 }
     },
     "material_abrasion": {
-        "scuffed": { "source": "Places on 6% of the face, estimated", "passes": ["scuff"], "load": { "field": { "stage": "material_patches", "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.006, "seed": 5 } }, "seed": 5 },
+        "scuffed": { "source": "Places on 6% of the face, estimated", "passes": ["scuff"], "load": { "field": { "stage": "material_patches", "share": 0.06, "size": 0.0697, "hurst": 0.5, "border": 0.006, "seed": 5 } }, "seed": 5 },
         "worn_folds": {
             "source": "The same rubbing where bending opened the skin and a twelfth of it elsewhere, estimated",
             "passes": ["scuff"],

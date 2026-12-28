@@ -30,7 +30,7 @@
             "synonyms": ["dried sand crumbs", "crusted fine sand"],
             "source": "Photogranulometry v1.0, doi 10.20383/103.01316: fine silty sand, 62 percent of its mass under 0.16 mm and 9 under 0.08, spread moist and dried. Crumbs of 2 to 10 mm and the breadth of the cracks between them are a choice",
             "stages": [
-                { "stage": "material_bed", "base": "sand", "fines": { "pitch": 0.0004, "relief": 4e-5, "seed": 91 }, "swell": { "amplitude": 0.0009, "wavelength": 0.03 }, "loose": 0.0 },
+                { "stage": "material_bed", "base": "sand", "fines": { "pitch": 0.0004, "relief": 4e-5, "seed": 91 }, "swell": { "amplitude": 0.0009, "wavelength": 0.0985 }, "loose": 0.0 },
                 { "stage": "material_shrinkage", "base": "crushed", "pattern": { "filling": { "open": 1.0 }, "chips": { "size": 0.0008, "gathering": 0.0004 } }, "depth": 0.003, "spacing": 0.017, "loss": 0.07 }
             ]
         },
@@ -175,7 +175,7 @@
             "width": 4.0,
             "synonyms": ["rutted lane", "cart track", "mended dirt road"],
             "source": "studies/evidence/masonry/ground.md [02]: cracks 2.9 h^(2/3) apart. Carts passed while water filled 0.92 of the pores, the clay dried 12 mm deep, a car broke the plates, and gravel was thrown into its lowest places",
-            "fields": { "mended": { "stage": "material_patches", "share": 0.35, "size": 1.6, "hurst": 0.8, "border": 0.04, "seed": 3 } },
+            "fields": { "mended": { "stage": "material_patches", "share": 0.35, "size": 3.72, "hurst": 0.8, "border": 0.04, "seed": 3 } },
             "stages": [
                 { "stage": "material_bed", "base": "ochre_clay" },
                 { "stage": "material_tracks", "base": "cart", "name": "carts", "wetness": 0.92, "strength": "clay" },
@@ -242,7 +242,7 @@
             "width": 2.0,
             "synonyms": ["old asphalt", "weathered road"],
             "source": "studies/evidence/masonry/ground.md [04]: weathered asphalt turns back 0.1 to 0.15 of the light where a new one does 0.05 to 0.1. Asphalt 02 of Poly Haven, CC0: hollows of 9.5 to 22 mm, three times as long as wide, 69 percent of them within 30 degrees of straight across the way driven and about 3 percent of the face. Their depth is a choice",
-            "fields": { "torn": { "stage": "material_patches", "share": 0.03, "size": 0.012, "finest": 0.004, "hurst": 0.8, "direction": 1.5708, "stretch": 3.0, "seed": 115 } },
+            "fields": { "torn": { "stage": "material_patches", "share": 0.03, "size": 0.0279, "finest": 0.00929, "hurst": 0.8, "direction": 1.5708, "stretch": 3.0, "seed": 115 } },
             "stages": [
                 {
                     "stage": "material_bed",
@@ -327,7 +327,7 @@
             "width": 3.0,
             "synonyms": ["potholes", "broken asphalt"],
             "source": "studies/evidence/masonry/ground.md [04]: moderate potholes are 25 to 50 mm deep and at least 150 mm wide",
-            "fields": { "holes": { "stage": "material_patches", "share": 0.04, "size": 0.9, "hurst": 0.8, "seed": 4 } },
+            "fields": { "holes": { "stage": "material_patches", "share": 0.04, "size": 2.09, "hurst": 0.8, "seed": 4 } },
             "stages": [
                 { "chain": "alligator_cracked_asphalt" },
                 {

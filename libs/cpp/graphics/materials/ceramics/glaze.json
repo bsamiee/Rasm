@@ -75,7 +75,7 @@
                 [150.0, 3.2]
             ],
             "maturity": 1573.0,
-            "pour": { "amplitude": 1.5e-5, "wavelength": 0.045, "hurst": 1.0, "ductility": 1.0 },
+            "pour": { "amplitude": 1.5e-5, "wavelength": 0.148, "hurst": 1.0, "ductility": 1.0 },
             "source": "Flow by the viscosity model of Giordano, Russell and Dingwell 2008, worked out for glaze 98LYT74 of Guan ware, https://doi.org/10.1557/mrs2001.16"
         },
         "celadon": {
@@ -168,7 +168,7 @@
             "spread": 15.0,
             "stray": 0.25,
             "maturity": 1223.0,
-            "pour": { "amplitude": 5e-5, "wavelength": 0.09 }
+            "pour": { "amplitude": 5e-5, "wavelength": 0.296 }
         },
         "cobalt_blue": {
             "base": "turquoise",

@@ -185,8 +185,8 @@
                             "stage": "material_ceramic_glazing",
                             "base": "old_glazed_headers",
                             "glazes": [
-                                { "pieces": { "kind": "glazed", "lot": "letters" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": { "base": "cobalt_blue", "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } },
-                                { "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": { "base": "brushed_turquoise", "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } }
+                                { "pieces": { "kind": "glazed", "lot": "letters" }, "bare": { "share": 0.02, "size": 0.0465, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": { "base": "cobalt_blue", "melt": { "pigments": { "dyes": { "cobalt": { "share": "cobalt" } } } } } },
+                                { "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.0697, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": { "base": "brushed_turquoise", "melt": { "pigments": { "dyes": { "copper": { "share": "copper" } } } } } }
                             ]
                         },
                         { "chain": "lost_pieces", "fields": { "among": "ends", "lost": "lost", "gypsum": "gypsum" } },

@@ -6,7 +6,7 @@
     "material_snow": {
         "fresh": {
             "snow": { "body": { "color": [1.0, 1.0, 1.0], "roughness": 0.8, "ior": 1.31, "hardness": 0.01 }, "pitch": 0.004, "relief": 0.0004, "hurst": 0.69, "porosity": 0.88, "seed": 1 },
-            "swell": { "amplitude": 0.00674, "wavelength": 0.9, "hurst": 0.85, "ductility": 1.0 },
+            "swell": { "amplitude": 0.00674, "wavelength": 2.96, "hurst": 0.85, "ductility": 1.0 },
             "ice": "ice",
             "density": [
                 [0, 0.12],
@@ -49,7 +49,7 @@
             "age": 0.02,
             "fall": 0.09,
             "snow": { "pitch": 0.008, "relief": 0.0008, "moisture": 0.06, "mottle": 0.25, "patch": 0.16, "body": { "roughness": 0.55 } },
-            "swell": { "amplitude": 0.00578, "wavelength": 0.4 },
+            "swell": { "amplitude": 0.00578, "wavelength": 1.31 },
             "radius": 0.00065,
             "dirt": [1.5, 1.5, 1.6],
             "synonyms": ["wet snow", "slushy snow"],
@@ -59,7 +59,7 @@
             "base": "melting",
             "fall": 0.02,
             "snow": { "pitch": 0.012, "relief": 0.0015, "moisture": 0.51, "mottle": 0.3, "patch": 0.08, "body": { "roughness": 0.2 } },
-            "swell": { "amplitude": 0.003, "wavelength": 0.25 },
+            "swell": { "amplitude": 0.003, "wavelength": 0.821 },
             "density": 0.35,
             "radius": 0.000375,
             "leveling": 0.95,
@@ -143,7 +143,7 @@
             "synonyms": ["wind carved snow"],
             "source": "studies/evidence/masonry/ground.md [05]: ridges 140 to 400 mm high in old, hard snow. The depth of the snow is a choice",
             "stages": [
-                { "stage": "material_snow", "base": "drifted", "fall": 0.6, "snow": { "pitch": 0.02, "relief": 0.0012 }, "swell": { "amplitude": 0.0241, "wavelength": 1.6 }, "density": 0.4, "drifting": 0.0 },
+                { "stage": "material_snow", "base": "drifted", "fall": 0.6, "snow": { "pitch": 0.02, "relief": 0.0012 }, "swell": { "amplitude": 0.0241, "wavelength": 5.26 }, "density": 0.4, "drifting": 0.0 },
                 { "stage": "material_crests", "base": "sastrugi" }
             ]
         },
@@ -187,7 +187,7 @@
                 {
                     "stage": "material_fractures",
                     "network": {
-                        "walls": { "amplitude": 0.00417, "wavelength": 0.12, "hurst": 0.7, "ductility": 0.2 },
+                        "walls": { "amplitude": 0.00417, "wavelength": 0.47, "hurst": 0.7, "ductility": 0.2 },
                         "spacing": 0.32,
                         "length": 0.32,
                         "depth": 0.02,

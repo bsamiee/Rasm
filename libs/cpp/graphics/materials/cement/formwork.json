@@ -11,7 +11,7 @@
             "bleed": 0.35,
             "seam": 0.004,
             "folded": 0.07,
-            "folds": { "amplitude": 0.0007, "wavelength": 0.016, "finest": 0.004, "hurst": 1.0, "ductility": 1.0, "stretch": 7.0 },
+            "folds": { "amplitude": 0.0007, "wavelength": 0.0526, "finest": 0.0131, "hurst": 1.0, "ductility": 1.0, "stretch": 7.0 },
             "seed": 6
         }
     },
@@ -135,7 +135,7 @@
             "leak": 0.22,
             "leakage": 0.01,
             "washout": 0.0016,
-            "tears": { "share": 0.01, "size": 0.015, "hurst": 0.69, "border": 0.004, "stretch": 6.0, "seed": 71 },
+            "tears": { "share": 0.01, "size": 0.0348, "hurst": 0.69, "border": 0.004, "stretch": 6.0, "seed": 71 },
             "depth": 0.0014,
             "prying": 1.4,
             "seed": 4
@@ -151,12 +151,12 @@
             "leak": 0.3,
             "leakage": 0.006,
             "washout": 0.003,
-            "tears": { "share": 0.18, "size": 0.025, "hurst": 0.6, "border": 0.008 },
+            "tears": { "share": 0.18, "size": 0.0581, "hurst": 0.6, "border": 0.008 },
             "depth": 0.0032,
             "prying": 2.4,
             "seed": 24
         },
-        "splintered_oak": { "base": "sawn_boards", "source": "Oak never oiled, its tannin and splinters left behind. Estimates", "thirst": 0.2, "stain": 0.3, "fibers": { "field": { "stage": "material_patches", "share": 0.05, "size": 0.0025, "hurst": 0.6, "stretch": 24.0, "seed": 72 } }, "tears": { "share": 0.03 } },
+        "splintered_oak": { "base": "sawn_boards", "source": "Oak never oiled, its tannin and splinters left behind. Estimates", "thirst": 0.2, "stain": 0.3, "fibers": { "field": { "stage": "material_patches", "share": 0.05, "size": 0.00581, "hurst": 0.6, "stretch": 24.0, "seed": 72 } }, "tears": { "share": 0.03 } },
         "cloth": { "source": "A lining that lets water and air out leaves a skin of less water. How much is an estimate", "transfer": 1.0, "uses": 1.0, "thirst": 0.4, "variety": 0.3, "seed": 31 }
     }
 }

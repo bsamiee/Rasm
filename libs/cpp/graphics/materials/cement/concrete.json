@@ -51,7 +51,7 @@
             "water": 0.5,
             "hydration": 0.8,
             "dryness": {
-                "field": { "stage": "material_patches", "share": 0.4, "size": 0.7, "hurst": 0.5, "border": 0.12, "stretch": 1.4, "direction": 1.5708, "seed": 51 },
+                "field": { "stage": "material_patches", "share": 0.4, "size": 1.63, "hurst": 0.5, "border": 0.12, "stretch": 1.4, "direction": 1.5708, "seed": 51 },
                 "knots": [
                     [0.0, -0.04],
                     [1.0, 0.06]
@@ -65,7 +65,7 @@
             "water": 0.62,
             "hydration": 0.68,
             "dryness": {
-                "field": { "stage": "material_patches", "share": 0.3, "size": 0.4, "hurst": 0.45, "border": 0.06, "seed": 52 },
+                "field": { "stage": "material_patches", "share": 0.3, "size": 0.929, "hurst": 0.45, "border": 0.06, "seed": 52 },
                 "knots": [
                     [0.0, 0.06],
                     [1.0, -0.3]
@@ -207,7 +207,7 @@
             "aggregate": { "packing": { "rolled": { "content": 0.5 } } },
             "exposure": {
                 "recess": {
-                    "field": { "stage": "material_patches", "share": 0.1, "size": 0.45, "hurst": 0.45, "border": 0.03, "stretch": 2.5, "seed": 91 },
+                    "field": { "stage": "material_patches", "share": 0.1, "size": 1.05, "hurst": 0.45, "border": 0.03, "stretch": 2.5, "seed": 91 },
                     "knots": [
                         [0.0, 0.0],
                         [1.0, 0.02]
@@ -366,7 +366,7 @@
             "width": 2.0,
             "fields": {
                 "layer": { "stage": "field_ramp", "past": "repeated", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.5, 0.0] },
-                "loose": { "stage": "material_patches", "share": 0.5, "size": 0.12, "hurst": 0.4, "border": 0.04, "seed": 95 },
+                "loose": { "stage": "material_patches", "share": 0.5, "size": 0.279, "hurst": 0.4, "border": 0.04, "seed": 95 },
                 "lean": { "stage": "field_combination", "operation": "product", "first": "loose", "other": 0.14, "share": 1.0 },
                 "foot": { "stage": "field_combination", "operation": "sum", "first": "layer", "second": "lean", "share": 1.0 },
                 "trunk": { "stage": "material_edge" }
@@ -450,7 +450,7 @@
             "stages": [
                 { "stage": "material_units", "base": "fin_form" },
                 { "stage": "material_concrete", "base": "poured", "form": { "base": "steel", "uses": 30.0, "variety": 0.4 }, "air": { "volume": 0.003 } },
-                { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.003, "wavelength": 0.045 }, "depth": 0.009 }
+                { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.003, "wavelength": 0.178 }, "depth": 0.009 }
             ]
         },
         "weathered_board_formed_wall": {
@@ -460,7 +460,7 @@
             "fields": {
                 "down": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
                 "open": { "stage": "material_reading", "property": "wear" },
-                "reached": { "stage": "material_patches", "share": 0.35, "size": 0.9, "hurst": 0.9, "border": 0.03, "seed": 93 },
+                "reached": { "stage": "material_patches", "share": 0.35, "size": 2.09, "hurst": 0.9, "border": 0.03, "seed": 93 },
                 "patched": { "stage": "field_combination", "operation": "product", "first": "open", "second": "reached", "share": 1.0 }
             },
             "stages": [
@@ -494,7 +494,7 @@
                             ],
                             "blend": "linear"
                         },
-                        "size": 0.12,
+                        "size": 0.279,
                         "hurst": 0.6,
                         "border": 0.02,
                         "seed": 94

@@ -49,7 +49,7 @@
         "reference": "Mossy Rock_Poly Haven",
         "formed": [
             { "stage": "material_granite", "base": "basalt", "phases": { "plagioclase": { "mineral": { "body": { "color": [0.238, 0.238, 0.224] } } }, "groundmass": { "mineral": { "body": { "color": [0.102, 0.102, 0.096] } } } } },
-            { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.029, "wavelength": 1.4 } },
+            { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.029, "wavelength": 5.55 } },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "joints" },
             { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 } } } }

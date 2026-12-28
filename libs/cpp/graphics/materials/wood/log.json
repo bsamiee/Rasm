@@ -725,16 +725,16 @@
         "ambrosia_beetle": { "dust": [0.03, 0.022, 0.016], "diameter": 0.0011, "spread": 0.2, "spacing": 0.045, "run": 0.2, "packed": 0.2, "crossing": 0.8 }
     },
     "material_log_stain": {
-        "mineral_streak": { "color": [0.13, 0.12, 0.075], "border": [0.13, 0.12, 0.075], "places": { "share": 0.05, "size": 0.006, "hurst": 1.0, "border": 0.0013, "stretch": 30.0 }, "strength": 0.55, "radial": 1.0 },
+        "mineral_streak": { "color": [0.13, 0.12, 0.075], "border": [0.13, 0.12, 0.075], "places": { "share": 0.05, "size": 0.0139, "hurst": 1.0, "border": 0.0013, "stretch": 30.0 }, "strength": 0.55, "radial": 1.0 },
         "blue_stain": {
             "source": "Mean of a stained face of Pinus sylvestris over the clear one: drewno-wood.pl 208267, table 2",
             "color": [0.307, 0.356, 0.295],
             "border": [0.307, 0.356, 0.295],
-            "places": { "share": 0.55, "size": 0.03, "hurst": 0.86, "border": 0.025, "stretch": 12.0 },
+            "places": { "share": 0.55, "size": 0.0697, "hurst": 0.86, "border": 0.025, "stretch": 12.0 },
             "strength": 0.6,
             "radial": 5.0,
             "sapwood": 1.0
         },
-        "spalted": { "source": "Line: Morris and others 2021, treesearch 62076", "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.035, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0002 }
+        "spalted": { "source": "Line: Morris and others 2021, treesearch 62076", "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "places": { "share": 0.45, "size": 0.0813, "hurst": 1.0, "border": 0.0031, "stretch": 3.0 }, "strength": 0.55, "radial": 1.0, "line": 0.0002 }
     }
 }

@@ -29,7 +29,7 @@
             }
         ]
     },
-    { "name": "ambientcg-paper-001", "reference": "Paper 001_ambientCG#approximated", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.0011 } }] },
+    { "name": "ambientcg-paper-001", "reference": "Paper 001_ambientCG#approximated", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.00361 } }] },
     {
         "name": "lokta",
         "reference": "Raw Nepalese Lokta Paper_10072_Poliigon",

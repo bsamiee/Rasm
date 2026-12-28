@@ -469,7 +469,7 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
         constexpr float beside = 2.0F;
         const float width = 0.5F * (furrows.spacing > 0.0F ? furrows.spacing : thick.value);
         const Dual<2> gone = trunk.since(thick, stray, radius) * safe_div(1.0F, changing, 1.0F / FLT_EPSILON) + (split ? crack.influence(0.5F * width) * beside : Dual<2>());
-        const material_patches shed{.share = 0.5F, .size = width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
+        const material_patches shed{.share = 0.5F, .size = patch_distance * width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
         return metal::abs(gone.value) < settled ? shed(grown, gone) * sound : gone.value > 0.0F ? sound : Dual<2>();
     };
     const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change prior) -> Change {

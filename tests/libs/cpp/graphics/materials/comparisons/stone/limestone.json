@@ -59,7 +59,7 @@
                 "minerals": { "quartz": { "body": { "color": [0.16, 0.13, 0.1] } }, "iron": { "body": { "color": [0.085, 0.066, 0.052] } }, "clay": { "body": { "color": [0.06, 0.05, 0.045] } }, "feldspar": { "body": { "color": [0.27, 0.24, 0.21] } } },
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18], "grain": { "relief": 0.0006 } } },
                 "layering": { "foreset": 0, "beds": { "thickness": 0.05 }, "laminae": { "thickness": 0.008 } },
-                "splitting": { "walls": { "amplitude": 0.012, "wavelength": 0.3, "hurst": 0.7 }, "riser": 0.35 },
+                "splitting": { "walls": { "amplitude": 0.012, "wavelength": 1.19, "hurst": 0.7 }, "riser": 0.35 },
                 "recession": 0.022
             }
         ]

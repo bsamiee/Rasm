@@ -1,21 +1,21 @@
 {
     "material_roughness": { "melt": { "hurst": 2.0, "ductility": 1.0, "direction": 1.5708 } },
     "material_face": {
-        "poured": { "swell": { "base": "melt", "amplitude": 0.000289, "wavelength": 0.045 }, "roughness": 0.3 },
-        "buffed": { "swell": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.03 }, "roughness": 0.12 },
-        "floated": { "swell": { "base": "melt", "amplitude": 3.31e-7, "wavelength": 0.06, "stretch": 6 } },
-        "rolled": { "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03, "stretch": 2 } },
-        "reeded": { "source": "Ribs 12 mm wide and 0.7 mm deep, as one maker rolls half-inch reeded glass (hhglass.com, Narrow Reeded)", "figures": [{ "pitch": [0.012, 0.0], "depth": 0.0007, "rounding": 0.1, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
-        "fluted": { "source": "Estimated", "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
-        "hammered": { "figures": [{ "pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35 }], "swell": { "base": "melt", "amplitude": 1.65e-5, "wavelength": 0.03 } },
+        "poured": { "swell": { "base": "melt", "amplitude": 0.000289, "wavelength": 0.148 }, "roughness": 0.3 },
+        "buffed": { "swell": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.0985 }, "roughness": 0.12 },
+        "floated": { "swell": { "base": "melt", "amplitude": 3.31e-7, "wavelength": 0.197, "stretch": 6 } },
+        "rolled": { "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.0985, "stretch": 2 } },
+        "reeded": { "source": "Ribs 12 mm wide and 0.7 mm deep, as one maker rolls half-inch reeded glass (hhglass.com, Narrow Reeded)", "figures": [{ "pitch": [0.012, 0.0], "depth": 0.0007, "rounding": 0.1, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.0985 } },
+        "fluted": { "source": "Estimated", "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.0985 } },
+        "hammered": { "figures": [{ "pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35 }], "swell": { "base": "melt", "amplitude": 1.65e-5, "wavelength": 0.0985 } },
         "rain": {
             "figures": [
                 { "pitch": [0.0042, 0.024], "depth": 0.00042, "stagger": 0.5, "rounding": 0.45, "scatter": 0.95, "spread": 0.5 },
                 { "pitch": [0.0021, 0.0036], "depth": 6e-5, "rounding": 0.6, "scatter": 1.0, "spread": 0.8 }
             ],
-            "swell": { "base": "melt", "amplitude": 2.07e-5, "wavelength": 0.03 }
+            "swell": { "base": "melt", "amplitude": 2.07e-5, "wavelength": 0.0985 }
         },
-        "wavy": { "swell": { "base": "melt", "amplitude": 9.1e-5, "wavelength": 0.024, "stretch": 1.6 } },
+        "wavy": { "swell": { "base": "melt", "amplitude": 9.1e-5, "wavelength": 0.0788, "stretch": 1.6 } },
         "acid_etched": {
             "figures": [
                 { "pitch": [4e-5, 4e-5], "depth": -2.2e-6, "rounding": 0.2, "scatter": 1.0, "spread": 0.4 },
@@ -35,14 +35,14 @@
                 { "pitch": [0.03, 0.045], "depth": -0.0009, "rounding": 0.6, "scatter": 1.0, "spread": 0.8 },
                 { "pitch": [0.004, 0.0055], "depth": -6e-5, "rounding": 0.6, "scatter": 1.0, "spread": 0.9 }
             ],
-            "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.07 }
+            "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.23 }
         },
         "scalloped": {
             "figures": [
                 { "pitch": [0.16, 0.13], "depth": -0.022, "rounding": 0.12, "scatter": 0.8, "spread": 0.35 },
                 { "pitch": [0.011, 0.011], "depth": -0.00025, "rounding": 0.4, "scatter": 1.0, "spread": 0.8 }
             ],
-            "swell": { "base": "melt", "amplitude": 0.00827, "wavelength": 0.7 },
+            "swell": { "base": "melt", "amplitude": 0.00827, "wavelength": 2.3 },
             "roughness": 0.09
         }
     },
@@ -101,7 +101,7 @@
     "material_clefts": {
         "quenched": {
             "cracks": {
-                "network": { "walls": { "amplitude": 0.000841, "wavelength": 0.03, "hurst": 0.8, "ductility": 0.4 }, "spacing": 0.05, "length": 0.05, "depth": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "finest": 0.0066, "division": 0.85 }
+                "network": { "walls": { "amplitude": 0.000841, "wavelength": 0.112, "hurst": 0.8, "ductility": 0.4 }, "spacing": 0.05, "length": 0.05, "depth": 0.03, "turn": 0.7, "spread": 0.8, "bend": 0.5, "share": 1.0, "aperture": 0.0004, "aperture_spread": 0.5, "scaling": 0.7, "finest": 0.0066, "division": 0.85 }
             },
             "depth": 0.0045,
             "air": 0.35,
@@ -172,7 +172,7 @@
             "faces": ["buffed", "buffed"],
             "thickness": 0.012
         },
-        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.012, "stretch": 1.6 }, "thickness": 0.022 },
+        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.0394, "stretch": 1.6 }, "thickness": 0.022 },
         "jade": {
             "synonyms": ["nephrite", "jadeite"],
             "matrix": { "absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62 },
@@ -240,7 +240,7 @@
             "clefts": [
                 {
                     "base": "healed_crack",
-                    "cracks": { "network": { "walls": { "amplitude": 0.00177, "wavelength": 0.05, "hurst": 0.8, "ductility": 0.6 }, "attitude": { "strike": 0.4, "lean": 0.7 }, "spacing": 0.07, "length": 0.12, "depth": 0.05, "share": 0.16, "aperture": 0.0001, "aperture_spread": 0.7, "sheets": 2 } },
+                    "cracks": { "network": { "walls": { "amplitude": 0.00177, "wavelength": 0.173, "hurst": 0.8, "ductility": 0.6 }, "attitude": { "strike": 0.4, "lean": 0.7 }, "spacing": 0.07, "length": 0.12, "depth": 0.05, "share": 0.16, "aperture": 0.0001, "aperture_spread": 0.7, "sheets": 2 } },
                     "depth": 0.003,
                     "air": 0.12,
                     "hackle": 0.008

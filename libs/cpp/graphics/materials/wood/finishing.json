@@ -54,7 +54,7 @@
         "alligator": {
             "source": "Charcoal 2.7 to 4.4 mm deep on spruce burnt in a chimney of three boards: Polymers 13(10) 1662 2021. As much browned wood under it or more: Materials 15(11) 3951 2022",
             "cracks": {
-                "walls": { "amplitude": 0.000461, "wavelength": 0.012, "hurst": 0.8 },
+                "walls": { "amplitude": 0.000461, "wavelength": 0.0477, "hurst": 0.8 },
                 "spacing": 0.075,
                 "length": 0.09,
                 "turn": 0.12,
@@ -107,7 +107,7 @@
     "material_fracture_network": {
         "drying_checks": {
             "source": "Splits along the grain that end inside the wood, each generation finer than the one before and filling the wood between: side of a log of 1806 at the Hermitage, Tennessee, seen in 1999, HABS TN-52-B-2, one of 7 mm along its whole length and lesser ones of 2 to 3 mm, 12 to 27 mm apart and 0.1 to 0.5 m long. Stray and taper estimated",
-            "walls": { "amplitude": 0.0015, "wavelength": 0.12, "hurst": 0.8 },
+            "walls": { "amplitude": 0.0015, "wavelength": 0.477, "hurst": 0.8 },
             "spacing": 0.1,
             "length": 1.5,
             "depth": 0.03,
@@ -125,7 +125,7 @@
         },
         "end_blocks": {
             "source": "End of a log of the same cabin, broken into rounded blocks of 8 to 15 mm. Width and depth of the cracks estimated",
-            "walls": { "amplitude": 0.0004, "wavelength": 0.012, "hurst": 0.8 },
+            "walls": { "amplitude": 0.0004, "wavelength": 0.0477, "hurst": 0.8 },
             "spacing": 0.024,
             "length": 0.024,
             "depth": 0.012,

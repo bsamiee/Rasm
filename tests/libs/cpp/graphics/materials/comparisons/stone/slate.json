@@ -10,7 +10,7 @@
                 "base": "slate",
                 "minerals": { "mica": { "body": { "color": [0.045, 0.044, 0.046] } }, "graphite": { "body": { "color": [0.026, 0.028, 0.034] } }, "iron": { "body": { "color": [0.17, 0.09, 0.035] } }, "quartz": { "body": { "color": [0.085, 0.08, 0.075] } } },
                 "layering": { "laminae": { "thickness": 0.004 } },
-                "splitting": { "walls": { "amplitude": 0.004502, "wavelength": 0.5 }, "riser": 0.03 },
+                "splitting": { "walls": { "amplitude": 0.004502, "wavelength": 1.97 }, "riser": 0.03 },
                 "veins": { "healed": { "spacing": 0.45, "width": 0.006 } }
             },
             { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.5, 0.5, 0.46] }, "aged": { "color": [0.27, 0.19, 0.1] } }, "fronts": { "sites": { "spacing": 0.16 } } } },
@@ -21,7 +21,7 @@
         "name": "cleft-wall",
         "reference": "Cleft Slate Stone Wall_12649_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_rock", "base": "slate", "slabs": { "turn": -0.95 }, "mottle": { "size": 0.09 }, "layering": { "laminae": { "thickness": 0.0025 } }, "splitting": { "walls": { "amplitude": 0.002626, "wavelength": 0.5 } }, "veins": { "healed": { "spacing": 0.9, "width": 0.004 } } }]
+        "formed": [{ "stage": "material_rock", "base": "slate", "slabs": { "turn": -0.95 }, "mottle": { "size": 0.09 }, "layering": { "laminae": { "thickness": 0.0025 } }, "splitting": { "walls": { "amplitude": 0.002626, "wavelength": 1.97 } }, "veins": { "healed": { "spacing": 0.9, "width": 0.004 } } }]
     },
     {
         "name": "cleft-tile-ochre",

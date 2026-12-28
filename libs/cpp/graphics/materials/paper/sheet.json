@@ -94,7 +94,7 @@
             "source": "Grade of copy paper. Brightener estimated from the CIE whiteness of 161 of Soporset Premium Offset (2018). Relief fitted to a mean height of 2.3 um over 50 mm once calendered (Nanovea, paper surface finish)",
             "pulp": "bleached",
             "mold": "forming_wire",
-            "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.0004 },
+            "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.00131 },
             "sizing": 0.4,
             "roughness": 0.6,
             "diffuse_roughness": 0.4,
@@ -105,7 +105,7 @@
             "pulp": "mechanical",
             "mold": "forming_wire",
             "inclusions": [{ "name": "shives", "base": "shives", "strands": { "base": "shive", "length": 0.0009, "width": 0.00012, "density": 0.004 } }],
-            "tooth": { "base": "felted", "amplitude": 3.6e-6, "wavelength": 0.0005 },
+            "tooth": { "base": "felted", "amplitude": 3.6e-6, "wavelength": 0.00164 },
             "sizing": 0.05,
             "roughness": 0.78,
             "diffuse_roughness": 0.6,
@@ -115,7 +115,7 @@
             "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Color and ribs estimated. Longest distance of the tooth that of laid_lines in shading/fields/paper.json",
             "pulp": "rag",
             "mold": "antique_laid",
-            "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0024 },
+            "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.00788 },
             "sizing": 0.5,
             "roughness": 0.7,
             "diffuse_roughness": 0.6,
@@ -125,14 +125,14 @@
         "watercolor": {
             "source": "300 g/m2 cotton. Tooth within what caliper against weight leaves for it, 45 to 100 um for both faces (Hahnemuhle and Arches data sheets, ISO 534)",
             "pulp": "cotton",
-            "tooth": { "base": "felted", "amplitude": 1.5e-5, "wavelength": 0.0016, "finest": 0.0004, "skew": -0.4 },
+            "tooth": { "base": "felted", "amplitude": 1.5e-5, "wavelength": 0.00526, "finest": 0.00131, "skew": -0.4 },
             "sizing": 0.8,
             "roughness": 0.8,
             "diffuse_roughness": 0.7,
             "seed": 2
         },
-        "kraft": { "source": "Absorption near 14 m2/kg in green, as published for unbleached kraft. The rest estimated", "pulp": "unbleached_kraft", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.0005 }, "sizing": 0.5, "roughness": 0.55, "diffuse_roughness": 0.5, "seed": 3 },
-        "tissue": { "source": "Scattering in the published range of bleached chemical pulp. Weight and density estimated", "pulp": "thin_bleached", "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0006 }, "roughness": 0.7, "diffuse_roughness": 0.6, "seed": 4 },
+        "kraft": { "source": "Absorption near 14 m2/kg in green, as published for unbleached kraft. The rest estimated", "pulp": "unbleached_kraft", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.00164 }, "sizing": 0.5, "roughness": 0.55, "diffuse_roughness": 0.5, "seed": 3 },
+        "tissue": { "source": "Scattering in the published range of bleached chemical pulp. Weight and density estimated", "pulp": "thin_bleached", "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.00197 }, "roughness": 0.7, "diffuse_roughness": 0.6, "seed": 4 },
         "creped_tissue": {
             "synonyms": ["toilet paper", "facial tissue"],
             "source": "Waves of 0.2 to 0.33 mm across the machine direction (diva2:659283 and doi.org/10.1016/j.ijsolstr.2019.01.022). Height estimated",
@@ -140,14 +140,14 @@
             "tooth": { "amplitude": 2.8e-5, "wavelength": 0.0003, "finest": 0.0002, "hurst": 1.0, "direction": 1.5708, "stretch": 5.0 },
             "seed": 14
         },
-        "tracing": { "source": "90 g/m2 at 78 um and opacity 25 to 40 % (PITA test guide), fitted at 30 %. Color assumed", "pulp": "greaseproof", "tooth": { "base": "felted", "amplitude": 1.5e-6, "wavelength": 0.0006 }, "sizing": 0.9, "roughness": 0.38, "diffuse_roughness": 0.1, "seed": 5 },
+        "tracing": { "source": "90 g/m2 at 78 um and opacity 25 to 40 % (PITA test guide), fitted at 30 %. Color assumed", "pulp": "greaseproof", "tooth": { "base": "felted", "amplitude": 1.5e-6, "wavelength": 0.00197 }, "sizing": 0.9, "roughness": 0.38, "diffuse_roughness": 0.1, "seed": 5 },
         "glassine": { "source": "40 g/m2 at 27 to 36 um, a maker's listing. Pulp that of tracing paper, estimated", "base": "tracing", "pulp": "glassine", "tooth": { "amplitude": 6e-7 }, "roughness": 0.25, "seed": 15 },
-        "bible": { "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed", "pulp": "bible_stock", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.0004 }, "sizing": 0.5, "roughness": 0.5, "diffuse_roughness": 0.35, "seed": 6 },
-        "blotting": { "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering that of bleached chemical pulp", "pulp": "soft_cotton", "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.001 }, "roughness": 0.95, "diffuse_roughness": 0.9, "seed": 7 },
-        "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 }, "roughness": 0.7, "diffuse_roughness": 0.5, "seed": 8 },
-        "gampi": { "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2", "pulp": "gampi", "mold": "fine_bamboo_screen", "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.001 }, "sizing": 0.3, "roughness": 0.4, "diffuse_roughness": 0.2, "seed": 9 },
-        "parchment": { "source": "Between tracing paper and unfilled chemical pulp, estimated", "pulp": "vegetable_parchment", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.002 }, "sizing": 0.95, "roughness": 0.45, "diffuse_roughness": 0.2, "seed": 10 },
-        "coating_base": { "source": "Weight and scattering of the base estimated", "pulp": "coating_base", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 2.5e-6, "wavelength": 0.0004 }, "sizing": 0.6, "roughness": 0.6, "diffuse_roughness": 0.2, "seed": 11 },
+        "bible": { "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed", "pulp": "bible_stock", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.00131 }, "sizing": 0.5, "roughness": 0.5, "diffuse_roughness": 0.35, "seed": 6 },
+        "blotting": { "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering that of bleached chemical pulp", "pulp": "soft_cotton", "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.00328 }, "roughness": 0.95, "diffuse_roughness": 0.9, "seed": 7 },
+        "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.00657 }, "roughness": 0.7, "diffuse_roughness": 0.5, "seed": 8 },
+        "gampi": { "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2", "pulp": "gampi", "mold": "fine_bamboo_screen", "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.00328 }, "sizing": 0.3, "roughness": 0.4, "diffuse_roughness": 0.2, "seed": 9 },
+        "parchment": { "source": "Between tracing paper and unfilled chemical pulp, estimated", "pulp": "vegetable_parchment", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.00657 }, "sizing": 0.95, "roughness": 0.45, "diffuse_roughness": 0.2, "seed": 10 },
+        "coating_base": { "source": "Weight and scattering of the base estimated", "pulp": "coating_base", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 2.5e-6, "wavelength": 0.00131 }, "sizing": 0.6, "roughness": 0.6, "diffuse_roughness": 0.2, "seed": 11 },
         "flecked": {
             "source": "Hand mold sheet with petals and silk, estimated",
             "pulp": "thick_rag",
@@ -156,13 +156,13 @@
                 { "name": "red", "base": "red_silk" },
                 { "name": "blue", "base": "blue_silk" }
             ],
-            "tooth": { "base": "felted", "amplitude": 1.8e-5, "wavelength": 0.0014 },
+            "tooth": { "base": "felted", "amplitude": 1.8e-5, "wavelength": 0.0046 },
             "sizing": 0.4,
             "roughness": 0.8,
             "diffuse_roughness": 0.7,
             "seed": 12
         },
-        "gray_board": { "source": "Nominal 1250 g/m2 at 2 mm of binder's gray board. Scattering, color and formation estimated", "pulp": "recycled_board", "tooth": { "base": "felted", "amplitude": 1.4e-5, "wavelength": 0.0012 }, "sizing": 0.3, "roughness": 0.85, "diffuse_roughness": 0.8, "seed": 13 }
+        "gray_board": { "source": "Nominal 1250 g/m2 at 2 mm of binder's gray board. Scattering, color and formation estimated", "pulp": "recycled_board", "tooth": { "base": "felted", "amplitude": 1.4e-5, "wavelength": 0.00394 }, "sizing": 0.3, "roughness": 0.85, "diffuse_roughness": 0.8, "seed": 13 }
     },
     "material_paper_coating": {
         "gloss": {

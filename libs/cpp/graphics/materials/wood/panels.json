@@ -48,9 +48,9 @@
         "pine_veneer": { "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }
     },
     "material_panel_damp": {
-        "wet_seasons": { "source": "Plywood outdoors, its edges open and its face blistered. Reach and height estimated", "reach": 0.03, "swelling": 0.08, "parting": 2.6, "blister": 0.0022, "places": { "share": 0.18, "size": 0.35, "finest": 0.08, "hurst": 0.9, "border": 0.03, "seed": 17 } },
+        "wet_seasons": { "source": "Plywood outdoors, its edges open and its face blistered. Reach and height estimated", "reach": 0.03, "swelling": 0.08, "parting": 2.6, "blister": 0.0022, "places": { "share": 0.18, "size": 0.813, "finest": 0.186, "hurst": 0.9, "border": 0.03, "seed": 17 } },
         "soaked": { "source": "Strand board left in water for two days: 22 % thicker at the edge and 12.5 % at 25 mm in, the uncoated board of US patent 7547470", "reach": 0.044, "swelling": 0.22, "parting": 1.5, "blister": 0.0006 },
-        "leak": { "source": "Particle board under a leak. 13 % is the limit of EN 312 for P3 after a day in water", "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0004, "places": { "share": 0.12, "size": 0.3, "finest": 0.1, "hurst": 0.9, "border": 0.03, "seed": 22 } },
+        "leak": { "source": "Particle board under a leak. 13 % is the limit of EN 312 for P3 after a day in water", "reach": 0.018, "swelling": 0.13, "parting": 1.8, "blister": 0.0004, "places": { "share": 0.12, "size": 0.697, "finest": 0.232, "hurst": 0.9, "border": 0.03, "seed": 22 } },
         "wet_floor": { "source": "A fiberboard skirting that drank from the floor. 12 % is the limit of EN 622-5 for boards of 12 to 19 mm after a day in water", "reach": 0.012, "swelling": 0.12 }
     },
     "material_panel": {
@@ -64,10 +64,10 @@
                     { "name": "core", "thickness": 0.00142, "substance": "birch", "count": 6, "turn": 1.5708, "crossing": 1.5708 }
                 ],
                 "symmetry": "odd",
-                "waves": { "amplitude": 3e-5, "wavelength": 0.06, "finest": 0.02, "hurst": 1.0, "ductility": 1.0 },
+                "waves": { "amplitude": 3e-5, "wavelength": 0.197, "finest": 0.0657, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": "urea_glue",
                 "bond": 8e-5,
-                "dry": { "share": 0.04, "size": 0.035, "finest": 0.035, "hurst": 1.0, "seed": 15 },
+                "dry": { "share": 0.04, "size": 0.0813, "finest": 0.0813, "hurst": 1.0, "seed": 15 },
                 "gap": 0.00025,
                 "seed": 15
             }
@@ -82,10 +82,10 @@
                     { "name": "core", "thickness": 0.003, "substance": "pine", "count": 2, "turn": 1.5708, "crossing": 1.5708, "piece": [0.0, 0.45], "opening": 0.0015 }
                 ],
                 "symmetry": "odd",
-                "waves": { "amplitude": 6e-5, "wavelength": 0.08, "finest": 0.03, "hurst": 1.0, "ductility": 1.0 },
+                "waves": { "amplitude": 6e-5, "wavelength": 0.263, "finest": 0.0985, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": "urea_glue",
                 "bond": 0.0001,
-                "dry": { "share": 0.05, "size": 0.05, "finest": 0.04, "hurst": 1.0, "seed": 16 },
+                "dry": { "share": 0.05, "size": 0.116, "finest": 0.0929, "hurst": 1.0, "seed": 16 },
                 "gap": 0.0008,
                 "seed": 16
             }
@@ -119,10 +119,10 @@
             "substances": [{ "name": "spruce", "base": "pine_veneer", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 1 } }],
             "layup": {
                 "plies": [{ "name": "sheet", "thickness": 0.003, "substance": "spruce", "count": 15 }],
-                "waves": { "amplitude": 0.00012, "wavelength": 0.12, "finest": 0.04, "hurst": 1.0, "ductility": 1.0 },
+                "waves": { "amplitude": 0.00012, "wavelength": 0.394, "finest": 0.131, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": { "color": [0.05, 0.022, 0.014], "roughness": 0.5, "ior": 1.55, "hardness": 0.3 },
                 "bond": 0.00012,
-                "dry": { "share": 0.03, "size": 0.05, "finest": 0.04, "hurst": 1.0, "seed": 19 },
+                "dry": { "share": 0.03, "size": 0.116, "finest": 0.0929, "hurst": 1.0, "seed": 19 },
                 "gap": 0.0004,
                 "seed": 19
             }
@@ -143,7 +143,7 @@
                 "waves": { "amplitude": 4e-5, "wavelength": 0.027, "finest": 0.02, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": "urea_glue",
                 "bond": 9e-5,
-                "dry": { "share": 0.04, "size": 0.03, "finest": 0.03, "hurst": 1.0, "seed": 20 },
+                "dry": { "share": 0.04, "size": 0.0697, "finest": 0.0697, "hurst": 1.0, "seed": 20 },
                 "gap": 0.0012,
                 "seed": 20
             }
@@ -160,7 +160,7 @@
                 "symmetry": "odd",
                 "adhesive": { "color": [0.72, 0.66, 0.52], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 },
                 "bond": 0.00015,
-                "dry": { "share": 0.02, "size": 0.08, "finest": 0.05, "hurst": 1.0, "seed": 21 },
+                "dry": { "share": 0.02, "size": 0.186, "finest": 0.116, "hurst": 1.0, "seed": 21 },
                 "gap": 0.003,
                 "seed": 21
             }
@@ -181,10 +181,10 @@
                     { "name": "core", "body": "mat", "thickness": 0.0007, "count": 7, "turn": 1.5708, "coarsening": -0.32, "substance": "strands" }
                 ],
                 "symmetry": "even",
-                "waves": { "amplitude": 0.0003, "wavelength": 0.04, "finest": 0.015, "hurst": 1.0, "ductility": 1.0 },
+                "waves": { "amplitude": 0.0003, "wavelength": 0.131, "finest": 0.0493, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": { "color": [0.26, 0.14, 0.06], "roughness": 0.7, "ior": 1.5, "hardness": 0.3 },
                 "bond": 4e-5,
-                "dry": { "share": 0.06, "size": 0.02, "finest": 0.01, "hurst": 0.8, "seed": 31 },
+                "dry": { "share": 0.06, "size": 0.0465, "finest": 0.0232, "hurst": 0.8, "seed": 31 },
                 "gap": 0.0015,
                 "seed": 31
             }
@@ -199,10 +199,10 @@
                     { "name": "core", "body": "mat", "thickness": 0.0005, "count": 11, "coarsening": 0.77, "substance": "particles" }
                 ],
                 "symmetry": "even",
-                "waves": { "amplitude": 0.0002, "wavelength": 0.02, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 },
+                "waves": { "amplitude": 0.0002, "wavelength": 0.0657, "finest": 0.0263, "hurst": 1.0, "ductility": 1.0 },
                 "adhesive": { "color": [0.42, 0.25, 0.11], "roughness": 0.7, "ior": 1.5, "hardness": 0.3 },
                 "bond": 2e-5,
-                "dry": { "share": 0.1, "size": 0.008, "finest": 0.004, "hurst": 0.8, "seed": 32 },
+                "dry": { "share": 0.1, "size": 0.0186, "finest": 0.00929, "hurst": 0.8, "seed": 32 },
                 "gap": 0.001,
                 "seed": 32
             }
@@ -218,7 +218,7 @@
             "synonyms": ["MDF", "medium density fiberboard"],
             "source": "Medium density fiberboard of 18 mm",
             "substances": [{ "name": "fibers", "fibers": "medium_density" }],
-            "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.018, "substance": "fibers" }], "waves": { "amplitude": 0.00025, "wavelength": 0.03, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 }, "seed": 24 }
+            "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.018, "substance": "fibers" }], "waves": { "amplitude": 0.00025, "wavelength": 0.0985, "finest": 0.0263, "hurst": 1.0, "ductility": 1.0 }, "seed": 24 }
         },
         "oak_fiberboard": {
             "base": "medium_density",
@@ -238,7 +238,7 @@
         "hardboard": {
             "source": "Hardboard of 3.2 mm, its smooth face",
             "substances": [{ "name": "fibers", "fibers": "hard" }],
-            "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.0032, "substance": "fibers" }], "waves": { "amplitude": 8e-5, "wavelength": 0.02, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 }, "seed": 26 }
+            "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.0032, "substance": "fibers" }], "waves": { "amplitude": 8e-5, "wavelength": 0.0657, "finest": 0.0197, "hurst": 1.0, "ductility": 1.0 }, "seed": 26 }
         },
         "hardboard_dry": { "base": "hardboard", "source": "Blond hardboard of 3.2 mm from a dry process", "substances": { "fibers": { "fibers": "hard_dry" } } },
         "oak_flakes": { "base": "oriented", "source": "Large knotty flakes of a decorative board", "substances": { "strands": { "wood": { "base": "oak", "stem": "limby" }, "flakes": { "distance": 0.12, "chips": { "displaced": 0.2 } } } } },

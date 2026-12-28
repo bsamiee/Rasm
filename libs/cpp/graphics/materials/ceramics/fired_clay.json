@@ -255,7 +255,7 @@
             "name": "extruded",
             "marks": ["die", { "base": "wire", "sides": 2 }],
             "pores": { "base": "fired_pores", "marks": { "share": 0.009041, "size": 0.0026, "depth": 0.225, "raggedness": 0.25 } },
-            "swell": { "amplitude": 0.0002, "wavelength": 0.09, "hurst": 1.0, "ductility": 1.0 },
+            "swell": { "amplitude": 0.0002, "wavelength": 0.296, "hurst": 1.0, "ductility": 1.0 },
             "lamination": 0.004,
             "seed": 2
         },
@@ -266,17 +266,17 @@
             "name": "wirecut",
             "marks": ["wire"],
             "pores": { "base": "fired_pores", "marks": { "share": 0.03563, "size": 0.0045, "depth": 0.225, "raggedness": 0.25 } },
-            "swell": { "amplitude": 0.0003, "wavelength": 0.06 }
+            "swell": { "amplitude": 0.0003, "wavelength": 0.197 }
         },
-        "pressed": { "source": "Nearly dry clay stamped in a steel mold. Estimates", "name": "pressed", "marks": ["plate"], "pores": "fired_pores", "swell": { "amplitude": 0.00016, "wavelength": 0.055, "hurst": 1.0, "ductility": 1.0 }, "lamination": 0.0025, "seed": 2 },
+        "pressed": { "source": "Nearly dry clay stamped in a steel mold. Estimates", "name": "pressed", "marks": ["plate"], "pores": "fired_pores", "swell": { "amplitude": 0.00016, "wavelength": 0.181, "hurst": 1.0, "ductility": 1.0 }, "lamination": 0.0025, "seed": 2 },
         "handmade": {
             "source": "A clot thrown by hand into a sanded mold. Estimates",
             "name": "handmade",
             "marks": ["crease", "deep_fold"],
             "sand": { "color": [0.22500001, 0.11550001, 0.08100001], "dark": [0.075, 0.035, 0.024750002], "opacity": 0.35, "marks": { "base": "specks", "share": 0.3567, "size": 0.0008, "depth": -0.15, "raggedness": 0.2, "halvings": 1, "seed": 6 }, "roughness": 0.88 },
-            "bare": { "share": 0.345, "size": 0.05, "hurst": 1.0, "seed": 8 },
+            "bare": { "share": 0.345, "size": 0.116, "hurst": 1.0, "seed": 8 },
             "pores": { "base": "fired_pores", "marks": { "share": 0.02532, "size": 0.004, "depth": 0.25, "raggedness": 0.25 } },
-            "swell": { "amplitude": 0.0009, "wavelength": 0.05, "hurst": 1.0, "ductility": 1.0 },
+            "swell": { "amplitude": 0.0009, "wavelength": 0.164, "hurst": 1.0, "ductility": 1.0 },
             "crack": { "share": 0.03, "gape": 0.0008, "run": 0.05, "wander": 0.002, "seed": 7 },
             "seed": 2
         },
@@ -298,17 +298,17 @@
             "sand": { "marks": { "share": 0.0 } },
             "bare": { "share": 0.0 },
             "pores": { "base": "fired_pores", "marks": { "share": 0.008032, "depth": 0.2, "raggedness": 0.25 } },
-            "swell": { "amplitude": 0.0012, "wavelength": 0.07 },
+            "swell": { "amplitude": 0.0012, "wavelength": 0.23 },
             "crack": { "share": 0.02, "gape": 0.0006 }
         },
-        "rubbed": { "source": "Cut to a template and rubbed on a stone. Estimates", "name": "rubbed", "pores": { "base": "fired_pores", "marks": { "share": 0.006018, "size": 0.0012 } }, "swell": { "amplitude": 6e-5, "wavelength": 0.08, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 }
+        "rubbed": { "source": "Cut to a template and rubbed on a stone. Estimates", "name": "rubbed", "pores": { "base": "fired_pores", "marks": { "share": 0.006018, "size": 0.0012 } }, "swell": { "amplitude": 6e-5, "wavelength": 0.263, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 }
     },
     "material_flame": {
         "lick": {
             "source": "studies/evidence/masonry/clay.md, flash_marks and flemish_headers: 19 percent of stretchers carry a mark and 36 of headers, whose ends stand free in the setting, with a border of 10 to 20 mm. Heat, starving and depth are estimates",
             "name": "lick",
             "pieces": { "missed": 0.81 },
-            "licked": { "share": 0.4, "size": 0.085, "hurst": 0.56, "border": 0.03, "seed": 9 },
+            "licked": { "share": 0.4, "size": 0.197, "hurst": 0.56, "border": 0.03, "seed": 9 },
             "between": 0.4,
             "heat": 55.0,
             "reduction": 0.25,
@@ -358,7 +358,7 @@
             "temperature": 1333.0,
             "drift": 10.0,
             "margin": 0.01,
-            "flames": { "lick": { "pieces": { "missed": 0.3 }, "licked": { "share": 0.45, "size": 0.12, "border": 0.07 }, "between": 0.5, "heat": 45.0, "reduction": 0.8 } },
+            "flames": { "lick": { "pieces": { "missed": 0.3 }, "licked": { "share": 0.45, "size": 0.279, "border": 0.07 }, "between": 0.5, "heat": 45.0, "reduction": 0.8 } },
             "kissed": { "pieces": { "missed": 0.6 }, "heat": 40.0 }
         },
         "vitrified": {
@@ -378,7 +378,7 @@
             "lots": [{ "name": "run", "spread": 10.0, "stray": 0.05, "reduction": 0.25, "bow": 0.04 }],
             "temperature": 1423.0,
             "flames": {
-                "lick": { "pieces": { "missed": 0.0 }, "licked": { "share": 0.92, "size": 0.2 }, "between": 0.2, "heat": 10.0, "reduction": 0.1, "ash": 0.00012, "peel": { "amplitude": 3e-5, "wavelength": 0.0025, "finest": 0.0008, "hurst": 1.0, "ductility": 1.0, "skew": -0.6 }, "glass": [0.72, 0.5, 0.26] },
+                "lick": { "pieces": { "missed": 0.0 }, "licked": { "share": 0.92, "size": 0.465 }, "between": 0.2, "heat": 10.0, "reduction": 0.1, "ash": 0.00012, "peel": { "amplitude": 3e-5, "wavelength": 0.00821, "finest": 0.00263, "hurst": 1.0, "ductility": 1.0, "skew": -0.6 }, "glass": [0.72, 0.5, 0.26] },
                 "draft": null
             },
             "sintered": 0.12
@@ -446,7 +446,7 @@
         "glazed_headers": {
             "base": "handmade",
             "source": "Headers whose outer ends faced the fire hole, where wood ash glazed them black. Estimates",
-            "kiln": { "flames": [{ "name": "lick" }, { "name": "firehole", "pieces": { "kind": "header", "sides": 2 }, "licked": { "share": 0.75, "size": 0.06, "hurst": 0.5, "border": 0.006, "seed": 10 }, "between": 0.5, "heat": 150.0, "reduction": 0.95, "depth": 0.002, "ash": 0.00015, "glass": [0.28, 0.32, 0.3] }] }
+            "kiln": { "flames": [{ "name": "lick" }, { "name": "firehole", "pieces": { "kind": "header", "sides": 2 }, "licked": { "share": 0.75, "size": 0.139, "hurst": 0.5, "border": 0.006, "seed": 10 }, "between": 0.5, "heat": 150.0, "reduction": 0.95, "depth": 0.002, "ash": 0.00015, "glass": [0.28, 0.32, 0.3] }] }
         },
         "worn_glazed_headers": {
             "synonyms": ["lost header glaze", "headers that lost their glaze"],
@@ -454,7 +454,7 @@
             "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. A bared end sends back 1.7 times the light of a stretcher there, whose rod keeps its tones in proportion. Its hue is that of a pale core, studies/evidence/masonry/clay.md, reduction_core, 280/28. Depth of the skin is an estimate",
             "units": "colonial_brick",
             "clays": { "red": { "band": [1.75, 3.35, 5.2] } },
-            "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.035, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
+            "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.0813, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
         },
         "rubbed_arch": {
             "base": "handmade",
