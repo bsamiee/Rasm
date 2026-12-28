@@ -81,7 +81,7 @@ static inline auto scored(const material_blade_rows blades, const Surface_locati
     constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
     const float limit = steepest * steepest;
     const Dual<2> plane = held.constituent_cleavage;
-    const float tilt = metal::min(metal::length_squared(metric_slope(held.stock, plane).xy), 1.0F);
+    const float tilt = metal::min(metal::length_squared(metric_relief(held.stock, plane).slope), 1.0F);
     const auto parted = [&] {
         const float scale = steepest * metal::rsqrt(tilt + limit * (1.0F - tilt));
         return max(0.5F * held.constituent_breadth * metal::sqrt(tilt) * scale - plane * scale, 0.0F);

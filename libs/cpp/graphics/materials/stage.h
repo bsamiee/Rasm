@@ -368,11 +368,6 @@ static inline auto metric_relief(const Surface_location at, const Dual<2> relief
     return relief.pulled_back(metal::float2x2(float2(across, 0.0F), float2(-across * down * metal::dot(at.dy, axes[0]), down)));
 }
 
-static inline auto metric_slope(const Surface_location at, const Dual<2> relief) -> float3 {
-    const auto metric = metric_relief(at, relief);
-    return float3(metric.slope, metric.slope_variance());
-}
-
 inline auto Surface_state::shape(const float reach) const -> Surface_shape {
     return surroundings.finest > 0.0F ? surroundings.shape(reach) : Surface_shape{metric_relief(site, height).slope, surroundings.shapes[0].convexity};
 }
