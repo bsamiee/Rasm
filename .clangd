@@ -16,7 +16,7 @@ Index: { StandardLibrary: false }
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------
 
 ---
-If: { PathMatch: ['(tests/)?libs/cpp/.*', 'tests/(support|benchmarks)/cpp/.*'] }
+If: { PathMatch: ['(tests/)?libs/cpp/.*', 'tests/(support|benchmarks)/cpp/.*', 'tests/libs/dotnet/.*\.h', 'products/cli/.*/rendering/.*\.cpp'] }
 CompileFlags: { CompilationDatabase: .cache/.build/cmake/lint }
 
 # --- [SWIFT_MODULES] --------------------------------------------------------------------
@@ -43,7 +43,7 @@ CompileFlags: { Add: -std=c++2d }
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/[Mm]etal/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hpp|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
+    PathMatch: [.*\.metal, '.*/([Mm]etal|metal-textures)/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hpp|metal_[a-z_]+|.+/.*\.h)', 'products/cli/mahak/rendering/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/functions\.cpp']
     PathExclude: 'tests/libs/cpp/graphics/shading/(math|fields/noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---

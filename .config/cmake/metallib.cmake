@@ -41,7 +41,7 @@ function(compile_metal units includes)
 endfunction()
 
 function(stamp_units units folder)
-    set(script "${CMAKE_SOURCE_DIR}/.config/cmake/digest.cmake")
+    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/digest.cmake")
     list(TRANSFORM units REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
     add_custom_command(
         OUTPUT "${folder}/digest" "${folder}/layout.metal"
@@ -70,8 +70,9 @@ function(target_metallib target)
         set(stripped "$<CONFIG:Release>")
     endif()
 
-    set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    set(metal_options --config .config/metal.cfg "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(metal_config .config/metal.cfg)
+    set(metal_options --config "${metal_config}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    cmake_path(ABSOLUTE_PATH metal_config BASE_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
     # --- [COMPILATION]
 
