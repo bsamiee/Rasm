@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Rasm.RhinoCommon commands, settings, units, and viewport models without a running Rhino</Description>
+        <Description>Rasm.RhinoCommon commands, settings, widgets, and viewport models without a running Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
