@@ -453,8 +453,8 @@ extension Pass.Plan {
 
     @Test(
         arguments: [
-            ("stops", 3, .refused(.init(.outside(0...8), at: "stops[2]", stating: "9.0 lies outside 0.0 to 8.0"))),
-            ("reach", 0, .refused(.init(.outside(0...8), at: "reach", stating: "9.0 lies outside 0.0 to 8.0"))), (nil, 0, .unavailable(.plan))
+            ("stops", 3, .refused(.init(.outside(0...8), at: "stops[2]", stating: "stops is 9, and takes 0 to 8"))),
+            ("reach", 0, .refused(.init(.outside(0...8), at: "reach", stating: "reach is 9, and takes 0 to 8"))), (nil, 0, .unavailable(.plan))
         ] as [(StaticString?, UInt32, RenderingError)]) func aRefusedPlanNamesThePlaceAndItsLimits(control: StaticString?, row: UInt32, expected: RenderingError) async throws
     {
         let renderer = try Renderer(device: GPU.current.device)
