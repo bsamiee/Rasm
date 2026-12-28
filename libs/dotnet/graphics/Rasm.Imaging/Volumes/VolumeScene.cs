@@ -45,10 +45,10 @@ public sealed partial record Volume {
     [Description("Way in meters its billows and wisps travel each second in the world, as wind carries them")]
     public Vector3 Wind { get; init; }
 
-    [Description("Way in meters a flame's folds rise each second"), Range(0d, double.PositiveInfinity), Usual(0d, 5d)]
+    [Description("Way in meters a flame's folds rise each second")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 5d)]
     public float Rise { get; init; }
 
-    [Description("Turns a flame's folds make each second"), Range(0d, double.PositiveInfinity), Usual(0d, 4d)]
+    [Description("Turns a flame's folds make each second")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 4d)]
     public float Turnover { get; init; }
 
     [Description("Number of the volume its density comes from, among those given with the picture, counted from 1. None for matter that fills the box evenly")]
@@ -131,13 +131,13 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public static VolumeScene Lighter { get; } = Burning(Volume.Candle with { Flame = Flame.Lighter, Fire = Fire.Gas, Rise = 0.35f, Turnover = 0.5f }, 5_000d);
     public static VolumeScene GasJet { get; } = Burning(Volume.GasJet with { Rise = 0.5f, Turnover = 0.5f }, 150d);
 
-    [Description("Boxes of matter and flames, which may overlap. Up to 8 hold matter and the rest are flames"), MaxLength(64)]
+    [Description("Boxes of matter and flames, which may overlap. Up to 8 hold matter and the rest are flames")] [MaxLength(64)]
     public Seq<Volume> Volumes { get; init; }
 
-    [Description("Lamps, screens and the sun"), MaxLength(64)]
+    [Description("Lamps, screens and the sun")] [MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
-    [Description("Windows, blinds, leaves and cards that cut shafts into the light of every lamp behind them"), MaxLength(8)]
+    [Description("Windows, blinds, leaves and cards that cut shafts into the light of every lamp behind them")] [MaxLength(8)]
     public Seq<VolumeMask> Masks { get; init; }
 
     [Description("Lets the things of the scene, also those the picture does not show, cut shafts into the light of the first eight lamps. A host draws the scene from each of them")]
@@ -146,7 +146,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     [Description("Light from above and below, and the care the volumes are drawn with")]
     public VolumeView View { get; init; } = s_daylit;
 
-    [Description("Light of flames and hot gas the picture shows as 1. Lamps and the sky state theirs in the values of the picture"), Range(1e-9d, double.PositiveInfinity), Usual(10d, 1e5d)]
+    [Description("Light of flames and hot gas the picture shows as 1. Lamps and the sky state theirs in the values of the picture")] [Range(1e-9d, double.PositiveInfinity)] [Usual(10d, 1e5d)]
     public UnitsNet.Luminance White { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(2_000d);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;

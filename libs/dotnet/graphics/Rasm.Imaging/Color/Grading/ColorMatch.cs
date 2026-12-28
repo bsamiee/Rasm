@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Color.Grading;
 
 public sealed record ColorMatch(
     Option<string> Reference,
-    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Strength = 0.65f,
+    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Strength = 0.65f,
     [property: Description("Share of light and contrast matched from the reference")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Tone = 1f,
     [property: Description("Share of color cast and palette matched from the reference")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Color = 1f,
     [property: Description("How strongly whites, grays, and blacks resist taking on a tint")][property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float NeutralProtection = 0.75f,
@@ -34,7 +34,7 @@ public sealed record ColorMatch(
     [Description("Greatest change of any color as an Oklab distance")]
     [Range(0.01f, 2f)] public float Limit { get; init; } = 0.25f;
     [Description("Oklab chroma at which a color stops counting as gray")]
-    [Range(0.001f, 1f), Usual(0.01d, 0.1d)] public float NeutralReach { get; init; } = 0.03f;
+    [Range(0.001f, 1f)] [Usual(0.01d, 0.1d)] public float NeutralReach { get; init; } = 0.03f;
     [Description("Color to leave alone, such as skin")]
     public Unicolour ProtectedColor { get; init; } = new(ColourSpace.Oklab, 0.7d, 0.05d, 0.06d);
     [Description("Oklab distance over which the protected color is left alone")]
@@ -85,11 +85,11 @@ public sealed record MatchedPart(Coverage Where, Option<string> Reference = defa
 
     [Description("More pictures of the same look. The match follows all of them")]
     public Seq<string> References { get; init; }
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float Strength { get; init; } = 0.65f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float Strength { get; init; } = 0.65f;
     [Description("Share of light and contrast matched from the reference")]
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float Tone { get; init; } = 1f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float Tone { get; init; } = 1f;
     [Description("Share of color cast and palette matched from the reference")]
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float Color { get; init; } = 1f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float Color { get; init; } = 1f;
     [Description("Colors of the part that have to arrive at a color of the reference")]
     public Seq<ColorAnchor> Anchors { get; init; }
 

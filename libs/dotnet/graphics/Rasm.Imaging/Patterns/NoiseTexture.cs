@@ -17,10 +17,10 @@ namespace Rasm.Imaging.Patterns;
 [Description("A sun behind a cloud. Its light comes through where the cloud is thin and gathers around the place it stands")]
 public sealed record Backlight([property: Description("Place of the sun in the picture")] UnitPoint Place) {
     [Description("Light added around the sun, over the light an even spread sends to the eye")]
-    [Range(0d, 64d), Usual(0d, 4d)] public float Light { get; init; } = 2f;
+    [Range(0d, 64d)] [Usual(0d, 4d)] public float Light { get; init; } = 2f;
 
     [Description("How closely that light gathers around the sun")]
-    [Range(-0.99d, 0.99d), Usual(0.5d, 0.9d)] public float Gathering { get; init; } = 0.75f;
+    [Range(-0.99d, 0.99d)] [Usual(0.5d, 0.9d)] public float Gathering { get; init; } = 0.75f;
 
     [Description("How far the eye stands before the cloud. A nearer eye sees a smaller glow")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Distance { get; init; } = ShortSideLength.Create(1f);

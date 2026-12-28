@@ -131,7 +131,7 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     [Description("Deviation of the exposure from frame to frame in stops")][Range(0d, 1d)] public float Flicker { get; init; }
 
     [Description("Extra stops of exposure on the first frame as the camera comes up to speed")]
-    [Range(-4d, 4d), Usual(0d, 1d)] public float Starting { get; init; }
+    [Range(-4d, 4d)] [Usual(0d, 1d)] public float Starting { get; init; }
     [Description("Frames for that extra exposure to fall to a quarter, 0 for one")][Range(0d, 1e5d), Usual(1d, 6d)] public float Settling { get; init; } = 1f;
     [Description("Frames in the shot, 0 for an unknown end")][Range(0, int.MaxValue)] public int Length { get; init; }
     [Description("Extra stops of exposure on the last frame as the camera slows down")][Range(-4d, 4d), Usual(0d, 1d)] public float Ending { get; init; }

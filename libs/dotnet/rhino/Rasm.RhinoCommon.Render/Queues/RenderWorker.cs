@@ -58,12 +58,12 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
 
     public required TimeProvider Clock { get; init; }
     public JobFailure Failure { get; init; }
-    [Description("Tries after a frame failed"), Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
-    [Description("Tries after a job failed to open, and after the folder of the queue failed to answer"), Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    [Description("Tries after a frame failed")] [Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
+    [Description("Tries after a job failed to open, and after the folder of the queue failed to answer")] [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
     [Description("How long a machine can stop answering before another takes its job")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [Description("Frames of every job to render before any job goes on"), Range(0, int.MaxValue)] public int Lead { get; init; }
+    [Description("Frames of every job to render before any job goes on")] [Range(0, int.MaxValue)] public int Lead { get; init; }
     public IO<bool> Stays { get; init; } = IO.pure(value: false);
     public Option<FolderPath> Tiles { get; init; }
     public Func<FilePath, DocumentSource> Open { get; init; } = static path => new DocumentSource.Window(path) { Close = OperatingSystem.IsMacOS() };

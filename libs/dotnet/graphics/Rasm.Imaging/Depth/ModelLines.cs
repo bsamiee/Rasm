@@ -69,13 +69,13 @@ public sealed record ModelLines(params Seq<ModelPen> Pens) {
     public Seq<ModelLevel> Levels { get; init; }
 
     [Description("Turn between two faces above which their edge is a crease")]
-    [Range(0d, double.Pi), Usual(0.1745329d, 1.0471976d)] public Angle Crease { get; init; } = Angle.FromDegrees(30d);
+    [Range(0d, double.Pi)] [Usual(0.1745329d, 1.0471976d)] public Angle Crease { get; init; } = Angle.FromDegrees(30d);
 
     [Description("Share of its distance a line may lie behind a surface and still count as in view")]
-    [Range(0f, 1f), Usual(0d, 0.01d)] public float Bias { get; init; } = 0.002f;
+    [Range(0f, 1f)] [Usual(0d, 0.01d)] public float Bias { get; init; } = 0.002f;
 
     [Description("Pixels of the camera between two places along a line that are looked at. A sheet takes a camera of as many pixels as its lines should end by")]
-    [Range(0.125f, float.MaxValue), Usual(0.5d, 4d)] public float Spacing { get; init; } = 1f;
+    [Range(0.125f, float.MaxValue)] [Usual(0.5d, 4d)] public float Spacing { get; init; } = 1f;
 
     [Description("Places on either side whose majority decides whether one is in view, so a line does not break up along an edge")]
     [Range(0, 16)] public int Steadied { get; init; } = 2;

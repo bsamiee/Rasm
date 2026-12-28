@@ -47,10 +47,10 @@ public sealed record Aurora {
 
     public int Seed { get; init; }
 
-    [Description("Most steps along a ray. Clear sky takes few of them"), Range(8, 512), Usual(48d, 192d)]
+    [Description("Most steps along a ray. Clear sky takes few of them")] [Range(8, 512)] [Usual(48d, 192d)]
     public int Samples { get; init; } = 160;
 
-    [Description("Texels along each side of the map of the sky the curtains are held in. 2048 holds 0.08 degrees in every direction"), Range(256, 8192), Usual(512d, 4096d)]
+    [Description("Texels along each side of the map of the sky the curtains are held in. 2048 holds 0.08 degrees in every direction")] [Range(256, 8192)] [Usual(512d, 4096d)]
     public int Resolution { get; init; } = 2048;
 
     internal bool Moves

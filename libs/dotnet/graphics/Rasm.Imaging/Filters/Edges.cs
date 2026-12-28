@@ -291,7 +291,7 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
 }
 
 public sealed record EdgeAntialias(
-    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Threshold = 0.06f,
+    [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Threshold = 0.06f,
     [property: Range(1, byte.MaxValue)] int Search = 12) : IEffect<EdgeAntialias> {
     public static EdgeAntialias Default { get; } = new();
 

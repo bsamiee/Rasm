@@ -15,10 +15,10 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true), Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
+public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] [property: Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
     [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
     public Angle Rotation { get; init; } = Angle.Zero;
-    [Range(0f, float.MaxValue, MinimumIsExclusive = true), Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] [Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewX { get; init; } = Angle.Zero;
     [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewY { get; init; } = Angle.Zero;
     public UnitPoint Pivot { get; init; } = UnitPoint.Center;

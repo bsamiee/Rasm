@@ -100,7 +100,7 @@ public sealed record PixelSort(
     [Range(0f, 1f)] public float Share { get; init; } = 1f;
 
     [Description("Maximum random shift of the sort thresholds on each row, in the selected key's units")]
-    [Range(0d, double.PositiveInfinity), Usual(0d, 0.5d)] public float Jitter { get; init; }
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 0.5d)] public float Jitter { get; init; }
 
     public int Seed { get; init; }
 

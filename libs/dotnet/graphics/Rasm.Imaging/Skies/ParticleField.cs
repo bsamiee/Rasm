@@ -102,7 +102,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
     [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
-    [Description("Farthest an eddy carries a particle from its way"), Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+    [Description("Farthest an eddy carries a particle from its way")] [Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
     [Description("Turns the eddies take each second")] public float Evolution { get; init; } = 0.16f;
     public EffectClock Clock { get; init; } = EffectClock.Default;

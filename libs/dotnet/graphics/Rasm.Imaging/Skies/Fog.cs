@@ -26,7 +26,7 @@ public closed record Fog : IEffect<Fog> {
     }
 
     public sealed record Depth(
-        [property: Description("Deviation of the density around its mean, by the billows"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
+        [property: Description("Deviation of the density around its mean, by the billows")] [property: Range(0d, double.PositiveInfinity)] [property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
         public static Seq<DomainRule<Depth>> Domains { get; } = [
             DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
         ];
@@ -47,9 +47,9 @@ public closed record Fog : IEffect<Fog> {
         [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
         [Description("Billows, which stay in the world as the camera moves. Their scales count in widths, across the ground and then upward")]
         public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleZ = NoiseSource.Default.ScaleX, Octaves = new Octaves { Detail = 4f, Roughness = 0.2f } };
-        [Description("Distance from one billow to the next"), Range(1e-3d, double.PositiveInfinity), Usual(1d, 200d)]
+        [Description("Distance from one billow to the next")] [Range(1e-3d, double.PositiveInfinity)] [Usual(1d, 200d)]
         public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(30);
-        [Description("Places along a ray where the billows are read"), Range(1, 64), Usual(6d, 16d)]
+        [Description("Places along a ray where the billows are read")] [Range(1, 64)] [Usual(6d, 16d)]
         public int Samples { get; init; } = 12;
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;

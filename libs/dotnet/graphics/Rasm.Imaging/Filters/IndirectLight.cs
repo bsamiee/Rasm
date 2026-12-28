@@ -17,8 +17,8 @@ public closed record LitRelief {
     private static readonly ReliefGrid s_texels = new(UnitsNet.Length.FromMeters(1));
 
     [Description("Light parts of the picture stand out over dark ones, as paint, plaster or paper does")]
-    public sealed record Raised([property: Description("How far white stands over black, in pixels"), Range(-1024d, 1024d), Usual(-24d, 24d)] float Height = 8f) : LitRelief {
-        [Description("Distance over which light and dark are evened out first, in pixels, so grain does not turn into relief"), Range(0d, 256d), Usual(0d, 8d)]
+    public sealed record Raised([property: Description("How far white stands over black, in pixels")] [property: Range(-1024d, 1024d)] [property: Usual(-24d, 24d)] float Height = 8f) : LitRelief {
+        [Description("Distance over which light and dark are evened out first, in pixels, so grain does not turn into relief")] [Range(0d, 256d)] [Usual(0d, 8d)]
         public float Softness { get; init; } = 2f;
     }
 

@@ -30,7 +30,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
     [Description("Where the middle of that world stands in the picture, and its turn there")]
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default with { Center = UnitPoint.Bottom };
 
-    [Description("Distance the short side of the picture stands for"), Range(1e-3d, double.PositiveInfinity), Usual(0.05d, 20d)]
+    [Description("Distance the short side of the picture stands for")] [Range(1e-3d, double.PositiveInfinity)] [Usual(0.05d, 20d)]
     public UnitsNet.Length Side { get; init; } = UnitsNet.Length.FromMeters(2);
 
     [Description("Colors of its flames from the coolest to the hottest, in place of the light of their fuel. Smoke and lamps then have no part")]

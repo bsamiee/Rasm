@@ -106,7 +106,7 @@ public closed record ToneMapping {
         }
     }
 
-    [Display(Name = "Display Peak"), Description("Keeps middle gray and the contrast around it whatever the peak of the display")]
+    [Display(Name = "Display Peak")] [Description("Keeps middle gray and the contrast around it whatever the peak of the display")]
     public sealed record DisplayPeak(
         [property: Description("Stops shown for each stop of scene light at middle gray")][property: Range(0.1f, 4f)] float Contrast,
         CurveControls Controls) : ToneMapping {

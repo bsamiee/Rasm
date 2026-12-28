@@ -138,9 +138,9 @@ internal sealed record MaterialCondition(string Path, string Case);
 
 [Description("Member of a record, as its header states it")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
-[JsonDerivedType(typeof(Number), "number"), JsonDerivedType(typeof(Color), "color"), JsonDerivedType(typeof(Choice), "choice"), JsonDerivedType(typeof(Entry), "entry")]
-[JsonDerivedType(typeof(Surface), "surface"), JsonDerivedType(typeof(Field), "field"), JsonDerivedType(typeof(Word), "word"), JsonDerivedType(typeof(Part), "part")]
-[JsonDerivedType(typeof(Rows), "rows"), JsonDerivedType(typeof(Picture), "picture"), JsonDerivedType(typeof(Guide), "guide"), JsonDerivedType(typeof(Response), "response")]
+[JsonDerivedType(typeof(Number), "number")] [JsonDerivedType(typeof(Color), "color")] [JsonDerivedType(typeof(Choice), "choice")] [JsonDerivedType(typeof(Entry), "entry")]
+[JsonDerivedType(typeof(Surface), "surface")] [JsonDerivedType(typeof(Field), "field")] [JsonDerivedType(typeof(Word), "word")] [JsonDerivedType(typeof(Part), "part")]
+[JsonDerivedType(typeof(Rows), "rows")] [JsonDerivedType(typeof(Picture), "picture")] [JsonDerivedType(typeof(Guide), "guide")] [JsonDerivedType(typeof(Response), "response")]
 internal closed record MaterialParameter {
     [Description("Lanes that lie in the bytes of the record")]
     internal closed record Valued : MaterialParameter {

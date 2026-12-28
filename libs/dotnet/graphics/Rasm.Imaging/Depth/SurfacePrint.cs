@@ -47,7 +47,7 @@ public closed record MarkSheet {
     [Description("The surfaces of a model, each under the plane of the sheet it faces most, as the floors and walls of a building")]
     public sealed record Model(ScenePlane Plane) : MarkSheet {
         [Description("Power by which one plane gives way to the next on a turning surface, zero to change at once")]
-        [Range(0f, float.MaxValue), Usual(0d, 16d)] public float Sharpness { get; init; } = 4f;
+        [Range(0f, float.MaxValue)] [Usual(0d, 16d)] public float Sharpness { get; init; } = 4f;
 
         [Description("Plane of each cut, in the order the identities of the surface count them. The faces it opened are marked on it")]
         public Seq<ScenePlane> Cuts { get; init; }
@@ -92,19 +92,19 @@ public sealed record SurfacePrint(
     // --- [SPACING]
 
     [Description("Least spacing in the picture")]
-    [Range(0d, double.PositiveInfinity), Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+    [Range(0d, double.PositiveInfinity)] [Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
 
     [Description("Spacing on the model itself, which marks keep as the view comes closer. Without one they stay as far apart in the picture from every distance")]
-    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.001d, 0.5d)] public Option<UnitsNet.Length> Pitch { get; init; }
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] [Usual(0.001d, 0.5d)] public Option<UnitsNet.Length> Pitch { get; init; }
 
     [Description("Times that spacing may grow as the view moves away, none for as many as keep marks apart in the picture")]
     [Range(0, 100)] public Option<int> Steps { get; init; }
 
     [Description("Whole number it grows by each time, so that lines stay where they are")]
-    [Range(2, 1024), Usual(2d, 10d)] public int Growth { get; init; } = 2;
+    [Range(2, 1024)] [Usual(2d, 10d)] public int Growth { get; init; } = 2;
 
     [Description("Least share of the wider step across a pixel the narrower one counts for, so marks stay apart at a glancing angle")]
-    [Range(0f, 1f), Usual(0.1d, 0.5d)] public float Aspect { get; init; } = 0.2f;
+    [Range(0f, 1f)] [Usual(0.1d, 0.5d)] public float Aspect { get; init; } = 0.2f;
 
     // --- [INK]
 
@@ -117,13 +117,13 @@ public sealed record SurfacePrint(
     public LevelRange Tone { get; init; } = new(1f, 0f);
 
     [Description("Power of the eye that spaces the tones between")]
-    [Range(0f, float.MaxValue, MinimumIsExclusive = true), Usual(1d, 2.4d)] public float ToneGamma { get; init; } = 2.2f;
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] [Usual(1d, 2.4d)] public float ToneGamma { get; init; } = 2.2f;
 
     [Description("What counts of red, green and blue in that light. Without it the luminance does")]
     public Option<Vector3> Weights { get; init; }
 
     [Description("Spacings over which an edge of a mark fades")]
-    [Range(0f, float.MaxValue), Usual(0d, 0.5d)] public float Softness { get; init; }
+    [Range(0f, float.MaxValue)] [Usual(0d, 0.5d)] public float Softness { get; init; }
 
     [Description("Width on paper of a line along the edge of the marked surface, zero for none")]
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Outline { get; init; } = UnitsNet.Length.Zero;

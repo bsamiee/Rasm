@@ -20,7 +20,7 @@ public sealed record Terrain(
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Rise { get; init; } = UnitsNet.Length.FromMeters(1);
 
     [Description("Cells and coarser blocks of them a ray may cross")]
-    [Range(1, 512), Usual(64d, 256d)] public int Steps { get; init; } = 192;
+    [Range(1, 512)] [Usual(64d, 256d)] public int Steps { get; init; } = 192;
 
     public uint Object { get; init; } = 1u;
     public uint Material { get; init; }

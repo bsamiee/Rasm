@@ -16,7 +16,7 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     public static LensProfile Default { get; } = new();
 
     [Description("Power of the distance from the axis by which dispersion grows, 2 as in most lenses")]
-    [Range(0f, 8f), Usual(1d, 6d)]
+    [Range(0f, 8f)] [Usual(1d, 6d)]
     public float Order { get; init; } = 2f;
     public LensDistortion Lens { get; init; } = LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d);
     [Description("Straightens what the lens bent, in place of bending as the lens does")] public bool Undistorts { get; init; }

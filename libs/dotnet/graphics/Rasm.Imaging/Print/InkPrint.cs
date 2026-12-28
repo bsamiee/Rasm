@@ -52,7 +52,7 @@ public sealed record InkPrint(
     // --- [SETTINGS]
 
     [Description("Width of the whole picture on paper, in place of the size it is printed at. Smaller widths enlarge every dot, fiber and crease")]
-    [Range(0.0001d, 100d), Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
+    [Range(0.0001d, 100d)] [Usual(0.05d, 1.2d)] public Option<UnitsNet.Length> Width { get; init; }
 
     [Description("Gives the sheet the shape of the picture, off to keep its own size")]
     public bool Fitted { get; init; } = true;

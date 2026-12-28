@@ -110,7 +110,7 @@ public sealed record Ripple([property: Description("When the water is touched, c
     [Description("Place of the touch as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
     [Description("Short sides a crest pushes the picture outward, below 0 inward")][Range(-1f, 1f), Usual(-0.05d, 0.05d)] public float Amplitude { get; init; } = 0.012f;
     [Description("Distance from crest to crest")]
-    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.01d, 0.2d)]
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] [Usual(0.01d, 0.2d)]
     public ShortSideLength Wavelength { get; init; } = ShortSideLength.Create(0.05f);
     [Description("Short sides the front travels in a second")][Range(0f, 1e5f), Usual(0d, 2d)] public float Speed { get; init; } = 0.35f;
     [Description("Exponential decay per short side behind the front")][Range(0f, 1e5f), Usual(0d, 20d)] public float Decay { get; init; } = 6f;

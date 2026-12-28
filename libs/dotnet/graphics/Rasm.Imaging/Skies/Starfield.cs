@@ -212,15 +212,15 @@ public sealed record Starfield : IEffect<Starfield> {
     public ShortSideLength SpikeLength { get; init; } = ShortSideLength.Create(0.006f);
 
     [Description("Width of a spike over that of the star")]
-    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.5d, 4d)] public float SpikeWidth { get; init; } = 1f;
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] [Usual(0.5d, 4d)] public float SpikeWidth { get; init; } = 1f;
 
     public Angle SpikeRotation { get; init; }
 
     [Description("Stops the light of a star swings by as it twinkles at the zenith")]
-    [Range(0d, double.PositiveInfinity), Usual(0d, 2d)] public float Twinkle { get; init; }
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 2d)] public float Twinkle { get; init; }
 
     [Description("Swings of a twinkling star each second")]
-    [Range(0d, double.PositiveInfinity), Usual(0d, 12d)] public float TwinkleRate { get; init; } = 3f;
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 12d)] public float TwinkleRate { get; init; } = 3f;
 
     [Description("How far the swings of red and blue part for each mass of air past the first")]
     [Range(0d, 1d)]
@@ -269,10 +269,10 @@ public sealed record Starfield : IEffect<Starfield> {
     public Option<NoiseSource> DustNoise { get; init; }
     public Option<Coverage> NebulaCoverage { get; init; }
     public Option<Coverage> DustCoverage { get; init; }
-    [Description("Shares of the sky, ordered from its clearest place to its darkest, between which the lanes grow from none to full"), Range(0d, 1d)]
+    [Description("Shares of the sky, ordered from its clearest place to its darkest, between which the lanes grow from none to full")] [Range(0d, 1d)]
     public Vector2 DustBand { get; init; } = new(0.17f, 0.98f);
     [Range(0d, double.PositiveInfinity)] public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
-    [Range(0d, double.PositiveInfinity), Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
     [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
     [Range(0f, 1f)] public float DustAlignment { get; init; } = 1f;
 

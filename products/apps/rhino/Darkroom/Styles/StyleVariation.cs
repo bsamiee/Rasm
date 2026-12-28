@@ -14,7 +14,7 @@ namespace Darkroom.Styles;
 
 internal sealed record StyleEdits(string Name) {
     public Option<StylePalette> Palette { get; init; }
-    [Range(0.25d, 6d), Step(0.05d)] public Option<double> Pen { get; init; }
+    [Range(0.25d, 6d)] [Step(0.05d)] public Option<double> Pen { get; init; }
     public Option<bool> LinkAmbient { get; init; }
     public ViewportStyle Settings { get; init; } = new();
 }

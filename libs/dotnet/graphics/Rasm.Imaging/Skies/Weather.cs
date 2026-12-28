@@ -85,10 +85,10 @@ public sealed record Weather : IEffect<Weather> {
     [Description("How drops and flakes are drawn, beside what the storm says of their count, width and speed")]
     public Precipitation Look { get; init; } = Precipitation.Rain;
 
-    [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 3600d)]
+    [Description("Moment of the storm at which the picture starts")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [Description("Lamps and suns that light the drops, beside what the picture shows"), MaxLength(64)]
+    [Description("Lamps and suns that light the drops, beside what the picture shows")] [MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     [Description("Way in meters the camera travels each second in the world. Snow streams toward a moving car")]
@@ -143,13 +143,13 @@ public sealed record WetPane : IEffect<WetPane> {
     [Description("Size and face of the pane, how its glass holds water, and the drops on it at the start")]
     public Drops Pane { get; init; } = Drops.Rain;
 
-    [Description("Strokes of a hand, a wiper or a breath, in meters from the upper left corner of the pane"), MaxLength(64)]
+    [Description("Strokes of a hand, a wiper or a breath, in meters from the upper left corner of the pane")] [MaxLength(64)]
     public Seq<DropsStroke> Strokes { get; init; }
 
-    [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 3600d)]
+    [Description("Moment of the storm at which the picture starts")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [Description("Longest time the drops move at once. A frame that lasts longer moves them several times, and 0 lets them stand"), Range(0d, 0.1d), Usual(0.008d, 0.05d)]
+    [Description("Longest time the drops move at once. A frame that lasts longer moves them several times, and 0 lets them stand")] [Range(0d, 0.1d)] [Usual(0.008d, 0.05d)]
     public NodaTime.Duration Step { get; init; } = NodaTime.Duration.FromSeconds(0.05d);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;

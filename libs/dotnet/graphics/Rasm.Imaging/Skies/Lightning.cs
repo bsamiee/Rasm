@@ -21,7 +21,7 @@ public closed record LightningWay {
         [Description("Distance between its two ends")]
         public ShortSideLength Length { get; init; } = ShortSideLength.Create(1f);
 
-        [Description("Distance the short side of the picture stands for, against which the width of the bolt and its glow are measured"), Range(1e-3d, double.PositiveInfinity), Usual(0.1d, 5000d)]
+        [Description("Distance the short side of the picture stands for, against which the width of the bolt and its glow are measured")] [Range(1e-3d, double.PositiveInfinity)] [Usual(0.1d, 5000d)]
         public UnitsNet.Length Side { get; init; } = UnitsNet.Length.FromKilometers(1);
     }
 
@@ -52,22 +52,22 @@ public sealed record Lightning : IEffect<Lightning> {
     [Description("Colors of the gas that glows")]
     public LightningGas Gas { get; init; } = LightningGas.Air;
 
-    [Description("Flashes each second, each a new bolt. 0 holds one at its brightest"), Range(0d, 100d), Usual(0d, 5d)]
+    [Description("Flashes each second, each a new bolt. 0 holds one at its brightest")] [Range(0d, 100d)] [Usual(0d, 5d)]
     public float Rate { get; init; } = 0.5f;
 
-    [Description("Brightness of the bolt in stops"), Range(-32d, 32d), Usual(-2d, 10d)]
+    [Description("Brightness of the bolt in stops")] [Range(-32d, 32d)] [Usual(-2d, 10d)]
     public float Radiance { get; init; } = 2.4f;
 
-    [Description("Light at the edge of the bolt in stops relative to its core. None for a bare channel"), Range(-32d, 4d), Usual(-4d, 0d)]
+    [Description("Light at the edge of the bolt in stops relative to its core. None for a bare channel")] [Range(-32d, 4d)] [Usual(-4d, 0d)]
     public Option<float> Glow { get; init; } = -0.3f;
 
-    [Description("Distance over which the air lets 1/e of that light through"), Range(0d, double.PositiveInfinity), Usual(0.01d, 100d)]
+    [Description("Distance over which the air lets 1/e of that light through")] [Range(0d, double.PositiveInfinity)] [Usual(0.01d, 100d)]
     public UnitsNet.Length Air { get; init; } = UnitsNet.Length.FromMeters(15);
 
-    [Description("Stops of light the whole picture gains at the peak"), Range(-24d, 24d), Usual(0d, 2d)]
+    [Description("Stops of light the whole picture gains at the peak")] [Range(-24d, 24d)] [Usual(0d, 2d)]
     public float SceneFlash { get; init; }
 
-    [Description("Time each frame is exposed for, over which strokes are averaged"), Range(0d, 60d), Usual(0d, 0.05d)]
+    [Description("Time each frame is exposed for, over which strokes are averaged")] [Range(0d, 60d)] [Usual(0d, 0.05d)]
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public int Seed { get; init; }

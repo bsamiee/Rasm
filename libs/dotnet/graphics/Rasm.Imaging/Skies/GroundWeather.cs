@@ -30,7 +30,7 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     [Description("How the ground soaks, holds puddles and carries snow")]
     public Ground Ground { get; init; } = Ground.Street;
 
-    [Description("Moment of the storm at which the picture starts"), Range(0d, double.PositiveInfinity), Usual(0d, 86400d)]
+    [Description("Moment of the storm at which the picture starts")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 86400d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromMinutes(20);
 
     [Description("Sun the scene stands in, by which its colors are told from its shade. None for an overcast sky")]
@@ -42,7 +42,7 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
     [Description("Height of the ground where the depth of the scene is not known")]
     public UnitsNet.Length Level { get; init; }
 
-    [Description("Steps a reflection takes through the scene"), Range(1, 128), Usual(16d, 48d)]
+    [Description("Steps a reflection takes through the scene")] [Range(1, 128)] [Usual(16d, 48d)]
     public int Steps { get; init; } = 32;
 
     [Description("Keeps the ground under a roof or a tree of the scene dry")]

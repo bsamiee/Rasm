@@ -70,7 +70,7 @@ public sealed partial class LensFilter {
     }
 }
 
-public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome> {
+public sealed record Monochrome(LensFilter Filter, [property: Unit(RatioUnit.DecimalFraction)] [property: Range(0f, 1f)] float Amount = 1f) : IEffect<Monochrome> {
     public static Monochrome Default { get; } = new(LensFilter.Clear);
     public static Seq<EffectLook<Monochrome>> Looks { get; } = [.. LensFilter.Items.Select(static filter => new EffectLook<Monochrome>(filter.Key, new Monochrome(filter)))];
 

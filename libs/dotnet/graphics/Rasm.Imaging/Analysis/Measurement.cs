@@ -118,10 +118,10 @@ public closed record Measurement {
         public Option<Picture> Present { get; init; }
 
         [Description("Difference of hue and chroma over lightness at which two places stop counting as one substance")]
-        [Range(0.001f, 1f), Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.06f;
+        [Range(0.001f, 1f)] [Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.06f;
 
         [Description("Angle of the light toward the viewer, assumed where only the picture is given, as that does not tell it")]
-        [Range(0d, double.Pi / 2d), Usual(0.35d, 1.05d)] public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
+        [Range(0d, double.Pi / 2d)] [Usual(0.35d, 1.05d)] public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
 
         [Description("Time since the last frame of a clip, zero to begin again as after a cut, and the time in which a reading covers 63% of a change. The history of the frame keeps what came before")]
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }

@@ -28,8 +28,8 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Description("Thickness assigned to a surface along the view ray")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
-    [Range(1, ShadingTypes.shading_occlusion_most_slices), Usual(1d, 8d)] public int Slices { get; init; } = 3;
-    [Range(1, ShadingTypes.shading_occlusion_most_steps), Usual(4d, 32d)] public int Steps { get; init; } = 8;
+    [Range(1, ShadingTypes.shading_occlusion_most_slices)] [Usual(1d, 8d)] public int Slices { get; init; } = 3;
+    [Range(1, ShadingTypes.shading_occlusion_most_steps)] [Usual(4d, 32d)] public int Steps { get; init; } = 8;
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -71,7 +71,7 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Bias { get; init; } = UnitsNet.Length.FromMeters(0.02m);
 
     [Description("Pixels around a surface where nothing casts a shadow on it")]
-    [Range(0f, 64f), Usual(0d, 2d)] public float Clearance { get; init; }
+    [Range(0f, 64f)] [Usual(0d, 2d)] public float Clearance { get; init; }
 
     [Description("Shares of the thickness over which a shadow grows in and dies out")]
     [Range(0f, 1f)] public (float Near, float Far) Softness { get; init; } = (0.2f, 0.35f);
@@ -82,11 +82,11 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Description("Cosine to the sun below which shade fades on its own surface")]
     [Range(0f, 1f)] public float Grazing { get; init; } = 0.15f;
 
-    [Range(1, ShadingTypes.shading_shadow_most_steps), Usual(8d, 64d)] public int Steps { get; init; } = 24;
+    [Range(1, ShadingTypes.shading_shadow_most_steps)] [Usual(8d, 64d)] public int Steps { get; init; } = 24;
 
     [Description("Power by which steps grow with the distance. 1 keeps them even")]
-    [Range(0.125f, 8f), Usual(1d, 3d)] public float Growth { get; init; } = 1f;
-    [Range(1, 48), Usual(1d, 16d)] public int Samples { get; init; } = 3;
+    [Range(0.125f, 8f)] [Usual(1d, 3d)] public float Growth { get; init; } = 1f;
+    [Range(1, 48)] [Usual(1d, 16d)] public int Samples { get; init; } = 3;
     public int Seed { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -109,7 +109,7 @@ public sealed record RelightLamp(LampPlace Place) {
     public Unicolour Color { get; init; } = Css.White;
 
     [Description("Light that falls on a surface facing the lamp, a meter from one that stands at a place. It multiplies the light of a lamp with a shape of its own")]
-    [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Intensity { get; init; } = 1f;
+    [Range(0f, float.MaxValue)] [Usual(0d, 4d)] public float Intensity { get; init; } = 1f;
 
     [Description("Distance to which a lamp that stands at a place shines")]
     [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public UnitsNet.Length Range { get; init; } = UnitsNet.Length.FromMeters(10);
@@ -148,13 +148,13 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Range(0f, 1f)] public float Retained { get; init; } = 1f;
 
     [Description("Distance over which places of one hue are compared to even the old light out, in short sides of the picture. The brightest of them count as fully lit")]
-    [Range(0f, 2f), Usual(0.1d, 0.6d)] public float Compared { get; init; } = 0.4f;
+    [Range(0f, 2f)] [Usual(0.1d, 0.6d)] public float Compared { get; init; } = 0.4f;
 
     [Description("Difference of hue and chroma at which two places stop counting as one substance")]
-    [Range(0.001f, 1f), Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.08f;
+    [Range(0.001f, 1f)] [Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.08f;
 
     [Description("Places compared for each pixel")]
-    [Range(1, 256), Usual(32d, 128d)] public int Comparisons { get; init; } = 96;
+    [Range(1, 256)] [Usual(32d, 128d)] public int Comparisons { get; init; } = 96;
 
     [Description("Light from every side once the old light is evened out, as a share of the full light")]
     [Range(0f, 1f)] public float Ambient { get; init; } = 1f;
@@ -172,7 +172,7 @@ public sealed record DepthRelight : IEffect<DepthRelight> {
     [Range(0d, double.PositiveInfinity)] public UnitsNet.Length ShadowBias { get; init; } = UnitsNet.Length.FromMillimeters(5);
 
     [Description("Rays spread over a lamp that has a size, which soften the edge of its shadow. 1 goes toward its middle")]
-    [Range(1, 64), Usual(1d, 16d)] public int ShadowRays { get; init; } = 8;
+    [Range(1, 64)] [Usual(1d, 16d)] public int ShadowRays { get; init; } = 8;
 
     public EffectNeeds Needs
         => Lamps.Fold(new EffectNeeds { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal, PlaneRole.Albedo] }, static (needs, lamp) => needs + lamp.Place.Needs)
@@ -228,7 +228,7 @@ public sealed record SurfaceReflection(
     [Range(0.00001d, double.PositiveInfinity)] public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromCentimeters(1d);
 
     [Description("Farthest a surface turns from that plane and still belongs to it")]
-    [Range(0d, double.Pi / 2d), Usual(0d, double.Pi / 6d)] public Angle Turned { get; init; } = Angle.FromDegrees(15d);
+    [Range(0d, double.Pi / 2d)] [Usual(0d, double.Pi / 6d)] public Angle Turned { get; init; } = Angle.FromDegrees(15d);
 
     [Description("0 for a clear mirror, more for a brushed or a dull one")]
     [Range(0f, 1f)] public float Roughness { get; init; } = 0.1f;
@@ -237,13 +237,13 @@ public sealed record SurfaceReflection(
     public Option<Unicolour> Surroundings { get; init; }
 
     [Description("Farthest thing mirrored")]
-    [Range(0.00001d, double.PositiveInfinity), Usual(0.1d, 100d)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromMeters(20d);
+    [Range(0.00001d, double.PositiveInfinity)] [Usual(0.1d, 100d)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromMeters(20d);
 
     [Description("Thickness of a sampled surface along the view ray")]
-    [Range(0.000001d, double.PositiveInfinity), Usual(0.01d, 1d)] public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.2d);
+    [Range(0.000001d, double.PositiveInfinity)] [Usual(0.01d, 1d)] public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.2d);
 
     [Description("Moves the start of a mirrored ray off the surface")]
-    [Range(0d, double.PositiveInfinity), Usual(0d, 0.05d)] public UnitsNet.Length Bias { get; init; } = UnitsNet.Length.FromMeters(0.005d);
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 0.05d)] public UnitsNet.Length Bias { get; init; } = UnitsNet.Length.FromMeters(0.005d);
 
     [Description("Share of the picture over which reflections fade at its edges")]
     [Range(0f, 0.5f)] public float EdgeFade { get; init; } = 0.1f;
@@ -341,8 +341,8 @@ public sealed record SurfaceTones(
     [Description("Direction toward the light. Without one the sun of the scene lights the surface, or a lamp over the camera")]
     public Option<Vector3> Light { get; init; }
 
-    [Range(0f, float.MaxValue), Usual(0d, 1d)] public float Highlight { get; init; }
-    [Range(1f, float.MaxValue), Usual(8d, 128d)] public float Shininess { get; init; } = 32f;
+    [Range(0f, float.MaxValue)] [Usual(0d, 1d)] public float Highlight { get; init; }
+    [Range(1f, float.MaxValue)] [Usual(8d, 128d)] public float Shininess { get; init; } = 32f;
 
     public EffectNeeds Needs => new() { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal], Images = Sphere.ToSeq() };
 
@@ -370,7 +370,7 @@ public sealed record TriplanarTexture(
     public bool Signed { get; init; }
 
     [Description("Power by which one plane gives way to the next on a turning surface")]
-    [Range(1f, 32f), Usual(1d, 16d)] public float Sharpness { get; init; } = 4f;
+    [Range(1f, 32f)] [Usual(1d, 16d)] public float Sharpness { get; init; } = 4f;
 
     [Description("Share of a repeat by which copies move apart, so that no repeat shows. 0 lays the plain tile")]
     [Range(0f, 1f)] public float Shifting { get; init; }
@@ -379,7 +379,7 @@ public sealed record TriplanarTexture(
     [Range(0f, 1f)] public float Turning { get; init; }
 
     [Description("Power by which one copy gives way to the next")]
-    [Range(1f, 16f), Usual(1d, 8d)] public float Blend { get; init; } = 4f;
+    [Range(1f, 16f)] [Usual(1d, 8d)] public float Blend { get; init; } = 4f;
 
     [Description("Number of the material that has the texture. Without one every material has")]
     public Option<uint> Material { get; init; }

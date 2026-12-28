@@ -38,7 +38,7 @@ public sealed record GradientPicture {
     public (UnitsNet.Length Width, UnitsNet.Length Height) Pixel { get; init; } = (UnitsNet.Length.FromMeters(1), UnitsNet.Length.FromMeters(1));
     [Description("Channels solved, each by itself")][Range(1, 4)] public uint Channels { get; init; } = 1u;
     [Description("Multigrid cycles. 8 leave under a thousandth of the error, whatever the mask. Slopes alone also take 2 where they hold noise or cuts, and 0 for the picture they add up to, which is exact where they are of one surface")]
-    [Range(0, 32), Usual(2, 10)]
+    [Range(0, 32)] [Usual(2, 10)]
     public uint Cycles { get; init; } = 8u;
 
     // --- [RUNS]

@@ -41,19 +41,19 @@ public sealed record Sea : IEffect<Sea> {
     [Description("Wind a solver raises those waves with, as that of the storm over the same shore")]
     public WeatherWind Wind { get; init; } = Blown(7d, 2.5d);
 
-    [Description("Distance over which that wind has blown"), Range(1d, double.PositiveInfinity), Usual(1e3d, 1e6d)]
+    [Description("Distance over which that wind has blown")] [Range(1d, double.PositiveInfinity)] [Usual(1e3d, 1e6d)]
     public UnitsNet.Length Fetch { get; init; } = UnitsNet.Length.FromKilometers(200);
 
     [Description("Height of the still water in the world")]
     public UnitsNet.Length Level { get; init; }
 
-    [Description("Sun, moon and lamps that glitter on it"), MaxLength(WaterTypes.effect_water_most_lamps)]
+    [Description("Sun, moon and lamps that glitter on it")] [MaxLength(WaterTypes.effect_water_most_lamps)]
     public Seq<EffectLamp> Lamps { get; init; }
 
-    [Description("Steps a ray takes to the waves, and a reflection through the scene. More keep far crests whole"), Range(1, 128), Usual(12d, 48d)]
+    [Description("Steps a ray takes to the waves, and a reflection through the scene. More keep far crests whole")] [Range(1, 128)] [Usual(12d, 48d)]
     public int Steps { get; init; } = 24;
 
-    [Description("Steps a ray takes through the water"), Range(1, 32), Usual(4d, 12d)]
+    [Description("Steps a ray takes through the water")] [Range(1, 32)] [Usual(4d, 12d)]
     public int Samples { get; init; } = 8;
 
     public EffectClock Clock { get; init; } = EffectClock.Default;

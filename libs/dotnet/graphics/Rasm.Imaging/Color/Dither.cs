@@ -120,7 +120,7 @@ public closed record QuantizationScheme {
         };
 }
 
-public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] [property: Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
     public static OutputDither Default { get; } = new(Dither.BlueNoise);
 
     [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")]

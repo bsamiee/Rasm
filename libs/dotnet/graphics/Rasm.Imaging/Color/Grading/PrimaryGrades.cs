@@ -142,20 +142,20 @@ public sealed record ColorWheels(GradingRgbm Global, GradingRgbm Shadows, Gradin
         static state => state.Global, static state => state.Shadows, static state => state.Midtones, static state => state.Highlights);
 
     [Description("Light where the shadows have faded into the midtones")]
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
     [Description("Light where the highlights begin")]
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
-    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
-    [Range(0f, 4f), Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
-    [Range(0f, 4f), Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
-    [Range(0f, 4f), Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
+    [Unit(RatioUnit.DecimalFraction)] [Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
+    [Range(0f, 4f)] [Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
+    [Range(0f, 4f)] [Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
+    [Range(0f, 4f)] [Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f } && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
             ? Option<EffectResult>.None : EffectResult.Graded(input, new ColorTransform.Wheels(this, context.Working));
 }
 
-public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach), Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {
+public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach)] [property: Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {
     private const float Reach = 10f;
 
     public static SceneExposure Default { get; } = new();

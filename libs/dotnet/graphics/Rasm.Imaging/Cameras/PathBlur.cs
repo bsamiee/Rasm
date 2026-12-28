@@ -21,11 +21,11 @@ public sealed record PathBlur : IEffect<PathBlur> {
     [Description("Short sides the path runs around the center at the rim")][Usual(-0.1d, 0.1d)] public float Spin { get; init; }
     [Description("Place the zoom and the spin leave still, as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
     [Description("Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture")]
-    [Range(0f, 8f), Usual(0d, 3d)] public float Order { get; init; } = 1f;
+    [Range(0f, 8f)] [Usual(0d, 3d)] public float Order { get; init; } = 1f;
     [Description("Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture")]
     [Range(0f, 1f)] public float Roundness { get; init; } = 1f;
     [Description("Times the path is as long, which a mask can hold back")]
-    [Range(0f, float.MaxValue), Usual(0d, 2d)] public Varying<float> Amount { get; init; } = 1f;
+    [Range(0f, float.MaxValue)] [Usual(0d, 2d)] public Varying<float> Amount { get; init; } = 1f;
 
     [Description("Exposure along the path. Its seconds also follow what moves in a clip, found between its frames")]
     public Shutter Shutter { get; init; } = Shutter.Instant;
@@ -33,7 +33,7 @@ public sealed record PathBlur : IEffect<PathBlur> {
     public ShortSideLength Farthest { get; init; } = FlowSettings.Default.Reach;
 
     [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")]
-    [Range(0.2f, 16f), Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
+    [Range(0.2f, 16f)] [Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
     [Description("Share of the light that parts into its wavelengths along the path")]
     [Range(0f, 1f)] public float Dispersion { get; init; }
     [Description("Share of its own light by which a place weighs less, which keeps a single bright pixel from flickering and dims it")]

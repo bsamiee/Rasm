@@ -25,7 +25,7 @@ public closed record ReliefSource {
     [Description("Unit normals, y up, with 1 in alpha where there is a surface. The heights are found from them")]
     public sealed record Normals(
         [property: Description("Cycles that settle the heights. 0 takes what the slopes add up to, which is exact where the normals are of one surface. 2 settle a picture with noise, and the charts of a mesh")]
-        [property: Range(0, 32), Usual(0, 4)] int Cycles = 2) : ReliefSource;
+        [property: Range(0, 32)] [property: Usual(0, 4)] int Cycles = 2) : ReliefSource;
 }
 
 [Description("Mesh a picture lies on, baked to pictures of its size")]

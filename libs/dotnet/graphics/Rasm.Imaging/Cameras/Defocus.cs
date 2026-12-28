@@ -66,7 +66,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     [Description("What the glass takes from the light on its way through the opening")]
     public LensGlass Glass { get; init; } = LensGlass.Default;
     [Description("Stops by which clipped white was brighter than the picture holds")]
-    [Range(0d, 12d), Usual(0d, 4d)] public float Highlights { get; init; }
+    [Range(0d, 12d)] [Usual(0d, 4d)] public float Highlights { get; init; }
     [Description("Picture hung in the opening, by which light passes, so that every blur takes its shape")]
     public Option<string> Opening { get; init; }
     [Description("Leaves the grain of a scan as it is and blurs the light without it, as grain lies on the film and not in the scene")]

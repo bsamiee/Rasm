@@ -31,7 +31,7 @@ namespace Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to"), Range(1, 1_000)] int Scale = 50);
+internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to")] [property: Range(1, 1_000)] int Scale = 50);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

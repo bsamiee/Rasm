@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Skies;
 
 [Description("Grass, reeds or wheat on the ground of a scene in meters, which bend in the wind of a storm and carry its water and its snow. The field lies along x and z of the ground, where x is that of the world and z runs against its second axis")]
 public sealed record GroundPlanting([property: Description("Field the plants stand in, how close they stand and how it thins with distance")] GroundCover Cover,
-    [property: Description("Kinds that grow together, each by its share"), MaxLength(64)] params Seq<GroundPlant> Plants) {
+    [property: Description("Kinds that grow together, each by its share")] [property: MaxLength(64)] params Seq<GroundPlant> Plants) {
     public static GroundPlanting Lawn { get; } = new(GroundCover.Lawn, GroundPlant.Lawn);
     public static GroundPlanting Meadow { get; } = new(GroundCover.Meadow, GroundPlant.Meadow, GroundPlant.DryGrass);
     public static GroundPlanting Wheat { get; } = new(GroundCover.Field, GroundPlant.Wheat);

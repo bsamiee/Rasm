@@ -23,11 +23,11 @@ public closed record EffectLamp {
     public sealed record Face(
         Vector3 Center, [property: Description("Half its width in meters, along the world")] Vector3 Across, [property: Description("Half its height")] Vector3 Up, Vector3 Radiance) : EffectLamp {
         [Description("Cuts its corners into an ellipse")] public bool Round { get; init; }
-        [Description("Power of the cosine off its axis. 0 shines evenly, as a softbox does, more gathers the light into a beam"), Range(0d, 1024d), Usual(0d, 16d)] public float Focus { get; init; }
-        [Description("Light at its rim over that in its middle, less 1, at the same power: -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame"), Range(-1d, 0.5d)] public float Edge { get; init; }
-        [Description("How much its light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power"), Range(-1d, 1d)] public float Fade { get; init; }
+        [Description("Power of the cosine off its axis. 0 shines evenly, as a softbox does, more gathers the light into a beam")] [Range(0d, 1024d)] [Usual(0d, 16d)] public float Focus { get; init; }
+        [Description("Light at its rim over that in its middle, less 1, at the same power: -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame")] [Range(-1d, 0.5d)] public float Edge { get; init; }
+        [Description("How much its light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power")] [Range(-1d, 1d)] public float Fade { get; init; }
         [Description("Whole angle of the cone it shines within about its axis, as a spotlight does. None to shine to every side")] public Option<Angle> Beam { get; init; }
-        [Description("Share of that cone, inward from its rim, over which its light fades out"), Range(0d, 1d)] public float Blend { get; init; } = 0.15f;
+        [Description("Share of that cone, inward from its rim, over which its light fades out")] [Range(0d, 1d)] public float Blend { get; init; } = 0.15f;
     }
 
     public sealed record Tube(Vector3 Start, Vector3 End, UnitsNet.Length Radius, Vector3 Radiance) : EffectLamp;

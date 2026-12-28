@@ -74,10 +74,10 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     [Description("Gives the face the shape of the picture, off to keep the size of the display")]
     public bool Fitted { get; init; } = true;
 
-    [Description("Time each picture stands on the face, which wears it"), Unit(DurationUnit.JulianYear), Range(0d, 1000d), Usual(0d, 1d)]
+    [Description("Time each picture stands on the face, which wears it")] [Unit(DurationUnit.JulianYear)] [Range(0d, 1000d)] [Usual(0d, 1d)]
     public float Wear { get; init; }
 
-    [Description("Clips or pictures that drive links, each by the number a link names"), MaxLength(4)]
+    [Description("Clips or pictures that drive links, each by the number a link names")] [MaxLength(4)]
     public Seq<Clip> Drives { get; init; }
 
     [Description("Wall a projector shines on, seen as the view sees it")]

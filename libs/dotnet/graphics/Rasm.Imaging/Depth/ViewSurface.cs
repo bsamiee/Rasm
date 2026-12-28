@@ -182,13 +182,13 @@ public closed record SurfaceReading {
         [Range(0f, 1f)] public float Falloff { get; init; }
 
         [Description("Directions the sky is seen in")]
-        [Range(1, 4096), Usual(8d, 256d)] public int Rays { get; init; } = 64;
+        [Range(1, 4096)] [Usual(8d, 256d)] public int Rays { get; init; } = 64;
 
         [Description("Brightening of the sky from the horizon to the zenith, over their mean")]
         [Range(0f, 0.995f)] public float Contrast { get; init; }
 
         [Description("Height above its surface a ray starts at")]
-        [Range(0d, double.PositiveInfinity), Usual(0d, 0.05d)] public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
+        [Range(0d, double.PositiveInfinity)] [Usual(0d, 0.05d)] public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
 
         [Description("Distance after which nothing hides light")]
         [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(1);

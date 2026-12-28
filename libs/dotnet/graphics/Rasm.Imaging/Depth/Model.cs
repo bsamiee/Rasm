@@ -85,7 +85,7 @@ public sealed record ModelSection(params Seq<ScenePlane> Planes) {
     public bool Notched { get; init; }
 
     [Description("Distance from a plane within which a face counts as lying in it")]
-    [Range(0d, double.PositiveInfinity), Usual(0d, 0.001d)] public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromMillimeters(0.1d);
+    [Range(0d, double.PositiveInfinity)] [Usual(0d, 0.001d)] public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromMillimeters(0.1d);
 }
 
 // --- [MODELS]
@@ -145,7 +145,7 @@ public sealed record ModelLayers(Model Model) {
     [Range(0f, 1f)] public float Facing { get; init; } = 1f;
 
     [Description("Power that draws the opacity toward the edge of a shape")]
-    [Range(0f, float.MaxValue), Usual(1d, 8d)] public float Rim { get; init; } = 2f;
+    [Range(0f, float.MaxValue)] [Usual(1d, 8d)] public float Rim { get; init; } = 2f;
 
     [Description("First part, and how many from there on, that keep all of their opacity. Without it every part does")]
     public Option<(uint First, uint Count)> Focus { get; init; }
@@ -160,7 +160,7 @@ public sealed record ModelLayers(Model Model) {
     public Option<UnitsNet.Length> Fade { get; init; }
 
     [Description("Share of its distance a surface may lie behind the view and still count as in front")]
-    [Range(0f, 1f), Usual(0d, 0.05d)] public float Bias { get; init; } = 0.001f;
+    [Range(0f, 1f)] [Usual(0d, 0.05d)] public float Bias { get; init; } = 0.001f;
 
     [Description("Thickness of a solid that colors what is seen through it as its surface is colored. Without one sheets color nothing behind them")]
     public Option<UnitsNet.Length> Stain { get; init; }
@@ -169,7 +169,7 @@ public sealed record ModelLayers(Model Model) {
     [Range(0, 4)] public int Ordered { get; init; } = 4;
 
     [Description("Loss of weight in that mix with each meter from the eye")]
-    [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Falloff { get; init; } = 0.5f;
+    [Range(0f, float.MaxValue)] [Usual(0d, 4d)] public float Falloff { get; init; } = 0.5f;
 
     [Description("Share of its opacity that mix keeps")]
     [Range(0f, 1f)] public float Rest { get; init; } = 1f;

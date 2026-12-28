@@ -9,15 +9,15 @@ namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Sharpen([property: Range(0d, 8d), Usual(0d, 2d)] float Sharpness = 0.5f) : IEffect<Sharpen> {
+public sealed record Sharpen([property: Range(0d, 8d)] [property: Usual(0d, 2d)] float Sharpness = 0.5f) : IEffect<Sharpen> {
     public static Sharpen Default { get; } = new();
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1d));
 
-    [Description("Exposure-adjusted luminance contrast above which sharpening starts to ease"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)]
+    [Description("Exposure-adjusted luminance contrast above which sharpening starts to ease")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 1d)]
     public float Onset { get; init; } = 0.2f;
 
-    [Description("Exposure-adjusted luminance contrast at which sharpening stops"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)]
+    [Description("Exposure-adjusted luminance contrast at which sharpening stops")] [Range(0d, double.PositiveInfinity)] [Usual(0d, 1d)]
     public float Ceiling { get; init; } = 0.85f;
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reach(Sharpening(context));
