@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
@@ -258,7 +257,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         => Design.Images.Exists(static image => image.Picture.IsSome)
             ? (from folder in IO.lift(MaterialBake.Store)
                from identity in Design.Identity
-               from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{identity:x32}.json")))
+               from saved in Design.Save(Path.Join(folder, $"{identity:x32}.json"))
                select this with { Design = saved }).OffMainThread
             : IO.pure(this);
 

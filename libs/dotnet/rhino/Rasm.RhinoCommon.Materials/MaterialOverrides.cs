@@ -57,7 +57,7 @@ public sealed record PaintedStroke(string Field, SurfaceStroke Stroke);
     """)]
 public sealed record MaterialOverrides([property: Description("Number the ids of the object lead to, which decides where none is stated")] MaterialSeed Usual) {
     private static readonly PlacedRecord<MaterialSeed> s_seeds = PlacedRecord.Text(
-        "MaterialSeed", static text => Fin.Succ(MaterialSeed.Named(text)), static seed => seed.To().ToString(CultureInfo.InvariantCulture), MaterialSeed.Of);
+        "MaterialSeed", static text => MaterialSeed.Named(text), static seed => seed.To().ToString(CultureInfo.InvariantCulture), MaterialSeed.Of);
 
     private static readonly PlacedRecord<HashMap<Guid, Option<string>>> s_states = PlacedRecord.Of(DictionaryCodec.Json<HashMap<Guid, Option<string>>>("MaterialStates", 1), static _ => HashMap<Guid, Option<string>>());
 
@@ -94,7 +94,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     [Description("One number for all of it, to tell whether an object needs forming again")]
     public UInt128 Digest => ContentKeys.Of("MaterialOverrides", hash => hash.Integer(Seed.To())
-        .Rows(toSeq(Enumerable.OrderBy(States.AsIterable(), static row => row.Key)), static (rows, row) => rows.Id(row.Key).Optional(row.Value, static (held, name) => held.Text(name)))
+        .Rows(toSeq(States.AsIterable().OrderBy(static row => row.Key)), static (rows, row) => rows.Id(row.Key).Optional(row.Value, static (held, name) => held.Text(name)))
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
         .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Weight))
@@ -145,7 +145,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
             Some: state => state.Match<Fin<MaterialDesign>>(
                 Some: name => design.States.Exists(row => string.Equals(row.Name, name, StringComparison.Ordinal)) ? design.In(name) : design,
                 None: () => design.Whole()),
-            None: () => Fin.Succ(design));
+            None: () => design);
 
     [Description("What a stone set into a wall takes of it: the draw, the kept units, the lots, and the strokes that come near the stone")]
     internal MaterialOverrides Within(MaterialOverrides wall, BoundingBox stone)
@@ -162,7 +162,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     [Description("The strokes as a design's fields read them, for MaterialInstance.Strokes. The function takes a place of the model to the meters of the material, its scale included")]
     public HashMap<string, Seq<field_waypoint>> Painted(Func<Point3d, Vector3> place)
-        => toHashMap(Strokes.GroupBy(static row => row.Field, static row => row.Stroke).Select(alike => (alike.Key, toSeq(alike)
+        => toHashMap(Strokes.GroupBy(static row => row.Field, static row => row.Stroke, StringComparer.Ordinal).Select(alike => (alike.Key, toSeq(alike)
             .Fold(Seq<field_waypoint>(), (laid, stroke) => laid + Waypoints(stroke, laid.Count, place)).Strict())));
 
     private static Seq<field_waypoint> Waypoints(SurfaceStroke stroke, int first, Func<Point3d, Vector3> place)

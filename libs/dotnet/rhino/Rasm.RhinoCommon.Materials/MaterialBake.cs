@@ -147,11 +147,11 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
 
     [Description("Brings the pictures a model holds packed to this machine, and answers how many")]
     internal IO<int> Unpack(Option<RhinoDoc> document)
-        => document.Match(None: static () => IO.pure(0), Some: doc => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>
+        => document.Match(Some: doc => toSeq(Slots).Filter(slot => slot.Textured && !IsPictured(slot)).Strict().MapM(slot =>
             from file in IO.lift(FilePath.From(Path.Join(Folder, slot.Picture)))
             from found in IO.lift(() => Conversions.Present(Utilities.FindFile(doc, file.To(), unpackFromBitmapTableIfNecessary: true)).Filter(File.Exists)).OnMainThread
             from copied in found.Traverse(path => FilePublication.WritePath(file, staged => IO.lift(() => File.Copy(path, staged.To(), overwrite: true))).OffMainThread).As()
-            select copied).Map(static rows => rows.Somes().Count));
+            select copied).Map(static rows => rows.Somes().Count), None: static () => IO.pure(0));
 
     // --- [SLOTS]
 
