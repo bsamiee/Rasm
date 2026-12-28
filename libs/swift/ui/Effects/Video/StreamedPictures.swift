@@ -29,6 +29,8 @@ public enum PictureMotion: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension motion_field { internal func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
+
 extension SimulationStep { internal static let first = Self(index: 0, time: 0, seconds: 0) }
 
 extension EffectTextures {

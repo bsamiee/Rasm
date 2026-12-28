@@ -134,7 +134,8 @@ template <typename Read>
         }
     };
     const auto stepped = [&](const float2 way) { return partition.precision > 0.0F ? metal::rint(partition.precision * way) / partition.precision : way; };
-    const float2 travel = block.confidence >= leading.known && block.confidence > 0.0F ? block.vector : guessed();
+    const bool known = block.confidence >= leading.known && block.confidence > 0.0F;
+    const float2 travel = known ? block.vector : guessed();
     const float2 expected = stepped(dragged ? block_motion(cell, side, 1.0F, coded).vector : float2(last.left) + travel);
 
     // --- [ENCODER]
@@ -181,7 +182,7 @@ template <typename Read>
     const float4 ways = unit_draws(torn, branch(seed, 2U));
     const float4 shifts = unit_draws(torn, branch(seed, 3U));
     const auto lost = [&](const float share, const float draw) { return draw < 1.0F - metal::powr(1.0F - metal::saturate(share), reached); };
-    const bool cut = first || plain.frame == 0U || (plain.group > 0U && plain.frame % plain.group == 0U) || own.cut(block_center(cell, side), passed);
+    const bool cut = first || imaging_codec_since(plain.frame, plain.group) == 0U || own.cut(block_center(cell, side), passed);
     const bool heals = first || fates.x < damage.heals;
     const bool whole = cut || heals || change > detail + plain.tolerance;
     const float2 shares = cut ? damage.pictures : whole ? damage.blocks : damage.corrections;
@@ -193,14 +194,16 @@ template <typename Read>
     const bool astray = lost(damage.vectors, losses.y);
     const bool repeats = fates.z < damage.repeats;
     const bool fresh = whole && arrives.x;
-    const float2 wanted = float2(last.left) + (1.0F + damage.overshoot) * travel;
+    const bool renewed = cut && metal::all(arrives);
+    const float reach = 1.0F + damage.overshoot;
+    const float2 wanted = float2(last.left) + reach * travel;
     const float2 vector = holds ? float2(0.0F) : astray ? stepped(damage.stray * (2.0F * ways.xy - 1.0F)) : repeats ? float2(last.vector) : stepped(wanted);
     const float2 left = holds || astray || repeats ? float2(last.left) : wanted - vector;
     const uint planes = metal::is_null_texture(older) ? 0U : older.get_array_size();
     const uint plane = planes > 0U && fates.w < damage.stale ? 1U + metal::min(uint(ways.z * float(planes)), planes - 1U) : 0U;
     const auto carried = [&] { return over_block(cell, side, 1.0F, float3(0.0F), [&](const float2 at, const float3 held) { return held + texel(shown, at + vector); }) / block_samples; };
     blocks[cell.y * columns + cell.x] = imaging_codec_block{
-        vector,
+        renewed ? stepped(known ? reach * block.vector : float2(0.0F)) : vector,
         fresh ? float2(0.0F) : left,
         expected,
         partition.form > 0.0F && !fresh ? carried() : light,
@@ -267,9 +270,10 @@ template <typename Read>
 
     const float4 expected = first ? float4(0.0F) : sampled(clean_before, point + float2(piece.expected), cubic);
     const float4 base = block.whole ? float4(0.0F) : expected;
-    const float3 codes = jpeg::white * jpeg::split(now.rgb - base.rgb);
+    const float3 span = jpeg::white * jpeg::share;
+    const float3 codes = span * component_signal(now.rgb - base.rgb);
     const float3 sent = jpeg::recoded(jpeg::Coding(parameters.correction), float4(codes, 0.0F) + jpeg::level, texels, samples, local, own, {lane, lanes}, {wave, waves}).xyz - jpeg::level;
-    const float4 made(metal::rint(metal::clamp(jpeg::joined(jpeg::white * jpeg::split(base.rgb) + sent), 0.0F, jpeg::white)) / jpeg::white, now.a);
+    const float4 made(metal::rint(metal::clamp(component_code((span * component_signal(base.rgb) + sent) / jpeg::share), 0.0F, jpeg::white)) / jpeg::white, now.a);
 
     // --- [DECODER]
 
@@ -277,8 +281,9 @@ template <typename Read>
     const auto referred = [&] { return older.read(uint2(metal::clamp(int2(metal::floor(source)), 0, int2(extent) - 1)), uint(piece.older) - 1U); };
     const float4 old = first ? float4(0.0F) : piece.older > 0U ? referred() : sampled(shown_before, source, cubic);
     const float4 corrected = piece.whole ? made : old + made - expected;
-    const float3 signal = metal::select(jpeg::split(old.rgb) + float3(piece.shift), jpeg::split(corrected.rgb), bool3(piece.light, piece.color, piece.color));
-    const float4 broken = metal::saturate(float4(jpeg::joined(signal), piece.light ? corrected.a : old.a));
+    const float3 signal =
+        metal::select(component_signal(old.rgb) + float3(piece.shift) / jpeg::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
+    const float4 broken = metal::saturate(float4(component_code(signal), piece.light ? corrected.a : old.a));
 
     // --- [RECOVERY]
 

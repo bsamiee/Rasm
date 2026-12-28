@@ -70,8 +70,6 @@ extension EffectFrame {
     }
 }
 
-extension motion_field { fileprivate func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
-
 // --- [PICTURES]
 
 extension PictureTransition: RenderedTransition {
