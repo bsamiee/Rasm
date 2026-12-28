@@ -139,7 +139,11 @@ extension TextureNames {
         let packed = try (listings.lazy.compactMap(\.packed_letters).first ?? [:]).map { letter, address throws(RenderingError) in
             (Character(letter), try TextureProfile.Lane(address, naming: channels))
         }
-        (kinds, letters) = (Dictionary(named.flatMap(\.self)) { first, _ in first }, Dictionary(packed) { first, _ in first })
+        let exchanged = channels.values.map { channel in
+            let lanes = (0..<min(channel.lanes, 3)).map { lane in TextureProfile.Lane(channel.property, index: lane) }
+            return (channel.exchange.replacing("_", with: "").lowercased(), Kind(file: TextureProfile.File(channel.exchange, lanes, isColor: channel.isColor)))
+        }
+        (kinds, letters) = (Dictionary(named.flatMap(\.self) + exchanged) { first, _ in first }, Dictionary(packed) { first, _ in first })
     }
 }
 

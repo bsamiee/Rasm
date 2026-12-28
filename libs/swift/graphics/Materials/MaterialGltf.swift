@@ -2,6 +2,7 @@ internal import Encoding
 public import Foundation
 internal import Imaging
 internal import MaterialsLayout
+internal import OrderedCollections
 public import Rendering
 internal import ShadingLayout
 internal import simd
@@ -283,6 +284,133 @@ extension metal_wrap_mode_code {
         }
     }
 }
+
+// --- [READING] -------------------------------------------------------------------------
+
+struct GltfSource {
+    private static let read: Set<String> = ["clearcoat", "transmission", "volume", "sheen", "specular", "ior", "emissive_strength", "iridescence", "unlit"]
+
+    private let root: JSONValue
+    private let binary: Data
+
+    init(contentsOf url: URL) throws(any Error) {
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        func word(_ place: Int) -> Int { data.count < place + 4 ? 0 : Int(data.withUnsafeBytes { bytes in unsafe UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) }) }
+        let isPacked = word(0) == 0x4654_6C67
+        let end = isPacked ? min(data.count, 20 + word(12)) : data.count
+        root = try JSONDecoder().decode(JSONValue.self, from: data.subdata(in: (isPacked ? 20 : 0)..<end))
+        binary = isPacked && data.count > end + 8 ? data.subdata(in: end + 8..<min(data.count, end + 8 + word(end))) : Data()
+    }
+
+    var held: [String: Data] {
+        let images = root["images"].rows.enumerated().compactMap { index, image -> (String, Data)? in
+            let view = image["bufferView"]?.whole.flatMap { view in root["bufferViews"].rows.at(view) }
+            let start = view?["byteOffset"]?.whole ?? 0
+            let packed = view?["byteLength"]?.whole.flatMap { count in start + count <= binary.count ? binary.subdata(in: binary.startIndex + start..<binary.startIndex + start + count) : nil }
+            let written = image["uri"]?.string.flatMap { text in text.hasPrefix("data:") ? text.split(separator: ",").last.flatMap { body in Data(base64Encoded: String(body)) } : nil }
+            return (packed ?? written).map { data in (name(of: image, at: index), data) }
+        }
+        return Dictionary(images) { first, _ in first }
+    }
+
+    var surfaces: [PictureSurface] { root["materials"].rows.enumerated().map { index, material in surface(material, named: material["name"]?.string ?? "material_\(index)") } }
+
+    private func name(of image: JSONValue, at index: Int) -> String {
+        let link = image["uri"]?.string.flatMap { text in text.hasPrefix("data:") ? nil : text.removingPercentEncoding ?? text }
+        return link ?? "\(image["name"]?.string ?? "image_\(index)").\(image["mimeType"]?.string == "image/jpeg" ? "jpg" : "png")"
+    }
+
+    // --- [MATERIAL]
+
+    private func surface(_ material: JSONValue, named name: String) -> PictureSurface {
+        let (body, extensions) = (material["pbrMetallicRoughness"], material["extensions"]?.object ?? [:])
+        func own(_ name: String) -> JSONValue? { extensions["KHR_materials_\(name)"] }
+        func factor(_ held: JSONValue?, _ key: String, _ absent: Float) -> Float { held?[key]?.float ?? absent }
+        func color(_ held: JSONValue?, _ key: String, _ absent: Float) -> SIMD3<Float> {
+            let lanes = held?[key].rows.compactMap(\.float) ?? []
+            return lanes.count < 3 ? SIMD3(repeating: absent) : SIMD3(lanes[0], lanes[1], lanes[2])
+        }
+        func scaled(_ port: String, _ map: MaterialXNode.Value?, _ factor: MaterialXNode.Value) -> MaterialXNode.Value {
+            map.map { map in .node(MaterialXNode("\(name)_\(port)", "multiply", factor.type, ["in1": map, "in2": factor])) } ?? factor
+        }
+        func lane(_ port: String, _ held: JSONValue?, _ key: String, _ outlet: String, _ value: Float) -> MaterialXNode.Value { scaled(port, map(held?[key])?.value(outlet), .number(value)) }
+        func tint(_ port: String, _ held: JSONValue?, _ key: String, _ value: SIMD3<Float>) -> MaterialXNode.Value { scaled(port, map(held?[key], isColor: true)?.value(nil), .color(value)) }
+
+        let alpha = scaled("alpha", map(body?["baseColorTexture"], isColor: true)?.value("a"), .number(body?["baseColorFactor"].rows.at(3)?.float ?? 1))
+        let opacity: MaterialXNode.Value =
+            switch material["alphaMode"]?.string {
+            case "BLEND"?: alpha
+            case "MASK"?: .node(MaterialXNode("\(name)_cutout", "ifgreatereq", "float", ["value1": alpha, "value2": .number(factor(material, "alphaCutoff", 0.5))]))
+            case _: .number(1)
+            }
+        let shade = map(material["occlusionTexture"]).map { held in
+            MaterialXNode("\(name)_occlusion", "mix", "float", ["bg": .number(1), "fg": held.value("r"), "mix": .number(factor(material["occlusionTexture"], "strength", 1))])
+        }
+        let normal = map(material["normalTexture"]).map { held in
+            MaterialXNode("\(name)_normal", "normalmap", "vector3", ["in": .node(held), "scale": .number(factor(material["normalTexture"], "scale", 1))])
+        }
+        let film = own("iridescence").map { held in
+            let (thin, thick) = (factor(held, "iridescenceThicknessMinimum", 100), factor(held, "iridescenceThicknessMaximum", 400))
+            return map(held["iridescenceThicknessTexture"]).map { map in
+                MaterialXNode.Value.node(MaterialXNode("\(name)_thickness", "remap", "float", ["in": map.value("g"), "outlow": .number(thin), "outhigh": .number(thick)]))
+            } ?? .number(thick)
+        }
+        let inputs: [(String, MaterialXNode.Value?)] = [
+            ("base_color", tint("base_color", body, "baseColorTexture", color(body, "baseColorFactor", 1))), ("alpha", opacity),
+            ("metallic", own("unlit") == nil ? lane("metallic", body, "metallicRoughnessTexture", "b", factor(body, "metallicFactor", 1)) : .number(0)),
+            ("roughness", lane("roughness", body, "metallicRoughnessTexture", "g", factor(body, "roughnessFactor", 1))), ("occlusion", shade.map(MaterialXNode.Value.node)),
+            ("normal", normal.map(MaterialXNode.Value.node)), ("emissive", tint("emissive", material, "emissiveTexture", color(material, "emissiveFactor", 0))),
+            ("emissive_strength", own("emissive_strength").map { held in .number(factor(held, "emissiveStrength", 1)) }), ("ior", own("ior").map { held in .number(factor(held, "ior", 1.5)) }),
+            ("specular", own("specular").map { held in lane("specular", held, "specularTexture", "a", factor(held, "specularFactor", 1)) }),
+            ("specular_color", own("specular").map { held in tint("specular_color", held, "specularColorTexture", color(held, "specularColorFactor", 1)) }),
+            ("clearcoat", own("clearcoat").map { held in lane("clearcoat", held, "clearcoatTexture", "r", factor(held, "clearcoatFactor", 0)) }),
+            ("clearcoat_roughness", own("clearcoat").map { held in lane("clearcoat_roughness", held, "clearcoatRoughnessTexture", "g", factor(held, "clearcoatRoughnessFactor", 0)) }),
+            ("transmission", own("transmission").map { held in lane("transmission", held, "transmissionTexture", "r", factor(held, "transmissionFactor", 0)) }),
+            ("attenuation_color", own("volume").map { held in .color(color(held, "attenuationColor", 1)) }),
+            ("attenuation_distance", own("volume")?["attenuationDistance"]?.float.map(MaterialXNode.Value.length)),
+            ("sheen_color", own("sheen").map { held in tint("sheen_color", held, "sheenColorTexture", color(held, "sheenColorFactor", 0)) }),
+            ("sheen_roughness", own("sheen").map { held in lane("sheen_roughness", held, "sheenRoughnessTexture", "a", factor(held, "sheenRoughnessFactor", 0)) }),
+            ("iridescence", own("iridescence").map { held in lane("iridescence", held, "iridescenceTexture", "r", factor(held, "iridescenceFactor", 0)) }), ("iridescence_thickness", film),
+            ("iridescence_ior", own("iridescence").map { held in .number(factor(held, "iridescenceIor", 1.3)) })
+        ]
+        let lost = extensions.keys.filter { key in !Self.read.contains(key.replacing("KHR_materials_", with: "")) }.sorted()
+        let worn = (map(own("clearcoat")?["clearcoatNormalTexture"]) == nil ? [] : ["clearcoatNormalTexture"]) + ((own("volume")?["thicknessFactor"]?.float ?? 0) > 0 ? ["thicknessFactor"] : [])
+        let turned = root["extensionsUsed"].rows.contains(.string("KHR_texture_transform")) ? ["KHR_texture_transform"] : []
+        return PictureSurface(
+            name: name, shader: MaterialXNode(name, "gltf_pbr", "surfaceshader", OrderedDictionary(uniqueKeysWithValues: inputs.compactMap { port, value in value.map { value in (port, value) } })),
+            statement: material["extras"]?.object?.compactMapValues(\.string) ?? [:], unread: lost + worn + turned)
+    }
+
+    private func map(_ info: JSONValue?, isColor: Bool = false) -> MaterialXNode? {
+        let texture = info?["index"]?.whole.flatMap { index in root["textures"].rows.at(index) }
+        let source = texture?["source"]?.whole ?? texture?["extensions"]?["EXT_texture_webp"]?["source"]?.whole
+        return source.flatMap { index in
+            root["images"].rows.at(index).map { image in
+                let sampler = texture?["sampler"]?.whole.flatMap { sampler in root["samplers"].rows.at(sampler) }
+                func edge(_ key: String) -> MaterialXNode.Value { .text([33071: "clamp", 33648: "mirror"][sampler?[key]?.whole ?? 10497] ?? "periodic") }
+                let scale = info?["extensions"]?["KHR_texture_transform"]?["scale"].rows.compactMap(\.float) ?? []
+                let tiling = scale.count == 2 ? SIMD2(scale[0], scale[1]) : .one
+                return MaterialXNode(
+                    "image_\(index)_\(isColor ? "color" : "data")_\(tiling.x)_\(tiling.y)", "image", "vector4",
+                    [
+                        "file": .file(name(of: image, at: index), colorSpace: isColor ? "srgb_texture" : nil), "uaddressmode": edge("wrapS"), "vaddressmode": edge("wrapT"),
+                        "uvtiling": .pair(tiling)
+                    ])
+            }
+        }
+    }
+}
+
+extension JSONValue {
+    fileprivate subscript(_ key: String) -> Self? { object?[key] }
+
+    fileprivate var float: Float? { number.map { value in Float(value) } ?? whole.map { value in Float(value) } }
+    fileprivate var whole: Int? { integer.flatMap { value in Int(exactly: value) } ?? number.flatMap { value in Int(exactly: value) } }
+}
+
+extension JSONValue? { fileprivate var rows: [JSONValue] { self?.array ?? [] } }
+
+extension Array { fileprivate func at(_ index: Int) -> Element? { indices.contains(index) ? self[index] : nil } }
 
 // --- [PICTURES] ------------------------------------------------------------------------
 
