@@ -333,9 +333,8 @@ auto struck(RTCSceneTy& tree, const RTCRay& ray) -> std::optional<Hit> {
     found.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
     rtcIntersect1(&tree, &found, nullptr);
     const auto& hit = found.hit;
-    return hit.geomID != RTC_INVALID_GEOMETRY_ID
-               ? std::optional{Hit{.site = {.body = hit.instID[0], .triangle = hit.primID, .weights = {.x = hit.u, .y = hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
-               : std::nullopt;
+    return hit.geomID != RTC_INVALID_GEOMETRY_ID ? std::optional{Hit{.site = {.body = hit.instID[0], .triangle = hit.primID, .weights = {hit.u, hit.v}, .coverage = 1.0F}, .distance = found.ray.tfar}}
+                                                 : std::nullopt;
 }
 
 auto nearest_weights(const Eigen::Matrix3f& corners, const Eigen::Vector3f& point) -> Eigen::Vector3f {
@@ -503,7 +502,7 @@ auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint3
         const Eigen::Vector3f weights = nearest_weights(corners, point);
         const float distance = (corners * weights - point).norm();
         const bool counts = distance <= radius && index != except && (body == absent || body == index);
-        const Hit here{.site = {.body = index, .triangle = triangle, .weights = {.x = weights.y(), .y = weights.z()}, .coverage = 1.0F}, .distance = counts ? distance : found.distance};
+        const Hit here{.site = {.body = index, .triangle = triangle, .weights = {weights.y(), weights.z()}, .coverage = 1.0F}, .distance = counts ? distance : found.distance};
         found = std::ranges::min(found, here, {}, &Hit::distance);
         return counts ? distance : radius;
     };
