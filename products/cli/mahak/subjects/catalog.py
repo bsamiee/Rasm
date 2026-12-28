@@ -62,6 +62,20 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
     missing: str = ""
 
     @property
+    def description(self) -> str:
+        """What its word was read as."""
+        match self.source:
+            case Design(document=document):
+                return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base') if key in stage) for stage in document.stages)}"
+            case Maps(channels=channels, width=width):
+                return f"maps of {', '.join(kind.name.casefold().replace('_', ' ') for kind in channels)}{f' over {width:g} m' if width else ''}"
+            case Captures(captures=(first, *others), provenance=origin):
+                extent = f", {first.width:g} m across ({origin.scale})" if first.width else ""
+                return f"{origin.route} {Path(first.file).name}{f' and {len(others)} more' if others else ''}{extent}"
+            case Captures():
+                return "no picture"
+
+    @property
     def lacking(self) -> tuple[str, ...]:
         """What it leaves unsaid of itself that a complete grade needs."""
         match self.source:
@@ -111,7 +125,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
             case _ if path.is_file():
                 match read_bytes(path):
                     case Ok(raw):
-                        return self._stated(raw, path, place, chosen)
+                        return self._stated(raw, path, str(path), chosen)
                     case Error() as refused:
                         return (refused,)
             case _:
