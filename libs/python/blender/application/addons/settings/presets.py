@@ -30,12 +30,16 @@ type Revision = tuple[Path, int, int, int, int, int]
 
 
 class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Record type presets under `presets/<extension id>/<key>` of every host preset path, user files overriding stock by stem."""
+    """Record type presets under `presets/<extension id>/<key>` of every host preset path, user files overriding stock by stem.
+
+    `reader` reads a file that may state its record in another form than the decoder's.
+    """
 
     key: Identifier
     decoder: msgspec.json.Decoder[T]
     stock: Mapping[str, T] = MappingProxyType({})
     validated: Callable[[T], Outcome[T]] | None = None
+    reader: Callable[[Path], Outcome[T]] | None = None
 
     # --- [LISTINGS]
 
@@ -59,8 +63,8 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
     @staticmethod
     def titled(stem: str, source: msgspec.Struct | Path) -> str:
-        """Returns the preset label, acronym-preserving title case for stock records and typed filename text for files."""
-        return bpy.path.display_name(stem, has_ext=False, title_case=False) if isinstance(source, Path) else label(stem)
+        """Returns the preset label, a stock name of several words as written, one word in acronym-preserving title case, and typed filename text for files."""
+        return bpy.path.display_name(stem, has_ext=False, title_case=False) if isinstance(source, Path) else stem if " " in stem else label(stem)
 
     @staticmethod
     def stem_of(name: str) -> str:
@@ -93,13 +97,16 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
         """Decodes and validates a file using a cache keyed by file identity and timestamps, passing stock records through directly."""
         match source:
             case Path():
-                return revision(source).map(self._read_for).default_with(RecordFile(path=source, decoder=self.decoder).read).bind(self.validated or Ok)
+                return revision(source).map(self._read_for).default_with(partial(self._opened, source)).bind(self.validated or Ok)
             case _:
                 return Ok(source)
 
     @cached_property
     def _read_for(self) -> Callable[[Revision], Outcome[T]]:
-        return lru_cache(maxsize=256)(lambda signature: RecordFile(path=signature[0], decoder=self.decoder).read())
+        return lru_cache(maxsize=256)(lambda signature: self._opened(signature[0]))
+
+    def _opened(self, path: Path) -> Outcome[T]:
+        return RecordFile(path=path, decoder=self.decoder).read() if self.reader is None else self.reader(path)
 
     def written(self, target: Path, value: T) -> Outcome[Path]:
         """Writes JSON at target through one atomic commit."""

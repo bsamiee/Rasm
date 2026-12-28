@@ -2,12 +2,11 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from functools import partial
 import inspect
-from typing import Annotated
+from typing import Annotated, Final
 
 import bpy
-from expression import Ok, Some
+from expression import Ok, option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -20,6 +19,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attached
+from rasm.addons.settings.presets import Preset
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -32,10 +32,14 @@ from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.data_paths import DataPath
 from rasm.editors.interface.forms import Form
 from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.presets import PresetList
 from rasm.editors.interface.properties import Property
+from rasm.image_data.color.management import working_space
 from rasm.image_data.generated import GeneratedImage
+from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
+from rasm.lighting_design.references.photographs import lighting_of
+from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_setup, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.presets import RIGS
 from rasm.lights.rig_placement import RigSetup
@@ -59,11 +63,11 @@ from rasm.lights.rigs import (
     stated_rig,
 )
 from rasm.lights.worlds.environment import reverted
+from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
-from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -76,10 +80,10 @@ class RigPick(bpy.types.PropertyGroup):
     ]
 
 
-class ReferencePick(bpy.types.PropertyGroup):
-    """Reference recipe name from catalog."""
+class ReferencePhotograph(bpy.types.PropertyGroup):
+    """Most lamps to find in a photograph."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Reference", items=enum_items((name, name, label(family.name.lower())) for name, (family, _) in REFERENCES.items()))]
+    lamps: Annotated[int, bpy.props.IntProperty(name="Lamps", description="Most lamps to find beside the even light", min=0, max=16, default=3)]
 
 
 class ReferenceDraw(bpy.types.PropertyGroup):
@@ -131,7 +135,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Returns active rig setup with the place, pick, arrange, and remove buttons in its header."""
+        """Active rig setup with the place, pick, arrange, and remove buttons in its header."""
         return Panel(
             key="light_rig",
             items=(
@@ -148,9 +152,9 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def references(self) -> Panel:
-        """Returns the reference pick, draw, gel, and apply buttons."""
-        commands = (rig_reference_pick, rig_reference_draw, rig_reference_gel, rig_reference_apply)
-        return Panel(key="rig_reference", items=tuple(Button(command) for command in commands), default_closed=True)
+        """Menu of stock and saved setups, then the photograph, draw, gel, and apply buttons."""
+        commands = (rig_reference_photograph, rig_reference_draw, rig_reference_gel, rig_reference_apply)
+        return Panel(key="rig_reference", items=(Button(REFERENCE_SETUPS.menu()), *(Button(command) for command in commands)), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -158,34 +162,55 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 # --- [UPDATES]
 
 
-def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
+def restated(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
-        context_member(call.context, bpy.types.ViewLayer)
-        .bind(lambda layer: active_rig(layer, call.addon))
-        .bind(lambda rig: combined(RIG_SETTINGS.read(call.addon, rig), rig_state(call.addon, rig)).bind(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))))
+        context_member(context, bpy.types.ViewLayer)
+        .bind(lambda layer: active_rig(layer, addon))
+        .bind(lambda rig: combined(RIG_SETTINGS.read(addon, rig), rig_state(addon, rig)).bind(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))))
         .map(lambda _: Finished())
     )
 
 
-def referenced_image(recipe: Callable[[RigState], ReferenceLighting], holder: bpy.types.Object, setup: RigSetup, state: RigState, addon: Addon) -> Outcome[RigState]:
-    """Renders the recipe into the rig's owned scene-linear reference image, removing unused reference images, returning the state holding the recipe."""
-    chosen_recipe = recipe(state)
-    config = PyOpenColorIO.GetCurrentConfig()
-    height = setup.height or setup.size
-    return (
-        GeneratedImage(
-            ownership=REFERENCE_IMAGE,
-            content=content_hash(RigState, chosen_recipe, config.getCacheID().encode(), arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
-            name=f"{holder.name} Reference",
-            pixels=lambda: chosen_recipe.plane(setup.size, height=height).map(Some),
-            settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR, use_view_as_render=True),
+def relit(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[ReferenceLighting]]) -> Outcome[Finished]:
+    """Renders a setup into the resolved rig's owned reference image, removing unused ones, and keeps the setup in the rig's state."""
+
+    def rendered(holder: bpy.types.Object, setup: RigSetup, state: RigState, recipe: ReferenceLighting, space: str) -> Outcome[RigState]:
+        config, height = PyOpenColorIO.GetCurrentConfig(), setup.height or setup.size
+        return (
+            GeneratedImage(
+                ownership=REFERENCE_IMAGE,
+                content=content_hash(RigState, recipe, arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
+                name=f"{holder.name} Reference",
+                pixels=lambda: combined(space_processor(config, REC709_SCENE, space), recipe.plane(setup.size, height=height)).map(lambda cpu, light: Some(applied(cpu, light))),
+                settings=ImageSettings(colorspace=space, use_view_as_render=True),
+            )
+            .acquire(addon.manifest.id, source=holder)
+            .bind(lambda image: written(setup, ("reference",), image.to_optional()))
+            .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
+            .map(lambda _: msgspec.structs.replace(state, recipe=recipe))
         )
-        .acquire(addon.manifest.id, source=holder)
-        .bind(lambda image: written(setup, ("reference",), image.to_optional()))
-        .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
-        .map(lambda _: msgspec.structs.replace(state, recipe=chosen_recipe))
+
+    def chosen(holder: bpy.types.Object, setup: RigSetup, state: RigState) -> Outcome[RigState]:
+        return combined(lighting(setup, state), working_space().space_name(PyOpenColorIO.GetCurrentConfig())).bind(lambda recipe, space: rendered(holder, setup, state, recipe, space))
+
+    return restated(addon, context, chosen)
+
+
+def photographed(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
+    """Finds the setup with the light of the picture a rig reads."""
+    return (
+        option
+        .of_optional(image)
+        .to_result_with(lambda: Fault.of(Reason.ABSENT, "Rig", member="reference image"))
+        .bind(lambda held: read_image(held, PyOpenColorIO.GetCurrentConfig(), working=REC709_SCENE))
+        .bind(lambda file: lighting_of(file.rgba(), lamps=lamps))
     )
+
+
+def held_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
+    """Reads the setup of the resolved rig."""
+    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda held: held[1].recipe)
 
 
 # --- [COMMANDS]
@@ -206,13 +231,13 @@ def rig_place(call: Call) -> Outcome[Finished]:
 @Operator.of(RigPick, invoke=Popup.search(), primary="name")
 def rig_pick(call: Call[RigPick]) -> Outcome[Finished]:
     """Sets the resolved rig from the catalog."""
-    return restated(call, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
+    return restated(call.addon, call.context, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
 
 
 @Operator.of()
 def rig_arrange(call: Call) -> Outcome[Finished]:
     """Replaces the resolved rig's match to its reference with the lamps the match gives."""
-    return restated(call, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
+    return restated(call.addon, call.context, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
 
 
 @Operator.of()
@@ -247,29 +272,42 @@ def rig_remove(call: Call) -> Outcome[Finished]:
     )
 
 
-@Operator.of(ReferencePick, invoke=Popup.search(), primary="name")
-def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Finished]:
-    """Renders a catalog reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: REFERENCES[call.properties.name][1], addon=call.addon))
+@Operator.of(ReferencePhotograph, invoke=Popup.properties())
+def rig_reference_photograph(call: Call[ReferencePhotograph]) -> Outcome[Finished]:
+    """Makes a setup with the light of the rig's reference image and renders it in place of that image."""
+    return relit(call.addon, call.context, lambda setup, _state: photographed(setup.reference, call.properties.lamps))
 
 
 @Operator.of(ReferenceDraw, invoke=Popup.properties())
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Finished]:
     """Draws a seeded reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed), addon=call.addon))
+    return relit(call.addon, call.context, lambda _setup, _state: Ok(DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed)))
 
 
 @Operator.of(GelPick, invoke=Popup.search(), primary="name")
 def rig_reference_gel(call: Call[GelPick]) -> Outcome[Finished]:
     """Tints the reference with a catalog gel."""
-    return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name]), addon=call.addon))
+    return relit(call.addon, call.context, lambda _setup, state: Ok(msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name])))
 
 
 @Operator.of()
 def rig_reference_apply(call: Call) -> Outcome[Finished]:
     """Renders the edited reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda state: state.recipe, addon=call.addon))
+    return relit(call.addon, call.context, lambda _setup, state: Ok(state.recipe))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+REFERENCE_SETUPS: Final = PresetList(
+    preset=Preset(
+        key="reference_lighting",
+        decoder=msgspec.json.Decoder(ReferenceLighting),
+        stock={title: lighting for title, (_, lighting) in REFERENCES.items()},
+        reader=lambda path: read_setup(path).map(lambda named: named[1]),
+    ),
+    current=held_reference,
+    apply=lambda addon, context, lighting: relit(addon, context, lambda _setup, _state: Ok(lighting)),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

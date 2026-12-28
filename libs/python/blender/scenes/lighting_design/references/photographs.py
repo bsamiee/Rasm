@@ -9,11 +9,12 @@ from numpy.typing import NDArray
 
 from rasm.lighting_design.references.setups import Gel, Highlight, ReferenceLighting
 from rasm.rasters.files.buffers import fitted
-from rasm.records.faults import Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
+_BRIGHTEST: Final = float(numpy.finfo(numpy.float16).max)
 _LUMINANCE: Final = (0.2126, 0.7152, 0.0722)
 _SWEEPS: Final = 4
 _TRACE: Final = 0.02
@@ -37,20 +38,25 @@ def lighting_of(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgsp
     """Finds the even light of a picture, and as many lamps as change it by more than a trace.
 
     Args:
-        plane: Linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last.
+        plane: Linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last and the light multiplied by it, as Blender and EXR hold it.
         lamps: Most lamps to find.
 
     Returns:
-        The setup, its lamps in the order they were found, the one that changes the picture most first.
+        Ok(setup, its lamps in the order they were found, the one that changes the picture most first), or an `ABSENT` fault for a picture that covers nothing.
     """
     wide = plane.shape[1] >= plane.shape[0]
-    return fitted(numpy.ascontiguousarray(plane, dtype=numpy.float32), (96, 32) if wide else (32, 96), filtername="box").map(lambda swatch: _setup(swatch.astype(numpy.float64), lamps))
+    return (
+        fitted(numpy.ascontiguousarray(plane, dtype=numpy.float32), (96, 32) if wide else (32, 96), filtername="box")
+        .filter_with(lambda swatch: swatch.shape[2] < 4 or bool((swatch[..., 3] > 0.0).any()), lambda _: Fault.of(Reason.ABSENT, "photograph", member="covered pixels"))
+        .map(lambda swatch: _setup(swatch.astype(numpy.float64), lamps))
+    )
 
 
 def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
     rows, columns = swatch.shape[:2]
-    light = numpy.maximum(swatch[..., :3], 0.0)
-    covered = swatch[..., 3] if swatch.shape[2] > 3 else numpy.ones((rows, columns))
+    covered = numpy.maximum(swatch[..., 3], 0.0) if swatch.shape[2] > 3 else numpy.ones((rows, columns))
+    shone = numpy.divide(numpy.maximum(swatch[..., :3], 0.0), covered[..., None], out=numpy.zeros((rows, columns, 3)), where=covered[..., None] > 0.0)
+    light = numpy.nan_to_num(shone, nan=0.0, posinf=_BRIGHTEST)
     level = light @ _LUMINANCE
     usual = max(float((level * covered).sum()) / max(float(covered.sum()), 2.0**-30), 2.0**-30)
     weight = covered / numpy.square(level + usual)

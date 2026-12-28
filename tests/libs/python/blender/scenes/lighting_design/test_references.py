@@ -72,6 +72,16 @@ def test_a_warm_lamp_at_the_upper_left_of_a_textured_photograph_is_found() -> No
     assert found.level == pytest.approx(0.06, abs=0.04)
 
 
+def test_a_cut_out_picture_is_read_by_the_light_of_what_it_covers() -> None:
+    """Coverage multiplied into the light darkens nothing, and an empty half says nothing."""
+    plane = numpy.full((32, 48, 4), (0.4, 0.2, 0.1, 0.5), dtype=numpy.float32)
+    plane[:, 24:] = 0.0
+    found = settled(lighting_of(plane))
+    assert (found.level, found.highlights) == (pytest.approx(0.8, abs=1e-3), ())
+    assert found.tint.color == pytest.approx((1.0, 0.5, 0.25), abs=1e-3)
+    assert len(refused(lighting_of(numpy.zeros_like(plane)), Reason.ABSENT)) == 1
+
+
 def test_a_black_photograph_gives_a_setup_without_light() -> None:
     """No cell weighs an unlit picture into a color or a lamp."""
     assert settled(lighting_of(numpy.zeros((8, 12, 3), dtype=numpy.float32))) == ReferenceLighting(tint=WHITE)
