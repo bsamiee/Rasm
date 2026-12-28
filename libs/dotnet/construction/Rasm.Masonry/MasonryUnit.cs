@@ -25,6 +25,11 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, UnitOutline
 
     public uint Element => Address.Element(Work);
 
+    public static MasonryUnit Of(UnitKind kind, UnitAddress address, UnitOutline outline, Complex along) {
+        (Complex low, Complex high) = outline.Placed(Complex.Zero, Complex.Conjugate(along)).Bounds;
+        return new(kind, address, outline) { Along = along, Middle = along * ((low + high) / 2d), Size = (high.Real - low.Real, high.Imaginary - low.Imaginary) };
+    }
+
     public MasonryUnit Placed(Complex origin, Complex scaleRotation) {
         double scale = Complex.Abs(scaleRotation);
         return this with {
