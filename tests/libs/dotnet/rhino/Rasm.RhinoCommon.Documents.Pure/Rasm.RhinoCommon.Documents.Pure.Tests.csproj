@@ -10,7 +10,6 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
