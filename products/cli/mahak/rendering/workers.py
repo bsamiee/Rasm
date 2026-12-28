@@ -84,14 +84,13 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Every picture with what drawing it found, a refused window among those omitted, or a fault where the surface was never formed.
         """
-        jobs = tuple(map(drawing.job, windows))
-        folders = tuple(self.folder / "views" / content_hash(Job, drawing.name, job, self.worker).hex() for job in jobs)
-        lacking = {folder: job for folder, job in zip(folders, jobs, strict=True) if not (folder / REPORT).is_file()}
+        folders = tuple(self.folder / "views" / content_hash(Job, drawing.name, window, self.worker).hex() for window in windows)
+        lacking = {folder: window for folder, window in zip(folders, windows, strict=True) if not (folder / REPORT).is_file()}
         with tempfile.TemporaryDirectory() as scratch:
-            cut = await to_thread.run_sync(drawing.cut, tuple(job.window for job in lacking.values()), Path(scratch))
-            match make_folder(self.folder / "views").bind(lambda _: cut):
-                case Ok(maps):
-                    work = tuple(Work(job=job, maps=files, folder=folder) for (folder, job), files in zip(lacking.items(), maps, strict=True))
+            jobs = await to_thread.run_sync(drawing.jobs, tuple(lacking.values()), Path(scratch))
+            match make_folder(self.folder / "views").bind(lambda _: jobs):
+                case Ok(held):
+                    work = tuple(Work(job=job, maps=maps, folder=folder) for folder, (job, maps) in zip(lacking, held, strict=True))
                     sent = accumulated(await gathered(*(self.sent(drawing.files, batch) for batch in batched(work, TOGETHER if self.words else max(len(work), 1)))))
                 case Error() as refused:
                     return refused
@@ -256,7 +255,11 @@ def evidence(drawing: Drawing, windows: tuple[Window, ...], folders: tuple[Path,
                 settings={**origin.settings, **settings, **{name: value for name, value in earlier.items() if value}},
             ),
             faults=tuple(dict.fromkeys(fault for report in reports for fault in report.faults)),
-            omitted=(*left, *dict.fromkeys(item for report in reports for item in report.omitted), *(f"{frame.match} was not drawn" for _, frame, file, _ in asked if not file.is_file())),
+            omitted=(
+                *left,
+                *(f"unused map {file.name}" for file in (drawing.textures.unmatched if drawing.textures is not None else ())),
+                *(f"{frame.match} was not drawn" for _, frame, file, _ in asked if not file.is_file()),
+            ),
             motion={name: max(report.motion.get(name, 0.0) for report in reports) for report in reports for name in report.motion},
         )
 

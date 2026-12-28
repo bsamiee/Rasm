@@ -1,47 +1,36 @@
-"""Surfaces ready to draw: what forms one or holds it, its physical extent and texels, what a worker draws of it and what the renderer found."""
+"""Surfaces ready to draw: what forms one or the maps that hold it, what a worker draws of it and what the renderer found."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from itertools import starmap
 from pathlib import Path
 from typing import Final
 
-from expression import Error, Ok
+from expression import Ok
 import msgspec
-import numpy
-from numpy.typing import NDArray
-import OpenImageIO
 
 from rasm.mahak.subjects.captures import Provenance
 from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.views.frames import Frame, Scale
 from rasm.mahak.views.windows import Window
-from rasm.rasters.analysis.texture import relief
-from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
-from rasm.textures.materials.channels import MapKind
+from rasm.records.mappings import grouped
+from rasm.textures.materials.texture_sets import Area, HeightRange, TextureSet
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TRUSTED: Final = 0.5
-MEASURED: Final = 2048
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Relief(msgspec.Struct, frozen=True):
-    """Meters the full range of a height map stands for, 0 for false relief, and the level from 0 to 1 most of it lies under."""
-
-    meters: float = 0.0
-    datum: float = 1.0
-
-
 class Job(msgspec.Struct, frozen=True, kw_only=True):
-    """One window a worker draws, of the surface formed by the files beside it, or of the maps beside it with their relief and the meters they cover from its corner."""
+    """One window a worker draws, of the surface formed by the files beside it, or of the maps beside it by the meters they cover from its corner and those the full range of their heights stands for."""
 
     window: Window
-    relief: Relief | None = None
     covered: tuple[float, float] | None = None
+    relief: float = 0.0
 
 
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -54,7 +43,6 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
     refused: tuple[str, ...] = ()
     faults: tuple[str, ...] = ()
-    omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
     whites: Mapping[str, tuple[float, float, float]] = {}
     renderer: str = ""
@@ -66,68 +54,55 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     """A surface with a physical extent, whatever formed it: files a worker forms it from, a `build.sh` among them run first, or the maps that hold it.
 
     `name` identifies all its pixels follow from. `bounds` are the meters it spans, none for a surface without an
-    end, and `native` the texels its least detailed map has over them.
+    end. `relief` is the meters the full range of its height map stands for and `scale` how the size of its textures is known.
     """
 
     name: str
     provenance: Provenance
     files: Mapping[str, bytes | Path] = {}
-    maps: Maps | None = None
     bounds: tuple[float, float] | None = None
-    native: tuple[int, int] | None = None
-    relief: Relief | None = None
+    textures: TextureSet | None = None
+    relief: float = 0.0
+    scale: Scale = Scale.STATED
 
     @property
     def texel(self) -> float:
-        """Largest native spacing in meters, zero for a surface formed at any scale."""
-        return max((meters / pixels for meters, pixels in zip(self.bounds or (), self.native or (), strict=False)), default=0.0)
+        """Meters between the texels of its least detailed map, zero for a surface formed at any scale."""
+        return 0.0 if self.textures is None else self.textures.texel or 0.0
 
-    def job(self, window: Window, /) -> Job:
-        """States what a worker needs to draw a window, beside the files or maps themselves."""
-        match self.maps, self.bounds:
-            case Maps(), (wide, high):
-                covered = min(window.across, wide - window.origin[0]), min(window.across, high - window.origin[1])
-                return Job(window=window, relief=self.relief or Relief(), covered=covered)
-            case _:
-                return Job(window=window)
-
-    def cut(self, windows: Sequence[Window], scratch: Path, /) -> Outcome[tuple[Mapping[str, Path], ...]]:
-        """Cuts the area each window covers out of every map, each map read once and no area enlarged."""
-        match self.maps, self.bounds:
-            case Maps(files=files), (_, _) as bounds:
+    def jobs(self, windows: Sequence[Window], scratch: Path, /) -> Outcome[tuple[tuple[Job, Mapping[str, Path]], ...]]:
+        """States what a worker needs to draw each window, cutting its area out of every map without enlarging any."""
+        match self.textures:
+            case None:
+                return Ok(tuple((Job(window=window), {}) for window in windows))
+            case textures:
                 pass
-            case _:
-                return Ok(({},) * len(windows))
 
-        def areas(file: Path, /) -> Iterator[Outcome[Path]]:
-            image = OpenImageIO.ImageBuf(str(file))
+        def shown(window: Window, /) -> int:
+            """Texels of the window along the longer side of the maps, which a repeating set covers a part of."""
+            return max(1, round(max(textures.covered(_area(window)) or window.across) / window.pitch))
 
-            def written(at: int, window: Window, /) -> Outcome[Path]:
-                area = sampled(image, window, bounds)
-                target = scratch / f"{at}" / f"{file.stem}.tif"
-                target.parent.mkdir(exist_ok=True)
-                return Ok(target) if area.write(str(target)) else Error(Fault.of(Reason.UNREADABLE, file, area.geterror() or image.geterror()))
+        def cut(texels: int, held: tuple[tuple[int, Window], ...], /) -> Outcome[tuple[tuple[int, tuple[Job, Mapping[str, Path]]], ...]]:
+            return textures.cut({scratch / str(at): _area(window) for at, window in held}, texels=texels).map(
+                lambda sets: tuple(
+                    (at, (Job(window=window, covered=part.size, relief=self.relief), {f"maps/{file.name}": file for file in part.files.values()}))
+                    for (at, window), part in zip(held, sets, strict=True)
+                )
+            )
 
-            return starmap(written, enumerate(windows))
-
-        return completed(outcome for file in files for outcome in areas(file)).map(
-            lambda held: tuple({f"maps/{target.name}": target for target in held[at :: len(windows)]} for at in range(len(windows)))
-        )
+        sized = grouped((shown(window), (at, window)) for at, window in enumerate(windows))
+        return completed(starmap(cut, sized.items())).map(lambda groups: tuple(job for _, job in sorted((row for group in groups for row in group), key=lambda row: row[0])))
 
     def shown(self, window: Window, frame: Frame, size: tuple[int, int], white: tuple[float, float, float] | None, /) -> Frame:
         """States a drawn picture by its real size, where on the maps it lies, how many of their texels it holds and the exposure it was taken at."""
         columns, rows = size
-        scale = Scale.ASSUMED if self.maps is not None and self.maps.width is None else frame.scale
-        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, resolution=min(columns, rows), white=white or frame.white, scale=scale)
-        match self.bounds, self.native:
-            case (dx, dy), (across, down):
-                left, top, wide, high = window.region((across, down), (dx, dy))
-                held = min(columns, rows, round(min(wide, high) * (frame.width or window.across) / window.across))
-                match frame.origin:
-                    case (_, _) if columns == rows:
-                        return msgspec.structs.replace(drawn, resolution=held, origin=(left * dx / across, top * dy / down), width=wide * dx / across)
-                    case _:
-                        return msgspec.structs.replace(drawn, resolution=held)
+        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, resolution=min(columns, rows), white=white or frame.white, scale=frame.scale if self.textures is None else self.scale)
+        match self.textures:
+            case TextureSet(size=(across, down), native=(wide, high), texel=float(texel)) as textures:
+                held = textures.window(_area(window))
+                sharp = msgspec.structs.replace(drawn, resolution=round(min(columns, rows) * min(1.0, window.pitch / texel)))
+                width = (frame.width or window.across[0]) * held.width * across / wide / min(window.across[0], across)
+                return sharp if frame.origin is None else msgspec.structs.replace(sharp, origin=(held.left * across / wide, held.top * down / high), width=width)
             case _:
                 return drawn
 
@@ -135,64 +110,24 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sampled(image: OpenImageIO.ImageBuf, window: Window, bounds: tuple[float, float], /) -> OpenImageIO.ImageBuf:
-    """Samples the area a window covers at its own texels, or at those of the map where the map has fewer."""
-    spec = image.spec()
-    x, y, width, height = window.region((spec.width, spec.height), bounds)
-    left, top = spec.x + x, spec.y + y
-    part = OpenImageIO.ImageBufAlgo.cut(image, OpenImageIO.ROI(left, left + width, top, top + height))
-    size = tuple(min(count, max(1, round(window.texels * count * span / (total * window.across)))) for count, span, total in zip((width, height), bounds, (spec.width, spec.height), strict=True))
-    return part if size == (width, height) else OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, size[0], 0, size[1]))
+def _area(window: Window, /) -> Area:
+    return Area(*window.origin, *window.across)
 
 
 def mapped(maps: Maps, /) -> Outcome[Drawing]:
-    """Measures a map set: its extent, the texels of its least detailed map and the relief its heights stand for."""
-    channels = maps.channels
-    color = channels.get(MapKind.BASE_COLOR, next(iter(maps.files), None))
-    match color:
-        case None:
-            return Error(Fault.of(Reason.ABSENT, maps.folder, member="material maps"))
-        case Path():
-            images = {path: OpenImageIO.ImageBuf(str(path)) for path in dict.fromkeys((color, *channels.values()))}
-            sizes = {path: (image.spec().width, image.spec().height) for path, image in images.items()}
-    match next((path for path, size in sizes.items() if min(size) < 1), None):
-        case None:
-            columns, rows = sizes[color]
-        case unread:
-            return Error(Fault.of(Reason.UNREADABLE, unread, images[unread].geterror()))
-    span = (maps.width or 1.0) / min(columns, rows)
-    bounds = maps.size or (span * columns, span * rows)
-    native = min(size[0] for size in sizes.values()), min(size[1] for size in sizes.values())
-    texel = max(bounds[0] / native[0], bounds[1] / native[1])
-    across = min(*bounds, MEASURED * texel)
-    sample = Window(across=across, texels=max(1, round(across / texel)), origin=(0.0, 0.0), frames=())
+    """Measures a map set, one without a stated size taken as a meter across. Heights its normal map contradicts stand for nothing."""
+    columns, rows = maps.textures.native
+    textures = maps.textures if maps.size is not None else msgspec.structs.replace(maps.textures, size=(1.0, rows / columns))
 
-    def plane(file: Path, /) -> NDArray[numpy.float32]:
-        return numpy.asarray(sampled(images[file], sample, bounds).get_pixels(OpenImageIO.FLOAT), numpy.float32)
-
-    def measured(level: NDArray[numpy.float32], /) -> Relief:
-        match channels:
-            case {MapKind.NORMAL: facing} if sample.texels > 1:
-                meters, agreement = relief(level, plane(facing)[..., :2], across)
-            case {MapKind.NORMAL_DX: facing} if sample.texels > 1:
-                meters, agreement = relief(level, numpy.abs(plane(facing)[..., :2] - (0.0, 1.0)), across)
-            case _:
-                meters, agreement = 0.0, 1.0
-        stated = meters if maps.relief is None else maps.relief
-        return Relief(meters=stated if agreement > TRUSTED else 0.0, datum=float(numpy.percentile(level, 99.8)))
-
-    def drawing(depth: Relief, hashes: tuple[bytes, ...], /) -> Drawing:
+    def drawing(found: HeightRange, hashes: tuple[bytes, ...], /) -> Drawing:
+        relief = (found.depth if maps.relief is None else maps.relief) if found.agreement is None or found.agreement >= TRUSTED else 0.0
         return Drawing(
-            name=content_hash(Drawing, bounds, depth, tuple(zip((file.name for file in maps.files), hashes, strict=True))).hex(),
+            name=content_hash(Drawing, textures.size, relief, tuple(zip((file.name for file in maps.files), hashes, strict=True))).hex(),
             provenance=maps.provenance,
-            maps=maps,
-            bounds=bounds,
-            native=native,
-            relief=depth,
+            bounds=textures.size,
+            textures=textures,
+            relief=relief,
+            scale=Scale.STATED if maps.size is not None else Scale.ASSUMED,
         )
 
-    try:
-        depth = measured(plane(channels[MapKind.DISPLACEMENT])[..., 0]) if MapKind.DISPLACEMENT in channels else Relief()
-    except (IndexError, ValueError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, maps.folder, error))
-    return accumulated(map(file_hash, maps.files)).map(partial(drawing, depth))
+    return textures.relief().bind(lambda found: accumulated(map(file_hash, maps.files)).map(partial(drawing, found)))
