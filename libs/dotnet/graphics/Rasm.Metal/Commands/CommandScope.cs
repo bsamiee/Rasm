@@ -388,7 +388,8 @@ internal sealed class CommandScope {
             (nint address, IDisposable owner) = plan.Record();
             ignore(Stream.Resources.Keep(owner));
             return address;
-        }, plan.Writes, plan.Reads.Map(static read => (read.Role, new PlannedSource(read.Resource))).Strict()) {
+        }, plan.Writes, plan.Reads.Map(read => (read.Role, read.Resource is Picture picture && plan.Mipmapped.Exists(role => role == read.Role)
+            ? new PlannedSource(PictureCopies.WithMipmaps(Some(picture))) : new PlannedSource(read.Resource))).Strict()) {
             Library = plan.Library, Kept = plan.Kept, Reached = plan.Reached.Map(static read => new PlannedSource(read)).Strict(),
         };
         return outputs is [KernelOutput.Picture { Channels: 4, Extent: { IsSome: true } sized }]

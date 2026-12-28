@@ -268,6 +268,9 @@ public sealed record KernelPlan(
     [property: Description("Address of the settings the planner reads, and what keeps them in place until they are read")] Func<(nint Address, IDisposable Owner)> Record) {
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
 
+    [Description("Roles of the pictures it reads with their smaller copies, as one that is seen from afar")]
+    public Seq<uint> Mipmapped { get; init; } = [];
+
     [Description("What the settings or the rows it reads name by address alone, as the buffers of a mesh")]
     public Seq<KernelResource> Reached { get; init; } = [];
 

@@ -81,6 +81,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             return (Record(pins), pins);
         }) {
             Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Reached = Reached.Choose(Resource).Strict(), Writes = Written, Version = version, Kept = Kept,
+            Mipmapped = Read.Filter(static row => row.Source is PictureCopies { Mipmapped: true }).Map(static row => row.Role).Strict(),
         }, outputs);
 
     private static Option<KernelResource> Resource(PlannedSource source)
