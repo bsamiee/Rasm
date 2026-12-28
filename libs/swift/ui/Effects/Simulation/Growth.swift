@@ -1,4 +1,4 @@
-internal import CoreGraphics
+public import CoreGraphics
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -108,7 +108,7 @@ internal import Vector
             try graph.encode(passes)
         }
         _ = try await ticket.completion()
-        return targets.map(\.texture.numbers)
+        return targets.map { target in target.texture.numbers }
     }
 }
 
@@ -138,9 +138,8 @@ extension MTLTexture {
     fileprivate var numbers: [Float] {
         let (row, count) = (width * MemoryLayout<Float>.stride, width * height * depth)
         return unsafe Array(unsafeUninitializedCapacity: count) { numbers, written in
-            unsafe numbers.baseAddress.map { first in
-                unsafe getBytes(first, bytesPerRow: row, bytesPerImage: row * height, from: MTLRegionMake3D(0, 0, 0, width, height, depth), mipmapLevel: 0, slice: 0)
-            }
+            unsafe getBytes(
+                numbers.baseAddress.unsafelyUnwrapped, bytesPerRow: row, bytesPerImage: row * height, from: MTLRegionMake3D(0, 0, 0, width, height, depth), mipmapLevel: 0, slice: 0)
             written = count
         }
     }
