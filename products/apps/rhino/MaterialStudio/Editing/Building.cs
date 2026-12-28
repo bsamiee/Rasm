@@ -52,10 +52,10 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMe
             .Traverse(wall => wall.Surface.Plane(measure.Property).Map(plane => (wall.Surface, Plane: plane))).As()
             .Bind(rows => AreaDistribution.Of(rows, measure.Lane).ToOption()).Map(spread => (measure, spread)))));
 
-    internal Option<IDistribution> Behind(MaterialDesign design, string field)
+    internal Option<IDistribution> Behind(MaterialDesign design, string field, field_lane lane)
         => from step in design.Step(field)
            from reading in step.Record<material_reading>()
-           from measure in WallMeasure.All.Find(measure => measure.Property == reading.property && measure.Lane is 0)
+           from measure in WallMeasure.All.Find(measure => measure.Property == reading.property && measure.Lane == (int)lane)
            from spread in Spreads.Find(measure)
            select (IDistribution)spread;
 
