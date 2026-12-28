@@ -230,9 +230,7 @@ def install_maps(
             edge = min((file.summary.edge for file in maps.values() if file.summary.edge is not None), default=None)
             place = next(file.file.path.parent for file in maps.values()) if folder is None else folder
             coarse = 0.0 if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
-            tiled = yield from continued(
-                placed, lambda times: SurfaceFields.from_tiles(maps, place, name=name, uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times)
-            )
+            tiled = yield from continued(placed, lambda times: SurfaceFields.from_tiles(maps, place, name=name, uv_map=chart, white_luminance=white_luminance, mesh_height=coarse, repeat=times))
             yield 1.0
 
     def shown(fields: SurfaceFields, written: frozenset[Path], /) -> Outcome[ShownMaps]:
