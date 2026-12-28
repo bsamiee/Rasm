@@ -248,6 +248,7 @@ core          = [
     "msgspec",                                          # Typed records and codecs
     "pydantic-settings",                                # Settings models read from environment and files
     "pyobjc-framework-Cocoa; sys_platform == 'darwin'", # AppKit, Foundation, and CoreFoundation for apps and main run loop
+    "pyobjc-framework-Metal; sys_platform == 'darwin'", # Metal queues, textures and buffers shared with native libraries
     "xxhash",                                           # Content identity hashes matching C# System.IO.Hashing
 ]
 execution     = [
@@ -430,14 +431,17 @@ members = [
 # --- [SOURCES]
 
 [tool.uv.sources]
-imaging-stubs   = { workspace = true }
-rasm-cli        = { workspace = true }
-rasm-foundry    = { workspace = true }
-rasm-records    = { workspace = true }
-rasm-telemetry  = { workspace = true }
-rasm-testing    = { workspace = true }
-rasm-typography = { workspace = true }
-refurb-taraz    = { workspace = true }
+imaging-stubs       = { workspace = true }
+rasm-bindings       = { workspace = true }
+rasm-cli            = { workspace = true }
+rasm-foundry        = { workspace = true }
+rasm-records        = { workspace = true }
+rasm-solvers        = { workspace = true }
+rasm-telemetry      = { workspace = true }
+rasm-testing        = { workspace = true }
+rasm-typography     = { workspace = true }
+rasm-visual-effects = { workspace = true }
+refurb-taraz        = { workspace = true }
 
 # --- [MYPY] -----------------------------------------------------------------------------
 

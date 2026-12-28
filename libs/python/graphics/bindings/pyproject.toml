@@ -1,0 +1,40 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-bindings"
+version           = "0.1.0"
+description       = "Calls into native libraries from the listing of their headers, with records from plain values, faults, and textures shared on one Metal queue"
+classifiers       = ["Private :: Do Not Upload"]
+requires-python   = ">=3.13"
+import-names      = ["rasm.bindings"]
+import-namespaces = ["rasm"]
+
+dependencies = [
+    "expression",
+    "msgspec",
+    "numpy>=2.3.4", # The release Blender bundles
+    "rasm-records",
+]
+
+[project.optional-dependencies]
+metal = [
+    "pyobjc-core>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Metal>=13.1; sys_platform == 'darwin'", # Metal 4 queues
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../.config/python/rasm-bindings"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/bindings" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table
