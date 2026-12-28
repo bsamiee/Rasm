@@ -48,6 +48,7 @@ members = [
     "rasm-lighting-design",
     "rasm-lighting-design-tests",
     "rasm-mahak",
+    "rasm-material-pictures",
     "rasm-material-studio",
     "rasm-rasters",
     "rasm-rasters-tests",
@@ -1886,6 +1887,17 @@ dependencies = [
     { name = "scipy" },
     { name = "structlog" },
     { name = "tenacity" },
+]
+
+[[package]]
+name = "rasm-material-pictures"
+version = "0.1.0"
+source = { editable = "imaging/material_pictures" }
+
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]
