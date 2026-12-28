@@ -552,13 +552,10 @@ MEANING("What an event took, and how much its marks cover of what is being forme
     MEANING("The same for what keeps off its marks") auto off() const -> float { return safe_div(1.0F - lying, 1.0F - struck, 1.0F); }
 
     MEANING("Share here of a finish that covers so much of the texel, its marks first and past them the face between") auto over(const float area) const -> float {
-        return struck < 1.0F ? metal::min(area / struck, 1.0F) * lying + metal::fdim(area, struck) * off() : area;
+        return lying == struck ? area : area <= struck ? area / struck * lying : lying + (area - struck) * off();
     }
 
-    auto over(const Dual<2> area) const -> Dual<2> {
-        const auto parted = [&]() -> Dual<2> { return min(area * (1.0F / struck), 1.0F) * lying + max(area - struck, 0.0F) * off(); };
-        return struck < 1.0F ? parted() : area;
-    }
+    auto over(const Dual<2> area) const -> Dual<2> { return lying == struck ? area : area.mapped(over(area.value), area.value <= struck ? on() : off()); }
 
     MEANING("Meters taken in the mean over what is being formed") auto here() const -> Dual<2> {
         const auto parted = [&]() -> Dual<2> {
@@ -566,7 +563,7 @@ MEANING("What an event took, and how much its marks cover of what is being forme
             const float power = on() * (depth.variance + depth.value * depth.value);
             return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(mean, metal::fdim(power, mean.value * mean.value), depth.slope_covariance * on());
         };
-        return struck < 1.0F ? parted() : depth;
+        return lying == struck ? depth : parted();
     }
 };
 
