@@ -40,7 +40,7 @@ template <std::ranges::input_range Rows,
     typename Refusal = std::invoke_result_t<Place&, typename Result::error_type, std::size_t>>
     requires std::convertible_to<typename Result::value_type, State>
 constexpr auto fold(Rows&& rows, State state, Step step, Place place = {}) -> std::expected<State, Refusal> {
-    auto source = std::views::all(std::forward<Rows>(rows));
+    auto&& source = std::views::all(std::forward<Rows>(rows));
     auto row = std::ranges::begin(source);
     const auto last = std::ranges::end(source);
     std::expected<State, Refusal> held{std::in_place, std::move(state)};
@@ -72,16 +72,11 @@ constexpr auto traverse(Rows&& rows, Decode decode = {}, Place place = {})
     constexpr Overloaded known{[](std::ranges::sized_range auto& sized) static { return static_cast<std::size_t>(std::ranges::size(sized)); }, [](auto&) static { return 0UZ; }};
     std::vector<typename Result::value_type> values;
     values.reserve(known(rows));
-    return fold(
+    return each(
         std::forward<Rows>(rows),
-        std::move(values),
-        [&decode](std::vector<typename Result::value_type> held, auto&& row) {
-            return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&held](auto&& value) {
-                held.emplace_back(std::forward<decltype(value)>(value));
-                return std::move(held);
-            });
-        },
-        std::move(place));
+        [&](auto&& row) { return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); }); },
+        std::move(place))
+        .transform([&values] { return std::move(values); });
 }
 
 // --- [STATES]

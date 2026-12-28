@@ -106,7 +106,7 @@ public struct FieldControl: Equatable, Sendable {
 // --- [DESIGNS]
 
 extension FieldResponse {
-    fileprivate func stated(lanes count: Int) -> [String: JSONValue] {
+    package func stated(lanes count: Int) -> [String: JSONValue] {
         let points = knots.map { knot in
             let lanes = (0..<min(count, 4)).map { lane in JSONValue.stated(knot.value[lane]) }
             return JSONValue.array([.stated(knot.at), Set(lanes).count == 1 ? lanes[0] : .array(lanes)])
@@ -159,6 +159,8 @@ extension Following: Codable {
 extension FieldNumber { public static var lanes: Int { 1 } }
 
 extension Float: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_float32 } }
+
+extension Float16: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_float16 } }
 
 extension UInt32: FieldNumber { public static var scalar: parameter_scalar { parameter_scalar_uint32 } }
 

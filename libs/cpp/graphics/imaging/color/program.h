@@ -59,12 +59,11 @@
     STEP(quantized, straight, quantized_applied) \
     STEP(channels, straight, channels_applied) \
     STEP(film, straight, film_applied) \
-    STEP(lens_vignette, premultiplied, lens_vignette_applied)
+    STEP(vignette, premultiplied, vignette_applied)
 
 #define IMAGING_PICTURE_STEPS(STEP) \
     STEP(photoreceptor, straight, photoreceptor_applied) \
     STEP(halftone, straight, halftone_applied) \
-    STEP(shape_vignette, premultiplied, shape_vignette_applied) \
     STEP(difference_shown, premultiplied, difference_applied) \
     STEP(matte, straight, matte_applied) \
     STEP(world_position, straight, world_position_applied) \
@@ -129,9 +128,10 @@ inline auto film_applied(const float3 color, const Film_parameters parameters, c
 
 // --- [STEPS]
 
-template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_numbers>
-[[gnu::always_inline]] inline auto color_worked(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
+template <auto& Applied, metal_pixel_alpha Alpha, metal_pixel_alpha Given = Alpha, typename Answers = Step_numbers>
+[[gnu::always_inline]] inline auto color_worked(const float4 given, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
     constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
+    const float4 color = Given != Alpha ? associated(given) : given;
     const imaging_color_step held = answers.stated(*reinterpret_cast<const device imaging_color_step*>(step), place);
     const auto mapped = [&](const float4 light, const auto logarithmic, const auto coded) __attribute__((always_inline)) {
         const auto map = [&](const float3 rgb) { return held.space == imaging_working_space_logarithm ? logarithmic(rgb) : coded(rgb); };
@@ -139,21 +139,7 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_number
         return !maps ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
     };
     const auto worked = [&]() __attribute__((always_inline)) {
-        const float below = 10.0F;
-        const float above = 15.0F;
-        const float slope = 1.0F / (below + above);
-        const float black = 0.18F * metal::exp2(-below);
-        const float offset = -slope * metal::log2(black);
-        const float toe = slope / (black * 0x1.62E430p-1F);
-        const Log_curve_parameters curve = {
-            .log2_slope = {slope, slope, slope},
-            .log_side_offset = {offset, offset, offset},
-            .linear_side_slope = {1.0F, 1.0F, 1.0F},
-            .linear_side_offset = {0.0F, 0.0F, 0.0F},
-            .has_camera = 1U,
-            .linear_side_break = {black, black, black},
-            .linear_slope = {toe, toe, toe},
-        };
+        const Log_curve_parameters curve = shading_working_logarithm;
         const float4 entered =
             mapped(color, [&](const float3 light) { return curve(light, false); }, [](const float3 light) { return metal::select(srgb_encoded(light), 12.92F * light, light < 0.0F); });
         const float4 found = mapped(
@@ -163,14 +149,8 @@ template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_number
         const auto mixed = [&] { return premultiplied ? metal::mix(found, color, held.kept) : unpremultiply(metal::mix(associated(found), associated(color), held.kept)); };
         return held.kept > 0.0F ? mixed() : found;
     };
-    return held.kept < 1.0F ? worked() : color;
-}
-
-template <auto& Applied, metal_pixel_alpha Alpha, typename Answers>
-[[gnu::always_inline]] inline auto straight_worked(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers, const uint place) -> float4 {
-    constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
-    const float4 worked = color_worked<Applied, Alpha>(premultiplied ? associated(color) : color, site, step, answers, place);
-    return premultiplied ? unpremultiply(worked) : worked;
+    const float4 shown = held.kept < 1.0F ? worked() : color;
+    return Given != Alpha ? unpremultiply(shown) : shown;
 }
 
 // --- [PROGRAMS]
@@ -200,7 +180,7 @@ template <typename Answers = Step_numbers>
         switch (code) {
 #define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
     case imaging_color_step_code_##code: \
-        return straight_worked<applied, metal_pixel_alpha_##alpha>(light, site, step, answers, place);
+        return color_worked<applied, metal_pixel_alpha_##alpha, metal_pixel_alpha_straight>(light, site, step, answers, place);
             IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
         }

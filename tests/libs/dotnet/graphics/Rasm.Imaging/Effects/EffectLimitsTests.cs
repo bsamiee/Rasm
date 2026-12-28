@@ -26,7 +26,7 @@ public sealed class EffectLimitsTests {
     public void EveryLookAndPreviewAnEffectOffersDraws(EffectKind kind) {
         PixelExtent extent = PixelExtent.Validated(320, 180).ThrowIfFail();
         EffectContext scene = EffectSamples.Context() with {
-            Camera = Some(new Camera(Matrix4x4.Identity, new Projection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None)),
+            Camera = Some(new Camera(Matrix4x4.Identity, new LensProjection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None)),
             Lights = Some(new SceneLights(Some(Vector4.UnitZ), HashMap<Guid, Vector4>())),
             Subject = Some<Picture>(new Picture.Frame()),
             Time = Some(NodaTime.Duration.Zero),

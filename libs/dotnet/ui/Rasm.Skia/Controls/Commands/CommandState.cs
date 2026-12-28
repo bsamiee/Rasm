@@ -17,36 +17,15 @@ public closed record CommandState<TState> where TState : notnull {
 
     public sealed record Refused(Error Reason) : CommandState<TState>;
 
-    private protected CommandState() { }
-
     public bool IsEnabled => this is not Refused;
-
-    public Option<Error> Refusal
-        => this switch {
-            Refused { Reason: var reason } => reason,
-            Executable or Offered => None,
-        };
-
-    public Option<IO<Unit>> Action
-        => this switch {
-            Executable { Run: var run } => run,
-            Offered or Refused => None,
-        };
-
-    public Option<IO<Unit>> PreviewAction
-        => this switch {
-            Executable { Preview: var preview } => preview,
-            Offered or Refused => None,
-        };
+    public Option<Error> Refusal => this is Refused { Reason: var reason } ? Some(reason) : None;
+    public Option<IO<Unit>> Action => this is Executable { Run: var run } ? Some(run) : None;
+    public Option<IO<Unit>> PreviewAction => this is Executable { Preview: var preview } ? preview : None;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class CommandState {
-    private static class Preview<TState> where TState : notnull {
-        internal static readonly Property<TState> s_property = new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None);
-    }
-
     private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
         public override CommandState<TState> Read(Command<TState>.Change change) {
             Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(View.Handle);
@@ -65,16 +44,11 @@ public static class CommandState {
                 .IfFail(static error => new CommandState<TState>.Refused(error));
 
         public override CommandState<TState> Read<T>(Command<TState>.Choose<T> offer)
-            => OfferedRows(offer, State, Member).Map(static CommandState<TState> (rows) => new CommandState<TState>.Offered(rows))
+            => Candidates(offer, State, Member).Map(CommandState<TState> (choices) => new CommandState<TState>.Offered(GroupedBySection(choices.Map(choice => (
+                Scope: Option<Key>.None,
+                choice.Face.Section,
+                Row: (Row<TState>)choice.Command with { Name = choice.Face.In(State.Format.Culture).Name })))))
                 .IfFail(static error => new CommandState<TState>.Refused(error));
-    }
-
-    private sealed record Offers<TState>(Snapshot<TState> State) : CommandReader<TState, Option<Seq<Row<TState>>>> where TState : notnull {
-        public override Option<Seq<Row<TState>>> Read(Command<TState>.Change change) => None;
-
-        public override Option<Seq<Row<TState>>> Read(Command<TState>.Run effect) => None;
-
-        public override Option<Seq<Row<TState>>> Read<T>(Command<TState>.Choose<T> offer) => OfferedRows(offer, State).ToOption();
     }
 
     private static readonly Key.Path s_previewKey = new([View.Handle, new Key.Named(nameof(EditPhase.Preview))]);
@@ -96,9 +70,7 @@ public static class CommandState {
                                    select (held.Key, name, run)).Strict();
 
     public static IO<Unit> CancelPreview<TState>(Snapshot<TState> state) where TState : notnull
-        => state.Edited(Preview<TState>.s_property, new Edit<TState>(EditPhase.Cancel, static target => target));
-
-    internal static Option<Seq<Row<TState>>> ChoicesFor<TState>(Command<TState> command, Snapshot<TState> state) where TState : notnull => command.Read(new Offers<TState>(state));
+        => state.Edited(new Property<TState, Unit>(s_previewKey, nameof(EditPhase.Preview), static _ => None), new Edit<TState>(EditPhase.Cancel, static target => target));
 
     internal static Seq<TState> Targets<TState>(Snapshot<TState> state) where TState : notnull
         => PreviewHeld(state) ? state.Committed : state.Targets;
@@ -128,13 +100,6 @@ public static class CommandState {
                        .Bind(_ => Ready(targets, candidate => offer.Apply(candidate, choice.Value).Map(static _ => unit))), static step => step.State.IsFail)
                select choices;
     }
-
-    private static Fin<Seq<Row<TState>>> OfferedRows<TState, T>(Command<TState>.Choose<T> offer, Snapshot<TState> state, Option<Property<TState>> member = default)
-        where TState : notnull where T : notnull
-        => Candidates(offer, state, member).Map(choices => GroupedBySection(choices.Map(choice => (
-            Scope: Option<Key>.None,
-            choice.Face.Section,
-            Row: (Row<TState>)choice.Command with { Name = choice.Face.In(state.Format.Culture).Name }))));
 
     internal static Seq<Row<TState>> GroupedBySection<TState>(Seq<(Option<Key> Scope, Option<string> Section, Row<TState> Row)> entries) where TState : notnull
         => toSeq(entries.GroupAdjacent(static entry => (entry.Scope, entry.Section), static entry => entry.Row)).Bind(static group => group.Key switch {

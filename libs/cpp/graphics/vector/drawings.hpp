@@ -12,12 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <ranges>
 #include <span>
 
 #include "data/outcomes/borrowed.hpp"
@@ -29,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U };
+enum : uint32_t { vector_block_alignment = 16U, vector_item_limit = 1U << 24U, vector_nesting_limit = 1U << 8U, vector_ramp_window MEANING("Stops of a ramp one dispatch mixes") = 1U << 12U };
 
 PRESET uint32_t vector_tile_side = 1U << 4U;
 
@@ -39,11 +34,10 @@ enum : uint32_t {
     vector_window_strips = 1U << 2U,
     vector_window_tiles = vector_window_strips * vector_strip_tiles,
     vector_window_side = vector_window_tiles * vector_tile_side,
-    vector_tile_segments = 1U << 6U,
-    vector_dense_window = 1U << 8U,
+    vector_pixel_segments MEANING("Segments of a tile each pixel goes through itself. The coverage of a fuller tile is found once and kept") = 1U << 8U,
     vector_sample_rows = 1U << 4U,
     vector_sample_columns = 1U << 5U,
-    vector_dense_segments = vector_sample_columns * vector_tile_segments,
+    vector_dense_segments MEANING("Segments one dispatch goes through for a pixel of a fuller tile") = 1U << 11U,
     vector_area_words = 1U + vector_sample_rows,
     vector_held_levels = 1U << 2U,
     vector_held_bytes = 44U,
@@ -147,13 +141,41 @@ struct vector_block {
     vector_rows mesh_points;
     vector_rows values;
     vector_rows nodes MEANING("First item of each node and one past the last, so a range of nodes is a range of items");
+    vector_rows drawn MEANING("Curves of all items before each one and past the last, in 64 bits");
     vector_rows measured MEANING("Items with a stroke whose dashes, tapers or widths are lengths in pixels");
+    vector_rows uneven MEANING("Those of them their own transform stretches, whose lengths no single scale gives in any view");
+    vector_rows looks MEANING("What each shape and copy shows, in painting order, for the drawing after this one to be compared with");
     uint32_t mixed_stops;
     uint32_t mixed_points;
     shading_color_encoding encoding;
     uint32_t depth MEANING("Most held levels inside each other");
     uint32_t length MEANING("Bytes of the whole block, in steps of vector_block_alignment");
-    uint32_t reserved[3];
+    uint32_t reserved;
+};
+
+// --- [OUTLINES]
+
+struct vector_span {
+    float distance MEANING("Length of the contour before this curve");
+    float whole MEANING("Length of the contour");
+    uint32_t contour;
+    uint32_t previous MEANING("Curve of some length before this one along the contour, vector_none where there is none");
+    uint32_t next MEANING("Curve of some length after this one along the contour, vector_none where there is none");
+};
+
+struct vector_piece {
+    uint32_t placed;
+    uint32_t curve;
+    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke and vector_none for an arrowhead, at the start of the contour where the piece lies at 0");
+    float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
+    float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
+};
+
+struct vector_run {
+    uint32_t contour;
+    packed_float2 along MEANING("Distance along the contour where an arc of the middle of a stroke begins and where it ends, in units of the stroke");
+    packed_float2 half_width MEANING("Half the width of the line there, square to it, in pixels, and below 0 in a view that mirrors it");
+    packed_float2 pressure MEANING("Share the line has there of the width stated");
 };
 
 // --- [WINDOWS]
@@ -325,8 +347,9 @@ struct vector_deep_request {
 
 enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity };
 
+static_assert(sizeof(vector_span) == 20U && sizeof(vector_piece) == 20U && sizeof(vector_run) == 28U);
 static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
-static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 160U);
+static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 176U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 176U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
@@ -355,7 +378,11 @@ MEANING("Whether a mode gives a result linear in the color it paints with") stat
     return vector_mode_linear_below(mode) && mode != blending_mode_code_hard_light && mode != blending_mode_code_divide && mode != blending_mode_code_dissolve;
 }
 
-static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) { return count / step + (count % step != 0U); }
+static inline bool vector_paint_has_ramp(const vector_paint_kind kind) { return kind == vector_paint_kind_linear || kind == vector_paint_kind_radial || kind == vector_paint_kind_conic; }
+
+static inline uint32_t vector_ramp_continuations(const vector_paint paint) { return vector_paint_has_ramp(paint.kind) && paint.count > 0U ? (paint.count - 1U) / vector_ramp_window : 0U; }
+
+static inline uint32_t vector_steps(const uint32_t count, const uint32_t step) { return count / step + (count % step != 0U ? 1U : 0U); }
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -395,7 +422,7 @@ static inline auto snap_to_subpixel_grid(const float2 at) -> float2 {
 
 static inline auto winding_filled(const int winding, const vector_fill_rule rule) -> bool { return rule == vector_fill_rule_even_odd ? (winding & 1) != 0 : winding != 0; }
 
-static inline auto area_words(const uint segments) -> uint { return uint(segments > vector_tile_segments) * (segments > vector_dense_window ? vector_area_words : 1U); }
+static inline auto area_words(const uint segments) -> uint { return segments > vector_pixel_segments ? vector_area_words : 0U; }
 
 static inline auto window_grid(constant vector_window& window) -> uint2 { return uint2(vector_steps(window.extent[0], vector_tile_side), vector_steps(window.extent[1], vector_tile_side)); }
 
@@ -459,7 +486,7 @@ MEANING("What a mask shows of its group where its own nodes drew a premultiplied
     const auto colored = [&] {
         const float3 backdrop(mask.backdrop);
         const float3 over = (light ? transfer_decoded(drawn, encoding) : drawn).rgb + (1.0F - drawn.a) * (light ? transfer_decoded(backdrop, encoding) : backdrop);
-        const float3 usual = light ? luminance_weights(gamut_of(encoding)) : float3(0.3F, 0.59F, 0.11F);
+        const float3 usual = light ? luminance_weights(shading_encoding_gamut(encoding)) : float3(0.3F, 0.59F, 0.11F);
         const float3 stated(mask.weights);
         return luminance(over, metal::any(stated != 0.0F) ? stated : usual);
     };
@@ -481,94 +508,11 @@ namespace graphics::vector {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Box {
-    double left{std::numeric_limits<double>::infinity()};
-    double top{std::numeric_limits<double>::infinity()};
-    double right{-std::numeric_limits<double>::infinity()};
-    double bottom{-std::numeric_limits<double>::infinity()};
-
-    constexpr Box() = default;
-
-    constexpr Box(double low_x, double low_y, double high_x, double high_y)
-        : left{low_x}, top{low_y}, right{high_x}, bottom{high_y} {}
-
-    explicit constexpr Box(const packed_float4& corners)
-        : Box{static_cast<double>(corners.x), static_cast<double>(corners.y), static_cast<double>(corners.z), static_cast<double>(corners.w)} {}
-
-    static constexpr auto endless() -> Box {
-        constexpr auto most = double{std::numeric_limits<float>::max()};
-        return {-most, -most, most, most};
-    }
-
-    static auto around(std::span<const vector_curve> curves) -> Box {
-        return std::ranges::fold_left(
-            curves, Box{}, [](const Box& held, const vector_curve& curve) static { return held.with(curve.start).with(curve.start_control).with(curve.end_control).with(curve.end); });
-    }
-
-    constexpr auto corners() const -> std::array<std::array<double, 2>, 4> { return {{{left, top}, {right, top}, {left, bottom}, {right, bottom}}}; }
-
-    constexpr auto empty() const -> bool { return left > right || top > bottom; }
-
-    constexpr auto with(const packed_float2& point) const -> Box {
-        const auto x = static_cast<double>(point.x);
-        const auto y = static_cast<double>(point.y);
-        return joined({x, y, x, y});
-    }
-
-    constexpr auto joined(const Box& other) const -> Box { return {std::min(left, other.left), std::min(top, other.top), std::max(right, other.right), std::max(bottom, other.bottom)}; }
-
-    constexpr auto shared(const Box& other) const -> Box { return {std::max(left, other.left), std::max(top, other.top), std::min(right, other.right), std::min(bottom, other.bottom)}; }
-
-    constexpr auto grown(double margin) const -> Box { return {left - margin, top - margin, right + margin, bottom + margin}; }
-
-    constexpr auto packed() const -> packed_float4 {
-        const auto held = empty() ? Box{0.0, 0.0, 0.0, 0.0} : shared(endless());
-        return {static_cast<float>(held.left), static_cast<float>(held.top), static_cast<float>(held.right), static_cast<float>(held.bottom)};
-    }
-};
-
-struct Plane {
-    std::array<double, 2> across{1.0, 0.0};
-    std::array<double, 2> down{0.0, 1.0};
-    std::array<double, 2> origin{};
-
-    constexpr Plane() = default;
-
-    constexpr Plane(std::array<double, 2> x, std::array<double, 2> y, std::array<double, 2> at)
-        : across{x}, down{y}, origin{at} {}
-
-    explicit constexpr Plane(const metal_packed_float3x2& matrix)
-        : across{static_cast<double>(matrix.rows[0].x), static_cast<double>(matrix.rows[0].y)},
-          down{static_cast<double>(matrix.rows[1].x), static_cast<double>(matrix.rows[1].y)},
-          origin{static_cast<double>(matrix.rows[2].x), static_cast<double>(matrix.rows[2].y)} {}
-
-    constexpr auto turned(double x, double y) const -> std::array<double, 2> { return {across[0] * x + down[0] * y, across[1] * x + down[1] * y}; }
-
-    constexpr auto at(double x, double y) const -> std::array<double, 2> {
-        const auto [moved_x, moved_y] = turned(x, y);
-        return {moved_x + origin[0], moved_y + origin[1]};
-    }
-
-    constexpr auto operator*(const Plane& inner) const -> Plane { return {turned(inner.across[0], inner.across[1]), turned(inner.down[0], inner.down[1]), at(inner.origin[0], inner.origin[1])}; }
-
-    constexpr auto around(const Box& box) const -> Box {
-        return box.empty() ? box : std::ranges::fold_left(box.corners(), Box{}, [this](const Box& held, const std::array<double, 2>& corner) {
-            const auto [x, y] = at(corner[0], corner[1]);
-            return held.joined({x, y, x, y});
-        });
-    }
-
-    constexpr auto packed() const -> metal_packed_float3x2 {
-        const auto row = [](const std::array<double, 2>& values) static { return packed_float2{static_cast<float>(values[0]), static_cast<float>(values[1])}; };
-        return {{row(across), row(down), row(origin)}};
-    }
-};
-
 struct Block {
     std::span<const std::byte> bytes;
 
-    explicit Block(const void* first)
-        : bytes{data::outcomes::borrowed(static_cast<const std::byte*>(first), std::size_t{static_cast<const vector_block*>(first)->length} * vector_block_alignment)} {}
+    explicit Block(const vector_block& header [[clang::lifetimebound]])
+        : bytes{data::outcomes::borrowed(static_cast<const std::byte*>(static_cast<const void*>(&header)), std::size_t{header.length} * vector_block_alignment)} {}
 
     auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
 

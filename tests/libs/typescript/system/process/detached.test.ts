@@ -4,7 +4,8 @@ import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { DetachedProcess } from '@rasm/process/detached';
 import { runProcess } from '@rasm/process/run';
-import { DateTime, Duration, Effect, Exit, Fiber, FileSystem, Redacted, Schedule, Schema, Stream } from 'effect';
+import { DateTime, Duration, Effect, Exit, Fiber, FileSystem, Layer, Redacted, Schedule, Schema, Stream } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { ChildProcess } from 'effect/process';
 import { Assert } from 'effect/testing';
 
@@ -57,19 +58,19 @@ const run = ([command, ...args]: readonly [string, ...string[]], { stdin }: { re
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
+it.layer(Layer.merge(layer, SecureRandom.layerWebCrypto), { excludeTestServices: true })('DetachedProcess', (suite) => {
     // --- [LAUNCH]
 
     suite.effect(
         'refuses a missing executable and lets a real program exit 127 in the same folder',
         Effect.fnUntraced(function* () {
             const { fs, root } = yield* temporary;
-            const folder = `${root}/job`;
-            yield* DetachedProcess.reserve(folder);
-            const failure = yield* Effect.flip(spawn(ChildProcess.make(`${root}/missing`), { reserved: folder }));
+            const reservation = yield* DetachedProcess.reserve(root);
+            const failure = yield* Effect.flip(spawn(ChildProcess.make(`${root}/missing`), reservation));
             Assert.hasTag(failure, 'ProcessError');
             Assert.hasTag(failure.reason, 'Exited');
-            assert.isFalse(yield* DetachedProcess.pending(folder));
+            assert.isFalse(yield* DetachedProcess.pending(reservation));
+            const { folder } = reservation;
             const child = yield* spawn(ChildProcess.make(process.execPath, ['-e', 'process.exitCode = 127']), folder);
             assert.strictEqual((yield* exit(child)).code, 127);
             yield* child.stop(GRACE);
@@ -106,10 +107,32 @@ it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
     // --- [RECEIPTS]
 
     suite.effect(
+        'keeps the next reservation when a cancelled launch arrives late',
+        Effect.fnUntraced(function* () {
+            const { root } = yield* temporary;
+            const command = ChildProcess.make(process.execPath, ['-e', '']);
+            const cancelled = yield* DetachedProcess.reserve(root);
+            assert.isTrue(yield* DetachedProcess.cancel(cancelled));
+            const current = yield* DetachedProcess.reserve(root);
+            yield* Effect.flip(spawn(command, cancelled));
+            assert.isFalse(yield* DetachedProcess.pending(cancelled));
+            const replacement = yield* spawn(command, cancelled.folder);
+            assert.isFalse(yield* DetachedProcess.pending(cancelled));
+            assert.isTrue(yield* DetachedProcess.cancel(cancelled));
+            assert.strictEqual((yield* exit(replacement)).code, 0);
+            yield* replacement.release();
+            const child = yield* spawn(command, current);
+            assert.isFalse(yield* DetachedProcess.cancel(current));
+            assert.strictEqual((yield* exit(child)).code, 0);
+            yield* child.release();
+        }),
+    );
+
+    suite.effect(
         'rejects a second launch until release and protects its receipt once it owns the folder',
         Effect.fnUntraced(function* () {
             const { child, fs } = yield* launch(SERVE);
-            const start = spawn(ChildProcess.make(process.execPath, ['-p', '"second"']), { reserved: child.folder });
+            const start = spawn(ChildProcess.make(process.execPath, ['-p', '"second"']), child.folder);
             const failure = yield* Effect.flip(start);
             Assert.hasTag(failure, 'ProcessError');
             Assert.hasTag(failure.reason, 'Exited');
@@ -118,13 +141,7 @@ it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
             assert.strictEqual(yield* fs.readFileString(child.stdout), `${child.pid}\n`);
             yield* child.release();
             assertNone(yield* DetachedProcess.read(child.folder));
-            yield* DetachedProcess.reserve(child.folder);
-            assert.isTrue(yield* DetachedProcess.cancel(child.folder));
-            yield* Effect.flip(start);
-            assert.isFalse(yield* DetachedProcess.pending(child.folder));
-            yield* DetachedProcess.reserve(child.folder);
             const replacement = yield* start;
-            assert.isFalse(yield* DetachedProcess.cancel(child.folder));
             assertNone(yield* child.wait());
             yield* child.stop(GRACE);
             yield* child.release();
@@ -135,7 +152,7 @@ it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
     );
 
     suite.effect(
-        'keeps a second waiter across interruption, pause and resume after reattachment',
+        'reports an idle child without ending another wait and replays its exit after resume',
         Effect.fnUntraced(function* () {
             const { child, fs } = yield* launch(`process.on("SIGUSR2", () => { console.log("out"); console.error("err"); process.exit(7) }); ${SERVE}`);
             const attached = yield* DetachedProcess.read(child.folder).pipe(Effect.flatMap(Effect.fromOption));
@@ -145,17 +162,53 @@ it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
             yield* poll(observe(child.pid), ([, status]) => status?.startsWith('T') === true);
             yield* Fiber.interrupt(cancelled);
             Assert.hasInterruptsOnly(yield* Fiber.await(cancelled));
+            const idle = yield* attached.wait(Duration.millis(200)).pipe(Effect.flatMap(Effect.fromOption));
+            assert.isTrue('count' in idle && idle.count === 1 && idle.write?.path === attached.stdout);
             yield* attached.signal('SIGCONT');
             yield* attached.signal('SIGUSR2');
             const result = yield* Fiber.join(waiting).pipe(Effect.timeout('5 seconds'), Effect.flatMap(Effect.fromOption));
             assert.strictEqual(result.code, 7);
             assert.isTrue(DateTime.between(result.end, { minimum: attached.start, maximum: yield* DateTime.now }));
-            assertSome(yield* attached.wait(), result);
+            assertSome(yield* attached.wait(Duration.zero), result);
             assert.deepStrictEqual([yield* fs.readFileString(attached.stdout), yield* fs.readFileString(attached.stderr)], [`${child.pid}\nout\n`, 'err\n']);
         }),
     );
 
     // --- [SHUTDOWN]
+
+    suite.effect.each(['stop', 'release'] as const)(
+        'retries %s after partial cleanup and keeps the folder for the matching owner',
+        Effect.fnUntraced(function* (operation) {
+            const { fs, root } = yield* temporary;
+            const child = yield* spawn(ChildProcess.make(process.execPath, ['-e', '']), `${root}/job`);
+            yield* exit(child);
+            const { folder } = child;
+            yield* fs.rename(`${folder}/receipt`, `${folder}/released`);
+            yield* fs.writeFileString(`${folder}/status`, '');
+            assertNone(yield* child.wait());
+            yield* DetachedProcess.make({ ...child, instance: 'another' }).stop(GRACE);
+            assert.isTrue(yield* fs.exists(folder));
+            yield* operation === 'stop' ? child.stop() : child.release();
+            assert.isFalse(yield* fs.exists(folder));
+        }),
+    );
+
+    suite.effect(
+        'stops a successor after the command and every recorded worker have exited',
+        Effect.fnUntraced(function* () {
+            const fork = 'require("node:child_process").spawn(process.execPath, ["-e", ...process.argv.slice(1)], { stdio: "inherit" }).unref()';
+            const { child, fs, member, root } = yield* launch(fork, `process.on("SIGUSR2", () => { ${fork}; process.exit() }); ${SERVE}`, 'setTimeout(() => {}, 30000); require("node:fs").writeFileSync("successor", String(process.pid))');
+            assert.strictEqual((yield* exit(child)).code, 0);
+            yield* Effect.sync(() => process.kill(member, 'SIGUSR2'));
+            yield* poll(alive(member), (running) => !running);
+            yield* poll(fs.exists(`${root}/successor`), Boolean);
+            const successor = processId(yield* fs.readFileString(`${root}/successor`));
+            assert.isTrue(yield* alive(successor));
+            yield* child.stop(GRACE).pipe(Effect.timeout('5 seconds'));
+            assert.isFalse(yield* alive(successor));
+            assert.isFalse(yield* fs.exists(child.folder));
+        }),
+    );
 
     suite.effect(
         'passes a stop command to another runner and removes the surviving child of an exited leader',
@@ -164,13 +217,13 @@ it.layer(layer, { excludeTestServices: true })('DetachedProcess', (suite) => {
             yield* Effect.sync(() => process.kill(child.pid, 'SIGKILL'));
             assert.strictEqual((yield* exit(child)).code, convertProcessSignalToExitCode('SIGKILL'));
             assert.isTrue(yield* alive(member));
-            const refused = child.stop({ ...GRACE, run: (_, input) => run([process.execPath, '-e', 'process.stdin.resume(); process.exitCode = 42'], input) });
+            const refused = child.stop(GRACE, (_, input) => run([process.execPath, '-e', 'process.stdin.resume(); process.exitCode = 42'], input));
             const failure = yield* Effect.flip(refused);
             Assert.hasTag(failure, 'ProcessError');
             assert.deepStrictEqual(failure.reason, { _tag: 'Exited', code: 42 });
             assert.isTrue(yield* alive(member));
             assert.isTrue(yield* fs.exists(child.folder));
-            yield* child.stop({ ...GRACE, run }).pipe(Effect.timeout('5 seconds'));
+            yield* child.stop(GRACE, run).pipe(Effect.timeout('5 seconds'));
             assert.isFalse(yield* alive(member));
             assert.isFalse(yield* fs.exists(child.folder));
         }),

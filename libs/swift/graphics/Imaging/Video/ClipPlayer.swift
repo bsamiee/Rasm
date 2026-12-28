@@ -1,26 +1,30 @@
+internal import Algorithms
 public import Rendering
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public final class ClipPlayer: Sendable {
+    private struct Wanted: Sendable {
+        let source: ClipEdit.Source
+        let reading: ClipEdit.Reading
+        let isAhead: Bool
+    }
+
     private struct State: Sendable {
         var asked: [ClipEdit.Reading: Duration] = [:]
-        var now: [ClipEdit.Reading: ClipEdit.Source] = [:]
-        var ahead: [ClipEdit.Reading: [ClipEdit.Source]] = [:]
-        var shown: [ClipEdit.Reading: ClipEdit.Source] = [:]
+        var shown: [ClipEdit.Reading: ClipEdit.Shot] = [:]
+        var wanted: [Wanted] = []
         var isReading = false
         var failure: RenderingError?
 
-        mutating func next() -> (source: ClipEdit.Source, reading: ClipEdit.Reading?)? {
-            let wanted: [(source: ClipEdit.Source, reading: ClipEdit.Reading?)] = now.map { reading, source in (source, reading) } + ahead.values.joined().map { source in (source, nil) }
-            let next = wanted.first { source, _ in source.clip.made(source.look) == nil }
-            isReading = next != nil
-            return next
+        mutating func next() -> Wanted? {
+            let left = wanted.drop { wanted in wanted.source.made != nil }
+            (wanted, isReading) = (Array(left.dropFirst()), !left.isEmpty)
+            return left.first
         }
     }
 
-    private static let preparation: Duration = .milliseconds(500)
     private static let shares: Float = 64
 
     public let edit: ClipEdit
@@ -34,51 +38,46 @@ public final class ClipPlayer: Sendable {
 
     package func shot(_ reading: ClipEdit.Reading, at time: Duration) throws(RenderingError) -> (shot: ClipEdit.Shot, isExact: Bool)? {
         let source = try edit.source(of: reading, at: time, shares: Self.shares)
+        let made = source?.made
         let pace = state.withLock { state in time - (state.asked.updateValue(time, forKey: reading) ?? time) }
-        let coming = try coming(after: time, by: pace).map { time throws(RenderingError) in try edit.source(of: reading, at: time, shares: Self.shares) }
-        let ahead = coming.enumerated().compactMap { step, source in source?.look.isBetween == true && (1...3).contains(step) ? nil : source }
-        let (starts, failure) = state.withLock { state -> (Bool, RenderingError?) in
-            (state.now[reading], state.ahead[reading]) = (source, pace == .zero ? state.ahead[reading] : ahead)
-            return (!exchange(&state.isReading, with: true), state.failure)
+        let ahead = try coming(after: time, by: pace).map { time throws(RenderingError) in try edit.source(of: reading, at: time, shares: Self.shares) }
+        let now = [source].compacted().map { source in Wanted(source: source, reading: reading, isAhead: false) }
+        let later = ahead.compacted().map { source in Wanted(source: source, reading: reading, isAhead: true) }
+        let (starts, shown, failure) = state.withLock { state -> (Bool, ClipEdit.Shot?, RenderingError?) in
+            let kept = state.wanted.filter { wanted in wanted.reading != reading || pace == .zero && wanted.isAhead }
+            state.wanted = now + kept + later
+            state.shown[reading] = made ?? state.shown[reading]
+            return (!exchange(&state.isReading, with: true), state.shown[reading], state.failure)
         }
         switch starts {
         case true: Task { await read() }
         case false: ()
         }
-        switch source.map({ source in (source: source, made: source.clip.made(source.look)) }) {
-        case (let source, let made?)?:
-            state.withLock { state in state.shown[reading] = source }
-            return (ClipEdit.Shot(picture: made, pace: source.pace), true)
-        case (_, nil)? where failure != nil: throw failure ?? .unmet(.requiredInput)
-        case (let source, nil)?:
-            let shown = state.withLock { state in state.shown[reading] }.flatMap { shown in shown.clip.made(shown.look).map { made in ClipEdit.Shot(picture: made, pace: shown.pace) } }
-            let latest = source.look.form.flatMap { form in source.clip.latest(form) }.map { latest in ClipEdit.Shot(picture: latest, pace: source.pace) }
+        switch (source, made) {
+        case (nil, _): return nil
+        case (_, let made?): return (made, true)
+        case (_, nil) where failure != nil: throw failure ?? .unmet(.requiredInput)
+        case (let source?, nil):
+            let latest = source.clip.latest(reading).map { picture in ClipEdit.Shot(picture: picture, pace: source.pace) }
             return (shown ?? latest).map { shot in (shot, false) }
-        case nil: return nil
         }
     }
 
     private func coming(after time: Duration, by pace: Duration) -> [Duration] {
-        switch pace == .zero || abs(pace / Self.preparation) > 0.5 {
-        case true: return []
-        case false:
-            let entry = edit.entry(from: time, toward: time + (pace > .zero ? Self.preparation : .zero - Self.preparation))
-            return [1, 2, 4, 8].map { step in time + pace * step } + [entry].compactMap(\.self)
-        }
+        let reach: Duration = pace < .zero ? .milliseconds(-500) : .milliseconds(500)
+        let (part, steps): (Double, [Duration]) = (pace / reach, [1, 2, 4, 8].map { step in time + pace * step })
+        return part > 0 && part <= 0.5 ? steps + [edit.entry(from: time, toward: time + reach)].compacted() : []
     }
 
     private func read() async {
-        while let (source, reading) = state.withLock({ state in state.next() }) {
-            let made = await Result { () async throws(RenderingError) in try await source.clip.look(source.look, backward: source.isBackward) }
+        while let wanted = state.withLock({ state in state.next() }) {
+            let made = await Result { () async throws(RenderingError) in try await wanted.source.shot() }
             state.withLock { state in
-                switch (made, reading) {
-                case (.success, let reading?):
-                    (state.shown[reading], state.failure) = (source, nil)
-                    state.now[reading] = state.now[reading] == source ? nil : state.now[reading]
-                case (.success, nil):
+                switch made {
+                case .success(let shot):
                     state.failure = nil
-                    state.ahead = state.ahead.mapValues { ahead in ahead.filter { other in other != source } }
-                case (.failure(let error), _): (state.failure, state.now, state.ahead) = (error, [:], [:])
+                    state.shown[wanted.reading] = wanted.isAhead ? state.shown[wanted.reading] : shot
+                case .failure(let error): (state.failure, state.wanted) = (error, [])
                 }
             }
         }

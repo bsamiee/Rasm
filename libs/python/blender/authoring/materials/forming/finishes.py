@@ -8,7 +8,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Coverage, draws, Length, Offset, Place, resolved, ruggedness, Share, Strokes, Variation
+from rasm.materials.forming.fields import Amount, Angle, Coverage, draws, Length, Offset, Place, resolved, ruggedness, Share, Strokes, usual, Variation
 from rasm.materials.forming.processes import number, Process, Substance, SurfaceState
 from rasm.nodes.expressions.conditions import menu_switches
 from rasm.nodes.expressions.textures import Voronoi
@@ -32,20 +32,18 @@ class Machined(Process, frozen=True, kw_only=True):
     middle: Annotated[Place, msgspec.Meta(description="Middle of a round path, from the middle of a piece. A disc saw turned about one its radius below")] = (0.0, 0.0, 0.0)
     angle: Annotated[Angle, msgspec.Meta(description="Direction of a straight path, from the length of a piece")] = 0.0
     crossing: Annotated[Angle, msgspec.Meta(ge=0.0, description="Angle between two sets of straight passes, 0 for one set")] = 0.0
-    feed: Annotated[Length, msgspec.Meta(description="Distance between passes", extra={"usual": (0.00005, 0.01)})] = 0.0005
+    feed: Annotated[Length, msgspec.Meta(description="Distance between passes"), usual(0.00005, 0.01)] = 0.0005
     ridge: Annotated[
         Offset,
-        msgspec.Meta(
-            description="Height of the ridge between two passes, a groove standing proud below 0. The tip of a tool leaves the square of the feed over eight times its radius",
-            extra={"usual": (-0.0005, 0.0005)},
-        ),
+        msgspec.Meta(description="Height of the ridge between two passes, a groove standing proud below 0. The tip of a tool leaves the square of the feed over eight times its radius"),
+        usual(-0.0005, 0.0005),
     ] = 0.000026
-    fullness: Annotated[Amount, msgspec.Meta(description="Section of a pass: 1 a sharp score as a saw leaves, 2 the round of a tip, more flatter", extra={"usual": (0.8, 6.0)})] = 2.0
+    fullness: Annotated[Amount, msgspec.Meta(description="Section of a pass: 1 a sharp score as a saw leaves, 2 the round of a tip, more flatter"), usual(0.8, 6.0)] = 2.0
     unevenness: Annotated[Share, msgspec.Meta(description="How much fainter some passes are than others")] = 0.0
-    runout: Annotated[Length, msgspec.Meta(description="Farthest one pass cuts below the next", extra={"usual": (0.0, 0.00001)})] = 0.000002
-    shake: Annotated[Share, msgspec.Meta(description="Departure of a pass from its line, over the feed", extra={"usual": (0.0, 0.4)})] = 0.0
+    runout: Annotated[Length, msgspec.Meta(description="Farthest one pass cuts below the next"), usual(0.0, 0.00001)] = 0.000002
+    shake: Annotated[Share, msgspec.Meta(description="Departure of a pass from its line, over the feed"), usual(0.0, 0.4)] = 0.0
     faded: Annotated[Share, msgspec.Meta(description="Share of the face where a later tool or the set of the blade left no pass")] = 0.0
-    depth: Annotated[Length, msgspec.Meta(description="Stock taken off above the ridges", extra={"usual": (0.0, 0.002)})] = 0.0
+    depth: Annotated[Length, msgspec.Meta(description="Stock taken off above the ridges"), usual(0.0, 0.002)] = 0.0
 
     @override
     def formed(self, held: SurfaceState, seed: Expr, /) -> SurfaceState:
@@ -83,8 +81,8 @@ class Machined(Process, frozen=True, kw_only=True):
 class Blows(Process, frozen=True, kw_only=True):
     """Strikes a face all over with a hammer, a point or shot, each dent meeting those beside it in a ridge."""
 
-    size: Annotated[Length, msgspec.Meta(description="Distance between dents", extra={"usual": (0.0002, 0.04)})] = 0.006
-    slope: Annotated[Amount, msgspec.Meta(description="Steepest slope of a dent's wall, its depth a quarter of that over its width", extra={"usual": (0.03, 0.8)})] = 0.35
+    size: Annotated[Length, msgspec.Meta(description="Distance between dents"), usual(0.0002, 0.04)] = 0.006
+    slope: Annotated[Amount, msgspec.Meta(description="Steepest slope of a dent's wall, its depth a quarter of that over its width"), usual(0.03, 0.8)] = 0.35
     spread: Annotated[Share, msgspec.Meta(description="How far dents miss an even row")] = 0.9
     softness: Annotated[Share, msgspec.Meta(description="How far a ridge between two passes rounds off, over the depth of a dent")] = 0.2
     place: Annotated[Coverage, msgspec.Meta(description="Part of the face the tool reached")] = Coverage()
@@ -114,7 +112,7 @@ class Scratches(Process, frozen=True, kw_only=True):
 
     strokes: Strokes = Strokes(share=0.15, length=0.06, width=0.00025, depth=0.000008, stray=0.0005)
     angle: Annotated[Angle, msgspec.Meta(description="Direction of the strokes, from the length of a piece")] = 0.0
-    spread: Annotated[Amount, msgspec.Meta(le=pi, description="Standard deviation of that direction, above 1 for scuffs every way", extra={"unit": "rad", "usual": (0.0, 1.5)})] = 0.03
+    spread: Annotated[Amount, msgspec.Meta(le=pi, description="Standard deviation of that direction, above 1 for scuffs every way", extra={"unit": "rad"}), usual(0.0, 1.5)] = 0.03
     burr: Annotated[Share, msgspec.Meta(description="Height of the lip thrown up beside a scratch, over its depth")] = 0.25
     pressure: Annotated[Variation, msgspec.Meta(description="Pressure from one pass of the belt or the hand to the next")] = Variation(amount=0.3, wavelength=0.05, raggedness=0.4)
     passes: Annotated[int, Fixed] = 3
@@ -145,7 +143,7 @@ class Scratches(Process, frozen=True, kw_only=True):
 class Abrasion(Process, frozen=True, kw_only=True):
     """Rubs a face down from its highest places: a hone, a sander, feet or hands."""
 
-    depth: Annotated[Length, msgspec.Meta(description="Depth below the face the plane reaches", extra={"usual": (0.0, 0.01)})] = 0.0004
+    depth: Annotated[Length, msgspec.Meta(description="Depth below the face the plane reaches"), usual(0.0, 0.01)] = 0.0004
     pressure: Annotated[Share, msgspec.Meta(description="How far hard matter is cut to the same plane as soft, 1 for a machine")] = 0.7
     polish: Annotated[Share, msgspec.Meta(description="Share of the roughness it takes where it touched")] = 0.4
     place: Annotated[Coverage, msgspec.Meta(description="Part of the face it reached")] = Coverage(border=0.6)

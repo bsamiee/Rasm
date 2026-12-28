@@ -15,7 +15,7 @@ public sealed class PictureGraphTests {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(8, 8).ThrowIfFail();
 
     public static TheoryData<Picture> Timeless { get; } = [
-        new Picture.Pattern(s_extent, NoiseSource.Default.Share(default, default)) { Seconds = double.NaN },
+        new Picture.Pattern(s_extent, NoiseSource.Default.Share(default, FieldPlacement.Default, s_extent)) { Seconds = double.NaN },
         new Picture.Frame().Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN))),
     ];
 

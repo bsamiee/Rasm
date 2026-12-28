@@ -14,7 +14,8 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Duration> Time) {
+[Description("One picture of a shot: its number, its moment, the camera it is taken through and what it changes in the settings of the job")]
+public sealed record JobFrame(Option<SequenceNumber> Number = default, Option<NodaTime.Duration> Time = default) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
     public Option<CameraView> Camera { get; init; }
 

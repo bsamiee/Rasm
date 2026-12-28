@@ -73,18 +73,6 @@ typedef enum __attribute__((enum_extensibility(closed))) refinement_role : uint3
     refinement_role_picture
 } refinement_role;
 
-typedef struct History_filter {
-    metal_accumulation accumulation MEANING("Settings the history was gathered with. Its certainty tells noise from a difference in light");
-    float settled MEANING("Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
-    uint32_t stride MEANING("Texels between the pixel and its neighbors, doubled for each pass");
-} History_filter;
-
-typedef struct History_parameters {
-    metal_accumulation accumulation;
-    shading_camera_depth depth;
-    motion_field motion MEANING("How the motion picture is stored. Vectors that lead back end at the previous frame, and a velocity is followed over the interval");
-} History_parameters;
-
 typedef struct Frame_history {
     metal_accumulation accumulation;
     Frame_motion view MEANING("Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. All 0 beside a picture of motion, which a "
@@ -122,8 +110,6 @@ typedef struct Froxel_history {
 
 static_assert(sizeof(Object_motion) == 76U && alignof(Object_motion) == 4U);
 static_assert(sizeof(Frame_motion) == 300U && alignof(Frame_motion) == 4U);
-static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
-static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
 static_assert(sizeof(Frame_history) == 380U && alignof(Frame_history) == 4U);
 static_assert(__builtin_offsetof(Frame_history, motion) == 332U && __builtin_offsetof(Frame_history, frames) == 364U);
 static_assert(sizeof(reconstruction_refinement) == 36U && alignof(reconstruction_refinement) == 4U);
@@ -157,14 +143,14 @@ PRESET Frame_history frame_history_still = {
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] size_t reconstruction_history_plan(
-    const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(history_role) size_t
+    reconstruction_history_plan(const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]]
 MEANING("Leads a moving view over to a finished picture. While nothing changes, each frame adds its own light at the size of the picture, which takes the place of the cleaned one without a jump and "
-        "ends at the true light") size_t
-reconstruction_refinement_plan(
-    const reconstruction_refinement* _Nonnull refinement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+        "ends at the true light") RECORD(refinement_role) size_t
+    reconstruction_refinement_plan(
+        const reconstruction_refinement* _Nonnull refinement, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

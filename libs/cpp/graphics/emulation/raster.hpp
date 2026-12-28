@@ -15,13 +15,12 @@ namespace graphics::emulation {
 
 struct Raster_shape {
     Image_scalar scalar{Image_scalar::float32};
+    bool volume{};
     std::uint32_t lanes{4U};
     std::uint32_t width{1U};
     std::uint32_t height{1U};
     std::uint32_t depth{1U};
     std::uint32_t levels{1U};
-    bool volume{};
-
     auto level(std::uint32_t at) const -> Image_level;
 
     auto bytes() const -> std::size_t;

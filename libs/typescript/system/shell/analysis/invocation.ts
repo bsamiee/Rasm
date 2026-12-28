@@ -65,11 +65,16 @@ class Invocation extends Data.Class<{
     }
 
     get argv(): Option.Option<readonly string[]> {
-        return Option.all(this.words.map(({ text }) => text));
+        return Option.all(this.words.values().map(({ text }) => text));
     }
 
     get args(): Option.Option<readonly string[]> {
-        return Option.all(this.words.slice(1).map(({ text }) => text));
+        return Option.all(
+            this.words
+                .values()
+                .drop(1)
+                .map(({ text }) => text),
+        );
     }
 
     operand(index = 0): Option.Option<string> {

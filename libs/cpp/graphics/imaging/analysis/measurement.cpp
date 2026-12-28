@@ -165,7 +165,7 @@ auto clustered(Plan& plan, const Sampled_source& sampled, const imaging_palette&
     const auto seeds = ranked(plan, source, content, steps, rank_table(steps));
     const Record record{palette};
     return std::ranges::fold_left(std::views::indices(palette.turns), seeds, [&](Resource held, std::uint32_t turn) {
-        const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * sizeof(Palette_sums), true));
+        const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{palette.count} * palette_lanes * sizeof(std::uint64_t), true));
         plan.update({.function = "imaging_palette_gather", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(palette.count)},
             sums,
             {.resources = read_by(source.pictures, held), .records = {Record{source.reading}, record}});
@@ -302,12 +302,14 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         return measured_rows(plan, pictures, rows, plan.result(imaging_measurement_role_readings, table), 0U, kept);
     };
     const auto readings = plan.holds(imaging_measurement_role_readings) ? plan.supplied(imaging_measurement_role_readings, table) : read();
-    std::ranges::for_each(
-        borrowed(measurement.followed, 1UZ), [&](const Imaging_followed& settings) { followed(plan, readings, as_role(imaging_measurement_role_followed, table), going_on_followed, settings); });
+    std::ranges::for_each(borrowed(measurement.followed, 1UZ), [&](const Imaging_followed& settings) {
+        plan.deliver(imaging_measurement_role_followed, followed(plan, readings, as_role(imaging_measurement_role_followed, table), going_on_followed, settings));
+    });
     const auto lanes = plan.run({.function = "imaging_quantities"},
         each_pixel,
         {.resources = read_by(pictures, Resource::none), .records = {Record{first}}, .constants = {scheduling::constant(quantities_constant_whole, true)}});
-    scored(plan, lanes, as_role(imaging_measurement_role_scores, each_pixel), as_role(imaging_measurement_role_score_values, score_table(each_pixel)));
+    plan.deliver(
+        imaging_measurement_role_scores, scored(plan, lanes, as_role(imaging_measurement_role_scores, each_pixel), as_role(imaging_measurement_role_score_values, score_table(each_pixel))).scores);
 
     std::ranges::for_each(borrowed(measurement.palette, 1UZ), [&](const imaging_palette& palette) {
         const auto held = numbers(palette.count, 2U);
@@ -317,8 +319,8 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
                                                                          : clustered(plan, sampled ? quantities : pixels, palette, as_role(imaging_measurement_role_palette, held));
         const Record record{palette};
         const auto& [labeled, reading] = given ? quantities.source : pixels.source;
-        plan.run({.function = "imaging_palette_entries"}, as_role(imaging_measurement_role_entries, numbers(palette.count, 1U)), {.resources = {colors}, .records = {record}});
-        plan.run({.function = "imaging_palette_labels", .weight = static_cast<float>(palette.count)},
+        plan.output({.function = "imaging_palette_entries"}, as_role(imaging_measurement_role_entries, numbers(palette.count, 1U)), {.resources = {colors}, .records = {record}});
+        plan.output({.function = "imaging_palette_labels", .weight = static_cast<float>(palette.count)},
             as_role(imaging_measurement_role_labels, given ? grid : each_pixel),
             {.resources = read_by(labeled, colors), .records = {Record{reading}, record}});
     });
@@ -339,12 +341,12 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     std::ranges::for_each(borrowed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
         const auto pixels = tile_pixels(first.settings.region, tiles);
         const auto threads = static_cast<std::uint32_t>(std::min(pixels, std::uint64_t{imaging_tile_threads}));
-        plan.run({.function = "imaging_tile_tones",
-                     .grid = {tiles.columns, tiles.rows, 1U},
-                     .unit = scheduling_unit_groups,
-                     .group = {threads, 1U, 1U},
-                     .cut = scheduling_axis_flags_all,
-                     .weight = static_cast<float>(pixels)},
+        plan.output({.function = "imaging_tile_tones",
+                        .grid = {tiles.columns, tiles.rows, 1U},
+                        .unit = scheduling_unit_groups,
+                        .group = {threads, 1U, 1U},
+                        .cut = scheduling_axis_flags_all,
+                        .weight = static_cast<float>(pixels)},
             as_role(imaging_measurement_role_tones, numbers(tiles.columns, tiles.rows)),
             {.resources = read_by(pictures), .records = {Record{first}, Record{tiles}}});
     });

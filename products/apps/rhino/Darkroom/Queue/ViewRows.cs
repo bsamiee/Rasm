@@ -74,13 +74,13 @@ internal static class ViewRows {
                 Act("Views.CustomSize", held => ViewSettings.PixelsOf(held.Size, None).Match(Some: IO.pure, None: () => held.SourceCamera(workspace.Document).Map(static view => view.Pixels))
                     .Bind(initial => FinishingPanel.Interface.Ask(workspace.Document, new Question<Size>(Wording.Write(LocalText.Culture, "Views.CustomSize"), initial,
                         new Group<Size>(ViewSettings.Sides.Map(static Row<Size> (side) => side))) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) }, pixels => {
-                            RenderSize size = new RenderSize.Fixed(pixels);
+                            RenderSize size = new(pixels);
                             return Changed(workspace.Document, held.Id, Sized(held, size), current => current with { Size = size });
                         }))),
                 Act("Views.Formats", held => Formatted(workspace, held)),
                 Act("Views.Subject", held => Marked(workspace, held).Bind(marked => Asked(workspace, held, ViewSettings.Subject(marked),
                     _ => Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label))))) with {
-                    Shown = static held => held is { Size: RenderSize.Fixed, View: not RenderView.Snapshot },
+                    Shown = static held => held.Size.Pixels.IsSome && held.View.Source is not RenderSettings.RenderingSources.SnapShot,
                 },
                 Act("Views.Clay", held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())) with { Help = Wording.Write(LocalText.Culture, "Views.ClayHint") },
                 Act("Views.Quality", held => RenderQuality.Of(workspace.Document).Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
@@ -124,7 +124,7 @@ internal static class ViewRows {
     // --- [FORMATS]
 
     private static IO<Option<UnitRect>> Marked(Workspace workspace, QueuedRender entry)
-        => workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id) && entry.View is not RenderView.Snapshot)
+        => workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id) && entry.View.Source is not RenderSettings.RenderingSources.SnapShot)
             .Traverse(area => entry.SourceArea(workspace.Document, area)).As();
 
     private static IO<Unit> Formatted(Workspace workspace, QueuedRender entry)
@@ -133,7 +133,7 @@ internal static class ViewRows {
            let subject = ViewSettings.Subject(marked)
            from asked in FinishingPanel.Interface.Ask(workspace.Document,
                new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], entry with {
-                   Subject = entry.View is RenderView.Snapshot ? None : marked || entry.Subject || Some(UnitRect.Unit),
+                   Subject = entry.View.Source is RenderSettings.RenderingSources.SnapShot ? None : marked || entry.Subject || Some(UnitRect.Unit),
                }), new Group<Formats>([
                    .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
                        (held, taken) => held with { Ratios = taken ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
@@ -231,7 +231,7 @@ internal static class ViewRows {
         }), Some(sequence.Kind is AnimationKind.Sun { Window: var window }
             ? Wording.Write(LocalText.Culture, "AddView.SunRange", ("start", window.Start.ToString("g", LocalText.Culture)), ("end", window.End.ToString("g", LocalText.Culture)))
             : Wording.Write(LocalText.Culture, "AddView.Frames", ("count", sequence.Frames))),
-            ViewList.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(new RenderView.Active())).Bind(entry => Select(workspace, entry)))).ToSeq(),
+            ViewList.AddedAnimation(workspace.Document, sequence, QueuedRender.Of(RenderView.Active)).Bind(entry => Select(workspace, entry)))).ToSeq(),
     ];
 
     private static IO<(ViewportTarget Source, Point3d Point)> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default,
@@ -251,7 +251,7 @@ internal static class ViewRows {
            from named in NamedViewState.Table.Rows(workspace.Document)
            let basis = Wording.Write(LocalText.Culture, camera.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
            let name = NextName(named, basis)
-           let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
+           let entry = QueuedRender.Of(RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
            let view = new NamedViewState(name) { Source = source, Camera = camera }
            from committed in Commits.Commit(workspace.Document, label,

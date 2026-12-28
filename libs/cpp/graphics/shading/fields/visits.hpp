@@ -162,8 +162,8 @@ inline auto places(const metal_scatter_parameters& scatter, float radius, float 
 
 template <Reaches Reach>
 struct Walk {
-    metal_scatter_parameters scatter;
-    Largest_elements ends;
+    metal_scatter_parameters scatter{};
+    Largest_elements ends{};
     Reach reach;
     float crowd = std::numeric_limits<float>::infinity();
 
@@ -188,7 +188,8 @@ struct Walk {
         const auto steps = levels() + flown;
         const auto visited = [&](float held, std::uint32_t stratum) {
             const auto step = stratum % steps;
-            const auto scale = std::pow(scatter.recession, -static_cast<float>(stratum / steps));
+            const auto behind = stratum / steps;
+            const auto scale = std::pow(scatter.recession, -static_cast<float>(behind));
             const auto cell = scatter.spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flown));
             const auto [radius, swept] = shown(step > flown ? step - flown : 0U, scale, cell);
             return held + opening() + (present() < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);

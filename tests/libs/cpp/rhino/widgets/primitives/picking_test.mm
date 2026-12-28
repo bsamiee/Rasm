@@ -59,8 +59,8 @@ TEST_CASE("An interactive grip within reach takes precedence over a passive grip
     const auto [kind, winner] = GENERATE(table<rhino_input_kind, std::uint32_t>({{rhino_input_kind_passive, 1U}, {rhino_input_kind_press, 0U}}));
     CAPTURE(kind);
     const auto hit = picked(std::array{
-        test::Placed_primitive{.origin = {0.0, 0.0, 8.0}, .input = test::Placed_primitive::command(kind)},
-        test::Placed_primitive{.origin = {0.5, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press)}
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = test::Placed_primitive::command(kind)},
+        test::Placed_primitive{.origin = ON_3dPoint{0.5, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press)}
     });
     REQUIRE(hit.has_value());
     CHECK(hit->part == winner);
@@ -73,7 +73,7 @@ TEST_CASE("A hidden or disabled grip yields the hit to the one behind it unless 
             {rhino_part_flags_disabled, true, rhino_presence_flags_none, 1U},
             {rhino_part_flags_disabled, true, rhino_presence_flags_hidden, std::nullopt}}));
     CAPTURE(flags, visible, presence);
-    const std::array grips{test::Placed_primitive{.origin = {0.0, 0.0, 8.0}, .flags = flags, .visible = visible}, test::Placed_primitive{.origin = {0.0, 0.0, 2.0}}};
+    const std::array grips{test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .flags = flags, .visible = visible}, test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}}};
     const auto hit = picked(grips, ON_3dPoint::Origin, {.presence = presence});
     CHECK(hit.transform([](const Hit& held) static { return held.part; }) == expected);
 }

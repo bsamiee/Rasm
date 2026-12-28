@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
@@ -16,8 +15,9 @@ namespace Rasm.Skia.Styling;
 
 public sealed record SolvedTheme {
     private static readonly Seq<Cvd> s_cvds = [.. Enum.GetValues<Cvd>()];
-    private static readonly ConditionalWeakTable<SolvedTheme, Lazy<Seq<Unicolour>>> s_series = [];
     private static readonly DerivedCache<SolvedTheme, (Tier Tier, Option<LuminanceRange> Beneath), PaneColors> s_panes = new(capacity: 64);
+
+    private readonly Lazy<Seq<Unicolour>> _categories;
 
     public Theme Theme { get; }
     public HostAppearance Host { get; }
@@ -26,7 +26,7 @@ public sealed record SolvedTheme {
     public bool Dark => Theme.ColorScheme.Dark;
     public MotionLevel Motion { get; }
     public Timing Timing { get; }
-    internal StyleSheet Sheet { get; }
+    internal StyleSheet Sheet => StyleSheet.Base.Combine(Theme.Rules);
 
     private (double Strong, double Soft, double Mark) Floors { get; }
     private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
@@ -35,28 +35,24 @@ public sealed record SolvedTheme {
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Types, Stem) = (theme, host, floors, types, stem);
-        Surface = SurfaceOver(theme.ColorScheme.Ground, theme.ColorScheme.Ink);
-        Surfaces = toHashMap(toSeq(Tier.Items).Bind(tier => {
-            TierStyle style = Tiered(tier);
-            return style.Surface.ToSeq().Map(color => ((Tier: tier, Light: false), SurfaceOver(color, theme.ColorScheme.Ink)))
-                + style.LightSurface.ToSeq().Map(color => ((Tier: tier, Light: true), SurfaceOver(color, theme.ColorScheme.Ink)));
-        }));
+        _categories = new(Ordered);
+        Surface = SurfaceOver(theme.ColorScheme.Ground);
+        Surfaces = toHashMap(from tier in toSeq(Tier.Items)
+                             let style = Tiered(tier)
+                             from row in Seq((Light: false, Color: style.Surface), (Light: true, Color: style.LightSurface))
+                             from color in row.Color.ToSeq()
+                             select ((tier, row.Light), SurfaceOver(color)));
         Control = theme.Metrics.Control;
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
-        Sheet = StyleSheet.For(theme.Icons)
-            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(LengthProperty.Inset, Tiered(held).Inset)] })))))
-            .Combine(theme.Rules);
 
-        (Unicolour, HashMap<Ink, Unicolour>) SurfaceOver(Unicolour color, Unicolour ink) {
+        (Unicolour, HashMap<Ink, Unicolour>) SurfaceOver(Unicolour color) {
             Unicolour mapped = color.ConvertToConfiguration(theme.ColorScheme.Gamut).MapToRgbGamut().WithAlpha(1d);
-            double luminance = mapped.RelativeLuminance;
-            return (mapped, theme.InksOver(ink, mapped, LuminanceRange.At(luminance), floors));
+            return (mapped, theme.InksOver(theme.ColorScheme.Ink, mapped, LuminanceRange.At(mapped.RelativeLuminance), floors));
         }
     }
 
-    public bool Equals([NotNullWhen(true)] SolvedTheme? other)
-        => ReferenceEquals(this, other) || (other is not null && Stem.CompareTo(other.Stem) is 0 && Theme == other.Theme && Host == other.Host);
+    public bool Equals([NotNullWhen(true)] SolvedTheme? other) => ReferenceEquals(this, other) || (other is not null && Stem.CompareTo(other.Stem) is 0 && Theme == other.Theme && Host == other.Host);
 
     public override int GetHashCode() => HashCode.Combine(Theme, Host, Stem);
 
@@ -76,38 +72,26 @@ public sealed record SolvedTheme {
 
     public Seq<Shadow> Shadows(Tier tier) => Theme.Elevation.Shadows(Tiered(tier).Elevation, Control);
 
-    public Seq<Unicolour> Series(int count)
-        => count <= 0 ? [] : Categories switch {
-            { IsEmpty: true } => [],
-            var palette when count <= palette.Count => palette.Take(count),
-            var palette => toSeq(palette.AsEnumerable().Repeat().Take(count)).Strict(),
-        };
+    public Seq<Unicolour> Series(int count) => count > 0 && !Categories.IsEmpty ? toSeq(Categories.AsEnumerable().Repeat().Take(count)).Strict() : [];
 
-    public Seq<Unicolour> Categories => s_series.GetValue(this, static held => new(held.Ordered)).Value;
+    public Seq<Unicolour> Categories => _categories.Value;
 
     private Seq<Unicolour> Ordered() {
-        ColorScheme scheme = Theme.ColorScheme;
-        Unicolour ground = Surface.Ground;
-        double luminance = ground.RelativeLuminance;
-        Seq<(Unicolour Color, int Order, Seq<Unicolour> Views, double Distance)> candidates = scheme.Categorical
-            .Filter(static color => double.IsFinite(color.RelativeLuminance)).Map((color, order) => {
-                Unicolour shade = PaneColors.Adjusted(color, LuminanceRange.At(luminance), Floors.Mark, scheme.Gamut).Shade;
-                Unicolour visible = shade.Blend(ground, BlendMode.Normal);
-                return (Color: shade, Order: order, Views: visible.Cons(s_cvds.Map(cvd => visible.Simulate(cvd))).Strict(), Distance: double.PositiveInfinity);
-            }).Strict();
-        return candidates.Head.Map(first => toSeq(SuperEnumerable.Generate((Selected: first, Left: candidates.Tail), static picked => {
-            Seq<(Unicolour Color, int Order, Seq<Unicolour> Views, double Distance)> ranked = picked.Left.Map(candidate => (candidate.Color, candidate.Order, candidate.Views, Distance: double.Min(candidate.Distance,
-                picked.Selected.Views.Zip(candidate.Views).Min(static pair => pair.First.Difference(pair.Second, DeltaE.Ok))))).Strict();
-            (Unicolour Color, int Order, Seq<Unicolour> Views, double Distance) next =
-                ranked.AsEnumerable().MaxBy(static candidate => (candidate.Distance, -candidate.Order));
-            return (Selected: next, Left: ranked.Filter(held => held.Order != next.Order));
-        }).Take(candidates.Count).Select(static step => step.Selected.Color)).Strict()).IfNone([]);
+        Seq<(Unicolour Color, Seq<Unicolour> Views)> shades = Theme.ColorScheme.Categorical.Filter(static color => double.IsFinite(color.RelativeLuminance)).Map(color => {
+            Unicolour shade = PaneColors.Adjusted(color, LuminanceRange.At(Surface.Ground.RelativeLuminance), Floors.Mark, Theme.ColorScheme.Gamut).Shade;
+            Unicolour visible = shade.Blend(Surface.Ground, BlendMode.Normal);
+            return (shade, visible.Cons(s_cvds.Map(cvd => visible.Simulate(cvd))).Strict());
+        }).Strict();
+        return SuperEnumerable.Generate((Picked: shades.Take(1).Strict(), Left: shades.Skip(1).Strict()), static step => {
+            (Unicolour Color, Seq<Unicolour> Views) next = step.Left.AsEnumerable().MaxBy(candidate =>
+                step.Picked.Min(held => held.Views.Zip(candidate.Views).Min(static pair => pair.First.Difference(pair.Second, DeltaE.Ok))));
+            return (step.Picked.Add(next), step.Left.Filter(held => !ReferenceEquals(held.Color, next.Color)).Strict());
+        }).First(static step => step.Left.IsEmpty).Picked.Map(static held => held.Color).Strict();
     }
 
     // --- [PANES]
 
-    public PaneColors Over(Tier tier, Option<LuminanceRange> beneath)
-        => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
+    public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     private PaneColors Colored(Tier tier, Option<LuminanceRange> beneath) {
         TierStyle style = Tiered(tier);

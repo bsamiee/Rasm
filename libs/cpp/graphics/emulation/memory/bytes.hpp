@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace graphics::emulation {
@@ -18,9 +19,7 @@ public:
 
     ~Bytes();
 
-    auto data() const [[clang::lifetimebound]] -> std::byte* { return first_.get(); }
-
-    auto size() const -> std::size_t { return size_; }
+    auto view() const [[clang::lifetimebound]] -> std::span<std::byte>;
 
     static auto held() -> std::uint64_t;
 

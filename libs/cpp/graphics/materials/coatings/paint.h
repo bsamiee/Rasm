@@ -25,6 +25,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -378,12 +379,18 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
                                 &metal_surface_properties::thin_wall>(face, chalked, float4(float3(1.0F), bound), film.ior, bare.surface.opacity, bare.surface.thickness, bare.surface.thin_wall),
         film.haze * bound,
         film.haze_spread);
+    const auto lit_behind = [&] {
+        const auto light = shading::layer_light(layer.pigment + layer.upper);
+        return bare.surface.transmission.a > 0.0F ? overlaid(shading::lying_on(bare.surface, veil, light), float3(1.0F), film.ior, face.roughness, thickness)
+                                                  : shading::lit_through(veil, shading::Sheet{veil.base.rgb, laid_over(light, shading::sheet_light(bare.surface)).transmitted});
+    };
+    const auto cover = bare.surface.transmission.a + bare.surface.thin_wall > 0.0F ? lit_behind() : veil;
     const auto seen_through = [&] {
         const auto absorbed = layer.pigment.absorption + layer.upper.absorption;
         const float3 passed = metal::max(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
-        return with<&metal_surface_properties::coat_darkening>(overlaid(bare.surface, veil, passed, clear, film.ior, face.roughness, thickness), bound);
+        return with<&metal_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound);
     };
-    return clear > 0.0F ? seen_through() : veil;
+    return clear > 0.0F ? seen_through() : cover;
 }
 
 // --- [DRYING]
@@ -474,7 +481,8 @@ template <typename Body>
     const float chalked = metal::saturate(pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility);
 
     const Film_mixture layer = body(depth);
-    const Dual<2> clear = saturate((exp(-2.0F * (layer.scattering + layer.upper.scattering.longer.x)) - hidden) / (1.0F - hidden));
+    const float ways = ground.surface.transmission.a > 0.0F ? 1.0F : 2.0F;
+    const Dual<2> clear = saturate((exp(-ways * (layer.scattering + layer.upper.scattering.longer.x)) - hidden) / (1.0F - hidden));
     const float dull = 1.0F - pigments.hunger * metal::saturate(2.0F * ground.pores.value) * metal::exp(-2.0F * depth.value / film.total());
     const auto finish = with<&material_film::roughness>(film, 1.0F - (1.0F - film.roughness * (1.0F - hand.closed.value)) * dull);
     const Dual<2> opaque = area * (1.0F - clear);

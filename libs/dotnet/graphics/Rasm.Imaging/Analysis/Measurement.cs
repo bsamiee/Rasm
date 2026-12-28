@@ -24,7 +24,7 @@ public interface IMeasurement<T> where T : notnull {
 public closed record Measurement {
     [Description("Four measures of each pixel over all that count: red, green, blue and light, unless others are asked for")]
     public sealed record Statistics(
-        imaging_measure X = imaging_measure.red, imaging_measure Y = imaging_measure.green, imaging_measure Z = imaging_measure.blue, imaging_measure W = imaging_measure.light)
+        PixelMeasure X = PixelMeasure.Red, PixelMeasure Y = PixelMeasure.Green, PixelMeasure Z = PixelMeasure.Blue, PixelMeasure W = PixelMeasure.Light)
         : Measurement, IMeasurement<PixelStatistics> {
         [Description("Counts light in stops over middle gray")]
         public bool Stops { get; init; }
@@ -53,7 +53,7 @@ public closed record Measurement {
 
     [Description("What a measure reaches at shares of the pixels, from 0 for the least to 1 for the greatest")]
     public sealed record Percentiles(params Seq<Fraction> Shares) : Measurement, IMeasurement<Seq<float>> {
-        public imaging_measure Of { get; init; } = imaging_measure.light;
+        public PixelMeasure Of { get; init; } = PixelMeasure.Light;
     }
 
     [Description("One statistic of the light in a single texel, for the color steps that read it")]

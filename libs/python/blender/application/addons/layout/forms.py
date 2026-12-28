@@ -11,7 +11,6 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-import rna_prop_ui
 
 from rasm.addons.addon import Addon
 from rasm.addons.icons import Icon
@@ -29,7 +28,7 @@ from rasm.addons.settings.attachments import Attached, Attachment, PropertyOwner
 from rasm.addons.settings.definitions import group_target, property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
-from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, property_at, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct, context_member, property_at, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.history import Retention
@@ -318,20 +317,10 @@ def reset_group(group: bpy.types.PropertyGroup, /) -> bool:
     return any(changed)
 
 
-def custom_properties(kind: type[bpy.types.ID], /) -> Panel:
-    """Returns a panel of the custom properties on data-blocks of a type, with Blender's buttons to add and edit them."""
-
-    def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
-        block = Some(data) if isinstance(data, kind) else context_member(context, kind).to_option()
-        seq.iter(lambda path: rna_prop_ui.draw(layout, context, path, kind))(block.bind(path_from_context).to_list())
-
-    return Panel(key=f"{kind.__name__.lower()}_custom_properties", title=rna_prop_ui.PropertyPanel.bl_label, items=(shown,), default_closed=True)
-
-
 def _moved(change: Option[object], /) -> OperatorResult:
     return Finished() if change.is_some() else Cancelled(reason="No history entry at offset")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Form", "custom_properties", "properties"]
+__all__ = ["Form", "properties"]

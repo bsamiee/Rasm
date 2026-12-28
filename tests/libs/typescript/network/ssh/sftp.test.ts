@@ -1,4 +1,5 @@
 import { hash } from 'node:crypto';
+import { posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
@@ -137,6 +138,23 @@ Sshd.describe('Sftp', (live) => {
             assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(note)], ['DirectoryNotEmpty', 'first second third']);
             yield* Effect.andThen(sftp.remove(`${folder}/a`, { recursive: true }), sftp.remove(`${folder}/missing`, { force: true }));
             assert.isFalse(yield* sftp.exists(`${folder}/a`));
+        }),
+    );
+
+    live.effect(
+        'resolves a directory link before walking up to create, list and remove children',
+        Effect.fnUntraced(function* () {
+            const { sftp, folder } = yield* remote;
+            const directory = `${folder}/alias/../tree`;
+            yield* Effect.forEach(['live/sub', 'live/tree', 'tree'], (path) => sftp.makeDirectory(`${folder}/${path}`, { recursive: true }));
+            yield* Effect.all([sftp.symlink('live/sub', `${folder}/alias`), sftp.writeFileString(`${folder}/live/tree/file`, 'remove'), sftp.writeFileString(`${folder}/tree/file`, 'keep')]);
+            const temporary = yield* sftp.makeTempDirectory({ directory });
+            yield* sftp.writeFileString(`${temporary}/child`, 'nested');
+            const entries = yield* sftp.readDirectory(directory, { recursive: true });
+            yield* sftp.remove(directory, { recursive: true });
+            const name = posix.basename(temporary);
+            assert.sameMembers(entries, ['file', name, `${name}/child`]);
+            assert.deepStrictEqual([yield* sftp.exists(`${folder}/live/tree`), yield* sftp.readFileString(`${folder}/tree/file`)], [false, 'keep']);
         }),
     );
 

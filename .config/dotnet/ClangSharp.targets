@@ -32,18 +32,19 @@
         </BindingRemap>
     </ItemGroup>
 
-    <ItemGroup Label="Numeric Types" Condition="'@(BindingHeader)' != ''">
-        <_BindingNumericType Include="System.Numerics.Vector2" Declaration="packed_float2" />
-        <_BindingNumericType Include="System.Numerics.Vector3" Declaration="packed_float3" />
-        <_BindingNumericType Include="System.Numerics.Vector4" Declaration="packed_float4" />
-        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;float&gt;" Declaration="simd_float2" />
-        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;uint&gt;" Declaration="simd_uint2" />
-        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;System.Half&gt;" Declaration="simd_half4" />
-        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float3" />
-        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
-        <_BindingNumericType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
-        <_BindingNumericType Include="System.Numerics.Matrix3x2" Declaration="metal_packed_float3x2" />
-        <_BindingNumericType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
+    <ItemGroup Label="Declared Types" Condition="'@(BindingHeader)' != ''">
+        <_BindingType Include="System.Numerics.Vector2" Declaration="packed_float2" />
+        <_BindingType Include="System.Numerics.Vector3" Declaration="packed_float3" />
+        <_BindingType Include="System.Numerics.Vector4" Declaration="packed_float4" />
+        <_BindingType Include="System.Runtime.Intrinsics.Vector64&lt;float&gt;" Declaration="simd_float2" />
+        <_BindingType Include="System.Runtime.Intrinsics.Vector64&lt;uint&gt;" Declaration="simd_uint2" />
+        <_BindingType Include="System.Runtime.Intrinsics.Vector64&lt;System.Half&gt;" Declaration="simd_half4" />
+        <_BindingType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float3" />
+        <_BindingType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
+        <_BindingType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />
+        <_BindingType Include="System.Numerics.Matrix3x2" Declaration="metal_packed_float3x2" />
+        <_BindingType Include="System.Numerics.Matrix4x4" Declaration="metal_packed_float4x4" />
+        <_BindingType Include="@(RecordEnumeration)" />
     </ItemGroup>
 
     <ItemGroup Label="Function Bodies" Condition="@(BindingHeader->AnyHaveMetadataValue('Bodies', 'true'))">
@@ -107,8 +108,8 @@
         <ItemGroup>
             <_BindingRemap Include="@(BindingRemap->HasMetadata('MethodClassName'))" />
             <_BindingRemap Include="@(BindingRemap->WithMetadataValue('MethodClassName', ''))" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingNumericRemap Include="@(_BindingNumericType)" MethodClassName="%(_BindingSet.Identity)" />
-            <_BindingNumericRemap Remove="@(_BindingRemap)" MatchOnMetadata="MethodClassName;Declaration" />
+            <_BindingTypeRemap Include="@(_BindingType)" MethodClassName="%(_BindingSet.Identity)" />
+            <_BindingTypeRemap Remove="@(_BindingRemap)" MatchOnMetadata="MethodClassName;Declaration" />
             <_BindingOrphan Include="@(_BindingRemap)" />
             <_BindingOrphan Remove="@(_BindingSet)" MatchOnMetadata="MethodClassName" />
         </ItemGroup>
@@ -130,6 +131,7 @@
             <_BindingToolBuild Include="$([MSBuild]::ValueOrDefault('$([System.IO.FileInfo]::new(`%(_BindingToolFile.FullPath)`).LinkTarget)', '%(_BindingToolFile.FullPath) %(_BindingToolFile.ModifiedTime)'))" Condition="Exists('%(_BindingToolFile.FullPath)')" /> <!-- Package stores link each build of a tool from a path of its own -->
             <_BindingArgument Include="@(_BindingToolBuild->'# %(Identity)');@(_BindingOption)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingBody)" MethodClassName="%(_BindingSet.Identity)" Condition="'%(_BindingSet.Bodies)' == 'true'" />
+            <_BindingArgument Include="@(BindingAccess->'--with-access-specifier=%(Identity)=%(Access)')" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="--namespace=%(_BindingSet.Namespace);--method-class-name=%(_BindingSet.Identity);--with-access-specifier=%2a=%(_BindingSet.Access);--output=%(_BindingSet.Identity)/source" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="--additional=-Xclang;--additional=-header-include-file;--additional=-Xclang;--additional=%(_BindingSet.Identity)/headers" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingHelper->'--generate=helper-types')" MethodClassName="%(_BindingHelper.Identity)" />
@@ -138,7 +140,7 @@
             <_BindingArgument Include="@(_BindingSet->HasMetadata('IncludeDirectory')->'--include-directory=%(IncludeDirectory)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(BindingHeader->'--file=%(FullPath)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingArgument Include="@(_BindingRemap->'--exclude=%(Declaration)');@(_BindingRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
-            <_BindingArgument Include="@(_BindingNumericRemap->'--exclude=%(Declaration)');@(_BindingNumericRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" />
+            <_BindingArgument Include="@(_BindingTypeRemap->'--exclude=%(Declaration)');@(_BindingTypeRemap->'--remap=%(Declaration)=%(Identity)')" KeepMetadata="MethodClassName" />
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using=*=%(Namespace)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingUsing Include="%(_BindingSet.Using)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingUsing->'--with-using=*=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />

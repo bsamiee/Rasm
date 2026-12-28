@@ -6,6 +6,7 @@ using Darkroom.Output.Formats;
 using Darkroom.Queue;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Render;
@@ -31,9 +32,10 @@ public sealed class OutputTests(Fixtures fixtures) {
             (OutputDepth.Float32, OutputDepth.UInt8, OutputDepth.Float32),
         ];
 
-        Assert.All(depths, static row => Assert.All(Seq(new OutputTarget.Tiff(row.From, Alpha: false), new OutputTarget.Tiff(row.From, Alpha: true)), source => {
-            Assert.Equal(new OutputTarget.Png(source.Alpha) { Depth = row.Png }, source.Retyped(new OutputTarget.Png(!source.Alpha)));
-            Assert.Equal(new OutputTarget.Exr(row.Exr, source.Alpha), source.Retyped(new OutputTarget.Exr(OutputDepth.Float16, !source.Alpha)));
+        Assert.All(depths, static row => Assert.All(Seq(false, true), alpha => {
+            OutputTarget.Flat source = new(ImageFormat.Tiff) { Depth = row.From, Alpha = alpha };
+            Assert.Equal(new OutputTarget.Flat(ImageFormat.Png) { Alpha = alpha, Depth = row.Png }, source.Retyped(new OutputTarget.Flat(ImageFormat.Png) { Alpha = !alpha }));
+            Assert.Equal(new OutputTarget.Exr(row.Exr, alpha), source.Retyped(new OutputTarget.Exr(OutputDepth.Float16, !alpha)));
         }));
     }
 

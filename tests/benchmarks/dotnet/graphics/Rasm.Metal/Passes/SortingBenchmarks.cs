@@ -7,7 +7,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Frames;
 
@@ -43,7 +42,7 @@ public class SortingBenchmarks : FramePassBenchmarks {
 
     private protected override Picture PassAt(int slot)
         => Regime switch {
-            SortingRegime.HorizontalSpans => new Picture.Sorted(new Picture.Frame(), new SortOrder.Spans(imaging_measure.light, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), 0f, 1f)),
+            SortingRegime.HorizontalSpans => new Picture.Sorted(new Picture.Frame(), new SortOrder.Spans(PixelMeasure.Light, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), 0f, 1f)),
             SortingRegime.TailQuantiles => new Picture.Measured(new Picture.Frame(), new Measurement.Percentiles(Fraction.Create(0.00005f), Fraction.Create(0.99995f)) { Working = Gamut.Acescg }),
         };
 

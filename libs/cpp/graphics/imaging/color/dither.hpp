@@ -22,7 +22,7 @@ namespace graphics::imaging {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Dither_source {
-    scheduling::Resource scene;
+    scheduling::Resource scene{};
     scheduling::Resource palette{};
     std::uint32_t plane{};
     packed_float2 ratio{};

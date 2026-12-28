@@ -64,7 +64,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<Func<Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
     public Option<Drop> Dropped { get; init; }
     [Description("Where dragged rows of a list or a table go, once they land beside or inside another. Without it they take that place in the order")]
-    public Option<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>> Moved { get; init; }
+    public Option<Func<Seq<Key>, Key, DropPosition, Fin<IO<Unit>>>> Moved { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
 
@@ -131,17 +131,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public override View Build(BuildContext context) {
         CollectionView<T> shown = (Disabled ? this with {
             Items = Items with { Settable = false },
-            Chosen = Chosen.Map(static bound => bound with { Settable = false }),
-            Open = Open.Map(static bound => bound with { Settable = false }),
             Hovered = None,
-            Activated = None,
-            Renamed = None,
             Followed = None,
             Added = None,
-            Lifted = None,
-            Carried = None,
-            Dropped = None,
-            Moved = None,
             Cancelled = None,
         } : this) with {
             Selected = toHashSet(Selection.Of(Chosen).Ordered),
@@ -150,7 +142,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
         (View drawn, Option<IO<Unit>> first) = shown.Populated(context);
         View mixed = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
-        return Query.Above(Disabled ? mixed.WithState(StyleState.Disabled) : mixed, first);
+        return Disabled ? Query.Above(mixed.WithState(StyleState.Disabled)) : Query.Above(mixed, first);
     }
 
     // --- [ARRANGEMENTS]
@@ -320,11 +312,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     [Description("Takes rows of this list dropped beside or inside one of them")]
     internal Option<Drop> Receiving(CollectionRows<T> rows, Key target)
-        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, placement) => moved(
-            paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, placement)) with {
+        => Moved.Filter(_ => Receives).Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, position) => moved(
+            paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)).Strict(), target, position)) with {
             Nests = Hierarchical,
-            Own = Some<Func<Seq<Key>, Placement, Option<Fin<IO<Unit>>>>>((keys, placement) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
-                .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, placement))),
+            Own = Some<Func<Seq<Key>, DropPosition, Option<Fin<IO<Unit>>>>>((keys, position) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
+                .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, position))),
         });
 
     internal AccessibilityProperties CollectionSpeech(Interaction.Choose choose, AccessibilityRole role, PhysicalAxis axis)
@@ -395,7 +387,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     internal Option<IO<Unit>> Toggling(Key key)
         => Open.Map(open => Keyed.Toggled(open, key))
-            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(false))));
+            .IfNone(() => Layout.Map(layout => layout.Unfolded(Unfolding(key))).Map(static unfolded => unfolded.Write(EditPhase.Commit, !unfolded.Value.IfNone(noneValue: false))));
 
     internal Key Unfolding(Key key) => Key.Map(key.Under).IfNone(key);
 }

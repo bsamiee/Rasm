@@ -58,7 +58,7 @@ public sealed class NodeGraphTests(ViewFixture ui) : IClassFixture<ViewFixture> 
 
         Fin<Graph> Dropped(Key port) {
             Drop drop = Assert.Single(drawn.Filter(view => view.Key == Some(new PortKey(s_glaze, port).Identity)).Bind(static view => view.Behavior.Drop.ToSeq()));
-            _ = drop.Accepted(lifted, None, Placement.Inside).ThrowIfFail().Run();
+            _ = drop.Accepted(lifted, None, DropPosition.Inside).ThrowIfFail().Run();
             return edits.Value.Last.Map(edit => edit.Change(graph)).IfNone(graph);
         }
 

@@ -1401,7 +1401,7 @@
             "base": "sandstone_split",
             "source": "The split face after weather, with hard beds standing out and soft ones hollowed. The depth is an estimate",
             "slabs": { "place": [2.0, 3.3, 1.0] },
-            "splitting": { "walls": { "amplitude": 0.00539, "wavelength": 0.25, "ductility": 0.6 }, "riser": 1.0 },
+            "splitting": { "walls": { "amplitude": 0.00539, "wavelength": 0.25, "ductility": 0.6 }, "riser": 1.0, "raggedness": 0.0 },
             "recession": 0.035
         },
         "sandstone_cliff": {

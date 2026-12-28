@@ -9,14 +9,14 @@ public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Fluid: SurfaceEffect, ComputeEffect, FieldSource, FieldFollower, Simulated {
     @DefaultedCodable public struct Look: Equatable, Sendable {
         fileprivate let record: AuthoredRecord
 
-        @safe public init(_ matter: effect_volume) { record = AuthoredRecord(matter) }
+        @safe public init(_ matter: effect_volume) { record = unsafe AuthoredRecord(matter) }
 
-        public static let smoke = Self(.smoke)
-        public static let ink = Self(.ink)
+        public static let smoke = unsafe Self(.smoke)
+        public static let ink = unsafe Self(.ink)
     }
 
     private struct Flown {
@@ -53,7 +53,12 @@ public import SimulationLayout
     }
 
     private var around: AuthoredRecord { AuthoredRecord(air, airMembers) }
-    private var records: [AuthoredRecord] { sources.map(\.record) + bodies.map(\.record) + [numbers, around] }
+    private var records: [AuthoredRecord] { records(of: sources, bodies) }
+
+    private func records(of sources: [SimulationRow<simulation_fluid_source>], _ bodies: [SimulationRow<simulation_body>]) -> [AuthoredRecord] {
+        let rows: [[AuthoredRecord]] = [sources.map(\.record), bodies.map(\.record), [numbers, around]]
+        return Array(rows.joined())
+    }
 
     public var drivers: EffectDriver { EffectDriver(records.map(\.drivers)).union(.clock) }
 
@@ -63,7 +68,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view)
-            && left.lamps.map { lamp in AuthoredRecord(lamp.record) } == right.lamps.map { lamp in AuthoredRecord(lamp.record) }
+            && left.lamps == right.lamps
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -91,9 +96,10 @@ public import SimulationLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Fluid", into: &graph) { light, target, graph throws(RenderingError) in
             let flown = try flown(from: textures, in: frame, into: &graph)
-            let shown: [(quantity: simulation_quantity, member: KeyPath<effect_volume, field_picture>)] =
-                unsafe [(.smoke, \.density)] + (flown.run.holds(simulation_fluid_role.burning) ? [(.temperature, \.temperature), (.burning, \.burning)] : [])
-                + (flown.run.holds(simulation_fluid_role.color) ? [(.color, \.color)] : [])
+            let stated: [(quantity: simulation_quantity, role: simulation_fluid_role?, member: KeyPath<effect_volume, field_picture>)] = unsafe [
+                (.smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color)
+            ]
+            let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.run.holds(role) } ?? true }
             let grids = try unsafe shown.map { row throws(RenderingError) in
                 let (role, volume) = unsafe flown.design.volume(of: row.quantity)
                 return unsafe (member: row.member, volume: volume, texture: try flown.run.states(of: role).after)
@@ -101,7 +107,7 @@ public import SimulationLayout
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
             let form = unsafe matter.stated(as: effect_volume.self)
             let pictures = unsafe grids.map { grid in unsafe FieldMember.picture(.texture(grid.texture), at: grid.member.appending(path: \.picture)) }
-            let volumes = unsafe Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view)
+            let volumes = try Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view).settled(by: textures, in: frame, into: &graph)
             try graph.encode(
                 volumes.plan(
                     seen: .flat(over: target, spanning: flown.grid.size), at: frame.context.time, reading: [.scene: light.map { light in .texture(light) }], writing: [.picture: .texture(target)]))
@@ -115,20 +121,21 @@ public import SimulationLayout
         grid = grid.with(cells: grid.domain.cells(near: space.metersAcross / Float(max(space.cells, 1))))
         let (size, extent) = (grid.size, SIMD2(grid.size.x, grid.size.y))
         let (sources, bodies) = (sources.map { source in source.laid(over: size) }, bodies.map { body in body.laid(over: size) })
-        let framed = (sources.map(\.record) + bodies.map(\.record) + [numbers, around]).framed(over: extent)
+        let framed = records(of: sources, bodies).framed(over: extent)
         let content = try textures.content(for: framed, in: frame, into: &graph)
         func design(laying prepared: [Field: Field] = [:]) throws(RenderingError) -> FluidDesign {
-            let rows = [[(type: 0, record: numbers)], [(type: 0, record: around)], sources.map(\.entry), bodies.map(\.entry)]
+            let rows: [[(type: UInt32, record: AuthoredRecord)]] = [[(type: 0, record: numbers)], [(type: 0, record: around)], sources.map(\.entry), bodies.map(\.entry)]
             return FluidDesign(lists: try FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), fluid: self, domain: grid.domain, cells: grid.cells)
         }
         let steady = try design()
         let run = try textures.session.shared.instance(id).evolve(
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: frame.context.time,
-            into: &graph, making: { _ in StepNote() }, opening: { _, stream throws(RenderingError) in try steady.plan(on: stream) },
+            into: &graph, making: { _ in StepNote<FluidDesign>() }, opening: { _, stream throws(RenderingError) in try steady.plan(on: stream) },
             plan: { step, notes, stream, graph throws(RenderingError) in
                 let shown = frame.context.looped(step)
                 notes.after.keep(steady.at(shown), at: step.index)
-                let sides = (SIMD2(grid.cells.x, grid.cells.y) &* max(1, refinement)).replacing(with: 1, where: SIMD2(grid.cells.x, grid.cells.y) .== 1)
+                let across = SIMD2(grid.cells.x, grid.cells.y)
+                let sides = (across &* max(1, refinement)).replacing(with: 1, where: across .== 1)
                 let laid = try graph.lay(framed, cells: sides, over: extent, at: step, showing: content, of: textures, in: frame)
                 let moving = try laid.isEmpty ? steady : design(laying: laid)
                 return try moving.at(shown).plan(on: stream, showing: graph.commandQueue.device)

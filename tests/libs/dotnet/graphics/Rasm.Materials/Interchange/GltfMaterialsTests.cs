@@ -32,9 +32,9 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ConstantsAreWrittenInTheUnitsEachExtensionDefines() {
-        JsonNode material = (await WrittenAsync(MaterialMaps.Of(MaterialValues.Empty.With(material_property.transmission, [0.5f, 0.75f, 1f, 1f]).With(material_property.transmission_depth, [0.02f])
-            .With(material_property.dispersion, [1f / 40f]).With(material_property.thin_film_weight, [1f]).With(material_property.thin_film_thickness, [0.25f])
-            .With(material_property.thin_film_ior, [1.75f]).With(material_property.emission, [1f, 0.5f, 0.25f, 800f])).ThrowIfFail())).Root["materials"]![0]!;
+        JsonNode material = (await WrittenAsync(MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Transmission, [0.5f, 0.75f, 1f, 1f]).With(MaterialProperty.TransmissionDepth, [0.02f])
+            .With(MaterialProperty.Dispersion, [1f / 40f]).With(MaterialProperty.ThinFilmWeight, [1f]).With(MaterialProperty.ThinFilmThickness, [0.25f])
+            .With(MaterialProperty.ThinFilmIor, [1.75f]).With(MaterialProperty.Emission, [1f, 0.5f, 0.25f, 800f])).ThrowIfFail())).Root["materials"]![0]!;
 
         Assert.Equal((0.5f, 0.02f, 0.02f, 250f, 1.75f, 800f), (
             Number("KHR_materials_dispersion", "dispersion"), Number("KHR_materials_volume", "attenuationDistance"), Number("KHR_materials_volume", "thicknessFactor"),
@@ -50,7 +50,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
             Frame = new(0.001f, 0f, 0f, 0f, 0f, 0f, -0.001f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0f, 1f), Origin = (4d, 5d, 6d),
             Normals = new(new[] { Vector3.UnitZ }, new uint[] { 0, 0, 0 }), Coordinates = new(new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY }),
         };
-        MaterialMaps brushed = MaterialMaps.Of(MaterialValues.Empty.With(material_property.anisotropy, [0.5f, 0f])).ThrowIfFail();
+        MaterialMaps brushed = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Anisotropy, [0.5f, 0f])).ThrowIfFail();
         (JsonNode root, string path) = await WrittenAsync(brushed, Some<MaterialShape>(new MaterialShape.Mesh(body)));
 
         byte[] data = await File.ReadAllBytesAsync(Path.ChangeExtension(path, ".bin"), TestContext.Current.CancellationToken);

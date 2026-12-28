@@ -99,7 +99,8 @@ extension Capacity {
         let fallen = cells.map { cell in simd_dot(cell.place, down) }
         return fallen.minAndMax().map { ends in
             let (top, foot) = (ends.min - reach, ends.max + reach)
-            let volume = { (height: Double) in zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * min(max((cell.1 + reach - height) / (2 * reach), 0), 1) } }
+            func filled(_ cell: Double, above height: Double) -> Double { min(max((cell + reach - height) / (2 * reach), 0), 1) }
+            let volume = { (height: Double) -> Double in zip(cells, fallen).reduce(0) { held, cell in held + cell.0.amount * filled(cell.1, above: height) } }
             let place = { (step: Int) in top + (foot - top) * Double(step) / Double(Self.steps) }
             let wanted = share * volume(top)
             let height = place((0..<Self.steps).partitioningIndex { step in volume(place(step)) <= wanted })

@@ -59,8 +59,7 @@ internal static class Fills {
                 => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, (held.Key(fill.Inputs), line, alpha), () => fill.Shader(held.Target).Map(Brushed)),
         };
 
-        Option<SKPaint> Inked(ColorValue ink, float share)
-            => held.Color(ink).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color.WithAlpha(color.Alpha * share), line: line));
+        Option<SKPaint> Inked(ColorValue ink, float share) => held.Color(ink).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color.WithAlpha(color.Alpha * share), line: line));
 
         SKPaint Brushed(SKShader shader) {
             using SKShader owned = shader;
@@ -86,7 +85,7 @@ internal static class Fills {
         StrokeLine line = stroke.Line(width, ordinal, held.Clock);
         return Painted(held, stroke.Paint, line, alpha).Iter(paint => {
             if (line.Fits)
-                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => shape.Dashed(line)), paint);
+                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => line.Fitted(shape.Path)), paint);
             else
                 shape.Draw(canvas, paint);
         });
@@ -97,22 +96,21 @@ internal static class Icons {
     internal static Unit Draw(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box, Func<Option<SKColorF>> color,
         Func<Shape.Icon, OutlineKey> outline, Func<SKPoint, SKPoint>? snap = null)
         => icon switch {
-            Icon.Art art => pass.ArtFrame(layout, art)
-                .Iter(frame => DrawArtwork(canvas, frame, box, snap, pass.Cache.Tint(pass.Resources, art, color))),
+            Icon.Art art => pass.ArtFrame(layout, art).Iter(frame => DrawArtwork(canvas, frame, box, snap, art.Tinted ? color() : None)),
             Icon.Outlined { Shape: var shape } => (from ink in color()
                                                    from traced in Outline.Keyed(pass.Cache, pass.Resources, outline(shape))
                                                    select (traced, ink))
                 .Iter(held => held.traced.Draw(canvas, pass.Cache.Solid(pass.Resources, held.ink))),
         };
 
-    private static void DrawArtwork(SKCanvas canvas, SKPicture picture, SKRect box, Func<SKPoint, SKPoint>? snap, Option<SKPaint> tint) {
+    private static void DrawArtwork(SKCanvas canvas, SKPicture picture, SKRect box, Func<SKPoint, SKPoint>? snap, Option<SKColorF> tint) {
         SKRect natural = picture.CullRect;
         if (!ImageRules.FinitePositive(natural.Size) || !ImageRules.FinitePositive(box.Size))
             return;
 
         SKRect fit = ImageFit.Contain.Fitted(box, natural.Size);
-        SKRect target = snap is null ? fit : SKRect.Create(snap(fit.Location), fit.Size);
-        SKMatrix matrix = ImageFit.Mapping(natural, target);
-        canvas.DrawPicture(picture, in matrix, tint.ValueUnsafe());
+        SKMatrix matrix = ImageFit.Mapping(natural, snap is null ? fit : SKRect.Create(snap(fit.Location), fit.Size));
+        using SKPaint? tinted = tint.Map(static color => color.Tinting().Using(static filter => new SKPaint { ColorFilter = filter })).ValueUnsafe();
+        canvas.DrawPicture(picture, in matrix, tinted);
     }
 }

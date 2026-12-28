@@ -39,6 +39,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         public Option<vector_change> Pending { get; init; }
     }
 
+    private delegate scheduling_status PictureCall(vector_picture* picture, void** error);
+
     private static readonly ConditionalWeakTable<MetalRenderer, ConditionalWeakTable<VectorView, VectorPicture>> s_drawn = [];
     private static readonly vector_change s_unchanged = new() { bounds = new Vector4(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity) };
 
@@ -148,22 +150,24 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private static Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
         vector_view* shown = &view;
-        return picture.Retained(address => {
-            vector_preparation preparation = new() { picture = (vector_picture*)address, views = shown, view_count = 1, wanted = 1u << (int)role };
-            void* error = null;
-            return NativeMethods.vector_picture_prepare(&preparation, 1, &error).Answered(error, nameof(VectorView));
+        return Called(picture, nameof(VectorView), (address, error) => {
+            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, wanted = 1u << (int)role };
+            return NativeMethods.vector_picture_prepare(&preparation, 1, error);
         });
     }
+
+    private static Fin<Unit> Called(NativeResource picture, object subject, PictureCall call)
+        => picture.Retained(address => {
+            void* error = null;
+            return call((vector_picture*)address, &error).Answered(error, subject);
+        });
 
     private Fin<(Trace Trace, vector_change Change)> Exchanged(VectorRows rows, vector_drawing drawing, vector_view view) {
         vector_drawing* stated = &drawing;
         vector_change change = default;
         vector_change* changed = &change;
         return _traced.Match(
-            Some: held => held.Picture.Retained(address => {
-                void* error = null;
-                return NativeMethods.vector_picture_update((vector_picture*)address, stated, changed, &error).Answered(error, nameof(VectorDrawing));
-            }).Map(_ => held.Picture),
+            Some: held => Called(held.Picture, nameof(VectorDrawing), (address, error) => NativeMethods.vector_picture_update(address, stated, changed, error)).Map(_ => held.Picture),
             None: () => GraphicsSession.Of(renderer).Bind(session => session.Native.Retained(address => {
                 vector_picture* picture = null;
                 vector_picture** made = &picture;
@@ -206,10 +210,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private static Fin<Unit> Asked(NativeResource picture, vector_query query, IMTLBuffer points, IMTLBuffer hits) {
         vector_query* asked = &query;
-        return picture.Retained(address => {
-            void* error = null;
-            return NativeMethods.vector_picture_query((vector_picture*)address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, null, null, &error).Answered(error, nameof(Hits));
-        });
+        return Called(picture, nameof(Hits), (address, error) => NativeMethods.vector_picture_query(address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, commands: null, retained: null, error));
     }
 
     // --- [BLENDING]
@@ -227,15 +228,16 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         scheduling_attachments* stated = &attachments;
         lock (_using)
             return from held in Held()
-                   from drawn in Place(held.Shown).Traverse(_ => Prepared(held.Picture, held.Shown, vector_picture_role.color).Bind(_ => held.Picture.Retained(address => {
-                   void* retained = null;
-                   void* error = null;
-                   scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
-        Fin<Unit> blended = NativeMethods.vector_picture_draw((vector_picture*)address, null, &into, &retained, &error).Answered(error, nameof(PassAttachments));
-        ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
-        return blended;
-    }))).As()
+                   from drawn in Place(held.Shown).Traverse(_ => Prepared(held.Picture, held.Shown, vector_picture_role.color).Bind(_ => Called(held.Picture, nameof(PassAttachments), Drawn))).As()
                    select ignore(_traced = Some(held with { Pending = Some(s_unchanged) }));
+
+        scheduling_status Drawn(vector_picture* picture, void** error) {
+            void* retained = null;
+            scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
+            scheduling_status status = NativeMethods.vector_picture_draw(picture, results: null, &into, &retained, error);
+            ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
+            return status;
+        }
     }
 
     public void Dispose() {
@@ -263,7 +265,7 @@ internal sealed class VectorRows {
     private readonly Func<Vector4, Vector4> _encode;
     private readonly Dictionary<VectorPath, uint> _outlined = [with(ReferenceEqualityComparer.Instance)];
     private readonly Dictionary<uint, Picture> _images = [];
-    private readonly Lazy<(vector_path[] Paths, vector_verb[] Verbs, Vector2[] Points, float[] Weights)> _outlines;
+    private readonly Lazy<(vector_path[] Paths, VectorVerb[] Verbs, Vector2[] Points, float[] Weights)> _outlines;
 
     private readonly List<VectorPath> _paths = [];
     private readonly List<vector_node> _nodes = [];
@@ -320,7 +322,7 @@ internal sealed class VectorRows {
         (view.extent[0], view.extent[1]) = ((uint)Source.Extent.Width, (uint)Source.Extent.Height);
         shading_color_encoding encoding = _page.Stored;
         XxHash128 digest = new XxHash128().Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<vector_view>(in view))).Integer((uint)encoding.primaries).Integer((uint)encoding.transfer);
-        (vector_path[] paths, vector_verb[] verbs, Vector2[] points, float[] weights) = _outlines.Value;
+        (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = _outlines.Value;
         vector_drawing drawing = new() {
             paths = new vector_paths {
                 paths = Held(paths), path_count = (nuint)paths.Length, verbs = Held(verbs), verb_count = (nuint)verbs.Length,
@@ -408,11 +410,11 @@ internal sealed class VectorRows {
 
     private Fin<vector_group> Keyed(vector_group group, VectorMask mask) {
         Option<(vector_mask_source Source, Vector3 Weights)> read = mask.Key switch {
-            { Or.IsNone: true, Measure: imaging_measure.coverage } => (vector_mask_source.opacity, Vector3.Zero),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.light, Axis: var axis } => (vector_mask_source.luminance, axis),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.red } => (vector_mask_source.luminance, Vector3.UnitX),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.green } => (vector_mask_source.luminance, Vector3.UnitY),
-            { Or.IsNone: true, Covering: true, Measure: imaging_measure.blue } => (vector_mask_source.luminance, Vector3.UnitZ),
+            { Or.IsNone: true, Measure: PixelMeasure.Coverage } => (vector_mask_source.opacity, Vector3.Zero),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Light, Axis: var axis } => (vector_mask_source.luminance, axis),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Red } => (vector_mask_source.luminance, Vector3.UnitX),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Green } => (vector_mask_source.luminance, Vector3.UnitY),
+            { Or.IsNone: true, Covering: true, Measure: PixelMeasure.Blue } => (vector_mask_source.luminance, Vector3.UnitZ),
             _ => None,
         };
         uint first = (uint)_levels.Count;
@@ -478,7 +480,7 @@ internal sealed class VectorRows {
     }
 
     private double Reach(VectorStroke stroke, Space inside) {
-        double corner = double.Max(stroke.Join is vector_join.miter ? stroke.MiterLimit : 0d, double.Sqrt(2d));
+        double corner = double.Max(stroke.Join is VectorJoin.Miter ? stroke.MiterLimit : 0d, double.Sqrt(2d));
         (UnitsNet.Length one, double scale) = stroke.NonScaling ? (VectorDrawing.UserUnit, Source.Scale * inside.Scale) : (inside.Unit, 1d);
         return ((double.Abs((stroke.Offset / one).ToDouble()) + (stroke.Width / one).ToDouble() / 2d) * corner + (stroke.Bristles.Reach / one).ToDouble()) / scale;
     }

@@ -51,8 +51,8 @@ private:
         return fold(Steps<field_rows_limit>(knots.count), float(knots.count == 0U), [&](const uint index, const float held) { return metal::max(held, float4(knots.first[index].value).x); });
     }
 
-    static auto fallen(const float contrast, const float standard, const float deviation) -> float {
-        return metal::exp(contrast * (standard - 1.0F + 0.5F * contrast * deviation * deviation)) * normal_survival(contrast * deviation - (1.0F - standard) / deviation);
+    static auto fallen(const float fall, const float standard, const float deviation) -> float {
+        return metal::exp(fall * (standard - 1.0F + 0.5F * fall * deviation * deviation)) * normal_survival(fall * deviation - (1.0F - standard) / deviation);
     }
 
     auto average() const -> float { return crowds() ? normal_survival(1.0F) + fallen(contrast, 0.0F, 1.0F) : 1.0F; }

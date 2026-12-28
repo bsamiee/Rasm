@@ -94,7 +94,10 @@ public closed record ImageFilter {
         [Description("Meters to what each place shows, in red, which the lens turns into a blur")]
         public Option<Picture> Depth { get; init; }
         [Description("Focus of the lens and the view it looks through")]
-        public Option<(LensFocus Focus, Projection View)> Lens { get; init; }
+        public Option<(LensFocus Focus, LensProjection View)> Lens { get; init; }
+        [Description("Smallest f-number of the lens, at which its opening and its glass are stated and from which they follow that of the focus. 0 where they are stated at the one it has")]
+        public float Widest { get; init; }
+        [Description("Shape and turn of its blades from stop to stop, where they were measured")] public IrisClosing Closing { get; init; } = new() { Stops = [] };
         [Description("Blur of each place in pixels, in red and below 0 in front of the focus, measured elsewhere")]
         public Option<Picture> Radii { get; init; }
         [Description("Share of the blur at each place, from 0 to 1 in red")]
@@ -147,7 +150,7 @@ public closed record ImageFilter {
         [Description("What lies beyond the picture. Left out of the mean where unset")] public Option<WrapMode> Border { get; init; }
     }
     [Description("Moves that strokes of a brush lay over a picture, in short sides right and down. The picture itself tells its size alone")]
-    public sealed record Brushwork(Seq<BrushStroke> Strokes) : ImageFilter;
+    public sealed record Brushwork(Seq<LiquifyStroke> Strokes) : ImageFilter;
     [Description("A picture photographed on film, and shown")]
     public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
         [Description("What the film is exposed to")] public FilmLight Light { get; init; } = new FilmLight.Color();
@@ -237,8 +240,12 @@ public closed record ImageFilter {
     }
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
-    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
+    [Description("Parts a picture into a subject and what lies behind it, from a matte of any size")]
+    public sealed record Foreground(Picture Matte, Masks.Foreground Edge) : ImageFilter {
         public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
+        [Description("Premultiplied picture of any size that takes the place of what lay behind, for the composed part")] public Option<Picture> Scene { get; init; }
+        [Description("The premultiplied subject once it is lit again, with the colors of what lay behind it. The picture gives both where none are stated")]
+        public Option<(Picture Cutout, Picture Backdrop)> Lit { get; init; }
     }
     [Description("Calm patches along the form of the picture, as a broad dry brush leaves them")]
     public sealed record Flattened(Kuwahara Brush) : ImageFilter {
@@ -296,7 +303,7 @@ public closed record ImageFilter {
     [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
     public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
         [Description("Meters to what each place shows, in red. It tells the nearer side of an edge from the farther one, and tapers and widths in the scene need it")] public Option<Picture> Depth { get; init; }
-        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<Projection> Lens { get; init; }
+        [Description("Lens the depth is seen through. Without one it is seen in perspective, and no width can count in the scene")] public Option<LensProjection> Lens { get; init; }
         [Description("Light under the lines where no picture lies there")] public Vector4 Paper { get; init; }
         [Description("Picture under the lines")] public Option<Picture> Under { get; init; }
         [Description("Share of that picture that stays")][Range(0d, 1d)] public float Kept { get; init; } = 1f;
@@ -388,6 +395,8 @@ public sealed partial class ForegroundPart {
     [Description("The subject under its matte, over nothing")] public static readonly ForegroundPart Cutout = new();
     [Description("Colors of the subject everywhere, without what lay behind it")] public static readonly ForegroundPart Subject = new();
     [Description("Colors of what lay behind the subject")] public static readonly ForegroundPart Backdrop = new();
+    [Description("Share of each pixel the subject covers, down to single hairs")] public static readonly ForegroundPart Coverage = new();
+    [Description("The subject before another scene, whose light its edge takes in place of the old one's")] public static readonly ForegroundPart Composed = new();
 }
 
 [SmartEnum]

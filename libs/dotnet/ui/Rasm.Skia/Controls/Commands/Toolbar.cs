@@ -43,7 +43,7 @@ public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
 
     public Option<LabelPresentation> Labels { get; init; }
     public Option<OverflowBehavior> Overflow { get; init; }
-    public Option<CollapseEnd> CollapseFrom { get; init; }
+    public Option<bool> CollapsesFromStart { get; init; }
     public Option<GroupPresentation> Grouping { get; init; }
     public Option<StyleLength> Gap { get; init; }
     public Option<UnitPoint> Align { get; init; }
@@ -53,7 +53,7 @@ public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
         => new() {
             Labels = rhs.Labels | Labels,
             Overflow = rhs.Overflow | Overflow,
-            CollapseFrom = rhs.CollapseFrom | CollapseFrom,
+            CollapsesFromStart = rhs.CollapsesFromStart | CollapsesFromStart,
             Grouping = rhs.Grouping | Grouping,
             Gap = rhs.Gap | Gap,
             Align = rhs.Align | Align,
@@ -62,7 +62,7 @@ public sealed record ToolbarStyle : Monoid<ToolbarStyle> {
 }
 
 public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
-    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<LabelPresentation, View> Draw);
+    private sealed record Slot(CommandEntry<TState> Entry, bool Separated, CommandButton<TState> Button);
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
@@ -83,12 +83,9 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
         StyleLength gap = stated.Gap.IfNone(Gap.Row);
         UnitPoint align = stated.Align.IfNone(UnitPoint.Start);
         bool even = stated.UniformWidth.IfNone(noneValue: false);
-        CommandButton<TState> buttons = new(State) { Badges = Badges, LivePreview = LivePreview, Grouping = grouping };
-        Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(held => {
-            (Option<IO<Unit>> preview, Func<LabelPresentation, View> draw) = buttons.Prepared(held.Entry.Row);
-            return new Slot(held.Entry, held.Separated, preview, draw);
-        }).Strict();
-        Interaction.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
+        Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State), grouping).Map(held => new Slot(held.Entry, held.Separated,
+            new CommandButton<TState>(held.Entry.Row, State, grouping) { Badges = Badges, LivePreview = LivePreview })).Strict();
+        Interaction.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Button.Preview)), LivePreview);
         ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, gap)] });
         return (shown == LabelPresentation.Synchronized, Axis == PhysicalAxis.Horizontal) switch {
             (true, true) => Arranged(LabelPresentation.IconOnly, Seq(Inline(LabelPresentation.Labeled, wraps: false))),
@@ -111,10 +108,10 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Overflowed(LabelPresentation labels) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, labels, withDivider: true)), hidden => Tabs.Overflow(() => {
             HashSet<Key> keys = toHashSet(hidden);
-            return buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
-                .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))));
+            return new Menu<TState>(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
+                .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))), State) { Badges = Badges, LivePreview = LivePreview };
         }, context.Format.Culture)) {
-            From = stated.CollapseFrom.IfNone(CollapseEnd.End),
+            FromStart = stated.CollapsesFromStart.IfNone(noneValue: false),
             Align = align,
             Kept = toHashSet(slots.Filter(slot => slot.Entry.In(Pinned) || slot.Entry.In(Chosen)).Map(static slot => slot.Entry.Key)),
         });
@@ -138,7 +135,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
         View Draw(Slot slot, LabelPresentation labels, bool withDivider) {
             Key key = slot.Entry.Key;
-            View drawn = slot.Draw(labels);
+            View drawn = (slot.Button with { Labels = labels }).Drawn();
             View face = slot.Entry.In(Chosen)
                 ? drawn.WithState(StyleState.Chosen) with { Accessibility = drawn.Accessibility.Combine(new() { Selected = true }) }
                 : drawn;
@@ -166,7 +163,8 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
     internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state)
         => commands.Filter(command => CommandState.Targets(state).ForAll(command.Shown))
-            .Bind(command => CommandState.ChoicesFor(command, state).Map(static rows => toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>())).IfNone([command]))
+            .Bind(command => CommandState.Resolve(command, state) is CommandState<TState>.Offered { Choices: var rows }
+                ? toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>()) : [command])
             .Map(command => (Command<Unit>)new Command<Unit>.Run(_ => CommandState.Resolve(command, state) switch {
                 CommandState<TState>.Executable { Run: var run } => run,
                 CommandState<TState>.Refused { Reason: var reason } => reason,

@@ -24,10 +24,11 @@ const decodeNpmManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struc
 const decodeNpmVersions = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)])));
 const npmNotFound = Schema.decodeUnknownOption(Schema.Struct({ stdout: Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.Literal('E404') }) })) }));
 
-const substitute =
-    (values: Record.ReadonlyRecord<string, string>) =>
-    (template: typeof CommandTemplate.Type): string =>
-        Predicate.isString(template) ? template.replaceAll(TOKEN, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg })) : template.map((word) => quoteShellArg(word.replaceAll(TOKEN, (token) => Option.getOrElse(Record.get(values, token), () => token)))).join(' ');
+const substitute = (template: typeof CommandTemplate.Type, values: Record.ReadonlyRecord<string, string>) => {
+    const shell = Predicate.isString(template);
+    const replace = (word: string) => word.replaceAll(TOKEN, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: (value) => (shell ? quoteShellArg(value) : value) }));
+    return shell ? replace(template) : Array.map(template, replace);
+};
 
 const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: string, configured: Record.ReadonlyRecord<string, unknown>) {
     const fs = yield* FileSystem.FileSystem;
@@ -100,10 +101,13 @@ const releasePublishExecutor = executor(
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
         const readsFile = (template: typeof CommandTemplate.Type) => Array.ensure(template).some((word) => word.includes('{args.file}'));
         yield* packed.length === 0 && (commands.some(readsFile) || (dryRun && preview?.some(readsFile) === true)) ? NxError.of({ _tag: 'Missing', expected: 'packed release files' }, project.name) : Effect.void;
-        const expand = (templates: readonly (typeof CommandTemplate.Type)[]) => templates.flatMap((t) => (readsFile(t) ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(t)) : [substitute(tokens)(t)]));
-        yield* Effect.forEach(dryRun ? expand(commands) : [], (line) => Console.log(`would run: ${line}`), { discard: true });
+        const expand = (template: typeof CommandTemplate.Type) => (readsFile(template) ? unpublished.map((file) => substitute(template, { ...tokens, '{args.file}': file })) : [substitute(template, tokens)]);
+        const forwarded = __unparsed__.map(quoteShellArg);
+        const render = (command: typeof CommandTemplate.Type) => (Predicate.isString(command) ? [command] : command.map(quoteShellArg)).concat(forwarded).join(' ');
+        yield* Effect.forEach(dryRun ? commands.flatMap(expand) : [], (command) => Console.log(`would run: ${render(command)}`), { discard: true });
         const failed = NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name);
-        yield* Effect.tryPromise({ try: () => runCommandsExecutor({ commands: expand(dryRun ? (preview ?? []) : commands), cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context), catch: failed }).pipe(Effect.filterOrFail(Struct.get('success'), failed));
+        const run = (command: typeof CommandTemplate.Type) => Effect.tryPromise({ try: () => runCommandsExecutor({ command: '{args.script}', script: render(command), cwd, ...(env !== undefined && { env }), __unparsed__: [] }, context), catch: failed }).pipe(Effect.filterOrFail(Struct.get('success'), failed));
+        yield* Effect.forEach((dryRun ? (preview ?? []) : commands).flatMap(expand), run, { discard: true });
     },
 );
 

@@ -1,7 +1,7 @@
-using System.Linq.Expressions;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 
 namespace Rasm.Imaging.Color.Grading;
@@ -24,35 +24,27 @@ public sealed partial class GradingStyle {
     public Option<LogCurve> Encoding { get; }
 }
 
-public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Master, float Start, float Width) {
+[Description("Gains of one zone of light, with the place it starts at and how far it runs, in the numbers of a style")]
+public sealed record GradingRgbmsw(
+    [property: Range(0.01f, 1.99f)] float Red, [property: Range(0.01f, 1.99f)] float Green, [property: Range(0.01f, 1.99f)] float Blue, [property: Range(0.01f, 1.99f)] float Master,
+    [property: Range(-10f, 10f)] float Start, [property: Range(-10f, 10f)] float Width) {
     internal GradingRgbmsw(float start, float width) : this(1f, 1f, 1f, 1f, start, width) { }
 }
 
-public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
-    public static GradingTone Neutral(GradingStyle style)
+public sealed record ToneZones(
+    GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites,
+    [property: Range(0.01f, 1.99f), Usual(0.5d, 1.5d)] float SContrast = 1f) : IEffect<ToneZones> {
+    public static ToneZones Default { get; } = Neutral(GradingStyle.Linear);
+
+    public static ToneZones Neutral(GradingStyle style)
         => style.Switch(
-            log: static () => new GradingTone(new(0.4f, 0.4f), new(0.5f, 0f), new(0.4f, 0.6f), new(0.3f, 1f), new(0.4f, 0.5f)),
-            linear: static () => new GradingTone(new(0f, 4f), new(2f, -7f), new(0f, 8f), new(-2f, 9f), new(0f, 8f)),
-            video: static () => new GradingTone(new(0.4f, 0.4f), new(0.6f, 0f), new(0.4f, 0.7f), new(0.2f, 1f), new(0.5f, 0.5f)));
+            log: static () => new ToneZones(new(0.4f, 0.4f), new(0.5f, 0f), new(0.4f, 0.6f), new(0.3f, 1f), new(0.4f, 0.5f)),
+            linear: static () => new ToneZones(new(0f, 4f), new(2f, -7f), new(0f, 8f), new(-2f, 9f), new(0f, 8f)),
+            video: static () => new ToneZones(new(0.4f, 0.4f), new(0.6f, 0f), new(0.4f, 0.7f), new(0.2f, 1f), new(0.5f, 0.5f)));
 
     public Option<ColorTransform> Graded(GradingStyle style)
         => SContrast is 1f && Seq(Blacks, Shadows, Midtones, Highlights, Whites).ForAll(static zone => (zone.Red, zone.Green, zone.Blue, zone.Master) is (1f, 1f, 1f, 1f)) ? None
             : Some(ColorTransform.Of([new ColorTransform.Tone(style, this), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))]));
-}
 
-public sealed record ToneZones(GradingTone Zones) : IEffect<ToneZones>, IDomains<ToneZones> {
-    public static ToneZones Default { get; } = new(GradingTone.Neutral(GradingStyle.Linear));
-
-    public static Seq<DomainRule<ToneZones>> Domains { get; } = [
-        .. Seq<Expression<Func<ToneZones, GradingRgbmsw>>>(
-                static state => state.Zones.Blacks, static state => state.Zones.Shadows, static state => state.Zones.Midtones,
-                static state => state.Zones.Highlights, static state => state.Zones.Whites)
-            .Bind(static zone =>
-                DomainRule.Each(zone, static _ => Scale.Free.Within(0.01d, 1.99d),
-                    static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)
-                + DomainRule.Each(zone, static _ => Scale.Free.Within(-10d, 10d), static channel => channel.Start, static channel => channel.Width)),
-        DomainRule.Of(static (ToneZones state) => state.Zones.SContrast, static _ => Scale.Free.Within(0.01d, 1.99d) with { Usual = Some((0.5d, 1.5d)) }),
-    ];
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Zones.Graded(GradingStyle.Linear));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Graded(GradingStyle.Linear));
 }

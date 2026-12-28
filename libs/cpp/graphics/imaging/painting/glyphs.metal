@@ -4,6 +4,7 @@
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -32,25 +33,15 @@ struct Glyph_parts {
     auto middle(const uint part) const -> float2 { return (float2(uint2(part % side, part / side)) + 0.5F) / float(side) - 0.5F; }
 
     auto turned(const uint part, const float2 heading) const -> float2 { return rotation(heading) * (shown * middle(part)) / shown; }
+
+    auto ink(const metal::texture2d<float, metal::access::read> shapes, const uint glyph) const -> float {
+        return fold(Steps<most_rows>(rows()), 0.0F, [&](const uint row, const float held) { return held + metal::dot(shapes.read(uint2(glyph, row)), float4(1.0F)); }) / float(count());
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, const uint2 glyph, const uint side, const float2 local) -> float {
-    const uint2 origin = glyph * side;
-    const auto filtered = [&] {
-        constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-        const float2 point = metal::clamp(local - 0.5F, 0.0F, float(side - 1U));
-        const uint2 base = metal::min(uint2(point), side - 2U);
-        const float2 weight = point - float2(base);
-        const int2 at = int2(origin + base);
-        const auto [upper_left, upper_right] = atlas.block_read<2, 1>(edge, at);
-        const auto [lower_left, lower_right] = atlas.block_read<2, 1>(edge, at, int2(0, 1));
-        const float2 rows = metal::mix(float2(upper_left.a, lower_left.a), float2(upper_right.a, lower_right.a), weight.x);
-        return metal::mix(rows.x, rows.y, weight.y);
-    };
-    return side > 1U ? filtered() : atlas.read(origin).a;
-}
+inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return float2(uint2(page.whole.x, page.whole.y)); }
 
 }
 
@@ -67,21 +58,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const float2 span = float(page.side) * parts.shown / float(parts.side);
     const auto ink = [&](const uint lane) {
         const uint part = 4U * position.y + lane;
-        const auto covered = [&] {
-            const float2 low = metal::max(float(page.side) * (0.5F + parts.shown * parts.middle(part)) - 0.5F * span, 0.0F);
-            const uint2 first = uint2(low);
-            const uint2 last = metal::min(uint2(metal::ceil(low + span)), page.side);
-            const uint2 texels = last - first;
-            const float sum = fold(Steps<uint(imaging_glyph_side) * uint(imaging_glyph_side)>(texels.x * texels.y), 0.0F, [&](const uint index, const float held) {
-                const uint2 step(index % texels.x, index / texels.x);
-                const float2 at = float2(first + step);
-                const float2 share = metal::saturate(metal::min(low + span, at + 1.0F) - metal::max(low, at));
-                const float stored = sheet.read(corner + first + step).a;
-                return present(stored) ? metal::fma(share.x * share.y, stored, held) : held;
-            });
-            return sum / (span.x * span.y);
-        };
-        return part < parts.count() ? covered() : 0.0F;
+        const float2 center = float2(corner) + float(page.side) * (0.5F + parts.shown * parts.middle(part));
+        return part < parts.count() ? area_average(sheet, center, span).a : 0.0F;
     };
     shapes.write(float4(ink(0U), ink(1U), ink(2U), ink(3U)), position);
 }
@@ -90,16 +68,82 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::write> tones [[texture(0)]], metal::texture2d<float, metal::access::read> shapes [[texture(1)]], constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint glyph = grid_position().x;
     const Glyph_parts parts(page);
-    const auto ink = [&](const uint at) {
-        return fold(Steps<Glyph_parts::most_rows>(parts.rows()), 0.0F, [&](const uint row, const float held) { return held + metal::dot(shapes.read(uint2(at, row)), float4(1.0F)); })
-               / float(parts.count());
-    };
-    const float own = ink(glyph);
+    const float own = parts.ink(shapes, glyph);
     const uint rank = fold(Steps<grid_longest_side>(page.count), 0U, [&](const uint other, const uint held) {
-        const float beside = ink(other);
+        const float beside = parts.ink(shapes, other);
         return held + uint(beside < own || (beside == own && other < glyph));
     });
     tones.write(float4(own, float(glyph), 0.0F, 0.0F), uint2(rank, 0U));
+}
+
+// --- [READING_ORDER]
+
+[[kernel]] void imaging_glyph_links(metal::texture2d<uint, metal::access::write> links [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> cells [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> owners [[texture(2)]],
+    metal::texture2d<float, metal::access::read> lines [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> last [[texture(4)]],
+    metal::texture2d<float> motion [[texture(5)]],
+    constant imaging_glyph_page& page [[buffer(0)]],
+    constant Site_ground& stated [[buffer(1)]]) {
+    const uint2 position = grid_position();
+    const Site_ground ground = stated;
+    const Site_table table{texture_extent(cells), whole_extent(page)};
+    const Contours contours = Contours::over(lines, table.whole);
+    const Laid_site own = table.read(cells, position);
+    const uint number = table.number(position);
+    const auto beside = [&](const uint from, const float way) {
+        const Laid_site site = table.read(cells, from);
+        const uint met = clamped(owners, ground.cell(site.middle + 2.0F * way * site.half_extent.x * site.along)).x;
+        const auto joined = [&] {
+            const Laid_site other = table.read(cells, met);
+            const float2 hand = bearing(page.course.hand);
+            const float2 local = site.framed(other.middle - site.middle);
+            const bool overturned = metal::dot(hand, site.along) < 0.0F && (wedge(hand, site.along) < 0.0F) != (wedge(hand, other.along) < 0.0F);
+            const bool follows = way * local.x > site.half_extent.x && metal::abs(local.y) < site.half_extent.y && metal::dot(site.along, other.along) > 0.5F;
+            return follows && !overturned && !contours.part(site.middle, other.middle);
+        };
+        return met != 0U && met != from && joined() ? met : 0U;
+    };
+    const auto kept = [&] {
+        constexpr int reach = 2;
+        constexpr uint side = 2U * uint(reach) + 1U;
+        const motion_field field = page.course.motion;
+        const float seconds = field.span < 0.0F ? field.span : -page.course.interval;
+        const float2 moved = shading::Motion_reader::over(motion, field, table.whole)(own.middle, seconds).offset;
+        const int2 home = int2(position) + int2(metal::rint(moved * float2(table.texels) / table.whole));
+        const auto same = [&](const uint index, const uint) {
+            const uint2 held = clamped(last, home + int2(uint2(index % side, index / side)) - reach).xy;
+            return held.y == own.key ? held.x : 0U;
+        };
+        return fold(Steps<side * side>(), 0U, same, [](const uint found) { return found == 0U; });
+    };
+    const auto linked = [&] {
+        const uint place = metal::is_null_texture(last) ? 0U : kept();
+        const uint before = place == 0U ? beside(number, -1.0F) : 0U;
+        const bool goes_on = before != 0U && beside(before, 1.0F) == number;
+        return uint4(goes_on ? before : number, uint(goes_on), place, own.key);
+    };
+    links.write(own.laid() ? linked() : uint4(0U), position);
+}
+
+[[kernel]] void imaging_glyph_jumps(metal::texture2d<uint, metal::access::write> links [[texture(0)]], metal::texture2d<uint, metal::access::read> held [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const uint4 own = held.read(position);
+    const uint4 next = own.x != 0U ? held.read(Site_table{texture_extent(held), float2(1.0F)}.texel(own.x)) : uint4(0U);
+    links.write(uint4(next.x, own.y + next.y, next.z, own.w), position);
+}
+
+[[kernel]] void imaging_glyph_lengths(metal::texture2d<uint, metal::access::read> links [[texture(0)]], device metal::atomic_uint* const lengths [[buffer(0)]]) {
+    const uint4 own = links.read(grid_position());
+    static_cast<void>(own.x != 0U && own.z == 0U ? metal::atomic_fetch_add_explicit(lengths + own.x - 1U, 1U, metal::memory_order_relaxed) : 0U);
+}
+
+[[kernel]] void imaging_glyph_places(
+    metal::texture2d<uint, metal::access::write> places [[texture(0)]], metal::texture2d<uint, metal::access::read> links [[texture(1)]], const device uint* const starts [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const uint4 own = links.read(position);
+    places.write(own.x != 0U ? uint4(own.y + (own.z != 0U ? own.z : starts[own.x - 1U] + 1U), own.w, 0U, 0U) : uint4(0U), position);
 }
 
 // --- [PAGE]
@@ -110,9 +154,10 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> shapes [[texture(3)]],
     metal::texture2d<float, metal::access::read> tones [[texture(4)]],
     metal::texture2d<uint, metal::access::read> cells [[texture(5)]],
+    metal::texture2d<float, metal::access::read> letters [[texture(6)]],
+    metal::texture2d<uint, metal::access::read> places [[texture(7)]],
     constant imaging_glyph_page& settings [[buffer(0)]]) {
-    struct Search {
-        uint2 left;
+    struct Match {
         float cost;
         uint glyph;
     };
@@ -124,20 +169,28 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const float3 text(page.text);
     const uint field = seeded(page.seed);
     const bool gridded = metal::is_null_texture(cells);
-    const Site_table table(texture_extent(choices), float2(page.whole.x, page.whole.y));
+    const Site_table table{texture_extent(choices), whole_extent(settings)};
     const Laid_site own = gridded ? Laid_site{} : table.read(cells, cell);
-    const bool stands = gridded || own.laid();
     const int4 key = gridded ? int4(int2(cell), 0, 0) : int4(int(own.key), 0, 0, 1);
     const float4 gray = unit_draws(key, branch(field, 0U));
+    const uint characters = page.count / metal::max(page.weights, 1U);
+    const bool reads = !metal::is_null_texture(letters);
+    const auto lettered = [&] {
+        const uint place = metal::is_null_texture(places) ? table.number(cell) : places.read(cell).x;
+        return place != 0U ? uint(table_entry(letters, (place - 1U) % metal::max(page.letters, 1U)).r) : characters;
+    };
+    const uint letter = reads ? lettered() : 0U;
+    const bool stands = (gridded || own.laid()) && letter < characters;
 
     // --- [DIRECTION]
 
-    const float2 rate = float2(texture_extent(picture)) / table.extent;
+    const float2 rate = float2(texture_extent(picture)) / table.whole;
     const auto light = [&](const float4 color) { return metal::dot(luminance, unpremultiply(color).rgb); };
     const auto placed = [&](const float2 offset) {
         return gridded ? float(parts.side) * (shading::sample_position(cell) + offset) : rate * (own.middle + own.turned(2.0F * own.half_extent * offset));
     };
-    const auto seen = [&](const float2 offset) { return bilinear(picture, placed(offset)); };
+    const float2 footprint = gridded ? float2(1.0F) : metal::max(2.0F * rate * own.half_extent / float(parts.side), 1.0F);
+    const auto seen = [&](const float2 offset) { return area_average(picture, placed(offset), footprint); };
     const auto turned = [&] {
         const float2 gradient = central_difference([&](const float2 offset) { return light(seen(offset)); }, float2(0.0F), parts.side > 1U ? 0.5F : 1.0F);
         const float2 course = float2(gradient.y, -gradient.x);
@@ -179,23 +232,22 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         });
         return (relief - safe_div(products.x, metal::sqrt(products.y))) / float(parts.side);
     };
-    const uint above = partition_point(0U, page.count, [&](const uint rank) { return tones.read(uint2(rank, 0U)).x < wanted; });
-    const auto compared = [&](const uint, const Search held) {
-        const float2 lighter = held.left.x > 0U ? tones.read(uint2(held.left.x - 1U, 0U)).xy : float2(-INFINITY, 0.0F);
-        const float2 heavier = held.left.y > 0U ? tones.read(uint2(page.count - held.left.y, 0U)).xy : float2(INFINITY, 0.0F);
-        const bool descends = wanted - lighter.x < heavier.x - wanted;
-        const float2 next = descends ? lighter : heavier;
-        const float missed = safe_div(next.x - wanted, range);
-        const float toneless = missed * missed;
-        const auto tried = [&] {
-            const uint2 left = held.left - uint2(uint(descends), uint(!descends));
-            const float cost = page.shaping > 0.0F ? toneless + page.shaping * unlike(uint(next.y), next.x) : toneless;
-            return cost < held.cost ? Search{left, cost, uint(next.y)} : Search{left, held.cost, held.glyph};
-        };
-        return toneless < held.cost ? tried() : Search{uint2(0U), held.cost, held.glyph};
+    const auto candidate = [&](const uint index) {
+        const uint glyph = letter + index * characters;
+        return reads ? float2(parts.ink(shapes, glyph), float(glyph)) : tones.read(uint2(index, 0U)).xy;
     };
-    const Search best =
-        fold(Steps<grid_longest_side>(stands ? page.count : 0U), Search{uint2(above, page.count - above), INFINITY, 0U}, compared, [](const Search held) { return metal::any(held.left > 0U); });
+    const Match best = fold(Steps<grid_longest_side>(!stands ? 0U
+                                                     : reads ? page.count / characters
+                                                             : page.count),
+        Match{INFINITY, 0U},
+        [&](const uint index, const Match held) {
+            const float2 next = candidate(index);
+            const uint glyph = uint(next.y);
+            const float missed = safe_div(next.x - wanted, range);
+            const float toneless = missed * missed;
+            const float cost = page.shaping > 0.0F && toneless < held.cost ? toneless + page.shaping * unlike(glyph, next.x) : toneless;
+            return cost < held.cost ? Match{cost, glyph} : held;
+        });
 
     // --- [INK]
 
@@ -221,7 +273,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<uint, metal::access::read> cells [[texture(5)]],
     metal::texture2d<uint, metal::access::read> owners [[texture(6)]],
     metal::texture2d<float, metal::access::read> contours [[texture(7)]],
-    constant imaging_glyph_page& page [[buffer(0)]]) {
+    constant imaging_glyph_page& page [[buffer(0)]],
+    constant Site_ground& stated [[buffer(1)]]) {
     struct Standing {
         uint2 cell;
         float2 within;
@@ -241,9 +294,10 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         return Standing{center / (2U * pixels), (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * size / pitch, pitch, true};
     };
     const auto lined = [&] {
-        const Site_table table(texture_extent(cells), float2(pixels));
+        const Site_ground ground = stated;
+        const Site_table table{texture_extent(cells), float2(pixels)};
         const float2 point = shading::sample_position(place);
-        const uint number = table.nearest(cells, Contours::over(contours, table.extent), point, 1, [&](const int2 at) { return owners.read(uint2(at)).x; });
+        const uint number = table.nearest(cells, Contours::over(contours, table.whole), ground, point, [&](const uint2 at) { return owners.read(at).x; });
         const auto met = [&] {
             const Laid_site own = table.read(cells, number);
             const float2 offset = point - own.middle;
@@ -261,7 +315,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         const metal::float2x2 frame = metal::transpose(rotation(choice.yz));
         const float side = float(page.side);
         const float2 local = (frame * own.within + 0.5F) * side;
-        const auto cover = [&](const float2 tap) { return metal::all(tap >= 0.0F && tap < side) ? glyph_sampled(sheet, glyph, page.side, tap) : 0.0F; };
+        const auto cover = [&](const float2 tap) { return metal::all(tap >= 0.0F && tap < side) ? bilinear(sheet, side * float2(glyph) + metal::clamp(tap, 0.5F, side - 0.5F)).a : 0.0F; };
         const float stretch = side / own.pitch;
         const auto filtered = [&] {
             const float separation = metal::saturate(stretch - 1.0F) * stretch / (2.0F * metal::sqrt(3.0F));
@@ -271,7 +325,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         };
         const float4 ink = inks.read(own.cell);
         const float3 beneath = metal::mix(unpremultiply(source).rgb, float3(page.paper), page.covering);
-        const float covered = own.covered ? ink.a * (stretch > 1.0F ? filtered() : cover(local)) : 0.0F;
+        const float covered = own.covered && choice.w > 0.0F ? ink.a * (stretch > 1.0F ? filtered() : cover(local)) : 0.0F;
         return associated(float4(metal::mix(beneath, ink.rgb, covered), source.a));
     };
     output.write(source.a > 0.0F ? printed() : source, position);

@@ -13,7 +13,7 @@
 #include "workloads.hpp"
 
 extern "C" {
-#include "graphics/imaging/print/presets.h"
+#include "graphics/imaging/presets.h"
 #include "graphics/imaging/print/proof.h"
 }
 

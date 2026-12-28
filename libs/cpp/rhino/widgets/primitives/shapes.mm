@@ -41,6 +41,7 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/frames.h"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/passes.hpp"
@@ -845,7 +846,9 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
             },
             [&](const std::shared_ptr<const ON_Annotation>&) {
                 std::ranges::for_each(solid, [&](const Solid& held) {
-                    std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& written) { pipeline.DrawAnnotation(*held.annotation, written, nullptr, &built.filled); });
+                    const float thickness = pixel_length(style, style.width > 0.0 ? style.width : 1.0);
+                    std::ranges::for_each(painted(style.ink, style.opacity),
+                        [&](const ON_Color& written) { return viewport::draw_annotation(pipeline, *held.annotation, {.argb = values::argb_of(written)}, thickness, built.filled); });
                 });
             },
             [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
@@ -1078,11 +1081,11 @@ auto sheet_of(const rhino_picture& picture) -> ON_Xform {
     return ON_Xform{corner, at(picture.across.t1, picture.up.t1) - corner, at(picture.across.t0, picture.up.t0) - corner, camera.zaxis};
 }
 
-auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline, std::optional<const viewport::Pass&> pass, const ON_BoundingBox& area)
+auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, const ON_BoundingBox& area)
     -> std::optional<rhino_picture_frame> {
     const rhino_picture_request request{
-        .frame = pass ? &pass->frame.get() : nullptr,
-        .pass = pass ? &pass->metadata.get() : nullptr,
+        .frame = &pass.frame.get(),
+        .pass = &pass.metadata.get(),
         .pipeline = &pipeline,
         .area = std::bit_cast<rhino_bounding_box>(area),
         .definition = reader.list().defined,
@@ -1091,6 +1094,20 @@ auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live
     };
     rhino_picture_frame frame{};
     return live.registration.ask(&rhino_display_callbacks::picture, &request, &frame) && frame.texture != nullptr ? std::optional{frame} : std::nullopt;
+}
+
+auto leave_out_picture(const Reader& reader, std::uint32_t primitive, const List& live, CRhinoDisplayPipeline& pipeline) -> void {
+    const rhino_picture_request request{
+        .frame = nullptr,
+        .pass = nullptr,
+        .pipeline = &pipeline,
+        .area = std::bit_cast<rhino_bounding_box>(ON_BoundingBox::EmptyBoundingBox),
+        .definition = reader.list().defined,
+        .primitive = primitive,
+        .reserved = 0U
+    };
+    rhino_picture_frame unread{};
+    live.registration.notify(&rhino_display_callbacks::picture, &request, &unread);
 }
 
 namespace {
@@ -1280,7 +1297,7 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
             .value_or(all<values::Rhino_error>());
     };
     const auto leave_out = [&] {
-        ask_picture(reader, primitive, live, pipeline);
+        leave_out_picture(reader, primitive, live, pipeline);
         return all<values::Rhino_error>();
     };
     const bool seen = picture.opacity > 0.0F && area.IsValid() && size.x > 0.0 && size.y > 0.0 && across.IsIncreasing() && down.IsIncreasing() && !port.IsDisjoint(flat ? cropped() : port);

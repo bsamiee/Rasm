@@ -290,7 +290,7 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
 
     private static void Panel(DisplayPipeline pipeline, Graphic.Panel panel) {
         RectangleF area = pipeline.Placed(panel.Area);
-        float scale = (float)pipeline.DotsOf(new DrawnLength.Pixels(1d), Point3d.Origin).IfNone(1d);
+        float scale = (float)pipeline.DotsPerPixel;
         pipeline.DrawRoundedRectangle(new PointF(area.X + area.Width / 2f, area.Y + area.Height / 2f), area.Width, area.Height,
             panel.Radius.TopLeft * scale, panel.Radius.TopRight * scale, panel.Radius.BottomRight * scale, panel.Radius.BottomLeft * scale,
             panel.Edge, (float)pipeline.DotsOf(panel.Border, Point3d.Origin).IfNone(0d), panel.Fill);

@@ -39,7 +39,10 @@ public sealed record RenderEngine(
 }
 
 public closed record RenderTarget {
-    public sealed record Window(RenderStart Start, bool Preview) : RenderTarget {
+    public sealed record Window(bool Preview) : RenderTarget {
+        [Description("Where a part of a view goes. None for a whole picture")]
+        public Option<RegionOutput> Region { get; init; }
+
         public Option<Size> Quiet { get; init; }
 
         [Description("Camera of the frame before this one in a shot")]

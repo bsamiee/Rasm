@@ -225,9 +225,21 @@ internal static class ArchParts {
             .ToSeq().Map(static handle => Quiet(handle, 3, 15d, 95d));
     }
 
-    private static Seq<Handle> Piers(Bound<double> pier, Arch arch, WidgetState<ArchState> _)
+    private static Seq<Handle> Piers(Bound<double> pier, Arch arch, WidgetState<ArchState> state)
         => (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, new Ray3d(PierStart(arch), arch.Span.Frame.XAxis)))
-            : RowTracks(arch).Pier.Map(curve => Handles.Of(new PartMotion.Along(pier, curve)))).ToSeq().Map(static handle => Quiet(handle, 2, 12d, 90d));
+            : RowTracks(arch).Pier.Map(curve => Handles.Of(new PartMotion.Along(pier, curve)))).ToSeq().Map(static handle => Quiet(handle, 2, 12d, 90d))
+            + (state.Value.Touched ? arch.Stood.Zip(arch.Stood.Tail).Map((bays, index) => PierPlace(state, bays.First, bays.Second, index)) : []);
+
+    private static Handle PierPlace(WidgetState<ArchState> state, Arch before, Arch after, int index) {
+        Vector3d along = before.Span.Frame.XAxis;
+        double middle = before.Span.End.DistanceTo(after.Span.Start) / 2d;
+        return Quiet(Handles.Along(state.Of(ArchParameters.PierPlace(index)), new Ray3d(before.Facing.PointAt(middle - before.Length / 2d, 0d), along))
+            .Drawn(new PartFrame.Sized(new Plane(before.Facing.PointAt(before.Length / 2d + middle, 0d), along, before.Up)),
+                new Primitive.Path(new Point3d(-13d, 0d, 0d), new Point3d(13d, 0d, 0d)) { Start = DimensionStyle.ArrowType.SolidTriangle, End = DimensionStyle.ArrowType.SolidTriangle })
+            .Gripped(static grip => grip with { Role = WidgetRole.Axis, Tooltip = "Drag to move the pier. The openings on both sides give and take" }), 1, 13d, 95d) with {
+            Follows = Readout.Of($"{Readout.Length(after.Length)} beyond the pier"),
+        };
+    }
 
     private static Point3d PierStart(Arch arch) => arch.Stood.At(arch.PierBay).Map(static bay => bay.Span.End).IfNone(arch.Span.End);
 
@@ -525,8 +537,10 @@ internal static class ArchParts {
         Typed(ArchParameters.Keystone) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Joint) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Rings) with { Offered = static state => state.Arch.Ring.IsSome },
-        Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
-        Typed(ArchParameters.WholeBricks) with { Offered = static state => state.Arch.Ring.IsSome },
+        Typed(ArchParameters.RingStep) with { Offered = static state => state.Arch.Ring.Exists(static ring => RingOrders.Of(ring).Rings > 1) },
+        .. Seq<PropertyHandle<ArchState>>(Typed(ArchParameters.HeadersDeep), Typed(ArchParameters.WholeBricks), Typed(ArchParameters.EdgeStrip))
+            .Map(static handle => handle with { Offered = static state => state.Arch.Ring.IsSome }),
+        Typed(ArchParameters.LevelCourses) with { Offered = static state => state.Arch.Ring.IsSome && !state.Type.HasSkewback },
         Typed(ArchParameters.Corner) with { Offered = static state => state.Arch.Ring.IsSome && state.Arch.Shape.Profile.Pointed && !state.Type.HasSkewback },
     ];
 

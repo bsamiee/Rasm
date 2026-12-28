@@ -7,6 +7,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "heights.h"
+#include "padding.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,19 +38,43 @@ struct Block_rise {
     metal::texture2d<float, metal::access::write> moments [[texture(2)]],
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> spreads [[texture(4)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(5)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(6)]],
+    metal::texture2d<float, metal::access::read> mesh_normals [[texture(7)]],
+    metal::texture2d<float, metal::access::read> tangents [[texture(8)]],
     constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const bool measured = metal::is_null_texture(normals);
     const uint2 extent = measured ? texture_extent(heights) : texture_extent(normals);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
     const auto rising = [&](const uint2 at) { return float4(raster_up(float3(surface_slope(heights, domain, at), 0.0F)), float(present(heights.read(at).r))); };
+    const auto framed = [&](const uint2 at) {
+        const float4 point = positions.read(at);
+        const float4 frame = tangents.read(at);
+        const float3 normal = safe_normalize(mesh_normals.read(at).xyz);
+        const float3 along = safe_normalize(frame.xyz);
+        const auto solved = [&] {
+            const Surface_location here = surface_steps(positions, charts, at);
+            const auto connected = same_chart(charts, at);
+            const float2 rise = height_slope([&](const int2 step) {
+                const uint2 near = uint2(int2(at) + step);
+                return metal::all(near < extent) && connected(near) && positions.read(near).w > 0.0F ? heights.read(near).r : NAN;
+            });
+            const metal::float3x3 axes = shading::basis(normal, along);
+            const float2 right = here.differential(axes[0]);
+            const float2 up = here.differential(metal::sign(frame.w) * axes[1]);
+            return float4(safe_div(float2(wedge(rise, up), wedge(right, rise)), float2(wedge(right, up))), 0.0F, metal::saturate(point.w));
+        };
+        const bool upright = present(frame) && frame.w != 0.0F && metal::length_squared(metal::cross(normal, along)) > FLT_EPSILON;
+        return upright && point.w > 0.0F && present(point) && present(heights.read(at).r) ? solved() : float4(0.0F);
+    };
     const auto stated = [&](const uint2 at) {
         const float4 normal = normals.read(at);
         const float2 slope = normal_slope(normal.xyz);
         return present(slope) ? float4(slope, 0.0F, normal.w) : float4(0.0F);
     };
     const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
-        const float4 slope = measured ? rising(at) : stated(at);
+        const float4 slope = !measured ? stated(at) : metal::is_null_texture(positions) ? rising(at) : framed(at);
         const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xxy * slope.xyy;
         return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
     });
@@ -58,34 +83,6 @@ struct Block_rise {
     const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xxy * mean.xyy, float3(0.0F, -INFINITY, 0.0F));
     output.write(float4(slope_normal(mean), metal::saturate(covered)), pixel);
     write_bound(moments, float4(variance, 1.0F), pixel);
-}
-
-[[kernel]] void height_normals_projected(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> heights [[texture(1)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
-    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
-    metal::texture2d<float, metal::access::read> normals [[texture(4)]],
-    metal::texture2d<float, metal::access::read> tangents [[texture(5)]]) {
-    const uint2 pixel = grid_position();
-    const float4 point = positions.read(pixel);
-    const float4 frame = tangents.read(pixel);
-    const float3 normal = safe_normalize(normals.read(pixel).xyz);
-    const float3 along = safe_normalize(frame.xyz);
-    const float3 aligned = along - normal * metal::dot(along, normal);
-    const bool framed = present(frame) && frame.w != 0.0F && metal::any(normal != 0.0F) && metal::length_squared(aligned) > FLT_EPSILON;
-    const auto solved = [&] {
-        const Surface_location here = surface_steps(positions, charts, pixel);
-        const auto connected = same_chart(charts, pixel);
-        const float2 rise = height_slope([&](const int2 step) {
-            const uint2 at = uint2(int2(pixel) + step);
-            return metal::all(at < texture_extent(positions)) && connected(at) && positions.read(at).w > 0.0F ? heights.read(at).r : NAN;
-        });
-        const float3 tangent = safe_normalize(aligned);
-        const float2 right = here.differential(tangent);
-        const float2 up = here.differential(metal::sign(frame.w) * metal::cross(normal, tangent));
-        return float4(slope_normal(safe_div(float2(wedge(rise, up), wedge(right, rise)), float2(wedge(right, up)))), metal::saturate(point.w));
-    };
-    output.write(point.w > 0.0F && present(point) && present(heights.read(pixel).r) && framed ? solved() : float4(0.0F, 0.0F, 1.0F, 0.0F), pixel);
 }
 
 [[kernel]] void relief_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -102,21 +99,16 @@ struct Block_rise {
     metal::texture2d<float, metal::access::write> filled [[texture(2)]],
     metal::texture2d<float, metal::access::read> shares [[texture(3)]],
     constant uint& channel [[buffer(0)]]) {
-    struct Pool {
-        float2 moments;
-        float pivot;
-    };
-
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(source);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const auto [moments, pivot] = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, Pool{float2(0.0F), 0.0F}, [&](const uint2 at, const float share, const Pool held) {
+    const float3 pool = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, float3(0.0F), [&](const uint2 at, const float share, const float3 held) {
         const float height = source.read(at)[channel & 3U];
-        const float origin = held.moments.x > 0.0F ? held.pivot : height;
-        return present(height) ? Pool{held.moments + share * read_or(shares, at, float4(1.0F)).r * float2(1.0F, height - origin), origin} : held;
+        const float origin = held.x > 0.0F ? held.z : height;
+        return present(height) ? float3(held.xy + share * read_or(shares, at, float4(1.0F)).r * float2(1.0F, height - origin), origin) : held;
     });
-    output.write(float4(present(pivot + moments.y / moments.x, moments.x > 0.0F), 0.0F, 0.0F, 1.0F), pixel);
-    write_bound(filled, float4(moments.x), pixel);
+    output.write(float4(present(pool.z + pool.y / pool.x, pool.x > 0.0F), 0.0F, 0.0F, 1.0F), pixel);
+    write_bound(filled, float4(pool.x), pixel);
 }
 
 [[kernel]] void imaging_height_fill(
@@ -142,11 +134,14 @@ struct Block_rise {
 [[kernel]] void relief_rises(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> normals [[texture(1)]],
     metal::texture2d<float, metal::access::read> finer [[texture(2)]],
-    constant Relief_domain& domain [[buffer(1)]]) {
+    constant Relief_domain& domain [[buffer(1)]],
+    const device packed_ushort2* sites [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const auto stated = [&] {
+        const Covered_sites covered{sites, texture_extent(normals)};
         const auto slope = [&](const int2 offset) {
-            const float2 found = normal_slope(raster_up(texel(normals, int2(pixel) + offset, domain.across, domain.down).xyz));
+            const int2 near = texel_index(domain, int2(pixel) + offset, covered.extent);
+            const float2 found = normal_slope(raster_up(fetched(normals, metal::all(near >= 0) ? int2(covered.nearest(uint2(near))) : near).xyz));
             return metal::select(float2(0.0F), found, metal::isfinite(found));
         };
         return 0.5F * float2(domain.texel_size) * (slope(int2(0)) + float2(slope(int2(1, 0)).x, slope(int2(0, 1)).y));
@@ -214,14 +209,9 @@ struct Block_rise {
 
     struct Load {
         Path path;
-        metal::array<float4, relief_planes> sums;
-        float mass;
-    };
-
-    struct Extreme {
-        Path path;
         Path found;
-        float rank;
+        metal::array<float4, relief_planes> sums;
+        float weight MEANING("Sum of the shares for a mean, greatest rank for an extreme");
     };
 
     const uint2 pixel = grid_position();
@@ -240,25 +230,22 @@ struct Block_rise {
     const auto planes = [&](const auto plane) { return collected<relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
     const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
-    const auto averaged = [&] {
-        const Load load = fold(steps, Load{start, here, 1.0F}, [&](const uint, const Load held) {
-            const Path path = advanced(held.path);
-            const float share = weight(path);
-            return Load{path, planes([&](const uint plane) { return metal::fma(sampled(plane, path), float4(share), held.sums[plane]); }), held.mass + share};
-        });
-        return planes([&](const uint plane) { return load.sums[plane] / load.mass; });
-    };
-    const auto spread = [&] {
-        const float sense = settings.carried == transport_code_highest ? 1.0F : -1.0F;
-        const uint channel = metal::min(settings.channel, 3U);
-        const float own = sources[0].read(pixel)[channel];
-        const Extreme extreme = fold(steps, Extreme{start, start, 0.0F}, [&](const uint, const Extreme held) {
-            const Path path = advanced(held.path);
-            const float rank = sense * weight(path) * (sampled(0U, path)[channel] - own);
-            return rank > held.rank ? Extreme{path, path, rank} : Extreme{path, held.found, held.rank};
-        });
-        return planes([&](const uint plane) { return extreme.rank > 0.0F ? metal::mix(here[plane], sampled(plane, extreme.found), weight(extreme.found)) : here[plane]; });
-    };
-    const auto carried = settings.carried == transport_code_average ? averaged() : spread();
-    each(Steps<relief_planes>(), [&](const uint plane) { write_bound(outputs[plane], carried[plane], pixel); });
+    const bool averages = settings.carried == transport_code_average;
+    const float sense = settings.carried == transport_code_highest ? 1.0F : -1.0F;
+    const uint channel = metal::min(settings.channel, 3U);
+    const float own = sources[0].read(pixel)[channel];
+    const Load load = fold(steps, Load{start, start, here, float(averages)}, [&](const uint, const Load held) {
+        const Path path = advanced(held.path);
+        const float share = weight(path);
+        const auto summed = [&] { return Load{path, path, planes([&](const uint plane) { return metal::fma(sampled(plane, path), float4(share), held.sums[plane]); }), held.weight + share}; };
+        const auto ranked = [&] {
+            const float rank = sense * share * (sampled(0U, path)[channel] - own);
+            return rank > held.weight ? Load{path, path, held.sums, rank} : Load{path, held.found, held.sums, held.weight};
+        };
+        return averages ? summed() : ranked();
+    });
+    each(Steps<relief_planes>(), [&](const uint plane) {
+        const auto extreme = [&] { return load.weight > 0.0F ? metal::mix(here[plane], sampled(plane, load.found), weight(load.found)) : here[plane]; };
+        metal::is_null_texture(outputs[plane]) ? void() : outputs[plane].write(averages ? load.sums[plane] / load.weight : extreme(), pixel);
+    });
 }

@@ -418,11 +418,15 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
+            "MaterialsUI", "libs/swift/ui/Materials",
+            ["Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"], swift: resourceSwiftSettings), nil
+    ),
+    (
+        library(
             "Viewport", "libs/swift/ui/Viewport",
             [
-                "Effects", "EffectsLayout", "Imaging", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms",
-                "MemberwiseInit", "OrderedCollections"
-            ], swift: resourceSwiftSettings), nil
+                "Effects", "EffectsLayout", "Imaging", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "ViewportLayout", "Algorithms", "MemberwiseInit"
+            ]), nil
     )
 ]
 

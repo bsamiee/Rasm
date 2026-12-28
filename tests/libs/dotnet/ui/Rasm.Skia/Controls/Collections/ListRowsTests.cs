@@ -29,7 +29,7 @@ public sealed class ListRowsTests(RasterFixture ui) {
 
     [Fact]
     public void RowsShareTheHeightOfTheListUpToTheirLimitAndNeverBelowTheirContent() {
-        Arrangement.List rows = new() { Height = Fixed(200f), RowHeight = Sizing.Fill with { Limits = new Limits(None, Some(new StyleLength(64f))) } };
+        Arrangement.List rows = new() { Height = Fixed(200f), RowHeight = Sizing.Fill with { Max = new StyleLength(64f) } };
         (Seq<SKRect> Rows, SKRect List) Laid(int count, Arrangement.List arrangement) {
             Mount shown = ui.Open(Listed(Keys(count), arrangement), new SKSize(280f, 480f));
             return (Keys(count).Map(key => Framed(shown, key)).Strict(), Assert.Single(shown.Accessibility[Pane].Flattened, static node => node.Role == AccessibilityRole.List).Frame);

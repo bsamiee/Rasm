@@ -15,8 +15,8 @@ namespace Rasm.RhinoCommon.Tests.Render;
 public sealed class RenderSettingsTests {
     [Fact]
     public async Task AFailedNestedRenderRestoresEachCallersImageSizeAndPrintUnits() {
-        RenderSize.Fixed proof = new(new Size(864, 576)) { Print = Some(new PrintResolution(144d, UnitSystem.Inches)) };
-        RenderSize.Fixed detail = new(new Size(901, 601)) { Print = Some(new PrintResolution(300d, UnitSystem.Millimeters)) };
+        RenderSize proof = new(new Size(864, 576)) { Print = Some(new PrintResolution(144d, UnitSystem.Inches)) };
+        RenderSize detail = new(new Size(901, 601)) { Print = Some(new PrintResolution(300d, UnitSystem.Millimeters)) };
         Error stopped = Fault.Of(RhinoReason.Declined, detail);
         Atom<Seq<(bool, Size, double, UnitSystem)>> held = Atom(Seq<(bool, Size, double, UnitSystem)>());
 
@@ -33,7 +33,7 @@ public sealed class RenderSettingsTests {
         }));
 
         Assert.Equal(stopped, outcome.RequireFailure());
-        Assert.Equal([held.Value[0], (false, detail.Pixels, 300d, UnitSystem.Millimeters), (false, proof.Pixels, 144d, UnitSystem.Inches), held.Value[0]], held.Value);
+        Assert.Equal([held.Value[0], (false, new Size(901, 601), 300d, UnitSystem.Millimeters), (false, new Size(864, 576), 144d, UnitSystem.Inches), held.Value[0]], held.Value);
     }
 
     [Theory]
@@ -44,7 +44,7 @@ public sealed class RenderSettingsTests {
     public Task ARegionRequiresBothTheMasterSwitchAndItsOwnGuide(bool title, bool enabled)
         => RhinoHost.RunAsync(IO.lift(() => {
             using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = !enabled || title, TitleFrameOn = !enabled || !title };
-            RenderRegion guide = title ? new RenderRegion.Title() : new RenderRegion.Action();
+            RenderRegion guide = title ? RenderRegion.TitleFrame : RenderRegion.ActionFrame;
             _ = Expect.FailedReason(guide.Of(new Size(800, 400), frame), RhinoReason.Missing);
         }).OnMainThread);
 
@@ -62,8 +62,8 @@ public sealed class RenderSettingsTests {
             (frame.ActionFrameLinked, frame.TitleFrameLinked) = (action, title);
             CsCheck.Check.Sample(Int[1, 512].Select(Int[1, 512]), (width, height) => {
                 Size size = new(16 * width, 16 * height);
-                Assert.Equal(Rectangle.FromLTRB(4 * width, actionInset * height, 12 * width, (16 - actionInset) * height), new RenderRegion.Action().Of(size, frame).ThrowIfFail());
-                Assert.Equal(Rectangle.FromLTRB(2 * width, titleInset * height, 14 * width, (16 - titleInset) * height), new RenderRegion.Title().Of(size, frame).ThrowIfFail());
+                Assert.Equal(Rectangle.FromLTRB(4 * width, actionInset * height, 12 * width, (16 - actionInset) * height), RenderRegion.ActionFrame.Of(size, frame).ThrowIfFail());
+                Assert.Equal(Rectangle.FromLTRB(2 * width, titleInset * height, 14 * width, (16 - titleInset) * height), RenderRegion.TitleFrame.Of(size, frame).ThrowIfFail());
             }, threads: 1);
         }).OnMainThread);
 

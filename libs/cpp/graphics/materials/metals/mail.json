@@ -36,6 +36,7 @@
         },
         "riveted": {
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
+            "synonyms": ["chainmail", "hauberk"],
             "base": "butted",
             "links": [{ "name": "ring", "base": "riveted_ring" }],
             "cell": [0.00605, 0.00478],
@@ -83,6 +84,21 @@
             "answer": [0.0, 0.0]
         },
         "collar": { "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "length": 0.13, "opening": [0.72, 1.0], "hanging": 0.04 },
+        "neck_collar": {
+            "synonyms": ["standard of mail", "mail over a shoulder"],
+            "source": "A piece in front of a neck of 80 mm radius, its hem 50 mm out. Rows run round the neck and close toward the hem, and as many links stand in the last row as in the first, so they spread. Sizes are estimates",
+            "base": "collar",
+            "fields": { "neck": { "stage": "field_ramp", "shape": "radial", "start": [0.03, -0.078, 0.0], "end": [0.23, -0.078, 0.0] }, "round": { "stage": "field_ramp", "shape": "conic", "start": [0.03, -0.078, 0.0], "end": [0.03, -1.0, 0.0] } },
+            "fall": { "field": "neck" },
+            "around": {
+                "field": "round",
+                "knots": [
+                    [0.0, 0.0],
+                    [1.0, 0.65945]
+                ],
+                "blend": "linear"
+            }
+        },
         "lacquered_collar": {
             "source": "Collar of a half mask, 1615 to 1868, the Met 24177, CC0: butted links 6.5 to 7.2 mm wide of round wire 1.05 to 1.2 mm, each through four others, every 7.9 mm along a row. Rows lie 4.6 mm apart at the top and 3.3 mm near the hem",
             "base": "butted",

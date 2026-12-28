@@ -38,7 +38,12 @@ struct Averages {
 
     explicit Averages(const imaging_guided_filter& stated)
         : filter{stated},
-          reduction{stated.reduction != 0U ? stated.reduction : stated.radius >= 16U ? 4U : stated.radius >= 8U ? 2U : 1U},
+          reduction{
+              stated.reduction != 0U ? stated.reduction
+              : stated.radius >= 16U ? 4U
+              : stated.radius >= 8U  ? 2U
+                                     : 1U
+          },
           scalar{stated.scalar != 0U},
           colored{stated.guide.color > 0.0F} {}
 
@@ -91,7 +96,7 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
         const auto fitted = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {rows}, {.down = averages.cells()}, {.down = true, .fitted = true});
         const auto smoothed = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {fitted}, {.across = averages.cells()});
         const auto finished = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {smoothed}, {.down = averages.cells()}, {.down = true});
-        averages.pass(plan, "imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished}, {.across = 1U, .down = 1U});
+        plan.deliver(imaging_guided_role_smoothed, averages.pass(plan, "imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished}, {.across = 1U, .down = 1U}));
         return plan;
     });
 }

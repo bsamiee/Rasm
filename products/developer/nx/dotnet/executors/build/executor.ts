@@ -11,6 +11,9 @@ import { MsbuildAnalyzer } from '#/msbuild-analyzer';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Outcome = Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, ...Struct.Record(['startTime', 'endTime'], Schema.optionalKey(Schema.Finite)) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ project: Schema.String, ...Outcome.fields })));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -100,8 +103,7 @@ const buildExecutor = executor.batch(
                                     );
                                 },
                             });
-                        const execution = yield* runProcess(command, { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR: yield* fs.makeTempDirectoryScoped() }, accepts: Function.constTrue, onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
-                        const { stdout } = execution;
+                        const execution = yield* runProcess(command, { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR: yield* fs.makeTempDirectoryScoped() }, accepts: Function.constTrue, capture: ['stdout'], onLine: (line, from) => (from === 'stderr' ? attribute(line) : Effect.void) });
                         const read = Chunk.toReadonlyArray(yield* Ref.get(rows));
                         const succeeded = execution.hasExitCode(0);
                         const unattributed = read.map(Struct.get('line')).join('\n').trim();
@@ -109,14 +111,9 @@ const buildExecutor = executor.batch(
                         const passed = new Set(group.filter((each) => reported.get(each) ?? (succeeded && single)));
                         const groupMembers = new Set(group);
                         const left = group.filter((each) => !reported.has(each) && !requires(each, (dependency) => groupMembers.has(dependency) && !passed.has(dependency)));
-                        yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
-                        const shared = single ? [] : Array.take([unattributed, left.length > 0 ? stdout : ''].filter(String.isNonEmpty), 1);
-                        return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length)
-                            ? Effect.as(
-                                  Effect.forEach(shared, (text) => Console.error(text)),
-                                  passed,
-                              )
-                            : execution.toError().withOutput({ stderr: unattributed });
+                        yield* Effect.forEach(left, (each) => Deferred.succeed(each.result, Option.some({ success: passed.has(each), terminalOutput: single ? [execution.stdout, unattributed].filter(String.isNonEmpty).join('\n') : '' })), { discard: true });
+                        const shared = !single && left.length > 0 && String.isEmpty(unattributed) ? execution.stdout : unattributed;
+                        return yield* succeeded || (execution.status._tag === 'Exited' && passed.size < group.length) ? Effect.as(!single && String.isNonEmpty(shared) ? Console.error(shared) : Effect.void, passed) : execution.toError().withOutput({ stderr: unattributed });
                     }, Effect.scoped);
                     yield* Stream.unfold(members, (left) => {
                         const waiting = new Set(left);

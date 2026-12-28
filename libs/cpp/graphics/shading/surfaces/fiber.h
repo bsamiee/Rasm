@@ -15,8 +15,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [FIBER_PARAMETERS]
-
 typedef struct SUBJECT(light) metal_fiber {
     float roughness PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light along the fiber: filament silk low, scaled wool high") USUAL(0.15F, 0.6F);
     float spread PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Spread of light around the fiber, a clean cylinder low and a crushed or pithy one high") USUAL(0.2F, 0.7F);
@@ -32,8 +30,6 @@ PRESET metal_fiber metal_fiber_hair = {.roughness = 0.3F, .spread = 0.3F, .ior =
 
 #ifdef __METAL_VERSION__
 namespace shading {
-
-// --- [METAL_RESPONSE]
 
 struct Fiber_response {
     metal::float3x3 frame;
@@ -84,43 +80,27 @@ struct Fiber_response {
 
     template <typename Around>
     [[gnu::always_inline]] auto lit(const Around around) const -> Seen_light {
-        constexpr float widest_step = 1.0F / 24.0F;
         const float nearer = metal::precise::tanh(0.5F * M_PI_F / logistic_width());
         const float front = 0.5F + 0.5F * nearer * nearer;
         const auto sides = [&](const auto found) { return 0.5F * (found(Mirror_lobe::lambertian(normal())) + found(Mirror_lobe::lambertian(-normal()))); };
         const auto ring = [&] { return sides([&](const Mirror_lobe side) { return around.arriving(side); }); };
         const auto sent = [&](const uint order, const float3 sum) { return sum + contribution(front * shares[int(order)], [&] { return around.arriving(blob(order, nearer)); }); };
         const float3 surrounded = fold(Steps<3U>(), contribution(shares * float4(float3(1.0F - front), 1.0F), ring), sent);
-        const auto struck = responding<1U>(outgoing.mirrored, metamerism, Steady{}, [&](const Incidence at) { return evaluate(at.inside, M_SQRT2_F * at.radius).value; });
-        const float3 shone = around.gathered(1.0F / (3.0F * metal::min3(variances[1], turning, widest_step)), struck);
-        const auto excited = [&](const Mirror_lobe side) { return around.received(side, Cosine_response{float3(0.0F)}, glow).glow; };
+        const Light_response struck{outgoing.mirrored, [&](const Incidence at) { return evaluate(at.inside, M_SQRT2_F * at.radius).value; }, metamerism};
+        const float3 shone = around.gathered(1.0F / (3.0F * metal::min3(variances[1], turning, 1.0F / 24.0F)), struck);
+        const auto excited = [&](const Mirror_lobe side) { return around.received(side, cosine_response(float3(0.0F)), glow).glow; };
         return {surrounded + shone + (glow.yield > 0.0F ? (1.0F - shares[0]) * sides(excited) : float3(0.0F)), float3(0.0F)};
     }
 
 private:
     auto logistic_width(const float blur = 0.0F) const -> float { return 2.0F * M_1_PI_F * metal::sqrt(3.0F * (turning + blur)); }
 
-    MEANING("One of its three lobes as a room lights it, about the direction most of its light takes. It holds what leaves within a right angle of that around the fiber, half of it as near as the "
-            "lobe does") auto
-    blob(const uint order, const float nearer) const -> Mirror_lobe {
+    MEANING("One of its three lobes as a room lights it, with half its light as near the middle") auto blob(const uint order, const float nearer) const -> Mirror_lobe {
         constexpr float normal_quartile = 0.6744898F;
-        const float2 turned = bearing(headings[order]).yx;
-        const float2 quartiles(normal_quartile * metal::sqrt(variances[order]), logistic_width() * metal::atanh(0.5F * nearer) * cosines[order]);
-        const float2 widths = metal::min(Mirror_lobe::width_over_quartile * quartiles, 1.0F);
-        const metal::float2x3 spread(widths.x * (frame * float3(cosines[order], sines[order] * turned)), widths.y * (frame * float3(0.0F, turned.y, -turned.x)));
-        const metal::float3x3 surface = basis(frame * float3(-sines[order], cosines[order] * turned));
-        const float2 along = surface[0] * spread;
-        const float2 across = surface[1] * spread;
-        const float2 reach = metal::max(float2(metal::length(along), metal::length(across)), Mirror_lobe::narrowest);
-        return {
-            .axis = surface[2],
-            .normal = surface[2],
-            .along = reach.x,
-            .across = reach.y,
-            .facets = 1.0F,
-            .cosine = 1.0F,
-            .correlation = metal::clamp(metal::dot(along, across) / (reach.x * reach.y), -Mirror_lobe::steepest_moment, Mirror_lobe::steepest_moment),
-        };
+        const float3 axis = frame * float3(-sines[order], cosines[order] * bearing(headings[order]).yx);
+        const float area = normal_quartile * metal::sqrt(variances[order]) * logistic_width() * metal::atanh(0.5F * nearer) * cosines[order];
+        const float width = metal::clamp(Mirror_lobe::width_over_quartile * metal::sqrt(area), Mirror_lobe::narrowest, 1.0F);
+        return {.axis = axis, .normal = axis, .along = width, .across = width};
     }
 
     static auto scaled_bessel(const float4 argument) -> float4 {

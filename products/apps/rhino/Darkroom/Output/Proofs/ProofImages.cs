@@ -41,7 +41,7 @@ internal static class ProofImages {
                     Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(Point.Empty, kept.Camera.Pixels)), place.At, size, place.Scale) })),
                 None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
 
-            IO<Rasm.Skia.Media.ImageSource> Shown(RenderedView kept)
+            IO<ImageSource> Shown(RenderedView kept)
                 => Mapped(print.Output.Proof(kept, stack, print.PaperWidth, layer, difference), size,
                     difference.IsSome ? None : Mapping(print.Output, layer), exposure);
         });
@@ -146,14 +146,14 @@ internal static class ProofImages {
             DisplayMapping.Color => "Files.Proof.Display",
         }).IfNone("Files.Proof.Display"));
 
-    private static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
+    private static IO<ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             let display = mapping.IfNone(() => DisplayMapping.For(opened))
             let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
             from pass in mode.Preview(opened, extent)
             from renderer in MetalRenderer.Default
-            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.Rendered(pass)
+            from pixels in pass is Picture.Image { Source: PixelSource.Frame direct } ? IO.pure(direct.Data) : renderer.Rendered(pass)
             from lease in IO.lift(renderer.Textures.Leased(pixels))
             from source in IO.lift(MetalImages.Backed(lease.Texture, lease, s_srgb))
             select source).Bracket();

@@ -1,8 +1,8 @@
-public import Foundation
+internal import Foundation
 internal import Imaging
 internal import MaterialsLayout
 internal import OrderedCollections
-public import Rendering
+internal import Rendering
 internal import ShadingLayout
 
 // --- [TEXT] ----------------------------------------------------------------------------
@@ -10,6 +10,7 @@ internal import ShadingLayout
 extension SurfaceGraph.Node {
     var definition: String {
         switch category {
+        case _ where category.hasPrefix("Usd"): category
         case "displacement", "normalmap": "ND_\(category)_float"
         case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
         case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
@@ -19,7 +20,7 @@ extension SurfaceGraph.Node {
 }
 
 extension SurfaceGraph {
-    public var text: String {
+    var text: String {
         let ports = [("surfaceshader", surface), ("displacementshader", displacement)].compactMap { name, value in value.map { value in Self.input(name, value) } }
         let stated = statement.isEmpty ? [] : [("statement", statement.json)]
         let kinds = stated.map { name, _ in
@@ -58,105 +59,6 @@ extension SurfaceGraph.Value {
         case .file(let value, let space): [("value", value)] + (space.map { space in [("colorspace", space)] } ?? [])
         case .link(let link): [("nodename", link.node)] + (link.outlet.map { outlet in [("output", outlet)] } ?? [])
         }
-    }
-}
-
-extension String { var identifier: Self { Self(map { letter in letter.isASCII && (letter.isLetter || letter.isNumber) ? letter : "_" }) } }
-
-// --- [READING] -------------------------------------------------------------------------
-
-private struct MaterialXSource {
-    private static let steps = 64
-    private static let parts: Set<String> = ["input", "output", "nodegraph", "nodedef", "typedef", "unitdef", "unittypedef", "attributedef", "look", "property", "propertyset"]
-    private static let meters: [String: Float] = [
-        "nanometer": 1e-9, "micron": 1e-6, "micrometer": 1e-6, "millimeter": 0.001, "centimeter": 0.01, "meter": 1, "kilometer": 1000, "inch": 0.0254, "foot": 0.3048, "yard": 0.9144
-    ]
-
-    private let root: XMLElement
-    private let elements: [String: XMLElement]
-
-    init(_ text: Data) throws(any Error) {
-        let root = try XMLDocument(data: text, options: .nodeLoadExternalEntitiesNever).rootElement() ?? XMLElement(name: "")
-        let nodes = ([root] + root.elements(forName: "nodegraph")).flatMap { scope in (scope.children ?? []).compactMap { child in child as? XMLElement } }
-        (self.root, elements) = (root, Dictionary(nodes.filter { node in node.name != "input" && node.name != "output" }.map { node in (node.path, node) }) { first, _ in first })
-    }
-
-    var surfaces: [SurfaceGraph] {
-        let shown = elements.values.filter { node in !Self.parts.contains(node.name ?? "") }.sorted { one, other in one.path < other.path }
-        let nodes = OrderedDictionary(uniqueKeysWithValues: shown.map { node in (node.path, SurfaceGraph.Node(node.name ?? "", node.text("type") ?? "", inputs(of: node))) })
-        func graph(_ element: XMLElement, _ surface: SurfaceGraph.Value?) -> SurfaceGraph {
-            var graph = SurfaceGraph(element.text("name") ?? element.path, at: element.path, stating: OrderedDictionary(json: element.text("statement")))
-            (graph.nodes, graph.surface, graph.displacement) = (nodes, surface, element.port("displacementshader").flatMap(value))
-            graph.unread = root.elements(forName: "xi:include").compactMap { link in link.text("href") }
-            return graph
-        }
-        let materials = shown.filter { node in node.name == "surfacematerial" }.map { node in graph(node, node.port("surfaceshader").flatMap(value)) }
-        let used = Set(nodes.values.flatMap { node in node.inputs.values.compactMap { value in value.link?.node } })
-        let shaders = shown.filter { node in node.text("type") == "surfaceshader" && !used.contains(node.path) }
-        return materials.isEmpty ? shaders.map { node in graph(node, .link(SurfaceGraph.Link(node: node.path, type: "surfaceshader", outlet: nil))) } : materials
-    }
-
-    // --- [LINKS]
-
-    private func inputs(of node: XMLElement) -> OrderedDictionary<String, SurfaceGraph.Value> {
-        OrderedDictionary(node.elements(forName: "input").compactMap { input in value(input).map { value in (input.text("name") ?? "", value) } }) { first, _ in first }
-    }
-
-    private func value(_ port: XMLElement) -> SurfaceGraph.Value? {
-        let ports = Array(sequence(first: port, next: source).prefix(Self.steps))
-        return (ports.count < Self.steps ? ports.last : nil).flatMap { last in
-            element(last.text("nodename"), beside: last).map { node in .link(SurfaceGraph.Link(node: node.path, type: last.text("type") ?? node.text("type") ?? "", outlet: last.text("output"))) } ?? literal(last)
-        }
-    }
-
-    private func source(of port: XMLElement) -> XMLElement? {
-        let named = element(port.text("nodename"), beside: port)
-        return switch (port.text("interfacename"), port.text("nodegraph")) {
-        case (let name?, _): port.scope?.port(name)
-        case (nil, let name?): elements[name]?.outlet(port.text("output"))
-        case (nil, nil): named?.name == "nodegraph" ? named?.outlet(port.text("output")) : nil
-        }
-    }
-
-    private func element(_ name: String?, beside port: XMLElement) -> XMLElement? { name.flatMap { name in elements[[port.scope?.path ?? "", name].filter { part in !part.isEmpty }.joined(separator: "/")] } }
-
-    private func literal(_ input: XMLElement) -> SurfaceGraph.Value? {
-        let numbers = input.text("value")?.split(separator: ",").compactMap { part in Float(part.trimmingCharacters(in: .whitespaces)) } ?? []
-        let scale = input.text("unit").flatMap { unit in Self.meters[unit] }
-        let lanes = SIMD4<Float>((0..<4).map { lane in lane < numbers.count ? numbers[lane] : lane == 3 ? 1 : 0 })
-        return switch (input.text("type"), numbers.count) {
-        case ("filename", _):
-            input.text("value").map { name in
-                .file(input.ancestors.reversed().compactMap { parent in parent.text("fileprefix") }.joined() + name, colorSpace: ([input] + input.ancestors).lazy.compactMap { held in held.text("colorspace") }.first)
-            }
-        case ("string", _): input.text("value").map(SurfaceGraph.Value.text)
-        case ("boolean", _): input.text("value").map { text in .flag(text == "true") }
-        case ("integer", 1): Int(exactly: numbers[0].rounded()).map(SurfaceGraph.Value.integer)
-        case ("float", 1): scale.map { scale in .length(numbers[0] * scale) } ?? .number(numbers[0])
-        case ("color3", 3), ("color4", 4): .color(SIMD3(lanes.x, lanes.y, lanes.z))
-        case ("vector2", 2): scale.map { scale in .size(SIMD2(lanes.x, lanes.y) * scale) } ?? .pair(SIMD2(lanes.x, lanes.y))
-        case ("vector3", 3): .vector(SIMD3(lanes.x, lanes.y, lanes.z))
-        case ("vector4", 4): .lanes(lanes)
-        case (_, _): nil
-        }
-    }
-}
-
-extension SurfaceGraph {
-    static func surfaces(ofMaterialX text: Data) throws(any Error) -> [Self] { try MaterialXSource(text).surfaces }
-}
-
-extension XMLElement {
-    fileprivate var ancestors: [XMLElement] { Array(sequence(first: self) { held in held.parent as? XMLElement }.dropFirst()) }
-    fileprivate var path: String { ([self] + ancestors).reversed().compactMap { held in held.name == "materialx" ? nil : held.text("name") }.joined(separator: "/") }
-    fileprivate var scope: XMLElement? { ((name == "output" ? parent : parent?.parent) as? XMLElement).flatMap { scope in scope.name == "nodegraph" ? scope : nil } }
-
-    fileprivate func text(_ name: String) -> String? { attribute(forName: name)?.stringValue }
-    fileprivate func port(_ name: String) -> XMLElement? { elements(forName: "input").first { input in input.text("name") == name } }
-
-    fileprivate func outlet(_ name: String?) -> XMLElement? {
-        let outputs = elements(forName: "output")
-        return outputs.first { output in output.text("name") == name } ?? outputs.first
     }
 }
 
@@ -238,7 +140,7 @@ private struct OpenPbrGraph {
         let isTile = isSized && domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
         return isTile
             ? graph.add("\(name)_map", "tiledimage", type, ["file": file, "realworldimagesize": .size(size), "realworldtilesize": .size(size)])
-            : graph.add("\(name)_map", "image", type, ["file": file, "uaddressmode": .text(domain.across.materialX), "vaddressmode": .text(domain.down.materialX)])
+            : graph.add("\(name)_map", "image", type, ["file": file, "uaddressmode": .text(domain.across.names.materialX), "vaddressmode": .text(domain.down.names.materialX)])
     }
 
     private mutating func value(_ name: String) -> SurfaceGraph.Value? {
@@ -339,25 +241,11 @@ private struct OpenPbrGraph {
     }
 }
 
-extension metal_wrap_mode_code {
-    fileprivate var materialX: String {
-        switch self {
-        case .periodic: "periodic"
-        case .clamp: "clamp"
-        case .mirror: "mirror"
-        case .transparentBlack: "constant"
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
-    @concurrent public func materialX(named stem: String) async throws(RenderingError) -> SurfaceGraph { try await openPbr(named: stem, from: try await findings()).graph }
-
-    @concurrent public func writeMaterialX(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
-        let found = try await findings()
-        let (graph, pictures, lower) = try await openPbr(named: url.deletingPathExtension().lastPathComponent, from: found)
+    func writeMaterialX(to url: URL, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {
+        let (graph, pictures, lower) = try await openPbr(named: url.stem, from: found)
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
             try await write(pictures, to: staging, within: found.measure, progress: progress, lower)
             try RenderingError.bridging(as: RenderingError.unwritten) { try Data(graph.text.utf8).write(to: staging.appending(component: url.lastPathComponent)) }
@@ -378,7 +266,7 @@ extension MaterialBake {
             let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
             let least = file.lanes.count > 1 && bounds.least.min() >= 0 ? 0 : bounds.least.x
             let range = file.isColor ? 0...max(1, peak) : found.limits(of: file.lanes[0], isColor: false) ?? least...max(least, peak)
-            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: found.channels[file.lanes[0].stored]?.unit == parameter_unit_meter))
+            return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].stored]?.unit == parameter_unit_meter))
         }
         let written = OpenPbrGraph(
             OrderedDictionary(uniqueKeysWithValues: maps), over: domain, named: stem, isSplit: isSplit, isSized: isSized, stating: found.statement(for: library.deliveries["open_pbr"], over: domain))

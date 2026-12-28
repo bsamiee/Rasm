@@ -9,8 +9,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
-#else
-#include "graphics/shading/fields/pictures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -58,12 +56,7 @@ typedef struct SUBJECT(form) simulation_body {
     float warming PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly matter beside it takes that temperature. 0 for a body that gives no heat") USUAL(0.0F, 50.0F);
 } simulation_body;
 
-typedef struct SUBJECT(form) simulation_standing {
-    simulation_domain domain;
-    uint32_t bodies PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies bound beside the record");
-    float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time fields are read at");
-    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time over which they are averaged");
-} simulation_standing;
+ROWS(simulation_body);
 
 static_assert(sizeof(simulation_domain) == 48U && alignof(simulation_domain) == 4U);
 static_assert(__builtin_offsetof(simulation_domain, size) == 12U && __builtin_offsetof(simulation_domain, lower) == 24U && __builtin_offsetof(simulation_domain, upper) == 36U);
@@ -72,7 +65,6 @@ static_assert(sizeof(simulation_shape) == 56U && alignof(simulation_shape) == 4U
 static_assert(__builtin_offsetof(simulation_shape, center) == 16U && __builtin_offsetof(simulation_shape, turn) == 40U);
 
 static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U && __builtin_offsetof(simulation_body, openness) == 80U);
-static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
 
 #ifdef __METAL_VERSION__
 
@@ -123,6 +115,12 @@ struct Grid {
     auto wrapped(const int3 cell) const -> int3 { return metal::select(cell, cell - cells * int3(metal::floor((float3(cell) + 0.5F) / float3(cells))), joined); }
 
     auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
+
+    template <typename Value, typename Read>
+    auto beside(const int3 cell, const int3 step, const Value otherwise, const Read read) const -> Value {
+        const int3 next = around(cell + step);
+        return holds(next) ? read(next) : otherwise;
+    }
 
     auto point(const float3 place) const -> float3 { return metal::fma(place, spacing, origin); }
 
@@ -265,9 +263,6 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Counts of cells nearest to a stated side that a grid can halve again and again. An axis shorter than one cell takes one") void simulation_domain_cells_read(
     const simulation_domain* domain, float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a cell"), uint32_t* cells MEANING("Takes the count along each of the three axes"));
-
-[[gnu::nothrow]] MEANING("Volume of so many cells over the box, as one lane of numbers. Its texture, slot, unit and time are left to its reader") field_picture simulation_domain_field(
-    const simulation_domain* domain, const uint32_t* cells MEANING("Cells along each of the three axes"));
 
 #pragma clang assume_nonnull end
 

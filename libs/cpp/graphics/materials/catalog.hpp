@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -168,8 +169,7 @@ struct Listed {
     std::vector<const Definition*> stages;
 };
 
-class Catalog {
-public:
+struct Catalog {
     std::deque<Definition> records{};
     std::vector<material_stage> stages{};
     std::vector<material_channel> channels{};
@@ -177,6 +177,13 @@ public:
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
     std::set<std::string, std::less<>> lists{};
+    std::deque<glz::generic> documents{};
+    std::deque<std::string> texts{};
+    std::deque<std::vector<const char*>> synonyms{};
+    std::map<std::string_view, const Definition*> index{};
+    std::optional<std::string> channel_rows{};
+    mutable std::mutex guard{};
+    mutable std::set<std::string, std::less<>> places{};
 
     auto read(const material_shaders& source) -> std::expected<Listed, scheduling::Failure>;
 
@@ -192,16 +199,7 @@ public:
 
     auto name(std::uint32_t property) const -> std::string;
 
-    auto kept(std::string text) const -> const char*;
-
-private:
-    std::deque<glz::generic> documents_{};
-    std::deque<std::string> texts_{};
-    std::deque<std::vector<const char*>> synonyms_{};
-    std::map<std::string_view, const Definition*> index_{};
-    std::optional<std::string> channel_rows_{};
-    mutable std::mutex guard_{};
-    mutable std::set<std::string, std::less<>> places_{};
+    auto kept(std::string text) const [[clang::lifetimebound]] -> const std::string&;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -264,6 +262,10 @@ constexpr auto with_scalar(parameter_scalar scalar, Visit visit) {
 #undef PARAMETER_VISIT
     }
     __builtin_verbose_trap("parameter_scalar", "the scalar is no enumerator");
+}
+
+inline auto stored(parameter_scalar scalar, double value) -> double {
+    return with_scalar(scalar, [&]<typename Number> { return std::integral<Number> ? value : static_cast<double>(static_cast<Number>(value)); });
 }
 
 template <typename Value>

@@ -55,11 +55,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     const auto scalar = case_of<parameter_scalar>(member(row, "scalar") ? text_in(row, "scalar") : std::string_view{"float32"});
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
     const auto build = [&] {
-        const bool real = *scalar == parameter_scalar_float32;
-        const auto bound = [&](std::string_view key, double absent) {
-            const auto held = number_in(row, key, absent);
-            return real ? double{static_cast<float>(held)} : held;
-        };
+        const auto bound = [&](std::string_view key, double absent) { return stored(*scalar, number_in(row, key, absent)); };
         const auto least = bound("least", -endless);
         const auto most = bound("most", endless);
         const auto cases = rows_in(row, "cases") | std::views::transform([&](const glz::generic& choice) {
@@ -112,7 +108,7 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         .stated = &row,
     };
     const auto keep = [&](const glz::generic& parameter) { return parameter_of(made, parameter).transform([&](const material_parameter& held) { made.parameters.push_back(held); }); };
-    const auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
+    auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
         return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == "field_picture_slot";
     });
     return made.name.empty() ? failure(Cause::invalid, "a listed record needs a name")
@@ -314,7 +310,7 @@ auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Fail
 auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
     glz::generic parsed{};
     const auto fault = listing.empty() ? glz::error_ctx{} : glz::read<glz::opts{.null_terminated = false}>(parsed, listing);
-    const auto& document = documents_.emplace_back(std::move(parsed));
+    const auto& document = documents.emplace_back(std::move(parsed));
     Listed found{.digest = std::string{text_in(document, "digest")}};
     const auto remember = [&](const glz::generic& row) -> std::expected<void, Failure> {
         const auto known = record(text_in(row, "name"));
@@ -322,7 +318,7 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
         const auto keep = [&] {
             return definition_of(row).transform([&](Definition made) {
                 const auto& held = records.emplace_back(std::move(made));
-                index_.emplace(held.name, &held);
+                index.emplace(held.name, &held);
                 laid(held);
             });
         };
@@ -339,11 +335,11 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
     const auto describe_channels = [&] -> std::expected<void, Failure> {
         const auto rows = member(document, "channels").transform(written).value_or(std::string{});
         const auto keep = [&](const std::string& stated) {
-            channel_rows_ = stated;
-            channels.assign_range(rows_in(document, "channels") | std::views::transform([&](const glz::generic& row) { return channel_of(texts_, row); }));
+            channel_rows = stated;
+            channels.assign_range(rows_in(document, "channels") | std::views::transform([&](const glz::generic& row) { return channel_of(texts, row); }));
         };
-        std::ranges::for_each(data::outcomes::borrowed(rows.empty() || channel_rows_ ? nullptr : &rows), keep);
-        return rows.empty() || rows == *channel_rows_ ? std::expected<void, Failure>{} : failure(Cause::unsupported, "two listings describe different surface properties");
+        std::ranges::for_each(data::outcomes::borrowed(rows.empty() || channel_rows ? nullptr : &rows), keep);
+        return rows.empty() || rows == *channel_rows ? std::expected<void, Failure>{} : failure(Cause::unsupported, "two listings describe different surface properties");
     };
     const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
     std::ranges::for_each(shipped, [&](const auto& held) { std::ranges::for_each(held, [&](const auto& row) { chains.insert_or_assign(row.first, row.second); }); });
@@ -392,20 +388,20 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         return held.kind == material_parameter_kind_entry && held.part != nullptr;
     }) | std::views::transform(list_of));
     return each(records, link).and_then([&] { return each(records, shape); }).transform([&] {
-        const auto kept_text = [&](const glz::generic& row, std::string_view key) { return texts_.emplace_back(text_in(row, key)).c_str(); };
-        const auto synonyms = [&](const glz::generic& row) {
-            return std::span<const char* const>{synonyms_.emplace_back(rows_in(row, "synonyms") | std::views::transform([&](const glz::generic& word) {
+        const auto kept_text = [&](const glz::generic& row, std::string_view key) { return texts.emplace_back(text_in(row, key)).c_str(); };
+        const auto words_of = [&](const glz::generic& row) {
+            return std::span<const char* const>{synonyms.emplace_back(rows_in(row, "synonyms") | std::views::transform([&](const glz::generic& word) {
                 const auto* const held = word.get_if<std::string>();
-                return texts_.emplace_back(held != nullptr ? *held : std::string{}).c_str();
+                return texts.emplace_back(held != nullptr ? *held : std::string{}).c_str();
             }) | std::ranges::to<std::vector<const char*>>())};
         };
         stages.assign_range(records | std::views::transform([&](Definition& held) {
             const auto& stated = *std::exchange(held.stated, nullptr);
-            const auto words = synonyms(stated);
+            const auto words = words_of(stated);
             held.presets.assign_range(std::views::zip(held.looks, rows_in(stated, "presets")) | std::views::transform([&](const auto& pair) {
                 const auto& [look, row] = pair;
                 const auto& graph = look.graph.graph;
-                const auto called = synonyms(row);
+                const auto called = words_of(row);
                 return material_preset{
                     .name = look.name.c_str(),
                     .title = kept_text(row, "title"),
@@ -438,12 +434,12 @@ auto Catalog::describe() -> std::expected<void, Failure> {
             };
         }) | std::ranges::to<std::vector>());
         histories.assign_range(chains | std::views::transform([&](const auto& row) {
-            const auto words = synonyms(row.second);
-            const auto& source = texts_.emplace_back(text_in(row.second, "source"));
+            const auto words = words_of(row.second);
+            const auto& source = texts.emplace_back(text_in(row.second, "source"));
             return material_chain{
                 .name = row.first.c_str(),
                 .title = kept_text(row.second, "title"),
-                .text = texts_.emplace_back(std::format("{{ \"formed\": [{{ \"chain\": \"{}\" }}] }}\n", row.first)).c_str(),
+                .text = texts.emplace_back(std::format("{{ \"formed\": [{{ \"chain\": \"{}\" }}] }}\n", row.first)).c_str(),
                 .family = kept_text(row.second, "family"),
                 .subject = kept_text(row.second, "subject"),
                 .source = text_or_none(source),
@@ -453,13 +449,13 @@ auto Catalog::describe() -> std::expected<void, Failure> {
                 .width = static_cast<float>(number_in(row.second, "width")),
             };
         }) | std::ranges::to<std::vector>());
-        documents_.clear();
-        channel_rows_.reset();
+        documents.clear();
+        channel_rows.reset();
     });
 }
 
 auto Catalog::record(std::string_view name) const -> std::optional<const Definition&> {
-    return find(index_, name).transform([](const auto& held) static -> const Definition& { return *held; });
+    return find(index, name).transform([](const auto& held) static -> const Definition& { return *held; });
 }
 
 auto Catalog::channel(std::uint32_t property) const -> std::optional<const material_channel&> { return find(channels, static_cast<material_property>(property), &material_channel::property); }
@@ -470,9 +466,9 @@ auto Catalog::name(std::uint32_t property) const -> std::string {
     return channel(property).transform([](const material_channel& held) static { return std::string{held.name}; }).value_or(std::format("property {}", property));
 }
 
-auto Catalog::kept(std::string text) const -> const char* {
-    const std::scoped_lock held{guard_};
-    return places_.insert(std::move(text)).first->c_str();
+auto Catalog::kept(std::string text) const -> const std::string& {
+    const std::scoped_lock held{guard};
+    return *places.insert(std::move(text)).first;
 }
 
 }

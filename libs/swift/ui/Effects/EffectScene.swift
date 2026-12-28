@@ -1,34 +1,35 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EffectScene: Sendable {
-    public enum Eye: Sendable {
-        case camera(Camera)
-        case photograph(BackgroundCamera = BackgroundCamera(), height: Float = 1.6)
+@DefaultedCodable @MemberwiseInit(.public) public struct EffectScene: Sendable {
+    @TaggedCodable(tag: "kind") public enum Eye: Sendable {
+        case camera(_ camera: Camera)
+        case photograph(_ camera: BackgroundCamera = BackgroundCamera(), height: Float = 1.6)
         case panorama(height: Float = 1.6)
     }
 
-    @MemberwiseInit(.public) public struct Whole: Sendable {
-        public var light: any MTLTexture
-        public var depth: (any MTLTexture)? = nil
+    @DefaultedCodable @MemberwiseInit(.public) public struct Whole: Sendable {
+        public var light: FieldPicture
+        public var depth: FieldPicture? = nil
         public var part: CGRect
     }
 
-    @MemberwiseInit(.public) public struct Surroundings: Sendable {
-        public var radiance: any MTLTexture
+    @DefaultedCodable @MemberwiseInit(.public) public struct Surroundings: Sendable {
+        public var radiance: FieldPicture
         public var turn: metal_packed_quaternion = .zero
         public var gain: SIMD3<Float> = .one
     }
 
     public var eye: Eye = .photograph()
-    public var depth: (any MTLTexture)? = nil
+    public var depth: FieldPicture? = nil
     public var whole: Whole? = nil
     public var surroundings: Surroundings? = nil
 }
@@ -48,6 +49,16 @@ extension EffectScene {
             let seen = shading_camera_part(view, SIMD4(lowHalf: SIMD2<Float>(corner), highHalf: SIMD2<Float>(size)), UInt32(picture.width), UInt32(picture.height))
             return (seen, view)
         }
+    }
+
+    internal func pictures(
+        over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> (depth: (any MTLTexture)?, whole: (any MTLTexture)?, wholeDepth: (any MTLTexture)?, surroundings: (any MTLTexture)?) {
+        (
+            depth: try graph.texture(laying: depth?.holding(.data), over: textures, in: frame),
+            whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame), into: &graph),
+            wholeDepth: try graph.texture(of: whole?.depth?.holding(.data), over: textures, in: frame), surroundings: try graph.texture(of: surroundings?.radiance, over: textures, in: frame)
+        )
     }
 
     internal var environment: metal_environment {
@@ -77,7 +88,7 @@ extension EffectScene.Eye {
 extension EffectTextures {
     internal func leveled(_ picture: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         switch picture {
-        case let flat? where flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try session.pyramid(of: flat, into: &graph)
+        case let flat? where flat.textureType == .type2D && flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try session.pyramid(of: flat, into: &graph)
         default: picture
         }
     }

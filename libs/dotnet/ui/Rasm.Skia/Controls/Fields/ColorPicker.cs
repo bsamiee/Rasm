@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
@@ -123,8 +124,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
     public GamutMap GamutMapping { get; init; } = GamutMap.OklchChromaReduction;
 
     public static View Patch(Unicolour color)
@@ -217,8 +216,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         }) with { Key = new Key.Named(nameof(Plane)).Under(Value.Key) }) {
             Kind = kind,
             Behind = [Patched(ground)],
-            Fine = Fine,
-            Snaps = Snaps,
             Detents = Some<Seq<Vector2>>(kind == ControlKind.Sphere ? [Vector2.Zero] : []),
             SpokenValue = Value.Value.Map(held => ColorText.Written(held, model.Space)),
         };
@@ -231,11 +228,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     private Pad<UnitPoint> Wheel(Unicolour color) {
         ColourSpace active = ActiveSpace(color);
-        ColourSpace space = active switch {
-            ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv => active,
-            _ => ColourSpace.Hsb,
-        };
-        ColorChannels model = new(space, color);
+        ColorChannels model = new(active is not ColourSpace.Hwb && color.GetRepresentation(active).Triplet.HueIndex is not null ? active : ColourSpace.Hsb, color);
         (double, double, double) coord = model.Read(color);
         Unicolour neutral = model.Make(ColorChannels.With(coord, 1, 0d), 1d);
         return Plane(model, ControlKind.Sphere, (model.Hue, 1, false), [
@@ -264,19 +257,15 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Key = new Key.Named(key).Under(Value.Key),
             Name = name,
         }) {
-            Fine = Fine,
-            Snaps = Snaps,
             Behind = [Patched(ground)],
             Style = ElementStyle.None with { Rules = s_channel },
         };
 
     private ColourSpace ActiveSpace(Unicolour color)
-        => Space switch {
-            ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255
-                when !color.IsInRgbGamut => ColourSpace.Oklch,
-            ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255 or ColourSpace.RgbLinear
-                or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv or ColourSpace.Oklab or ColourSpace.Lab => Space,
-            _ => color.IsInRgbGamut ? ColourSpace.Hsb : ColourSpace.Oklch,
+        => (Space, color.IsInRgbGamut) switch {
+            (ColourSpace.RgbLinear or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv or ColourSpace.Oklab or ColourSpace.Lab, _)
+                or (ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255, true) => Space,
+            (_, var held) => held ? ColourSpace.Hsb : ColourSpace.Oklch,
         };
 
     internal static Unicolour In(Unicolour color, Configuration gamut)
@@ -292,11 +281,40 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ColorText {
+    [Description("What one number of a color function counts: its whole at 100%, the least and most it takes, or an angle")]
+    private sealed record Channel(double Whole, double Low = double.NegativeInfinity, double High = double.PositiveInfinity) {
+        internal bool Turns { get; init; }
+    }
+
+    private sealed record ColorFunction(ColourSpace Space, params Seq<Channel> Channels) {
+        internal Configuration Gamut { get; init; } = Configuration.Default;
+    }
+
+    private static readonly Channel s_hue = new(1d) { Turns = true };
+    private static readonly Channel s_unit = new(1d, 0d, 1d);
+    private static readonly Channel s_hundred = new(100d, 0d, 100d);
+    private static readonly Channel s_byte = new(byte.MaxValue, 0d, byte.MaxValue);
+    private static readonly Channel s_free = new(1d);
     private static readonly Configuration s_d50 = new(xyzConfig: XyzConfiguration.D50);
-    private static readonly Configuration s_p3 = new(RgbConfiguration.DisplayP3);
-    private static readonly Configuration s_a98 = new(RgbConfiguration.A98);
-    private static readonly Configuration s_proPhoto = new(RgbConfiguration.ProPhoto);
-    private static readonly Configuration s_rec2020 = new(RgbConfiguration.Rec2020);
+    private static readonly ColorFunction s_srgb = new(ColourSpace.Rgb, s_free, s_free, s_free);
+    private static readonly ColorFunction s_xyz = new(ColourSpace.Xyz, s_free, s_free, s_free);
+    private static readonly ColorFunction s_rgb = new(ColourSpace.Rgb255, s_byte, s_byte, s_byte);
+    private static readonly ColorFunction s_hsl = new(ColourSpace.Hsl, s_hue, s_unit, s_unit);
+    private static readonly ColorFunction s_hsb = new(ColourSpace.Hsb, s_hue, s_unit, s_unit);
+
+    private static readonly HashMap<string, ColorFunction> s_functions = HashMap(
+        ("RGB", s_rgb), ("RGBA", s_rgb), ("HSL", s_hsl), ("HSLA", s_hsl), ("HSB", s_hsb), ("HSV", s_hsb),
+        ("HWB", new ColorFunction(ColourSpace.Hwb, s_hue, s_unit, s_unit)),
+        ("OKLAB", new ColorFunction(ColourSpace.Oklab, s_unit, new Channel(ColorChannels.OklabAxis), new Channel(ColorChannels.OklabAxis))),
+        ("OKLCH", new ColorFunction(ColourSpace.Oklch, s_unit, new Channel(ColorChannels.OklabAxis, 0d), s_hue)),
+        ("LAB", new ColorFunction(ColourSpace.Lab, s_hundred, new Channel(ColorChannels.LabAxis), new Channel(ColorChannels.LabAxis)) { Gamut = s_d50 }),
+        ("LCH", new ColorFunction(ColourSpace.Lchab, s_hundred, new Channel(ColorChannels.LchChroma, 0d), s_hue) { Gamut = s_d50 }));
+
+    private static readonly HashMap<string, ColorFunction> s_profiles = HashMap(
+        ("SRGB", s_srgb), ("SRGB-LINEAR", new ColorFunction(ColourSpace.RgbLinear, s_free, s_free, s_free)),
+        ("DISPLAY-P3", s_srgb with { Gamut = new Configuration(RgbConfiguration.DisplayP3) }), ("A98-RGB", s_srgb with { Gamut = new Configuration(RgbConfiguration.A98) }),
+        ("PROPHOTO-RGB", s_srgb with { Gamut = new Configuration(RgbConfiguration.ProPhoto) }), ("REC2020", s_srgb with { Gamut = new Configuration(RgbConfiguration.Rec2020) }),
+        ("XYZ", s_xyz), ("XYZ-D65", s_xyz), ("XYZ-D50", s_xyz with { Gamut = s_d50 }));
 
     internal static string Written(Unicolour color, ColourSpace space) {
         (ColourSpace syntax, string name) = space switch {
@@ -350,80 +368,39 @@ internal static class ColorText {
 
     private static Option<Unicolour> Function(string name, string body, CultureInfo culture) {
         return body.Split('/').Select(static side => side.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToArray() switch {
-            [var coordinates] => Modern(coordinates, "1") || Legacy(body.Split(',', StringSplitOptions.TrimEntries)),
-            [var coordinates, [var opacity]] => Modern(coordinates, opacity),
+            [var numbers] => Made([.. numbers, "1"]) || (body.Split(',', StringSplitOptions.TrimEntries) switch {
+                [_, _, _] and var opaque => Made([.. opaque, "1"]),
+                [_, _, _, _] and var faded => Made(faded),
+                _ => None,
+            }),
+            [var numbers, [var opacity]] => Made([.. numbers, opacity]),
             _ => None,
         };
 
-        Option<Unicolour> Modern(string[] coordinates, string opacity)
-            => (name, coordinates) switch {
-                ("COLOR", [var profile, var x, var y, var z]) => Profile(profile).Bind(syntax => Channels(syntax, x, y, z, opacity)),
-                (_, [var x, var y, var z]) => Syntax(name).Bind(syntax => Channels(syntax, x, y, z, opacity)),
+        Option<Unicolour> Made(string[] tokens)
+            => (name, tokens) switch {
+                ("COLOR", [var profile, var x, var y, var z, var opacity]) => s_profiles.Find(profile.ToUpperInvariant()).Bind(function => Colored(function, x, y, z, opacity)),
+                (_, [var x, var y, var z, var opacity]) => s_functions.Find(name).Bind(function => Colored(function, x, y, z, opacity)),
                 _ => None,
             };
 
-        Option<Unicolour> Legacy(string[] coordinates)
-            => coordinates switch {
-                [var x, var y, var z] => Modern([x, y, z], "1"),
-                [var x, var y, var z, var opacity] => Syntax(name).Bind(syntax => Channels(syntax, x, y, z, opacity)),
-                _ => None,
+        Option<Unicolour> Colored(ColorFunction function, string x, string y, string z, string alpha)
+            => from first in Read(function.Channels[0], x)
+               from second in Read(function.Channels[1], y)
+               from third in Read(function.Channels[2], z)
+               from opacity in Read(s_unit, alpha)
+               select new Unicolour(function.Gamut, function.Space, first, second, third, opacity);
+
+        Option<double> Read(Channel channel, string token)
+            => (channel.Turns, token.ToUpperInvariant()) switch {
+                (true, [.. var amount, 'T', 'U', 'R', 'N']) => Number(amount).Map(static value => value * ColorChannels.Turn),
+                (true, [.. var amount, 'G', 'R', 'A', 'D']) => Number(amount).Map(static value => value * (ColorChannels.Turn / 400d)),
+                (true, [.. var amount, 'R', 'A', 'D']) => Number(amount).Map(double.RadiansToDegrees),
+                (true, [.. var amount, 'D', 'E', 'G']) => Number(amount),
+                (true, _) => Number(token),
+                (false, [.. var amount, '%']) => Number(amount).Map(value => double.Clamp(value * (channel.Whole / 100d), channel.Low, channel.High)),
+                (false, _) => Number(token).Map(value => double.Clamp(value, channel.Low, channel.High)),
             };
-
-        Option<Unicolour> Channels((ColourSpace Space, Configuration Gamut) syntax, string x, string y, string z, string alpha)
-            => from first in ReadAxis(syntax.Space, x, 0).Filter(double.IsFinite)
-               from second in ReadAxis(syntax.Space, y, 1).Filter(double.IsFinite)
-               from third in ReadAxis(syntax.Space, z, 2).Filter(double.IsFinite)
-               from opacity in Ratio(alpha, 1d)
-               select new Unicolour(syntax.Gamut, syntax.Space, first, second, third, double.Clamp(opacity, 0d, 1d));
-
-        static Option<(ColourSpace, Configuration)> Profile(string profile) => profile.ToUpperInvariant() switch {
-            "SRGB" => (ColourSpace.Rgb, Configuration.Default),
-            "SRGB-LINEAR" => (ColourSpace.RgbLinear, Configuration.Default),
-            "DISPLAY-P3" => (ColourSpace.Rgb, s_p3),
-            "A98-RGB" => (ColourSpace.Rgb, s_a98),
-            "PROPHOTO-RGB" => (ColourSpace.Rgb, s_proPhoto),
-            "REC2020" => (ColourSpace.Rgb, s_rec2020),
-            "XYZ" or "XYZ-D65" => (ColourSpace.Xyz, Configuration.Default),
-            "XYZ-D50" => (ColourSpace.Xyz, s_d50),
-            _ => None,
-        };
-
-        static Option<(ColourSpace, Configuration)> Syntax(string function) => function switch {
-            "RGB" or "RGBA" => (ColourSpace.Rgb255, Configuration.Default),
-            "HSL" or "HSLA" => (ColourSpace.Hsl, Configuration.Default),
-            "HSB" or "HSV" => (ColourSpace.Hsb, Configuration.Default),
-            "HWB" => (ColourSpace.Hwb, Configuration.Default),
-            "OKLAB" => (ColourSpace.Oklab, Configuration.Default),
-            "OKLCH" => (ColourSpace.Oklch, Configuration.Default),
-            "LAB" => (ColourSpace.Lab, s_d50),
-            "LCH" => (ColourSpace.Lchab, s_d50),
-            _ => None,
-        };
-
-        Option<double> ReadAxis(ColourSpace space, string token, int index)
-            => (space, index) switch {
-                (ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Hwb, 0) or (ColourSpace.Oklch or ColourSpace.Lchab, 2) => Angle(token),
-                (ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Hwb, _) => Ratio(token, 1d).Map(static value => double.Clamp(value, 0d, 1d)),
-                (ColourSpace.Rgb255, _) => Ratio(token, byte.MaxValue).Map(static value => double.Clamp(value, 0d, byte.MaxValue)),
-                (ColourSpace.Oklch or ColourSpace.Oklab, 0) => Ratio(token, 1d).Map(static value => double.Clamp(value, 0d, 1d)),
-                (ColourSpace.Lchab or ColourSpace.Lab, 0) => Ratio(token, 100d).Map(static value => double.Clamp(value, 0d, 100d)),
-                (ColourSpace.Oklch, _) => Ratio(token, ColorChannels.OklabAxis).Map(static value => double.Max(0d, value)),
-                (ColourSpace.Lchab, _) => Ratio(token, ColorChannels.LchChroma).Map(static value => double.Max(0d, value)),
-                (ColourSpace.Lab, _) => Ratio(token, ColorChannels.LabAxis),
-                (ColourSpace.Rgb or ColourSpace.RgbLinear or ColourSpace.Xyz, _) => Ratio(token, 1d),
-                _ => Ratio(token, ColorChannels.OklabAxis),
-            };
-
-        Option<double> Ratio(string token, double basis)
-            => token.EndsWith('%') ? Number(token[..^1]).Map(value => value * (basis / 100d)) : Number(token);
-
-        Option<double> Angle(string token) => token.ToUpperInvariant() switch {
-            [.. var amount, 'T', 'U', 'R', 'N'] => Number(amount).Map(static value => value * ColorChannels.Turn),
-            [.. var amount, 'G', 'R', 'A', 'D'] => Number(amount).Map(static value => value * (ColorChannels.Turn / 400d)),
-            [.. var amount, 'R', 'A', 'D'] => Number(amount).Map(double.RadiansToDegrees),
-            [.. var amount, 'D', 'E', 'G'] => Number(amount),
-            _ => Number(token),
-        };
 
         Option<double> Number(string token)
             => string.Equals(token, "none", StringComparison.OrdinalIgnoreCase) ? Some(0d)

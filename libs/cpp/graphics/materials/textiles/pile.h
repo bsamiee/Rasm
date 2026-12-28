@@ -304,7 +304,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             const Tuft_canopy canopy = with<&Tuft_canopy::layers>(dense, dense.layers * safe_div(grown, reached));
             const float slope = metal::length(canopy.lean);
             const float2 way = safe_normalize(canopy.lean);
-            const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder + FLT_MIN);
+            const float coherence = (1.0F - growth.looped) * slope * metal::rsqrt(slope * slope + 2.0F * trod.disorder * trod.disorder + growth.disorder * growth.disorder * canopy.mingled + FLT_MIN);
             const material_fiber loose = with<&material_fiber::disorder>(yarn.fiber, metal::length(float2(yarn.fiber.disorder, 1.0F - coherence)));
             const Cloth_sample shown = canopy.descended(Cloth_sample{}, [&](const Cloth_sample sum, const float share, const float level) -> Cloth_sample {
                 const Cloth_sample plain = with<&Cloth_sample::color, &Cloth_sample::height>(Cloth_sample{}, color, level);

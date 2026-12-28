@@ -38,12 +38,15 @@ struct Hit {
     std::optional<ON_3dPoint> contact_world{};
     std::optional<ON_Xform> pictured{};
 
-    auto rank() const noexcept { return std::tuple{background, passive, priority, distance, depth, identity}; }
+    auto precedes(const Hit& other) const noexcept -> bool {
+        constexpr auto rank = [](const Hit& hit) static { return std::tuple{hit.background, hit.passive, hit.priority, hit.distance, hit.depth, hit.identity}; };
+        return rank(*this) < rank(other);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || right->rank() < left->rank()) ? right : left; };
+inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || right->precedes(*left)) ? right : left; };
 
 auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
     auto candidates = std::views::transform(std::forward<decltype(elements)>(elements), std::move(sample));

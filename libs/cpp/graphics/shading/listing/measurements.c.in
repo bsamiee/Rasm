@@ -1,51 +1,32 @@
 #include <math.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "graphics/shading/fields/paths.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct Measured {
-    double value;
-    const char* scalar;
-    const char* truth;
-    const char* path;
-    const char* place;
-    bool single;
-} Measured;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define NUMBER(number) {.value = (double)(number)}
-#define FLOAT(number) {.value = (float)(number), .single = true}
-#define LANE(type, place, lane) {.value = (double)((const type*)&(place))[lane], .single = _Generic((type)0, float: true, default: false)}
-#define TRUTH(holds) {.truth = (holds) ? "true" : "false"}
-#define PATH(text, told, stops) {.path = (text), .place = (told), .value = (stops)}
-#define SCALAR_TYPE(type) {.value = sizeof(type) * 8, .scalar = _Generic((type)0, _Float16: "float", float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint")}
+#define NUMBER(number) stated((double)(number));
+#define LANE(type, place, lane) stated(((const type*)&(place))[lane]);
+#define TRUTH(holds) puts((holds) ? "true" : "false");
+#define SCALAR_TYPE(type) \
+    printf("\"%s%zu\"\n", _Generic((type)0, _Float16: "float", float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint"), 8 * sizeof(type));
+#define PATH(text, place, stops) refused |= unread(text, place) && (stops);
 
-static int precision(const float number, const int digits) {
-    char text[32];
-    snprintf(text, sizeof(text), "%.*g", digits, (double)number);
-    return digits == 9 || strtof(text, nullptr) == number ? digits : precision(number, digits + 1);
-}
+static void stated(const double number) { isfinite(number) ? printf("%.17g\n", number) : puts("null"); }
 
 static bool unread(const char* const path, const char* const place) {
-    const field_path_reading reading = field_path_read(path, strlen(path), nullptr, 0U);
+    const field_path_reading reading = field_path_read((const uint8_t*)path, strlen(path), nullptr, 0U);
     const uint32_t count = reading.stopped > 0U ? 0U : reading.count;
     field_waypoint* const rows = calloc(count + 1U, sizeof(field_waypoint));
-    field_path_read(path, strlen(path), rows, count);
+    field_path_read((const uint8_t*)path, strlen(path), rows, count);
     printf("[");
     for (uint32_t index = 0U; index < count; ++index) {
         const field_waypoint row = rows[index];
-        const float x = row.position.x;
-        const float y = row.position.y;
-        printf("%s{\"values\":{\"position\":[%.*g,%.*g,0],\"facing\":[0,0,1],\"pressure\":[1],\"from\":[%u],\"smoothness\":[%g]}}", index > 0U ? "," : "", precision(x, 1), x, precision(y, 1), y, row.from, row.smoothness);
+        printf("%s{\"values\":{\"position\":[%.17g,%.17g,0],\"facing\":[0,0,1],\"pressure\":[1],\"from\":[%u],\"smoothness\":[%g]}}", index > 0U ? "," : "", row.position.x, row.position.y, row.from, row.smoothness);
     }
-    printf("]\n");
+    puts("]");
     free(rows);
     return reading.stopped > 0U && fprintf(stderr, "%s is no SVG path data from letter %u on: %s\n", place, reading.stopped, path + reading.stopped - 1U) > 0;
 }
@@ -53,19 +34,8 @@ static bool unread(const char* const path, const char* const place) {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 int main(void) {
+    bool refused = false;
 @STATE@
-    const Measured measurements[] = {
 @MEASUREMENTS@
-    };
-    int status = 0;
-    for (size_t index = 0; index < sizeof(measurements) / sizeof(measurements[0]); ++index) {
-        const Measured held = measurements[index];
-        held.path != nullptr     ? (status |= unread(held.path, held.place) && held.value > 0)
-        : held.truth != nullptr  ? printf("%s\n", held.truth)
-        : !isfinite(held.value)  ? printf("null\n")
-        : held.scalar != nullptr ? printf("\"%s%.0f\"\n", held.scalar, held.value)
-        : held.single            ? printf("%.*g\n", precision((float)held.value, 1), held.value)
-                                 : printf("%.17g\n", held.value);
-    }
-    return status;
+    return refused;
 }

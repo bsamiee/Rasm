@@ -68,10 +68,7 @@ public sealed partial class ArchFamily {
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class ArchType {
     private static readonly double s_equilateral = double.Sqrt(3d) / 2d;
-    private static readonly double s_square = double.Sqrt(double.Pow(double.Sqrt(0.5) + 0.25, 2d) - 0.0625) - 0.5;
     private static readonly double s_steepest = (1d + double.Sqrt(2d)) / 2d;
-    private static readonly double s_ovoid = 3d / 4d;
-    private static readonly double s_bisected = Circled(45d);
     private static readonly double s_sixth = Circled(60d);
     private static readonly (double At, Option<MasonryReason> Refusal) s_halfCircle = (0.5, MasonryReason.HalfCirclePassed);
     private static readonly (double At, Option<MasonryReason> Refusal) s_lowest = (0.05, MasonryReason.Sunk);
@@ -104,8 +101,6 @@ public sealed partial class ArchType {
     private static double Pointed(double radius) => double.Sqrt(radius - 0.25);
 
     private static double Standing(double apart) => double.Hypot(0.5, apart / 2d);
-
-    private static double Lying(double inward) => double.Sqrt(inward * (1d - inward));
 
     private static double Circled(double degrees) {
         (double sine, double cosine) = double.SinCos(double.DegreesToRadians(degrees));
@@ -303,7 +298,7 @@ public sealed partial class ArchType {
     public static readonly ArchType Sasanian = new(nameof(Sasanian), ArchFamily.ThreeCentered, "Haunches struck from the opposite foot and rounded over, higher than half the span",
         static (_, _, rise) => ArchProfile.Of(StruckArcs.Raised(rise, haunch: 1d))) {
         Rises = Range((0.5, MasonryReason.HalfCircleMissed), (5d / 6d, MasonryReason.CrownTightens),
-            new ArchName("Sasanian, on a 3-4-5 triangle", s_ovoid) { Source = ArchSource.Izadpanah }),
+            new ArchName("Sasanian, on a 3-4-5 triangle", 3d / 4d) { Source = ArchSource.Izadpanah }),
         Pin = s_crowning, Marking = SettingOut.RightTriangle,
     };
 
@@ -312,7 +307,7 @@ public sealed partial class ArchType {
     public static readonly ArchType Tudor = new(nameof(Tudor), ArchFamily.FourCentered, "Quarter-span haunches turning into a flat pointed crown",
         static (_, _, rise) => StruckArcs.FourCentered(rise, haunch: 0.25, plumb: 0.25)) {
         Rises = Range((0.25, MasonryReason.CrownLevel), (double.Sqrt(0.5), MasonryReason.CentersLevel),
-            new ArchName("Tudor, centers on a square", s_square) { Spellings = ["four-centered arch", "four-centred arch"], Source = ArchSource.Bond }),
+            new ArchName("Tudor, centers on a square", double.Sqrt(double.Pow(double.Sqrt(0.5) + 0.25, 2d) - 0.0625) - 0.5) { Spellings = ["four-centered arch", "four-centred arch"], Source = ArchSource.Bond }),
         Pin = s_crowning,
         Marking = static profile => [
             SettingOut.Across(ArchProfile.Foot),
@@ -382,7 +377,7 @@ public sealed partial class ArchType {
     public static readonly ArchType Shabdari = new(nameof(Shabdari), ArchFamily.Persian, "Half circle turning into arcs of the full span, struck from the far side of the circle",
         static (_, _, rise) => ArchProfile.Of(StruckArcs.OnCircle(rise))) {
         Rises = Range((0.5, MasonryReason.HalfCircleMissed), (s_equilateral, MasonryReason.PastEquilateral),
-            new ArchName("Shabdari, blunt", s_bisected) {
+            new ArchName("Shabdari, blunt", Circled(45d)) {
                 Persian = "شبدری کند", Spellings = ["شبدری ساده", "شپدری", "شبدره", "shabdari-ye kond", "shabdari-ye sadeh", "shapdari", "clover arch"], Source = ArchSource.PlanPajuhesh,
             },
             new ArchName("Shabdari, blunt, on sixths", s_sixth) { Persian = "شبدری کند", Spellings = ["shabdari-ye kond"], Source = ArchSource.Artair },
@@ -478,12 +473,12 @@ public sealed partial class ArchType {
             new ArchName("Half circle", 0.5),
             new ArchName("Haluchin, blunt", Standing(0.5)) { Persian = "هلوچین کند", Spellings = ["بیز کند", "خاگی", "haluchin-e kond", "biz-e kond", "khagi"], Source = ArchSource.Forutan },
             new ArchName("Haluchin, steep", Standing(1d)) { Persian = "هلوچین تند", Spellings = ["بیز تند", "بیز", "haluchin-e tond", "biz-e tond"], Source = ArchSource.Forutan },
-            new ArchName("Bastu", Standing(4d / 3d)) { Persian = "بستو", Spellings = ["تیز", "مازه‌دار تیز", "basto", "tiz"], Source = ArchSource.PersianWikipedia }, s_whole),
+            new ArchName("Bastu", Standing(4d / 3d)) { Persian = "بستو", Spellings = ["تیز", "مازه\u200Cدار تیز", "basto", "tiz"], Source = ArchSource.PersianWikipedia }, s_whole),
         Usual = 1d / 3d, Marking = SettingOut.Pins, Pin = static (rise, _) => Some(SettingOut.Pin(rise)),
     };
 
     private static ArchName Kafteh(string title, double inward)
-        => new(title, Lying(inward)) { Persian = "کفته", Spellings = ["مازه‌دار کفته", "kofteh"], Source = ArchSource.PersianWikipedia };
+        => new(title, double.Sqrt(inward * (1d - inward))) { Persian = "کفته", Spellings = ["مازه\u200Cدار کفته", "kofteh"], Source = ArchSource.PersianWikipedia };
 
     // --- [FLAT]
 

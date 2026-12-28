@@ -394,7 +394,7 @@ internal static class ProofRows {
                     Activated = Some<Func<Workspace, OutputProof.Sheet, IO<Unit>>>((_, sheet) => sheet.Deep ? unitIO : Choose(Some(sheet))),
                     Removable = false, Ordered = false,
                 }.Styled(arrangement: sheets.Count switch {
-                    1 => fan with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
+                    1 => fan with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Sizing.Content, Rise = None },
                     > 8 => PanelLayout.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
                     _ => fan,
                 }),

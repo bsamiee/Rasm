@@ -166,8 +166,8 @@ typedef struct imaging_contours {
     imaging_contour_sheet sheet;
 } imaging_contours;
 
-[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") size_t imaging_contours_plan(
-    const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t
+    imaging_contours_plan(const imaging_contours* _Nonnull contours, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

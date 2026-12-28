@@ -16,7 +16,7 @@ public sealed record Item<T>(string Name) where T : notnull {
     public bool Pinned { get; init; }
     public bool Omitted { get; init; }
     public Option<string> Section { get; init; }
-    public Option<Appearance> Appearance { get; init; }
+    public Option<RowAppearance> Appearance { get; init; }
     public Option<string> Note { get; init; }
     public Option<string> Reading { get; init; }
     public Option<Progress> Progress { get; init; }

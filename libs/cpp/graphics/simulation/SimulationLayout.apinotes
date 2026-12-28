@@ -19,6 +19,8 @@ Globals:
     - { Name: simulation_discharge_parameters_lichtenberg_figure, SwiftName: simulation_discharge_parameters.lichtenbergFigure }
     - { Name: simulation_discharge_parameters_mineral_dendrite, SwiftName: simulation_discharge_parameters.mineralDendrite }
     - { Name: simulation_particle_birth_spark, SwiftName: simulation_particle_birth.spark }
+    - { Name: simulation_particle_birth_steel_spark, SwiftName: simulation_particle_birth.steelSpark }
+    - { Name: simulation_particle_child_source_steel_burst, SwiftName: simulation_particle_child_source.steelBurst }
     - { Name: simulation_particle_birth_ember, SwiftName: simulation_particle_birth.ember }
     - { Name: simulation_particle_birth_dust, SwiftName: simulation_particle_birth.dust }
     - { Name: simulation_particle_grid_source_coarse_sand, SwiftName: simulation_particle_grid_source.coarseSand }

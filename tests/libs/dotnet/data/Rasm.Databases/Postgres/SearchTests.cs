@@ -31,7 +31,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(-8, 17).Select(static i => new Point(i, new float[] { 4, i })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
-        Filter<Point> eligible = Filter.Compare(static (Point p) => p.Id, 0, CompareOp.Ge);
+        Filter<Point> eligible = Filter.Of(static (Point p) => p.Id >= 0);
         await Gen.Int[-16, -1].Select(Gen.Int[1, 1000], Gen.Int[2, 6]).SampleAsync(async (slope, scale, limit) => {
             double direction = Math.Atan2(slope, 4);
             Seq<Hit<Point>> hits = await store.Run(SearchIndex.Query<Point>(new SearchRequest(Nearest: new ReadOnlyMemory<float>([4 * scale, slope * scale])), limit, eligible)).RunAsync(token);

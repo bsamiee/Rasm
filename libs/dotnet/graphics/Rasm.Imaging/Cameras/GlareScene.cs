@@ -56,12 +56,13 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     [Description("Rain on the front of the lens. The light around each lamp shows in the drops")]
     public static GlareScene WetLens { get; } = new() {
         Glare = Glare.Default with { Restraint = 1, Dirt = 8f },
-        Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
+        Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
     };
 
-    public static Seq<EffectLook<GlareScene>> Looks
-        => Presets.Map(static preset => new EffectLook<GlareScene>(preset.Key, preset.Value) { Caption = preset.Title })
-            + Seq(new EffectLook<GlareScene>("starburst", Starburst), new EffectLook<GlareScene>("sparkle", Sparkle), new EffectLook<GlareScene>("wet_lens", WetLens) { Caption = "Wet lens" });
+    public static Seq<EffectLook<GlareScene>> Looks => [
+        .. Presets.Map<EffectLook<GlareScene>>(static preset => preset),
+        new("starburst", Starburst), new("sparkle", Sparkle), new("wet_lens", WetLens) { Caption = "Wet lens" },
+    ];
 
     [Description("Star a light becomes as it bends around the blades of the opening and what stands in it")] public Option<Diffraction> Star { get; init; }
     [Description("Picture hung in the opening of the lens, by which light passes, as eyelashes or a cut shape, which its star then shows")] public Option<string> Opening { get; init; }

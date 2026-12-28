@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -55,8 +56,8 @@ public sealed record SimulationShape([property: Description("Middle of the box i
     [Description("What the shape is cut out by: a drawn mask, a moving picture, a sculpted volume or an earlier result")]
     public Option<SimulationField> Field { get; init; }
 
-    [Description("Alpha takes the painted part of a picture")]
-    public FieldChannel Channel { get; init; }
+    [Description("Number of the field that cuts it, W for the share of a picture that is painted")]
+    public FieldLane Lane { get; init; }
 
     [Description("The field gives signed meters to a surface, negative inside, in place of the share of each place that is there")]
     public bool Distance { get; init; }
@@ -65,7 +66,7 @@ public sealed record SimulationShape([property: Description("Middle of the box i
 
     internal simulation_shape Record(BoundFields fields)
         => new() {
-            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Field.Map(fields.Number).IfNone(0u), lane = (field_lane)Channel,
+            center = Center, extent = Extent, turn = Turn, radius = (float)Rounding.Meters, field = Field.Map(fields.Number).IfNone(0u), lane = (field_lane)Lane,
             measure = Distance ? simulation_shape_measure.distance : simulation_shape_measure.coverage,
         };
 }

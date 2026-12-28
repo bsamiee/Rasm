@@ -118,7 +118,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
     [Fact]
     public void VerticalWheelMotionMovesAnOverflowingFilmStripByThePreciseDeviceDistance() {
         StyleLength rest = new(80f);
-        Mount start = raster.Open(Strip(8, new Arrangement.Frames { Rest = new Sizing.Fixed(rest) { Limits = new Limits(Some(rest), None) } }), new SKSize(280f, 120f));
+        Mount start = raster.Open(Strip(8, new Arrangement.Frames { Rest = new Sizing.Fixed(rest) { Min = rest } }), new SKSize(280f, 120f));
         Key second = new Key.Ordinal(1u);
         SKRect frame = Framed(start, second);
 

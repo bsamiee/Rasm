@@ -155,7 +155,7 @@ const shells = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly startupFile?: string; readonly timeout?: Duration.Input };
+type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly cwd?: string; readonly startupFile?: string; readonly timeout?: Duration.Input };
 type Row = readonly [name: string, value: string];
 
 class Dialect extends Data.Class<{
@@ -296,7 +296,7 @@ const expose = (part: WordPart, dialect: Dialect): ReturnType<Dialect['quotesExp
 // --- [PROBING]
 
 const ask = Effect.fnUntraced(
-    function* ({ binary, environment, startupFile, timeout }: Request) {
+    function* ({ binary, environment, cwd, startupFile, timeout }: Request) {
         const startup = yield* Effect.fromResult(CommandLine.join(startupFile === undefined ? [] : ['.', startupFile]));
         const argumentsLine = yield* Effect.fromResult(CommandLine.join(['set', '--', ...Record.toEntries(features).flatMap(([name, [snippet]]) => [name, snippet]), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(environment).filter((name) => Scope.identifier.test(name))])]));
         const { stdout } = yield* runProcess(
@@ -330,7 +330,7 @@ while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\
 esac`,
                 binary,
             ],
-            { env: environment, extendEnv: false, timeout },
+            { cwd, env: environment, extendEnv: false, timeout },
         );
         const offset = yield* Effect.fromOption(String.lastIndexOf(stdout, sentinel));
         return stdout.slice(offset + sentinel.length);

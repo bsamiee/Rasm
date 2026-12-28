@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/color/measures.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
@@ -8,7 +9,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -114,7 +114,7 @@ MEANING("Whether its blocks change anything of the picture") [[gnu::always_inlin
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
-    imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
+    imaging_glitch_role_picture MEANING("Picture before the damage"),
     imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
     imaging_glitch_role_torn MEANING("The damaged picture"),
     imaging_glitch_role_moves
@@ -125,9 +125,10 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uin
 typedef struct imaging_glitch {
     Glitch glitch;
     const void* _Nullable fields MEANING("Chain of the fields its blocks follow, as field_graph_lower writes it for the record above. They are read at the middle of each block, in pixels");
+    metal_pixel_encoding pixels MEANING("How the picture and the damaged one hold color. Channels are averaged and signal is bent as display values, whatever is handed over");
 } imaging_glitch;
 
-static_assert(sizeof(imaging_glitch) == 464U && alignof(imaging_glitch) == 8U);
+static_assert(sizeof(imaging_glitch) == 472U && alignof(imaging_glitch) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

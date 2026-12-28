@@ -53,6 +53,8 @@ constexpr Glitch intact{
     .wrap = metal_wrap_mode_code_clamp
 };
 
+constexpr metal_pixel_encoding codes{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_srgb}, .alpha = metal_pixel_alpha_premultiplied};
+
 auto places(std::uint32_t x, std::uint32_t y) -> std::array<float, 4> { return {static_cast<float>(x), static_cast<float>(y), 0.0F, 1.0F}; }
 
 auto torn(const Operation_stage& stage, const imaging_glitch& glitch, std::initializer_list<Supplied> given, imaging_glitch_role role = imaging_glitch_role_torn) {
@@ -76,7 +78,7 @@ TEST_CASE("Split channels read their picture at their own lean, streaks at the m
         glitch.lean = {.x = 1.0F, .y = 0.0F, .z = -0.5F};
         glitch.smear = smear;
         const auto picture = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(x), static_cast<float>(x), static_cast<float>(y), 1.0F}; });
-        const auto shown = torn(stage, {.glitch = glitch, .fields = nullptr}, {{imaging_glitch_role_picture, picture}});
+        const auto shown = torn(stage, {.glitch = glitch, .fields = nullptr, .pixels = codes}, {{imaging_glitch_role_picture, picture}});
         constexpr auto inner = side - 2U * margin;
         std::ranges::for_each(std::views::indices(inner * inner), [&](std::uint32_t at) {
             const auto x = margin + at % inner;
@@ -118,7 +120,7 @@ TEST_CASE("Damage bends color where a picture puts its blocks, and leaves luma a
         };
         const auto chain = imaging::lowered({.fields = &node, .field_count = 1U, .controls = &density, .control_count = 1U, .extent = {float{width}, float{height}}}, &glitch);
         const auto bent = torn(stage,
-            {.glitch = glitch, .fields = chain.data()},
+            {.glitch = glitch, .fields = chain.data(), .pixels = codes},
             {{imaging_glitch_role_picture, stage.plane([&](std::uint32_t, std::uint32_t) { return signal; })}, {imaging_glitch_role_followed, half}});
         const auto luma = [&](const std::array<float, 4>& color) { return (glitch.light.rgb.x * color[0]) + (glitch.light.rgb.y * color[1]) + (glitch.light.rgb.z * color[2]); };
         std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t at) {
@@ -147,7 +149,7 @@ TEST_CASE("Blocks and strips fall alike and move as far at every size of the pic
         glitch.strip = 0.125F;
         glitch.evenness = 1.0F;
         const Operation_stage stage{scale * side, scale * side};
-        return torn(stage, {.glitch = glitch, .fields = nullptr}, {{imaging_glitch_role_picture, stage.plane(places)}}, imaging_glitch_role_moves);
+        return torn(stage, {.glitch = glitch, .fields = nullptr, .pixels = codes}, {{imaging_glitch_role_picture, stage.plane(places)}}, imaging_glitch_role_moves);
     };
     @autoreleasepool {
         const auto small = moved(1U);

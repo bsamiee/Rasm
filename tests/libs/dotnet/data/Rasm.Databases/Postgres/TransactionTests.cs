@@ -112,7 +112,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
             """);
         _ = await seed.ExecuteNonQueryAsync(token);
         await using MemoryStream copy = new();
-        long count = await store.Run(PostgresCopy.CopyJson<Account>(copy, Filter.Compare((Account row) => row.Amount, 0L, CompareOp.Gt))).RunAsync(token);
+        long count = await store.Run(PostgresCopy.CopyJson<Account>(copy, Filter.Of(static (Account row) => row.Amount > 0L))).RunAsync(token);
         copy.Position = 0;
         Account?[] rows = await JsonSerializer.DeserializeAsyncEnumerable<Account>(copy, topLevelValues: true, cancellationToken: token).ToArrayAsync(token);
         Assert.Equal(rows.LongLength, count);

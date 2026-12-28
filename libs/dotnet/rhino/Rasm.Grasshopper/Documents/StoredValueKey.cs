@@ -84,7 +84,7 @@ public static class SettingsValues {
             });
 
         public IO<Unit> ReloadOnUpdate(string? name = null)
-            => HotReload.OnUpdate(name ?? $"{nameof(Grasshopper2)}.{Path.GetFileNameWithoutExtension(file.File)}", file.Reload());
+            => RhinoProcess.OnHotReload(name ?? $"{nameof(Grasshopper2)}.{Path.GetFileNameWithoutExtension(file.File)}", file.Reload());
     }
 
     private static GrasshopperIO.Name Address(string name) => new(Uri.EscapeDataString(name).Replace('%', '+'));

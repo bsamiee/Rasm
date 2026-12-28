@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 public import Foundation
 internal import Imaging
-public import MaterialsLayout
+internal import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
 public import Rendering
@@ -17,10 +17,48 @@ struct PropertyBand {
     let values: [material_property: [SIMD4<Float>]]
 }
 
+public enum MaterialFormat: CaseIterable, Sendable {
+    case gltf
+    case usd
+    case materialX
+    case properties
+
+    public var extensions: [String] {
+        switch self {
+        case .gltf: ["glb", "gltf"]
+        case .usd: ["usdz", "usda", "usdc"]
+        case .materialX: ["mtlx"]
+        case .properties: ["exr"]
+        }
+    }
+
+    public var delivery: String {
+        switch self {
+        case .gltf: "gltf"
+        case .usd: "preview_surface"
+        case .materialX: "open_pbr"
+        case .properties: "exr"
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
     @concurrent public func outcomes(in delivery: MaterialDelivery) async throws(RenderingError) -> [MaterialDelivery.Outcome] { delivery.outcomes(for: try await findings()) }
+
+    @concurrent public func write(to url: URL, on shape: MaterialShape = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
+        let kind = url.pathExtension.lowercased()
+        let found = try await findings()
+        let vertices = try ShapeVertices(shape, over: domain)
+        switch MaterialFormat.allCases.first(where: { format in format.extensions.contains(kind) }) {
+        case .gltf?: return try await writeGltf(to: url, on: vertices, from: found, progress: progress)
+        case .usd?: return try await writeUsd(to: url, on: vertices, from: found, progress: progress)
+        case .materialX?: return try await writeMaterialX(to: url, from: found, progress: progress)
+        case .properties?: return try await writeProperties(to: url, from: found, progress: progress)
+        case nil: throw .refused(RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent) ends on \(kind), and a material is written as \(MaterialFormat.allCases.flatMap(\.extensions).formatted())"))
+        }
+    }
 
     @concurrent public func write(
         _ profile: TextureProfile, to folder: URL, named stem: String, progress: (@Sendable (Double) async -> Void)? = nil
@@ -58,11 +96,10 @@ extension MaterialBake {
         }
     }
 
-    @concurrent public func writeProperties(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
-        let found = try await findings()
+    private func writeProperties(to url: URL, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {
         let varying = found.varying
         let properties = varying.isEmpty ? [.base] : varying
-        let channels = properties.compactMap { property in found.channels[property] }
+        let channels = properties.compactMap { property in library.properties[property] }
         let layers = channels.map { channel in
             OpenEXR.Layer(channel.exchange, channels: Array((channel.isColor ? ["R", "G", "B", "A"] : ["X", "Y", "Z", "W"]).prefix(channel.lanes)))
         }
@@ -74,6 +111,7 @@ extension MaterialBake {
             await progress?(Double(lines.upperBound) / Double(domain.height))
             return properties.map { property in band.values[property] ?? [] }
         }
+        return [url]
     }
 
     // --- [READING]
@@ -91,7 +129,6 @@ extension MaterialBake {
 
     func findings() async throws(RenderingError) -> MaterialFindings {
         let measure = try await measure()
-        let channels = Dictionary(uniqueKeysWithValues: library.channels.values.map { channel in (channel.property, channel) })
         var seen: Set<MaterialDelivery.Condition> = []
         try await bands(of: [.base, .conductor, .conductor_weight, .transmission, .subsurface, .height, .coat_height]) { band in
             func values(_ property: material_property) -> [SIMD4<Float>] { band.values[property] ?? [] }
@@ -108,7 +145,7 @@ extension MaterialBake {
             let met = tests.filter { condition, holds in !seen.contains(condition) && holds() }.keys
             seen.formUnion(met)
         }
-        return MaterialFindings(channels: channels, measure: measure, seen: seen)
+        return MaterialFindings(library: library, measure: measure, seen: seen)
     }
 
     func bands(
@@ -166,7 +203,7 @@ extension MaterialFindings {
     }
 
     func limits(of lane: TextureProfile.Lane, isColor: Bool) -> ClosedRange<Float>? {
-        channels[lane.property].flatMap { channel in
+        library.properties[lane.property].flatMap { channel in
             let isBounded = channel.limits.lowerBound > -.greatestFiniteMagnitude && channel.limits.upperBound < .greatestFiniteMagnitude
             return switch (channel.isColor, isBounded) {
             case (true, true): 0...1
@@ -178,10 +215,7 @@ extension MaterialFindings {
     }
 
     func fields(over domain: MaterialProgram.Domain, white: Float?, where isStated: (material_property) -> Bool = { _ in true }) -> [(String, String)] {
-        let kept = channels.values.filter { channel in channel.isStored && isStated(channel.property) }
-        let stated = kept.sorted { one, other in one.property.rawValue < other.property.rawValue }.map { channel in
-            (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) })
-        }
+        let stated = stored.filter { channel in isStated(channel.property) }.map { channel in (channel: channel, lanes: (0..<channel.lanes).map { lane in constant(channel.property, lane: lane) }) }
         let whole = stated.filter { row in !row.lanes.contains(nil) }.map { row in "\"\(row.channel.exchange)\":[\(row.lanes.compactMap(\.self).map(\.json).joined(separator: ","))]" }
         let parts = stated.filter { row in row.lanes.contains(nil) }.flatMap { row in
             row.lanes.enumerated().compactMap { lane, value in value.map { value in "\"\(row.channel.exchange).\(lane)\":\(value.json)" } }
@@ -189,14 +223,14 @@ extension MaterialFindings {
         let texel = domain.placement.texel
         let rows: [(String, String?)] = [
             ("material:texel", "{\(whole.joined(separator: ","))}"), ("material:components", parts.isEmpty ? nil : "{\(parts.joined(separator: ","))}"),
-            ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address),
+            ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.names.address), ("material:vaddressmode", domain.down.names.address),
             ("material:texcoord", domain.positions == nil ? nil : ""), ("material:emission_luminance", white.map(\.json))
         ]
         return rows.compactMap { name, text in text.map { text in (name, text) } }
     }
 
     fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) -> [(String, String)] {
-        let names = file.lanes.map { lane in "\(channels[lane.property]?.exchange ?? "").\(lane.index)" }
+        let names = file.lanes.map { lane in "\(library.properties[lane.property]?.exchange ?? "").\(lane.index)" }
         let addresses = zip(file.lanes, names).map { lane, name in "\"\(lane.isInverted ? "-" : "")\(name)\"" }.joined(separator: ",")
         let texture = "{\"suffix\":\"\(file.suffix)\",\"channels\":[\(addresses)],\"color\":\(file.isColor),\"depth\":\"\(file.depth.rawValue)\"}"
         return [("material:texture", texture)] + zip(names, ranges).map { name, range in ("material:\(name)", "[\(range.lowerBound), \(range.upperBound)]") }
@@ -205,13 +239,4 @@ extension MaterialFindings {
 
 extension Float { fileprivate var json: String { isFinite ? "\(self)" : "\(sign == .minus ? -Float.greatestFiniteMagnitude : .greatestFiniteMagnitude)" } }
 
-extension metal_wrap_mode_code {
-    fileprivate var address: String {
-        switch self {
-        case .periodic: "periodic"
-        case .clamp: "clamp"
-        case .mirror: "mirror"
-        case .transparentBlack: "black"
-        }
-    }
-}
+extension URL { var stem: String { deletingPathExtension().lastPathComponent } }

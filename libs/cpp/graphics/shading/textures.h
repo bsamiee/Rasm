@@ -14,17 +14,17 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_wrap_mode_code : uint32_t {
-    metal_wrap_mode_code_black,
-    metal_wrap_mode_code_clamp,
-    metal_wrap_mode_code_periodic,
-    metal_wrap_mode_code_mirror
+    metal_wrap_mode_code_black MEANING("Nothing lies past an edge"),
+    metal_wrap_mode_code_clamp MEANING("The pixels of an edge go on past it"),
+    metal_wrap_mode_code_periodic MEANING("The picture starts again past an edge, as a tile does"),
+    metal_wrap_mode_code_mirror MEANING("The picture turns back at an edge, as in a mirror")
 } metal_wrap_mode_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_code : uint32_t {
-    metal_sampling_code_nearest,
-    metal_sampling_code_linear,
-    metal_sampling_code_cubic,
-    metal_sampling_code_lanczos
+    metal_sampling_code_nearest MEANING("The pixel a place falls in, whose value stays whole"),
+    metal_sampling_code_linear MEANING("The two pixels nearest a place along each axis, by how near they lie"),
+    metal_sampling_code_cubic MEANING("A curve through four pixels along each axis, which keeps edges sharper"),
+    metal_sampling_code_lanczos MEANING("A windowed sinc, the sharpest, which can ring beside a hard edge")
 } metal_sampling_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
@@ -78,6 +78,7 @@ static_assert(sizeof(texture_memory) == 48U && alignof(texture_memory) == 8U);
 
 constexpr constant metal::sampler edge_texels(metal::coord::pixel, metal::address::clamp_to_edge);
 constexpr constant metal::sampler edge_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr constant float2 catmull_rom_bend(0.0F, 0.5F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -106,6 +107,7 @@ struct Texture_filter {
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
     bool associated = false;
+    float2 bend MEANING("B and C of a cubic, after Mitchell and Netravali") = float2(0.0F, 0.75F);
 
     auto wrapped(float2 point, float2 size) const -> float3;
 };
@@ -315,6 +317,13 @@ static inline auto gaussian_weight(const T squared, const float sigma) -> T {
     return variance >= FLT_MIN ? metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / variance)) : metal::select(T(0.0F), T(1.0F), squared == 0.0F);
 }
 
+MEANING("Cubic of Mitchell and Netravali so many texels from its middle, six times over. B of 0 passes through every texel, and C of a half then keeps a straight ramp straight") template <typename T>
+static inline auto cubic_weight(const T span, const float2 bend) -> T {
+    const T tail = metal::max(2.0F - span, T(0.0F));
+    const T near = span * span * ((12.0F - 9.0F * bend.x - 6.0F * bend.y) * span - (18.0F - 12.0F * bend.x - 6.0F * bend.y)) + 6.0F - 2.0F * bend.x;
+    return metal::select(tail * tail * (bend.x * tail - 6.0F * bend.y * (span - 1.0F)), near, span < 1.0F);
+}
+
 template <typename Texture, typename Map = Sample_identity>
 static inline auto bilinear(const Texture texture, const float2 point, const metal_wrap_mode_code across, const metal_wrap_mode_code down, const float2 offset = float2(0.0F), const Map map = {})
     -> float4 {
@@ -450,8 +459,7 @@ static inline auto sampled(const Texture texture, const float2 point, const Text
             } else if constexpr (method == metal_sampling_code_linear) {
                 return metal::max(1.0F - span, 0.0F);
             } else if constexpr (method == metal_sampling_code_cubic) {
-                const float4 tail = metal::max(2.0F - span, 0.0F);
-                return metal::select(-0.75F * (span - 1.0F) * tail * tail, (1.0F - span) * (1.0F + span - 1.25F * span * span), span < 1.0F);
+                return cubic_weight(span, filter.bend);
             } else {
                 const float4 window = distance / float(radius);
                 const float4 lobes = safe_div(float4(share), distance, float4(1.0F)) * float4(1 - 2 * (offset & 1));

@@ -11,6 +11,9 @@
 #else
 #include <stddef.h>
 #include <stdint.h>
+#if __STDC_HOSTED__
+#include <math.h>
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -546,8 +549,8 @@ typedef struct field_curve {
 } field_curve;
 
 typedef struct field_pen {
-    const char* at;
-    const char* end;
+    const uint8_t* at;
+    const uint8_t* end;
     field_waypoint* _Nullable rows;
     uint32_t capacity;
     uint32_t count;
@@ -652,6 +655,13 @@ static inline bool field_pen_waits(field_pen* const pen) {
     return pen->at < pen->end;
 }
 
+static inline uint32_t field_pen_taken(field_pen* const pen, const uint32_t one, const uint32_t other) {
+    const uint32_t letter = pen->at < pen->end ? *pen->at : 0U;
+    const bool taken = letter == one || letter == other;
+    pen->at += taken ? 1 : 0;
+    return taken ? letter : 0U;
+}
+
 static inline double field_pen_digits(field_pen* const pen, const uint32_t most) {
     double read = 0.0;
     for (uint32_t digit = 0U; digit < most && pen->at < pen->end && *pen->at >= '0' && *pen->at <= '9'; digit++) {
@@ -661,40 +671,34 @@ static inline double field_pen_digits(field_pen* const pen, const uint32_t most)
 }
 
 static inline bool field_pen_number(field_pen* const pen, const bool flag, double* const number) {
-    const bool waits = field_pen_waits(pen);
-    const double sign = waits && *pen->at == '-' ? -1.0 : 1.0;
-    pen->at += waits && !flag && (*pen->at == '-' || *pen->at == '+') ? 1 : 0;
-    const char* const first = pen->at;
+    const double sign = field_pen_waits(pen) && !flag && field_pen_taken(pen, '-', '+') == '-' ? -1.0 : 1.0;
+    const uint8_t* const first = pen->at;
     const double whole = field_pen_digits(pen, flag ? 1U : ~0U);
-    const bool pointed = !flag && pen->at < pen->end && *pen->at == '.';
-    pen->at += pointed ? 1 : 0;
-    const char* const point = pen->at;
+    const bool pointed = !flag && field_pen_taken(pen, '.', '.') != 0U;
+    const uint8_t* const point = pen->at;
     const double part = pointed ? field_pen_digits(pen, ~0U) : 0.0;
     const double places = STATIC_CAST(double, pen->at - point);
     const bool read = pen->at - first > (pointed ? 1 : 0);
-    const bool raised = read && !flag && pen->at < pen->end && (*pen->at == 'e' || *pen->at == 'E');
-    pen->at += raised ? 1 : 0;
-    const bool signs = raised && pen->at < pen->end && (*pen->at == '-' || *pen->at == '+');
-    const double way = signs && *pen->at == '-' ? -1.0 : 1.0;
-    pen->at += signs ? 1 : 0;
-    *number = sign * (whole + part * pow(10.0, -places)) * (raised ? pow(10.0, way * field_pen_digits(pen, ~0U)) : 1.0);
+    const bool raised = read && !flag && field_pen_taken(pen, 'e', 'E') != 0U;
+    const double way = raised && field_pen_taken(pen, '-', '+') == '-' ? -1.0 : 1.0;
+    *number = sign * (whole + part * pow(10.0, -places)) * pow(10.0, raised ? way * field_pen_digits(pen, ~0U) : 0.0);
     pen->at = read ? pen->at : first;
     return read;
 }
 
 MEANING("Writes the places along SVG path data, as the d attribute of a path holds it, as many as capacity holds") static inline field_path_reading field_path_read(
-    const char* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
+    const uint8_t* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
     field_pen pen = {text, text + length, rows, capacity, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
-    char command = 0;
-    char before = 0;
+    uint32_t command = 0U;
+    uint32_t before = 0U;
     bool read = true;
     while (read && field_pen_waits(&pen)) {
-        const char letter = STATIC_CAST(char, *pen.at | 32);
+        const uint32_t letter = *pen.at | 32U;
         const bool named = letter >= 'a' && letter <= 'z';
-        const char asked = named ? *pen.at : command == 'm' ? 'l' : command == 'M' ? 'L' : command;
-        const char kind = STATIC_CAST(char, asked | 32);
+        const uint32_t asked = named ? *pen.at : command == 'm' ? 'l' : command == 'M' ? 'L' : command;
+        const uint32_t kind = asked | 32U;
         const uint32_t wanted = kind == 'h' || kind == 'v' ? 1U : kind == 'm' || kind == 'l' || kind == 't' ? 2U : kind == 's' || kind == 'q' ? 4U : kind == 'c' ? 6U : kind == 'a' ? 7U : 0U;
-        read = (wanted > 0U || (kind == 'z' && named)) && (before != 0 || kind == 'm');
+        read = (wanted > 0U || (kind == 'z' && named)) && (before != 0U || kind == 'm');
         pen.at += read && named ? 1 : 0;
         double held[7] = {0.0};
         for (uint32_t index = 0U; index < wanted && read; index++) {

@@ -1,13 +1,14 @@
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PaneDrops: ComputeEffect, Simulated {
-    @MemberwiseInit(.public) public struct Stroke: Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PaneDrops: ComputeEffect, Simulated {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Stroke: Sendable {
         @Init(label: "_") public var path: effect_drops_stroke
         public var during: Range<Double>
 
@@ -21,8 +22,8 @@ internal import ShadingLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Whole: Sendable {
-        public var light: any MTLTexture
+    @DefaultedCodable @MemberwiseInit(.public) public struct Whole: Sendable {
+        public var light: FieldPicture
         public var metersOfPane: SIMD4<Float>
     }
 
@@ -37,10 +38,10 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.PaneDrops", into: &graph) { light, target, graph throws(RenderingError) in
             let size = SIMD2(target.width, target.height)
-            let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: target, by: clock, in: frame, into: &graph) { step, form, stream, _, _ in
+            let (form, last) = try textures.streamed(Self.self, for: drops.capacity, like: target, by: clock, reading: { _, _ in }, in: frame, into: &graph) { step, form, stream, _, _ in
                 plan(of: frame.context.looped(step), size: size, writing: [.form: .texture(form)], stream: stream)
             }
-            let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: try textures.leveled(whole?.light, into: &graph), .form: form]
+            let given: [effect_drops_role: (any MTLTexture)?] = [.scene: light, .whole: try textures.leveled(graph.texture(of: whole?.light, over: textures, in: frame), into: &graph), .form: form]
             let reading = given.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }
             try graph.encode(plan(of: frame.context.looped(last), size: size, reading: reading, writing: [.picture: .texture(target)]))
         }

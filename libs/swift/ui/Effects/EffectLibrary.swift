@@ -1,5 +1,5 @@
 internal import Concurrency
-internal import CoreGraphics
+public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
 internal import Imaging
@@ -18,6 +18,7 @@ public enum EffectLibrary: Sendable {
     private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
+    internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
 
     // --- [PIPELINES]
 
@@ -65,10 +66,10 @@ public enum EffectLibrary: Sendable {
     }
 
     internal static func filter<Owner>(
-        _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)? = nil, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
+        _: Owner.Type, source: any MTLTexture, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
         destinationSpace: PixelColorSpace? = nil, _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) {
-        try destination.requireExtent(of: [source, image].compactMap(\.self))
+        try destination.requireExtent(of: [source])
         let color = context.destination.stored(in: source.pixelFormat)
         let target = (destinationSpace ?? context.destination).stored(in: destination.pixelFormat)
         let (width, height, isEncoded) = (source.width, source.height, color != color.linear)

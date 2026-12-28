@@ -63,7 +63,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Seq<Vector2> points = Seq(Vector2.Zero, Vector2.UnitX, Vector2.UnitY).Take(vertices);
         Chart chart = new([]) {
             Plane = PlotPlane.Cartesian.Unit,
-            Tools = [new Measurement(new Bound<Seq<Vector2>>(s_pane, "Measure", Some(points), static _ => unitIO)) { Closed = true }],
+            Tools = [new MeasuredPath(new Bound<Seq<Vector2>>(s_pane, "Measure", Some(points), static _ => unitIO)) { Closed = true }],
         };
 
         Assert.Equal(edges, Flattened(chart, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));

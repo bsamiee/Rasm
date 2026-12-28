@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -15,6 +16,8 @@ using Rhino.UI;
 using Rhino.UI.Controls;
 using Rhino.UI.Controls.DataSource;
 
+[assembly: InternalsVisibleTo(nameof(HostTypes))]
+
 namespace Rasm.RhinoCommon.Render;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,107 +31,88 @@ internal static class Provider {
 
 internal sealed record ProviderId<T>(Guid Id) where T : class;
 
-public enum EngineScope { Own, Every }
+[Description("A view of Rhino's render window: a tab, or a pane on a side of the picture. It is told the picture it stands beside")]
+public sealed record RenderWindowView(Func<IO<Option<RenderFrame>>, HostView.Section> View) {
+    public RenderWindowView(HostView.Section view) : this(_ => view) { }
 
-public closed record RenderWindowView {
-    public sealed record Tab : RenderWindowView;
+    [Description("Side of the picture a pane stands on. The view is a tab without one")]
+    public Option<RenderPanels.ExtraSidePanePosition> Side { get; init; }
 
-    public sealed record Pane : RenderWindowView {
-        public required bool InitialShow { get; init; }
-        public RenderPanels.ExtraSidePanePosition Position { get; init; } = RenderPanels.ExtraSidePanePosition.Left;
-    }
+    [Description("Whether a pane is open before a person asks for it")]
+    public bool Opens { get; init; }
 
-    public required HostView.Section View { get; init; }
-    public required EngineScope Scope { get; init; }
+    [Description("Shows whichever renderer draws, in place of this plug-in's alone")]
+    public bool EveryRenderer { get; init; }
+
+    private unsafe IO<Guid> Engine
+        => EveryRenderer ? IO.lift(static () => Native.Value<Guid>(nameof(EveryRenderer), HostNative.rhino_universal_render_engine_read)) : IO.lift(static () => Session.Product);
+
+    internal static IO<Unit> Register(RenderTabs tabs, Seq<RenderWindowView> views)
+        => Registered(views.Filter(static view => view.Side.IsNone), (_, section, host, engine, plugIn) =>
+            from icon in section.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
+            from registered in IO.lift(() => { tabs.RegisterTab(plugIn, host, engine, section.Title.Local, icon.ValueUnsafe()); })
+            select registered);
+
+    internal static IO<Unit> Register(RenderPanels panes, Seq<RenderWindowView> views)
+        => Registered(views.Filter(static view => view.Side.IsSome), (view, section, host, engine, plugIn) => IO.lift(() => view.Side.Iter(side =>
+            panes.RegisterPanel(plugIn, RenderPanelType.RenderWindow, host, engine, section.Title.Local, view.EveryRenderer, view.Opens, side))));
+
+    private static IO<Unit> Registered(Seq<RenderWindowView> views, Func<RenderWindowView, HostView.Section, Type, Guid, PlugIn, IO<Unit>> register)
+        => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn).Bind(plugIn => Calls.Each(views
+            .Map(static view => (View: view, Section: view.View(IO.pure(Option<RenderFrame>.None))))
+            .Filter(static row => row.Section.Presentation.Platforms.IsCurrent)
+            .Map(row => row.View.Engine.Bind(engine =>
+                    register(row.View, row.Section, HostTypes.Identified<RenderWindowFrame>(row.Section.Id, row.Section.Identity.Name, row.View), engine, plugIn))
+                .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unsupported, row.Section.Identity, inner: error) : error)))
+            .Map(static _ => unit))).As().OnMainThread;
 }
 
-public abstract class RenderWindowFrame : HostFrame, IHelp {
-    private readonly HostView _view;
+internal abstract class RenderWindowFrame : HostFrame, IHelp {
+    private readonly HostView.Section _section;
 
-    private protected RenderWindowFrame(HostView view, RhinoDoc document, Func<object, Fin<Option<Guid>>> session)
-        : base(() => view.Open(Some(document)).Bind(static mounted => mounted.Styled).Map(static mounted => mounted with {
-            Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread),
-        })) {
-        _view = view;
-        Frame = IO.lift(() => session(this)).Map(static id => id.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread;
-    }
+    private protected RenderWindowFrame(RenderWindowView view) : base(frame => Opened(view, frame)) => _section = view.View(IO.pure(Option<RenderFrame>.None));
 
-    public IO<Option<RenderFrame>> Frame { get; }
-
-    public string HelpUrl => _view.HelpUrl;
+    public string HelpUrl => _section.HelpUrl;
 
     public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Showing(visible)));
 
-    public void DoHelp() => ignore(Session.Run(_view.ShowHelp));
-
-    public void Destroy() => Dispose();
-}
-
-public abstract class DefinedTab<TSelf>(RhinoDoc document) : RenderWindowFrame(TSelf.Definition.View, document, static tab => Conversions.Present(RenderTabs.SessionIdFromTab(tab)))
-    where TSelf : DefinedTab<TSelf>, IDefined<RenderWindowView.Tab> {
     public void TabActivated(uint state) => OnVisibilityChanged(state is not 0);
 
     public void DisplayData() => Reread();
-}
 
-public abstract class DefinedPane<TSelf>(RhinoDoc document) : RenderWindowFrame(TSelf.Definition.View, document, static pane =>
-    Session.Product.Map(product => Optional(RenderHosts.FindExistingPanelData(owner: null, product, typeof(TSelf).GUID))
-        .Bind(data => Conversions.Present(RenderHosts.SidePaneUiIdFromPanelObject(data, pane)))))
-    where TSelf : DefinedPane<TSelf>, IDefined<RenderWindowView.Pane>;
+    public void DoHelp() => ignore(Session.Run(_section.ShowHelp));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    public void Destroy() => Dispose();
 
-public static class RenderHosts {
-    extension(EngineScope scope) {
-        internal bool AlwaysShow => scope is EngineScope.Every;
-
-        internal unsafe IO<Guid> EngineId => scope switch {
-            EngineScope.Own => IO.lift(static () => Session.Product),
-            EngineScope.Every => IO.lift(static () => Native.Value<Guid>(EngineScope.Every, HostNative.rhino_universal_render_engine_read)),
-        };
+    private static IO<Mounted> Opened(RenderWindowView view, HostFrame frame) {
+        IO<Option<Guid>> session = view.Side.IsNone
+            ? IO.lift(() => Conversions.Present(RenderTabs.SessionIdFromTab(frame)))
+            : IO.lift(() => Session.Product.Map(product => Optional(FindExistingPanelData(owner: null, product, frame.GetType().GUID))
+                .Bind(data => Conversions.Present(SidePaneUiIdFromPanelObject(data, frame)))));
+        return from id in session
+               from render in id.Traverse(RenderSession.Find).As()
+               from mounted in view.View(session.Map(static held => held.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread)
+                   .Open(render.Flatten().Bind(static found => found.Document)).Bind(static made => made.Styled)
+               select mounted with { Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread) };
     }
-
-    internal static IO<Unit> Register(RenderTabs tabs, Seq<RenderWindowView.Tab> views)
-        => Registered(views, (tab, plugIn) =>
-            from engine in tab.Scope.EngineId
-            from icon in tab.View.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from registered in IO.lift(() => { tabs.RegisterTab(plugIn, tab.View.Identity, engine, tab.View.Title.Local, icon.ValueUnsafe()); })
-            select registered);
-
-    internal static IO<Unit> Register(RenderPanels panes, Seq<RenderWindowView.Pane> views)
-        => Registered(views, (pane, plugIn) => pane.Scope.EngineId.Bind(engine => IO.lift(() => {
-            panes.RegisterPanel(plugIn, RenderPanelType.RenderWindow, pane.View.Identity, engine, pane.View.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position);
-        })));
-
-    internal static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
-        => IO.lift(() => views.Choose(static view => view.Built(held =>
-            SectionModels.Read(held, Provider.RhinoSettings, static settings =>
-                    IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
-                .Map(document => new RowScope(view.Identity, Some(document))))).Iter(section => into.Add(section)));
-
-    private static IO<Unit> Registered<T>(Seq<T> views, Func<T, PlugIn, IO<Unit>> register) where T : RenderWindowView
-        => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn).Bind(plugIn => Calls.Each(views.Filter(static row => row.View.Presentation.Platforms.IsCurrent)
-            .Map(row => register(row, plugIn).MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unsupported, row.View.Identity, inner: error) : error)))
-            .Map(static _ => unit))).As().OnMainThread;
-
-    public static IO<Option<T>> Find<T>(Guid session) where T : class
-        => IO.lift(() => Session.PlugIn.Map(plugIn =>
-                Optional(RenderTabs.FromRenderSessionId(plugIn, typeof(T), session) as T)
-                || Optional(RenderPanels.FromRenderSessionId(plugIn, typeof(T), session)).Bind(static instance => Optional(PanelObject(instance) as T))))
-            .OnMainThread;
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
-    internal static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);
+    private static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    internal static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelObject")]
-    private static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
+    private static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static class SectionModels {
+    public static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
+        => IO.lift(() => views.Choose(static view => view.Built(held =>
+            Read(held, Provider.RhinoSettings, static settings =>
+                    IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
+                .Map(document => new RowScope(view.Identity, Some(document))))).Iter(section => into.Add(section)));
+
     public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
         => With(section, provider, read, write: false);
 

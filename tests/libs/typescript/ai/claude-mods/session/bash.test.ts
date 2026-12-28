@@ -23,7 +23,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
     );
 
     it.effect(
-        'runs commands in the shell Claude Code uses, behind its newest snapshot, the launch file, then the hooks by number, and probes them once',
+        'keeps the selected startup files for each command and picks up changes to hooks and sessions on the next parse',
         Effect.fnUntraced(function* () {
             const [fs, path, { text }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, runProcess(['bash', '-c', 'echo "$BASH"'])]);
             const folder = yield* fs.makeTempDirectoryScoped();
@@ -32,9 +32,11 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
             const { value } = yield* session.evaluate('Engine.session.id').pipe(Effect.flatMap(decodeId));
             const snapshots = path.join(folder, 'config', 'shell-snapshots');
             const hooks = path.join(folder, 'config', 'session-env', value);
+            const resumed = path.join(path.dirname(hooks), 'resumed');
             const tomorrow = yield* Effect.map(DateTime.now, DateTime.add({ days: 1 }));
             const later = DateTime.toDate(tomorrow);
-            yield* Effect.forEach([snapshots, hooks], (folderPath) => fs.makeDirectory(folderPath, { recursive: true }));
+            yield* Effect.forEach([snapshots, hooks, resumed], (folderPath) => fs.makeDirectory(folderPath, { recursive: true }));
+            yield* fs.writeFileString(path.join(resumed, '1-hook-1.sh'), 'shopt -s dotglob\nexport ORDER="$ORDER resumed"');
             yield* Effect.forEach(
                 [
                     [path.join(snapshots, 'snapshot-bash-2.sh'), 'newest'],
@@ -50,6 +52,14 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
 
             expect(yield* session.evaluate('Commands.run', 'printenv ORDER')).toStrictEqual({ value: { code: 0, stdout: ' newest launch second tenth\n' } });
             expect(yield* session.evaluate('Commands.spawnsOfSecond', 'true')).toStrictEqual({ value: 1 });
+            expect(yield* session.evaluate('Commands.acrossHooks', 'printenv ORDER', path.basename(resumed), path.join(hooks, '3-hook-11.sh'), 'shopt -s dotglob', 'shopt -u dotglob\nexport ORDER="$ORDER last"')).toStrictEqual({
+                value: [
+                    { dotglob: false, stdout: ' newest launch second tenth\n' },
+                    { dotglob: true, stdout: ' newest launch second tenth\n' },
+                    { dotglob: false, stdout: ' newest launch second tenth last\n' },
+                    { dotglob: true, stdout: ' newest launch resumed\n' },
+                ],
+            });
         }),
     );
 
@@ -86,10 +96,10 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: tr
     );
 
     it.effect(
-        'hides a command whole where a word of it is secret',
+        'keeps leading redirects before exec and hides the whole command when a word is secret',
         Effect.fnUntraced(function* () {
-            const source = 'curl --oauth2-bearer cobalt https://example.invalid';
-            const line: unknown = expect.stringMatching(/(?:^|\n)exec curl --oauth2-bearer cobalt https:\/\/example\.invalid$/v);
+            const source = '2>trace curl --oauth2-bearer cobalt https://example.invalid';
+            const line: unknown = expect.stringMatching(/(?:^|\n)2>trace exec curl --oauth2-bearer cobalt https:\/\/example\.invalid$/v);
 
             expect(yield* evaluate('Commands.argumentsOf', source, 'cobalt')).toStrictEqual({ value: { plain: ['-c', line], redacted: ['-c', { secret: line }] } });
         }),

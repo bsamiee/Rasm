@@ -23,6 +23,7 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::any_size;
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -67,9 +68,8 @@ auto read_around(const imaging_motion_blur_scene& scene, const imaging_motion_ti
     constexpr float filter = 2.0F;
     const auto away =
         std::ranges::fold_left(borrowed(scene.poses, scene.blur.poses) | std::views::transform([&](const metal_packed_float4x4& pose) { return turned_away(pose, tiles); }), 0.0F, std::ranges::max);
-    const auto around = [](float pixels) static { return Reach{.across = texels(pixels), .down = texels(pixels)}; };
-    const auto followed = around(away + tiles.reach + filter);
-    return scene.blur.motion.moment == 0.0F ? std::vector{followed, followed, around(away + static_cast<float>(tiles.tile)), followed} : std::vector<Reach>{};
+    const auto followed = around(texels(away + tiles.reach + filter));
+    return scene.blur.motion.moment == 0.0F ? std::vector{followed, followed, around(texels(away + static_cast<float>(tiles.tile))), followed} : std::vector<Reach>{};
 }
 
 auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

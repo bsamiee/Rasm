@@ -44,7 +44,7 @@ internal static class LitVolumes {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
             }).ToArray()), volume_count = (uint)scene.Volumes.Count,
-            lamps = pins.Of<metal_light>(scene.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)scene.Lamps.Count,
+            lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
             accumulation = new metal_accumulation { exposure = 1f },
         };
     }

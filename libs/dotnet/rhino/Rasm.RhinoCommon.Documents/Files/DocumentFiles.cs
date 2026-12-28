@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
@@ -72,6 +73,9 @@ public static class DocumentFiles {
     }
 
     extension(RhinoDoc doc) {
+        [Description("File the document was opened from or last saved to")]
+        public Option<FilePath> SavedFile => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption());
+
         public IO<Seq<Guid>> Read(FileImport file)
             => (from present in file.Path.Existing
                 from chosen in IO.lift((Conversions.Known(file.Mode), Conversions.Known(file.ScaleGeometry)).Apply(static (mode, scale) => (Mode: mode, Scale: scale)).As())
@@ -139,7 +143,7 @@ public static class DocumentFiles {
 
     private static IO<(DocumentFile File, FilePath Path, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write, bool Model, bool Staged)> Planned(
         RhinoDoc doc, DocumentFile file, FileWriteMode mode)
-        => from held in IO.lift(() => (Path: Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()), ReadOnly: doc.IsReadOnly)).OnMainThread
+        => from held in IO.lift(() => (Path: doc.SavedFile, ReadOnly: doc.IsReadOnly)).OnMainThread
            from path in IO.lift((file.Path || held.Path).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
            let model = FileTypeRow.Accepts([ModelFormat.Extension], path)
            let lowered = file.Format.Lowered

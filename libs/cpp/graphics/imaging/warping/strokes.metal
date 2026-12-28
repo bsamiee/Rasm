@@ -4,7 +4,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "meshes.h"
 #include "strokes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -77,8 +76,8 @@ struct Strokes {
             [](const Warp_brushed held) { return held.at; },
             [&](const Warp_stroke stroke, const Warp_brushed held) { return stroke.undone(held, shape, 1.0F - still(held.at)); });
         const auto below = [&] {
-            const float2 place = brushed.at / shape * float2(texture_extent(earlier));
-            return brushed.kept * texture_slopes(earlier, place, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, Catmull_rom{}).value.xy;
+            const Texture_filter even{metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, false, catmull_rom_bend};
+            return brushed.kept * sampled(earlier, brushed.at / shape * float2(texture_extent(earlier)), even).xy;
         };
         return float4(brushed.way + (brushed.kept > 0.0F && !metal::is_null_texture(earlier) ? below() : float2(0.0F)), 0.0F, 1.0F);
     };

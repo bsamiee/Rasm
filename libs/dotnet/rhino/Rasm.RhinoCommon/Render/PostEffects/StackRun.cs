@@ -442,7 +442,7 @@ internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<Pixel
             toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), Read(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane)))))));
 
         Picture Plane(RenderChannel.Standard channel, PixelContent content, IO<PixelFrame> read)
-            => new Picture.Image(new ImageSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelStream)pixels)));
+            => new Picture.Image(new PixelSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelStream)pixels)));
 
         IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Resampling sampling) {
             Atom<Option<PixelFrame>> held = Atom(Option<PixelFrame>.None);

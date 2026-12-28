@@ -1203,7 +1203,7 @@ patchedDependencies:
   jscolorengine@1.7.3: 1531d7a13cfcd8e625b5b153c09cea1ba36ac955c1d7b36148cecd20ab8f0b54
   kura-pdf-wasm@1.4.1: 5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5
   mediabunny@1.66.8: c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c
-  nx@24.2.1: b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10
+  nx@24.2.1: f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e
   paper@1.0.0-rc.9: 3b499f663adae1d7e8d85c921aa69db7db7483448e3b8594cacd038d964d4afd
   pdfjs-dist@6.5.438: 15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a
   playwright-core@1.67.0-alpha-2026-12-27: b7d76f452bdddc5b91ba1d6bb5737d7a1a9f5a41c78184fd12775d7f2c73c7e8
@@ -1254,16 +1254,16 @@ importers:
         version: 4.0.0(stylelint@18.3.0)
       '@nx/conformance':
         specifier: 'catalog:'
-        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/js':
         specifier: 'catalog:'
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@nx/oxlint':
         specifier: 'catalog:'
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.67.0-alpha-2026-12-27
@@ -1410,7 +1410,7 @@ importers:
         version: 6.59.0
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       oxfmt:
         specifier: 'catalog:'
         version: 0.84.0
@@ -1467,7 +1467,7 @@ importers:
         version: 1.0.5
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@pulumi/cloudflare':
         specifier: 'catalog:'
         version: 6.26.0-alpha.1798267074(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -1515,7 +1515,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@rasm/nx-pulumi':
         specifier: workspace:*
@@ -2118,7 +2118,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../nx
@@ -2143,7 +2143,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -2159,9 +2159,15 @@ importers:
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../observability/errors
+      '@rasm/files':
+        specifier: workspace:*
+        version: link:../../system/files
       '@rasm/process':
         specifier: workspace:*
         version: link:../../system/process
+      '@rasm/shell':
+        specifier: workspace:*
+        version: link:../../system/shell
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../observability/telemetry
@@ -2177,16 +2183,19 @@ importers:
       oxc-parser:
         specifier: 'catalog:'
         version: 0.164.0
+      sh-syntax:
+        specifier: 'catalog:'
+        version: 0.8.7
       which:
         specifier: 'catalog:'
         version: 7.0.0
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/js':
         specifier: 'catalog:'
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -2198,7 +2207,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   libs/typescript/developer/vite:
     dependencies:
@@ -2214,7 +2223,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -2239,6 +2248,9 @@ importers:
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../text/intl
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../system/process
       '@rasm/search':
         specifier: workspace:*
         version: link:../../text/search
@@ -3449,9 +3461,6 @@ importers:
       '@rasm/intl':
         specifier: workspace:*
         version: link:../../../libs/typescript/text/intl
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3817,7 +3826,7 @@ importers:
         version: 3.3.7
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -3839,19 +3848,19 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/chrome:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3866,14 +3875,14 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       sharp:
         specifier: 'catalog:'
         version: 0.35.6(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3882,7 +3891,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3894,11 +3903,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3907,7 +3916,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -3926,13 +3935,13 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/docker:
     dependencies:
@@ -3941,7 +3950,7 @@ importers:
         version: 0.1.3
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3953,11 +3962,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3966,7 +3975,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -3988,7 +3997,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -3997,13 +4006,13 @@ importers:
         version: 3.0.5
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/metal:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/compilation':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/compilation
@@ -4024,11 +4033,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4037,7 +4046,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@playwright/test':
         specifier: catalog:peers
         version: 1.67.0-alpha-2026-12-27
@@ -4049,11 +4058,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4062,7 +4071,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4074,11 +4083,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@pulumi/pulumi':
         specifier: 3.284.0-alpha.x86a5f47
         version: 3.284.0-alpha.x86a5f47(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -4093,7 +4102,7 @@ importers:
         version: 3.3.7
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -4112,19 +4121,19 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/rhino:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/files':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/files
@@ -4142,11 +4151,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4158,7 +4167,7 @@ importers:
         version: 3.3.7
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -4174,19 +4183,19 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/nx/swift:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -4214,7 +4223,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4223,7 +4232,7 @@ importers:
         version: 3.0.5
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     optionalDependencies:
       '@rasm/darwin':
         specifier: workspace:*
@@ -4239,10 +4248,13 @@ importers:
         version: 1.0.8(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@nx/oxlint':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
+      '@rasm/files':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/files
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4276,7 +4288,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4288,7 +4300,7 @@ importers:
         version: typescript@7.2.0-dev.20261217.1
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -4297,7 +4309,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4312,11 +4324,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4325,7 +4337,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4337,11 +4349,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4350,7 +4362,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4359,11 +4371,11 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: catalog:peers
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4375,7 +4387,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
@@ -4388,13 +4400,13 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -4406,7 +4418,7 @@ importers:
     dependencies:
       '@nx/js':
         specifier: catalog:peers
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@opentelemetry/semantic-conventions':
         specifier: 'catalog:'
         version: 1.45.0
@@ -4425,13 +4437,13 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
 
   products/developer/oxlint/taraz:
     dependencies:
@@ -5052,6 +5064,9 @@ importers:
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/benchmark
+      '@rasm/files':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/files
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -5069,7 +5084,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -5082,6 +5097,9 @@ importers:
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../support/typescript/bench
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5933,10 +5951,10 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/js':
         specifier: 'catalog:'
-        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+        version: 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -5954,7 +5972,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -5981,7 +5999,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -7250,7 +7268,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/benchmark
@@ -7277,7 +7295,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7301,7 +7319,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7328,7 +7346,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx-cpp':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/cpp
@@ -7343,7 +7361,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7376,7 +7394,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7394,7 +7412,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7409,10 +7427,10 @@ importers:
         version: 0.80.0(patch_hash=e3130edcb44d274ca29dcc3e77380399ad01ed483e77fa7209864aedfc1007d8)
       '@nx/conformance':
         specifier: 'catalog:'
-        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7430,7 +7448,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7439,7 +7457,10 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
+      '@rasm/compilation':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/compilation
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7457,7 +7478,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7466,7 +7487,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.67.0-alpha-2026-12-27
@@ -7493,7 +7514,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx-pulumi':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/pulumi
@@ -7508,7 +7529,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7523,7 +7544,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/benchmark
@@ -7550,7 +7571,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx-rhino':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/rhino
@@ -7565,7 +7586,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7577,7 +7598,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/benchmark':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/benchmark
@@ -7598,7 +7619,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7610,7 +7631,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7628,7 +7649,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7655,7 +7676,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7667,7 +7688,7 @@ importers:
         version: 1.3.1
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7703,7 +7724,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx-unreal':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/unreal
@@ -7718,7 +7739,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
@@ -7730,7 +7751,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(vitest@5.2.0-beta.3)
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx-uxp':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/uxp
@@ -7751,7 +7772,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7769,7 +7790,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -7781,7 +7802,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
@@ -7808,7 +7829,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -7820,7 +7841,7 @@ importers:
     devDependencies:
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7838,16 +7859,25 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
 
   tests/products/developer/oxlint/taraz:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(redis@6.4.0(@opentelemetry/api@1.10.0))
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@typescript/native':
+        specifier: 'catalog:'
+        version: typescript@7.2.0-dev.20261217.1
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
@@ -8072,7 +8102,7 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -8081,7 +8111,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -8239,10 +8269,10 @@ importers:
     devDependencies:
       '@nx/conformance':
         specifier: 'catalog:'
-        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/conformance':
         specifier: workspace:*
         version: link:../../../tools/conformance
@@ -8257,13 +8287,19 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
 
   tests/tools/oxlint:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(redis@6.4.0(@opentelemetry/api@1.10.0))
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/process
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -8305,10 +8341,10 @@ importers:
         version: 4.2.2(effect@4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24))(redis@6.4.0(@opentelemetry/api@1.10.0))
       '@nx/conformance':
         specifier: 'catalog:'
-        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/devkit':
         specifier: 'catalog:'
-        version: 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+        version: 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../libs/typescript/developer/nx
@@ -8323,7 +8359,7 @@ importers:
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
       nx:
         specifier: 'catalog:'
-        version: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+        version: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       refa:
         specifier: 'catalog:'
         version: 0.12.1
@@ -20458,10 +20494,10 @@ snapshots:
 
   '@nodable/entities@3.1.0': {}
 
-  '@nx/conformance@24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))':
+  '@nx/conformance@24.2.1(@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2))(esbuild@0.28.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))':
     dependencies:
-      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
-      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
+      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       ajv: 8.21.0
       picocolors: 1.1.1
       semver: 7.8.6
@@ -20472,20 +20508,20 @@ snapshots:
     transitivePeerDependencies:
       - nx
 
-  '@nx/devkit@24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))':
+  '@nx/devkit@24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))':
     dependencies:
       ejs: 5.0.1
       esquery: 1.7.0
       minimatch: 11.0.8
-      nx: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+      nx: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       semver: 7.8.6
       tslib: 2.9.1
       yargs-parser: 21.1.1
 
-  '@nx/eslint-plugin@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)':
+  '@nx/eslint-plugin@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)':
     dependencies:
-      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
-      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
+      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@typescript-eslint/utils': 8.73.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
       confusing-browser-globals: 1.0.11
       eslint: 10.17.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -20506,7 +20542,7 @@ snapshots:
       - supports-color
       - verdaccio
 
-  '@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)':
+  '@nx/js@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)':
     dependencies:
       '@babel/core': 7.29.21(supports-color@10.2.2)
       '@babel/plugin-proposal-decorators': 7.29.17(@babel/core@7.29.21(supports-color@10.2.2))(supports-color@10.2.2)
@@ -20518,7 +20554,7 @@ snapshots:
       '@babel/preset-env': 7.29.20(@babel/core@7.29.21(supports-color@10.2.2))(supports-color@10.2.2)
       '@babel/preset-typescript': 7.29.17(@babel/core@7.29.21(supports-color@10.2.2))(supports-color@10.2.2)
       '@babel/runtime': 7.29.20
-      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@nx/workspace': 24.2.1(@typescript/typescript6@6.0.2)
       '@zkochan/js-yaml': 0.0.7
       babel-plugin-const-enum: 1.2.0(@babel/core@7.29.21(supports-color@10.2.2))(supports-color@10.2.2)
@@ -20538,7 +20574,7 @@ snapshots:
       tinyglobby: 0.2.17
       tslib: 2.9.1
     optionalDependencies:
-      nx: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+      nx: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       typescript: '@typescript/typescript6@6.0.2'
     transitivePeerDependencies:
       - '@babel/traverse'
@@ -20576,11 +20612,11 @@ snapshots:
   '@nx/nx-win32-x64-msvc@24.2.1':
     optional: true
 
-  '@nx/oxlint@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)':
+  '@nx/oxlint@24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(oxlint@1.99.0)(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)':
     dependencies:
-      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
-      '@nx/eslint-plugin': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
-      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
+      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
+      '@nx/eslint-plugin': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)(typescript@7.2.0-dev.20261217.1)
+      '@nx/js': 24.2.1(@babel/traverse@7.29.20(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       picocolors: 1.1.1
       tslib: 2.9.1
     optionalDependencies:
@@ -20609,10 +20645,10 @@ snapshots:
 
   '@nx/workspace@24.2.1(@typescript/typescript6@6.0.2)':
     dependencies:
-      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2))
+      '@nx/devkit': 24.2.1(nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2))
       '@zkochan/js-yaml': 0.0.7
       chalk: 4.1.2
-      nx: 24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2)
+      nx: 24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2)
       picomatch: 4.0.7
       semver: 7.8.6
       tslib: 2.9.1
@@ -25625,7 +25661,7 @@ snapshots:
     dependencies:
       boolbase: 1.0.0
 
-  nx@24.2.1(patch_hash=b5554dd07927f83889bb5f299e4014a892849c39934e585e00fa21d2c7ea7a10)(@typescript/typescript6@6.0.2):
+  nx@24.2.1(patch_hash=f787487a44318edf8e11541e030651b8d3963b63e147809cd45c8418f68d704e)(@typescript/typescript6@6.0.2):
     dependencies:
       '@clack/core': 1.4.3
       '@clack/prompts': 1.7.0

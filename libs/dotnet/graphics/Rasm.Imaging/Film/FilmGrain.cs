@@ -7,7 +7,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using UnitsNet.Units;
 
 namespace Rasm.Imaging.Film;
@@ -47,7 +46,7 @@ public sealed record FilmGrain(
                select Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.PictureGrain(new FilmStage { Stock = Stock, CrystalSize = CrystalSize, Development = Development }, Gauge.PictureWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
                    Origin = origin,
                    Scan = scores.Map(tile => context.Drawn(Field.Tiled(tile.Scores, tile.Extent.Point(Vector2.One) / extent.ShortSide,
-                       -new Vector2(seed.Hashed % (uint)tile.Extent.Width, seed.Use(1u).Hashed % (uint)tile.Extent.Height) / extent.ShortSide, field_sampling.nearest))),
+                       -new Vector2(seed.Hashed % (uint)tile.Extent.Width, seed.Use(1u).Hashed % (uint)tile.Extent.Height) / extent.ShortSide, Sampling.Nearest))),
                }));
     }
 

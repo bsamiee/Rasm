@@ -1,24 +1,29 @@
 #include "drops.h"
 #include "graphics/effects/seen_scene.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float touching = 0.85F;
-constexpr constant float bead_pitch = 0.0012F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto half_width(const constant effect_drops_frame& frame, const float volume) -> float { return metal::powr(metal::max(volume, 0.0F) / frame.shape, 1.0F / 3.0F); }
 
-static inline auto film_left(const constant effect_drops_frame& frame, const float width, const float speed) -> float { return 0.9F * width * metal::powr(frame.capillary * speed, 2.0F / 3.0F); }
+static inline auto film_left(const constant effect_drops_frame& frame, const float width, const float speed) -> float {
+    return 0.9F * width * metal::powr(frame.drops.viscosity / frame.drops.tension * speed, 2.0F / 3.0F);
+}
 
 static inline auto pane_point(const constant effect_drops_frame& frame, const uint2 position, const uint2 extent) -> float2 {
     const float4 placed(frame.placed);
-    return (placed.xy + placed.zw * shading::sample_position(position) / float2(extent)) * float2(frame.size);
+    return (placed.xy + placed.zw * shading::sample_position(position) / float2(extent)) * float2(frame.drops.size);
 }
 
 template <typename State, typename Step>
@@ -32,7 +37,7 @@ template <typename State, typename Step>
         const uint first = (uint(low.y) + row) * frame.across;
         const uint begin = starts[first + uint(low.x)];
         const uint end = starts[first + uint(high.x) + 1U];
-        return fold(Steps<effect_drops_most + effect_drops_most_arrivals>(end - begin), held, [&](const uint index, const State found) { return step(sorted[begin + index].y, found); });
+        return fold(Steps<effect_drops_most>(end - begin), held, [&](const uint index, const State found) { return step(sorted[begin + index].y, found); });
     });
 }
 
@@ -49,21 +54,22 @@ template <typename State, typename Step>
     constexpr float kept_of_splash = 0.5F;
     constexpr float smallest = 2.0e-5F;
     const uint index = grid_index().x;
-    const float2 size(frame.size);
+    const float2 size(frame.drops.size);
     const auto resting = [&](const float2 at, const float volume) { return effect_drop{packed_float2(at), packed_float2(0.0F), volume, 0.0F}; };
     const auto struck = [&] {
         const float4 draw = unit_draws(int4(int(index), 0, 0, 0), frame.key);
         const float width = frame.finest - frame.mean_excess * metal::log(1.0F - draw.z);
-        return resting(draw.xy * size, index - frame.held_drops < frame.arrivals ? kept_of_splash * M_PI_F / 6.0F * width * width * width : 0.0F);
+        return resting(draw.xy * size, kept_of_splash * M_PI_F / 6.0F * width * width * width);
     };
     const auto standing = [&] {
         constexpr float mean_square = 0.3F;
-        const float4 draw = unit_draws(int4(int(index), 0, 0, 0), branch(frame.seed, 1U));
-        const float count = frame.start * size.x * size.y / (M_PI_F * mean_square * frame.standing * frame.standing);
+        const float4 draw = unit_draws(int4(int(index), 0, 0, 0), branch(frame.drops.seed, 1U));
+        const float count = frame.drops.start * size.x * size.y / (M_PI_F * mean_square * frame.standing * frame.standing);
         const float width = frame.standing * metal::mix(0.25F, 1.0F, draw.z * draw.z);
         return resting(draw.xy * size, float(index) < count ? frame.shape * width * width * width : 0.0F);
     };
-    const effect_drop drop = index >= frame.held_drops ? struck() : frame.restarted != 0U ? standing() : before[index];
+    const effect_drop rested = frame.restarted != 0U ? standing() : before[index];
+    const effect_drop drop = rested.volume <= 0.0F && frame.drops.capacity - index <= frame.arrivals ? struck() : rested;
     const auto stepped = [&] {
         constexpr float settling = 0.05F;
         constexpr float moving_hold = 0.7F;
@@ -78,7 +84,7 @@ template <typename State, typename Step>
         const float fastest = 0.5F * frame.cell / metal::max(frame.elapsed, FLT_MIN);
         const float wanted = metal::min(safe_div(metal::max(net, 0.0F), frame.drag * wide), fastest);
         const float speed = wanted > 0.0F ? metal::mix(drop.speed, wanted, -expm1(-frame.elapsed / settling)) : 0.0F;
-        const float turned = unit_draws(int4(int2(metal::floor(at / roughness)), 0, 0), branch(frame.seed, 2U)).x - 0.5F;
+        const float turned = unit_draws(int4(int2(metal::floor(at / roughness)), 0, 0), branch(frame.drops.seed, 2U)).x - 0.5F;
         const float2 step = rotation(turned) * safe_normalize(pushed) * (speed * frame.elapsed);
         const float2 next = at + step;
         const float lost = 2.0F * wide * film_left(frame, wide, speed) * metal::length(step);
@@ -121,17 +127,16 @@ template <typename State, typename Step>
     absorbers[index] = drop.volume > 0.0F ? met() : index;
 }
 
-[[kernel]] void effect_drops_joined(device effect_drop* const joined [[buffer(0)]],
-    device uint* const counted [[buffer(1)]],
-    const device effect_drop* const drops [[buffer(2)]],
-    const device uint* const absorbers [[buffer(3)]],
-    const device uint* const starts [[buffer(4)]],
-    const device uint2* const sorted [[buffer(5)]],
-    constant effect_drops_frame& frame [[buffer(6)]]) {
-    const uint index = grid_index().x;
+[[kernel]] void effect_drops_joined(device effect_drop* const kept [[buffer(0)]],
+    const device effect_drop* const drops [[buffer(1)]],
+    const device uint* const absorbers [[buffer(2)]],
+    const device uint* const starts [[buffer(3)]],
+    const device uint2* const sorted [[buffer(4)]],
+    constant effect_drops_frame& frame [[buffer(5)]]) {
+    const uint place = grid_index().x;
+    const uint index = sorted[place].y;
     const effect_drop drop = drops[index];
     const uint absorber = absorbers[index];
-    const bool taken = absorber != index && absorbers[absorber] == absorber;
     const auto gathered = [&] {
         const float4 own = drop.volume * float4(float2(drop.at), 1.0F, drop.speed);
         const float4 whole = fold_near(frame, starts, sorted, float2(drop.at), own, [&](const uint other, const float4 held) {
@@ -143,18 +148,8 @@ template <typename State, typename Step>
         });
         return effect_drop{packed_float2(whole.xy / whole.z), drop.moved, whole.z, whole.w / whole.z};
     };
-    const bool lives = drop.volume > 0.0F && !taken;
-    joined[index] = lives && absorber == index ? gathered() : drop;
-    counted[index] = uint(lives);
-}
-
-[[kernel]] void effect_drops_packed(device effect_drop* const kept [[buffer(0)]],
-    const device effect_drop* const joined [[buffer(1)]],
-    const device uint* const sums [[buffer(2)]],
-    const device uint* const places [[buffer(3)]],
-    constant uint& items [[buffer(4)]]) {
-    const uint index = grid_index().x;
-    kept[index] = index < sums[items] ? joined[places[index]] : effect_drop{packed_float2(0.0F), packed_float2(0.0F), 0.0F, 0.0F};
+    const auto apart = [&] { return absorbers[absorber] == absorber ? with<&effect_drop::volume>(drop, 0.0F) : drop; };
+    kept[place] = drop.volume <= 0.0F ? drop : absorber == index ? gathered() : apart();
 }
 
 // --- [PANE]
@@ -193,26 +188,41 @@ template <typename State, typename Step>
     const device uint* const starts [[buffer(1)]],
     const device uint2* const sorted [[buffer(2)]],
     constant effect_drops_frame& frame [[buffer(3)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float millimeters = 1000.0F;
     constexpr float drawn_out = 2.5F;
     constexpr float necked = 0.15F;
+    constexpr float pitch = 0.0012F;
     const uint2 position = grid_position();
     const float2 point = pane_point(frame, position, texture_extent(output));
-    const float2 left = film.sample(smooth, point / (frame.texel * float2(texture_extent(film)))).rg;
-    const Drop_cap cap{frame.sine, frame.cosine};
-    const float seen = 1.0F - metal::smoothstep(0.2F * bead_pitch, 0.5F * bead_pitch, frame.pixel);
-    const Drop_form beads = seen > 0.0F ? Drop_field{cap, frame.shape, bead_pitch, branch(frame.seed, 3U)}(point, 1.0e-6F * left.x) : Drop_form{0.0F, float2(0.0F)};
-    const Drop_form water = fold_near(frame, starts, sorted, point, beads, [&](const uint index, const Drop_form held) {
+    const float2 left = sampled_or(film, point / (frame.texel * float2(texture_extent(film))), float4(0.0F)).rg;
+    const float seen = 1.0F - metal::smoothstep(0.2F * pitch, 0.5F * pitch, frame.pixel);
+    const auto joined = [&](const Dual<2> held, const float wide, const float2 away, const float neck) {
+        const Dual<2> inside(1.0F - metal::length_squared(away / wide), -2.0F * away / (wide * wide));
+        const auto stood = [&] {
+            const Dual<2> height = Cap_shape{frame.slant}(inside)*wide;
+            return smooth_maximum(held, height, metal::min3(neck, held.value, height.value));
+        };
+        return inside.value > 0.0F ? stood() : held;
+    };
+    const auto beaded = [&] {
+        const int2 home = int2(metal::floor(point / pitch));
+        const float whole = half_width(frame, 1.0e-6F * left.x * pitch * pitch);
+        return fold(Steps<9U>(), Dual<2>(), [&](const uint index, const Dual<2> held) {
+            const int2 cell = home + int2(int(index % 3U), int(index / 3U)) - 1;
+            const float4 draw = unit_draws(cell, branch(frame.drops.seed, 3U));
+            return joined(held, metal::min(whole * metal::mix(0.5F, 1.35F, draw.z * draw.z), 0.5F * pitch), point - (float2(cell) + 0.25F + 0.5F * draw.xy) * pitch, 0.0F);
+        });
+    };
+    const Dual<2> water = fold_near(frame, starts, sorted, point, seen > 0.0F && left.x > 0.0F ? beaded() : Dual<2>(), [&](const uint index, const Dual<2> held) {
         const effect_drop drop = drops[index];
         const float wide = half_width(frame, drop.volume);
         const float2 away = point - float2(drop.at);
         const float2 heading = safe_normalize(float2(drop.moved));
         const float along = metal::dot(away, heading);
         const float longer = 1.0F + (along < 0.0F ? metal::min(drawn_out * drop.speed, 1.0F) : 0.0F);
-        return held.joined(cap(wide, away - heading * (along - along / longer)), necked * wide);
+        return joined(held, wide, away - heading * (along - along / longer), necked * wide);
     });
-    output.write(float4(millimeters * water.height, water.slope, left.y + (1.0F - seen) * 0.2F * left.x), position);
+    output.write(float4(millimeters * water.value, water.slope, left.y + (1.0F - seen) * 0.2F * left.x), position);
 }
 
 [[kernel]] void effect_drops_drawn(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -232,8 +242,9 @@ template <typename State, typename Step>
         };
 
         const float2 at = pane_point(frame, position, extent);
-        const float2 size(frame.size);
+        const float2 size(frame.drops.size);
         const float4 seen(frame.seen);
+        const float focal = 0.5F * size.x / metal::tan(0.5F * frame.drops.angle);
         const float2 texels = float2(texture_extent(light));
         const float density = texels.x / (seen.z * size.x);
         const float widest = 0.25F * metal::max(texels.x, texels.y);
@@ -244,7 +255,7 @@ template <typename State, typename Step>
             const float3 leaving = metal::refract(float3(0.0F, 0.0F, 1.0F), -normal, water_index);
             const bool wet = water.x > 0.0F;
             const bool out = leaving.z > 0.0F;
-            return Turned{wet && out ? frame.focal * leaving.xy / metal::max(leaving.z, 0.2F) : float2(0.0F), wet ? (out ? 1.0F - dielectric_fresnel(leaving.z, water_index) : 0.0F) : 1.0F};
+            return Turned{wet && out ? focal * leaving.xy / metal::max(leaving.z, 0.2F) : float2(0.0F), wet ? (out ? 1.0F - dielectric_fresnel(leaving.z, water_index) : 0.0F) : 1.0F};
         };
         const Turned here = turned(position);
         const auto spread = [&] {
@@ -258,7 +269,7 @@ template <typename State, typename Step>
         const float4 room = shown(float2(0.0F), widest);
         const float4 through = float4(metal::mix(0.3F * room.rgb, passed.rgb, here.passed), passed.a);
         const float fog = -expm1(-water.w / hidden);
-        return fog > 0.0F ? metal::mix(through, metal::mix(shown(float2(0.0F), density * scattered * frame.focal), room, 0.25F), fog) : through;
+        return fog > 0.0F ? metal::mix(through, metal::mix(shown(float2(0.0F), density * scattered * focal), room, 0.25F), fog) : through;
     };
     output.write(display_encoded(metal::is_null_texture(light) ? float4(0.0F) : drawn(), frame.encoding), position);
 }

@@ -154,14 +154,12 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     private IO<EffectFrame> Frame(PostEffectPipeline pipeline, Rectangle region, Func<double, IO<Unit>> report)
         => from id in IO.lift(() => pipeline.RenderingId)
-           from native in RenderSession.Find(id)
-           let document = native.Bind(static found => found.Document)
-           from observed in (from doc in document from located in native select (doc, located))
-               .Traverse(row => RenderJob.Observed(row.doc, row.located)).As().Map(static found => found.Flatten())
-           let session = observed.Map(static run => run.Session) || native
+           from session in RenderSession.Find(id)
+           let document = session.Bind(static found => found.Document)
+           let job = session.Bind(static found => found.Job)
            from camera in session.Traverse(static found => found.Camera).As()
                | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None))
-           from previous in observed.Traverse(run => run.Job.PreviousCamera.Traverse(run.Session.Reframe).As()).As()
+           from previous in (from run in session from earlier in job.Bind(static held => held.PreviousCamera) select run.Reframe(earlier)).Traverse(identity).As()
            from workflow in document.Traverse(static doc => EffectList.Workflow(doc)).As()
            from position in IO.lift(PipelinePosition.Of(PostEffectType, Id, toSeq(pipeline.ExecutionOrder()),
                workflow.Bind(static held => held.Gamma), workflow.Map(static held => held.ToneMapper)))
@@ -171,8 +169,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                Session = id,
                Document = document,
                Camera = camera,
-               PreviousCamera = previous.Flatten(),
-               Time = observed.Bind(static run => run.Job.Time),
+               PreviousCamera = previous,
+               Time = job.Bind(static held => held.Time),
                Report = report,
            };
 

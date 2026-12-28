@@ -91,17 +91,11 @@ struct Pixel_progress {
 
 static_assert(sizeof(Held_level) == vector_held_bytes && sizeof(Pixel_progress) == vector_progress_bytes);
 
-struct Ramp_rows {
-    const device vector_ramp_stop* stops;
-    const device vector_mesh_point* points;
-    const device packed_float4* boxes;
-};
-
 template <typename Levels>
 struct Pixel_compositor {
     Tile_region region;
     constant vector_batch* batches;
-    Ramp_rows ramps;
+    Paint_rows paints;
     uint2 pixel;
     Levels held;
 
@@ -158,7 +152,7 @@ struct Pixel_compositor {
         const metal::float3x3 matrix = framed();
         const metal::float3x3 inverse = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
-        const float4 color = paint_color(region.drawing.paints()[item.paint], ramps.stops, ramps.points, ramps.boxes, window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
+        const float4 color = paints.color(region.drawing.paints()[item.paint], window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
         return color * premultiply(float4(shape.tint));
     }
 
@@ -196,11 +190,9 @@ struct Pixel_compositor {
             [&](const uint, const uint level) { return uint(region.levels[level].parent); },
             [&](const uint level) { return region.levels[level].parent != at.open; });
         const device vector_level& level = region.levels[child];
-        const auto clipped = [&] {
-            const Shape_tile clip = region.clip_of(child);
-            return clip.met() ? share_inside(clip.row, region.drawing.items()[region.placed[level.clip].item].fill_rule, false, at.region) : 0.0F;
-        };
-        const bool shown = (level.flags & vector_level_flags_clipped) == 0 || clipped() > 0.0F;
+        const Shape_tile clip = region.clip_of(child);
+        const auto passes = [&] { return share_inside(clip.row, region.drawing.items()[region.placed[level.clip].item].fill_rule, false, at.region) > 0.0F; };
+        const bool shown = clip.met() && (clip.row == vector_none || passes());
         const auto entered = [&] {
             const Held_level below = held[at.depth];
             const float4 behind(flagged(at.open, vector_level_flags_knockout) ? below.initial : below.color);

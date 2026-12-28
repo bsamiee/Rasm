@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <functional>
 #include <limits>
@@ -127,7 +128,9 @@ struct Rows {
 
     auto before_tile() const -> std::size_t { return sides.empty() ? before_sides() : (steps(before_sides(), sizeof(effect_layer_side)) * sizeof(effect_layer_side)) + sides.size_bytes(); }
 
-    auto behind(const auto& record) const -> Record {
+    auto size_bytes() const -> std::size_t { return tile.empty() ? before_tile() : (steps(before_tile(), tile_step) * tile_step) + tile.size(); }
+
+    auto behind(const auto&... record) const -> Record {
         const auto place = steps(before_sides(), sizeof(effect_layer_side));
         const std::vector<std::byte> gap(before_tile() - before_sides() - sides.size_bytes());
         const std::vector<std::byte> last(tile.empty() ? 0U : (steps(before_tile(), tile_step) * tile_step) - before_tile());
@@ -135,7 +138,7 @@ struct Rows {
             region.first_side += static_cast<std::uint32_t>(place);
             return region;
         }) | std::ranges::to<std::vector>();
-        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
+        return Record{record..., counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
     }
 
     auto shown() const {
@@ -299,6 +302,12 @@ auto mirrored_deviation(const effect_layer_body& body) -> float {
     return body.light.surroundings.x > 0.0F ? std::numbers::sqrt2_v<float> * rough * rough * body.light.surroundings.y : 0.0F;
 }
 
+auto body_reach(const effect_layer_body& body) -> float {
+    const auto mirrored = body.light.surroundings.x > 0.0F ? body.light.surroundings.y + (effect_layer_style_deviations * mirrored_deviation(body)) : 0.0F;
+    const auto seen = body.backing.opacity > 0.0F ? std::max(passes(body) ? crossing_of(body).reach() : 0.0F, mirrored) : 0.0F;
+    return std::max({seen, body.front.relief.softness, body.back.relief.softness});
+}
+
 // --- [READS]
 
 auto finished(const effect_layer_drawing& drawing) -> bool {
@@ -310,7 +319,7 @@ auto covers(const effect_layer_drawing& drawing) -> bool { return drawing.layer.
 
 auto shows(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.backing.opacity > 0.0F; }
 
-auto by_opacity(const effect_layer_drawing& drawing) -> bool { return drawing.layer.body.outline.source == effect_layer_outline_source_alpha; }
+auto by_opacity(const effect_layer& layer) -> bool { return layer.body.outline.source == effect_layer_outline_source_alpha; }
 
 auto reads_relief(const effect_layer_drawing& drawing) -> bool {
     const auto follows = [](const effect_layer_relief& relief) static { return relief.source == effect_layer_relief_source_picture && relief.depth != 0.0F; };
@@ -318,7 +327,7 @@ auto reads_relief(const effect_layer_drawing& drawing) -> bool {
 }
 
 auto reads_outline(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
-    return !by_opacity(drawing) && std::ranges::any_of(rows.regions, [](const effect_layer_region& region) static { return region.sides == 0U && region.tracing != effect_layer_tracing_none; });
+    return !by_opacity(drawing.layer) && std::ranges::any_of(rows.regions, [](const effect_layer_region& region) static { return region.sides == 0U && region.tracing != effect_layer_tracing_none; });
 }
 
 auto measures_opacity(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
@@ -327,7 +336,7 @@ auto measures_opacity(const effect_layer_drawing& drawing, const Rows& rows) -> 
         return style.measure == effect_layer_style_measure_distance || style.line > 0U || style.facing.x != 0.0F || style.facing.y != 0.0F || style.copies == effect_layer_style_copies_swept;
     };
     const auto rises = covers(drawing) && outline.rise != 0.0F && outline.bezel.x > 0.0F;
-    return by_opacity(drawing) && rows.regions.empty() && (rises || std::ranges::any_of(rows.shown(), measured));
+    return by_opacity(drawing.layer) && rows.regions.empty() && (rises || std::ranges::any_of(rows.shown(), measured));
 }
 
 auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
@@ -335,8 +344,8 @@ auto softens(const effect_layer_drawing& drawing, const Rows& rows) -> bool {
         return style.measure == effect_layer_style_measure_blurred && style.line == 0U && (style.radius > 0.0F || style.height > 0.0F || style.spread != 0.0F);
     };
     const auto& body = drawing.layer.body;
-    const auto seen = shows(drawing) && (passes(body) || body.light.surroundings.x > 0.0F) && effect_layer_body_reach(&body) > 0.0F;
-    return seen || (by_opacity(drawing) && std::ranges::any_of(rows.shown(), blurred));
+    const auto seen = shows(drawing) && (passes(body) || body.light.surroundings.x > 0.0F) && body_reach(body) > 0.0F;
+    return seen || (by_opacity(drawing.layer) && std::ranges::any_of(rows.shown(), blurred));
 }
 
 // --- [PICTURES]
@@ -453,11 +462,11 @@ auto thrown(const effect_layer& layer, const Rows& rows, float width, float heig
            + std::max(swollen(width, outline.center.x, outline.stretch.x), swollen(height, outline.center.y, outline.stretch.y));
 }
 
-auto read_by_styles(const effect_layer_drawing& drawing, const Rows& rows, float width, float height) -> float {
-    const auto reach = styles_reach(drawing.layer, rows, width, height);
+auto read_by_styles(const effect_layer& layer, const Rows& rows, float width, float height) -> float {
+    const auto reach = styles_reach(layer, rows, width, height);
     const auto read = [&](const effect_layer_style& style) {
         const auto carried = style.ink == effect_layer_ink_content ? style.pull : 0.0F;
-        return std::max(by_opacity(drawing) ? reach(style) + (0.5F * effect_layer_style_deviations * std::abs(style.spread)) : 0.0F, carried);
+        return std::max(by_opacity(layer) ? reach(style) + (0.5F * effect_layer_style_deviations * std::abs(style.spread)) : 0.0F, carried);
     };
     return std::ranges::fold_left(rows.shown() | std::views::transform(read), 0.0F, std::ranges::max);
 }
@@ -476,7 +485,7 @@ auto reach_of(const effect_layer_drawing& drawing, const scheduling_request& req
     constexpr auto whole = std::numeric_limits<std::uint16_t>::max();
     constexpr auto step = 32.0F;
     const auto& body = drawing.layer.body;
-    const auto farthest = std::max(shows(drawing) ? effect_layer_body_reach(&body) : 0.0F, styles);
+    const auto farthest = std::max(shows(drawing) ? body_reach(body) : 0.0F, styles);
     const auto pixels = std::ceil(((farthest / drawing.pixel) + std::exp2(1.0F + std::ceil(octave)) + 2.0F) / step) * step;
     const bool bounded = !shows(drawing) || !passes(body) || crossing_of(body).bounded;
     const auto along = [&](metal_wrap_mode_code beyond, std::uint32_t extent) {
@@ -520,7 +529,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto stated = Rows::of(drawing.layer);
         const auto measures = measures_opacity(drawing, stated);
         const auto rows = measures ? stated.outlined_by(traced) : stated;
-        const auto styles = read_by_styles(drawing, stated, width - margin.x - margin.z, height - margin.y - margin.w);
+        const auto styles = read_by_styles(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
         const auto octave = octave_of(drawing, styles);
         const auto reach = reach_of(drawing, request, styles, octave);
         const auto levels = !softens(drawing, stated) || !plan.holds(effect_layer_role_layer) ? Resource::none
@@ -599,9 +608,22 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 }
 
-extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept -> float {
-    const auto mirrored = body->light.surroundings.x > 0.0F ? body->light.surroundings.y + (effect_layer_style_deviations * mirrored_deviation(*body)) : 0.0F;
-    return std::max({passes(*body) ? crossing_of(*body).reach() : 0.0F, mirrored, body->front.relief.softness, body->back.relief.softness});
+extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept -> float { return body_reach(*body); }
+
+extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, float height) noexcept -> effect_layer_reach {
+    const auto rows = Rows::of(*layer);
+    return {.read = std::max(body_reach(layer->body), read_by_styles(*layer, rows, width, height)), .thrown = thrown(*layer, rows, width, height)};
+}
+
+extern "C" auto effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* rows, std::size_t size) noexcept -> std::size_t {
+    try {
+        const auto held = Rows::of(*layer);
+        *counted = held.counted_by(layer->body);
+        std::ranges::copy(size < held.size_bytes() ? std::vector<std::byte>{} : held.behind().bytes, borrowed(static_cast<std::byte*>(rows), size).begin());
+        return held.size_bytes();
+    } catch (const std::exception&) {
+        return 0U;
+    }
 }
 
 extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {

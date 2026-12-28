@@ -44,12 +44,15 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/errors": "workspace:*",
+        "@rasm/files": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/shell": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "detect-indent": "catalog:",
         "jsonc-parser": "catalog:",
         "npm-run-path": "catalog:",
         "oxc-parser": "catalog:",
+        "sh-syntax": "catalog:",
         "which": "catalog:"
     },
     "devDependencies": {

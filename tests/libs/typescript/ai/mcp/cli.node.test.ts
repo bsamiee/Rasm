@@ -4,7 +4,8 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Array, type Cause, ConfigProvider, Effect, FileSystem, Filter, Formatter, Layer, Option, Path, Queue, Schema, Stdio, Stream, Struct } from 'effect';
+import { runProcess } from '@rasm/process/run';
+import { Array, Cause, ConfigProvider, Effect, FileSystem, Formatter, Layer, Option, Path, Queue, Schema, Sink, Stdio, Stream, Struct } from 'effect';
 import { McpClient, McpProtocol } from 'effect/ai';
 import { CliError } from 'effect/cli';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
@@ -28,13 +29,8 @@ const printed = (args: readonly string[], address?: Host.HostPort) =>
         Effect.map((lines) => lines.flatMap((line) => line.split('\n'))),
         Effect.provide([Stdio.layerTest({ args: Effect.succeed(args) }), TestConsole.layer, TestTerminal.layer()]),
     );
-const readRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ body: Schema.String })));
-const listeningAt = Filter.fromPredicateOption((line: string) =>
-    readRecord(line).pipe(
-        Option.flatMapNullishOr(({ body }) => /^Listening on (?<url>\S+)/v.exec(body)?.groups?.['url']),
-        Option.map((url) => new URL(url)),
-    ),
-);
+const readAddress = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ body: Schema.TemplateLiteralParser(['Listening on ', Schema.URLFromString]) })));
+const listening = Sink.reduceWhile(Option.none<string>, Option.isNone, (_, line: string) => Option.map(readAddress(line), ({ body: [, url] }) => url.host));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,12 +42,13 @@ const folders = Effect.gen(function* () {
     const [path, root] = yield* Effect.all([Path.Path, FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())]);
     return { output: path.join(root, 'output'), state: path.join(root, 'state') };
 });
-const program = ({ output, state }: Effect.Success<typeof folders>, args: readonly string[] = [], env: Readonly<Record<string, string>> = {}) => ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', output, '--state-dir', state, ...args], { env: { SAMPLE_LOG_TARGET: 'stderr', ...env }, extendEnv: true });
-const running = Effect.fnUntraced(function* (directories: Effect.Success<typeof folders>, env?: Readonly<Record<string, string>>) {
-    const child = yield* program(directories, ['--listen', '127.0.0.1:0'], env);
-    const lines = child.stderr.pipe(Stream.decodeText, Stream.splitLines);
-    const { host } = yield* lines.pipe(Stream.filterMap(listeningAt), Stream.runHead, Effect.flatMap(Effect.fromOption), (url) => SampleServer.withDeadline(url, 'the program states no address'));
-    return { child, host };
+const program = ({ output, state }: Effect.Success<typeof folders>, { env, ...options }: ChildProcess.CommandOptions = {}, ...args: readonly string[]) =>
+    ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', output, '--state-dir', state, ...args], { forceKillAfter: '5 seconds', ...options, env: { SAMPLE_LOG_TARGET: 'stderr', ...env }, extendEnv: true });
+const running = Effect.fnUntraced(function* (directories: Effect.Success<typeof folders>, env?: ChildProcess.CommandOptions['env']) {
+    const child = yield* program(directories, { env, stdin: 'ignore', stdout: 'ignore' }, '--listen', '127.0.0.1:0');
+    const [address, logs] = yield* SampleServer.withDeadline(child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.peel(listening)), 'the program states no address');
+    yield* logs.pipe(Stream.runDrain, Effect.tapError(Effect.logError), Effect.forkScoped);
+    return { child, host: yield* Effect.fromOption(address, () => new Cause.NoSuchElementError('MCP server closed stderr before reporting its address')) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -124,8 +121,7 @@ describe('program in a process of its own', () => {
                         const [opening, count] = yield* printed(['call', 'set_count', '{"count":17}', '--listen', host]);
                         const issued = yield* Effect.fromOption(SampleServer.readHandle(opening));
                         assert.deepStrictEqual([count, yield* printed(['call', 'work', '--handle', issued, '--listen', host])], ['17', ['{"early":{"call":2,"tool":"work","reason":"started"}}']]);
-                        yield* child.kill();
-                        assert.strictEqual(yield* child.exitCode, 0);
+                        assert.strictEqual(yield* SampleServer.withDeadline(Effect.andThen(child.kill(), child.exitCode), 'the interrupted call keeps the program running'), 0);
                         return issued;
                     }),
                 );
@@ -142,8 +138,7 @@ describe('program in a process of its own', () => {
                 const listen = HttpClientRequest.post(`http://${host}/`).pipe(HttpClientRequest.setHeaders({ accept: 'application/json, text/event-stream', 'mcp-protocol-version': META['io.modelcontextprotocol/protocolVersion'], 'mcp-method': LISTEN.method }), HttpClientRequest.bodyJsonUnsafe(LISTEN));
                 const response = yield* HttpClient.execute(listen);
                 assert.strictEqual(response.status, 200);
-                yield* child.kill();
-                const [code] = yield* SampleServer.withDeadline(Effect.all([child.exitCode, Stream.runDrain(response.stream)], { concurrency: 'unbounded' }), 'the subscription holds the program');
+                const [code] = yield* SampleServer.withDeadline(Effect.all([child.exitCode, child.kill(), Stream.runDrain(response.stream)], { concurrency: 'unbounded' }), 'the subscription holds the program');
                 assert.strictEqual(code, 0);
             }, Effect.provide(FetchHttpClient.layer)),
         );
@@ -187,8 +182,8 @@ describe('program in a process of its own', () => {
             Effect.fnUntraced(function* () {
                 const [directories, input] = yield* Effect.all([folders, Queue.unbounded<string, Cause.Done>()]);
                 const call = (id: number, name: string, args: Schema.JsonObject) => Queue.offer(input, `${Formatter.formatJson({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: { ...META, progressToken: id } } })}\n`);
-                const child = yield* ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', directories.output, '--state-dir', directories.state], { stdin: Stream.fromQueue(input).pipe(Stream.encodeText), env: { SAMPLE_LOG_TARGET: 'stderr' }, extendEnv: true });
-                const answers = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.toQueue({ capacity: 'unbounded' }));
+                const child = yield* program(directories, { stdin: Stream.encodeText(Stream.fromQueue(input)) });
+                const answers = yield* child.stdout.pipe(Stream.drainFork(child.stderr), Stream.decodeText, Stream.splitLines, Stream.toQueue({ capacity: 'unbounded' }));
                 yield* call(1, 'set_count', { count: 17 });
                 const { result } = yield* Queue.take(answers).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Answer)));
                 const handle = yield* Effect.fromOption(SampleServer.readHandle(result.content[0].text));
@@ -213,10 +208,9 @@ describe('program in a process of its own', () => {
         methods.effect(
             'warns over stdio that the routes of its application are not served, and exits once its input ends',
             Effect.fnUntraced(function* () {
-                const child = yield* ChildProcess.make(process.execPath, [PROGRAM], { stdin: 'ignore', env: { SAMPLE_LOG_TARGET: 'stderr', SAMPLE_OUTPUT_DIR: (yield* folders).output, SAMPLE_STATE_DIR: (yield* folders).state }, extendEnv: true });
-                const [logged, code] = yield* Effect.all([child.stderr.pipe(Stream.decodeText, Stream.mkString), child.exitCode], { concurrency: 'unbounded' });
-                assert.include(logged, 'stdio serves none of them, set --listen to serve them');
-                assert.strictEqual(code, 0);
+                const { output, state } = yield* folders;
+                const { stderr } = yield* runProcess([process.execPath, PROGRAM], { env: { SAMPLE_LOG_TARGET: 'stderr', SAMPLE_OUTPUT_DIR: output, SAMPLE_STATE_DIR: state } });
+                assert.include(stderr, 'stdio serves none of them, set --listen to serve them');
             }),
         );
     });

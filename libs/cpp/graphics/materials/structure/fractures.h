@@ -130,6 +130,10 @@ typedef struct SUBJECT(pattern) material_fracture_network {
 
     auto divides() const -> bool { return finest > 0.0F && sized(); }
 
+    MEANING("Size of a generation of sheets over the oldest") auto scale(const uint generation) const -> float { return ratio > 0.0F ? metal::powr(ratio, float(generation)) : 1.0F; }
+
+    MEANING("Size of its youngest cracks over that of the oldest") auto youngest() const -> float { return divides() ? finest / metal::sqrt(spacing * length) : scale(metal::subsat(sheets, 1U)); }
+
     auto banded() const -> bool { return bands.share > 0.0F && bands.share < 1.0F && bands.size > 0.0F; }
 
     auto halvings(const float part) const -> float { return divides() ? metal::log2(part * spacing * length / (finest * finest) * (size().z > 0.0F ? depth / finest : 1.0F)) : 0.0F; }
@@ -746,7 +750,7 @@ template <typename State, typename Step>
     constexpr uint first_sheet = 8U;
     constexpr float crossing = 0.125F;
     const float ratio = metal::select(1.0F, set.ratio, set.ratio > 0.0F);
-    const float scale = metal::powr(ratio, float(generation));
+    const float scale = set.scale(generation);
     const float3 size = scale * set.size();
     const Fracture_frame frame = closed(size);
     const float limit = 0.125F * size.x;
@@ -765,7 +769,8 @@ template <typename State, typename Step>
     const float leaning = metal::min(metal::tan(set.turn), metal::max(0.5F * float(layers) * size.x - settled, 0.0F) * safe_div(1.0F, arm));
     const float bound = safe_div(settled + leaning * arm, size.x);
     const float first = metal::ceil(place.x - 0.5F - metal::min(bound, 0.5F * float(layers)));
-    return fold(Steps<layers>(float(set.sized()) * (metal::floor(place.x - 0.5F + bound) - first + 1.0F)), state, [&](const uint index, const State& found) {
+    const float seen = frequency_clamp(frame.blur / size.x);
+    return fold(Steps<layers>(float(set.sized() && seen > 0.0F) * (metal::floor(place.x - 0.5F + bound) - first + 1.0F)), state, [&](const uint index, const State& found) {
         const int layer = int(first) + int(index);
         const float2 patch = place.yz + unit_draws(int4(frame.homed(layer), 0, 0, shift), drawn).xy;
         const float2 cell = metal::floor(patch) * held.yz;
@@ -776,7 +781,7 @@ template <typename State, typename Step>
         const float reach = 0.5F * metal::powr(ratio, draw.x);
         const float half_length = reach * size.y;
         const float span = 2.0F * half_length * run_out;
-        const Dual<2> open = frame.openness(name, span);
+        const Dual<2> open = frame.openness(name, span) * metal::sqrt(seen);
         const auto grown = [&] {
             const float4 pose = signed_draws(words << 16U);
             const float2 run = (patch - cell - 0.5F - (0.5F - reach) * pose.xy) * held.yz * size.yz;
@@ -1121,7 +1126,14 @@ template <bool Struck = false>
             !piece.whole && remaining > 0.0F ? finer() : 0.0F,
             cracks.loose() ? settled() : Dual<2>());
     };
-    const Fractured split = set.divides() ? parted() : met;
+    const auto crowded = [&](const uint generation, const Dual<2> held) {
+        const float apart = set.scale(generation) * set.spacing;
+        const float run = metal::sqrt(set.scale(1U)) * (1.0F - set.ligament) / (1.0F + 0.5F * set.taper);
+        const float hidden = (1.0F - frequency_clamp(frame.blur / apart)) * run * metal::powr(set.scale(generation), set.scaling) / apart;
+        return 1.0F - (1.0F - held) * exp(min(frame.likely, 1.0F) * frame.gathered * frame.aperture * -hidden);
+    };
+    const Fractured laid = set.divides() ? parted() : met;
+    const Fractured split = with<&Fractured::unseen>(laid, fold(Steps<material_fracture_sheets>(set.sized() ? set.sheets : 0U), laid.unseen, crowded));
 
     // --- [BLOWS]
 
@@ -1180,7 +1192,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         return Fractured::Slot{found.presence * level, 1.0F - found.presence.value * cover.value * (1.0F - lit(width, top)), seated(exposed, found.deep)};
     };
     const auto unresolved = [&](const Fractured::Slot seen) {
-        const float extent = network.finest / metal::sqrt(network.spacing * network.length);
+        const float extent = network.youngest();
         const float width = network.aperture * scale.value * metal::powr(extent, network.scaling);
         const float deep = network.bottom(extent);
         const float top = set.filling.emptied(deep, network.closing);

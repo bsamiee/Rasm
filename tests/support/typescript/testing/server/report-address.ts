@@ -1,11 +1,10 @@
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { closeSync, writeFileSync } from 'node:fs';
 import { Server } from 'node:net';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LISTENING = 'tracing:net.server.listen:asyncEnd';
-const REPORT = 3;
+const listening = tracingChannel('net.server.listen').asyncEnd;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,12 +13,12 @@ const report = (message: unknown): void => {
     [address]
         .filter((bound) => typeof bound === 'object' && bound !== null)
         .forEach(({ port }) => {
-            unsubscribe(LISTENING, report);
-            writeFileSync(REPORT, `${port}`);
-            closeSync(REPORT);
+            using files = new DisposableStack();
+            listening.unsubscribe(report);
+            writeFileSync(files.adopt(3, closeSync), `${port}`);
         });
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-subscribe(LISTENING, report);
+listening.subscribe(report);

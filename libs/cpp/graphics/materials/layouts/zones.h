@@ -72,8 +72,8 @@ typedef struct SUBJECT(pattern) material_zone {
             const float crown = metal::sqrt(metal::max(radius * radius - 0.25F, 0.0F)) - far_center;
             const float low = metal::precise::atan2(way.y, way.x);
             const float turned = index % 3U == 0U ? low : metal::max(metal::precise::atan2(crown + far_center, 0.5F) - low, 0.0F);
-            const float2 place = index % 4U == 0U ? float2(0.5F, 0.0F) : index == 2U ? float2(0.0F, crown) : float2(0.5F - haunch, 0.0F) + way * (haunch / reach);
-            return float3(metal::sign(float(index) - 2.0F) * place.x, place.y, -metal::tan(0.25F * turned));
+            const float2 found = index % 4U == 0U ? float2(0.5F, 0.0F) : index == 2U ? float2(0.0F, crown) : float2(0.5F - haunch, 0.0F) + way * (haunch / reach);
+            return float3(metal::sign(float(index) - 2.0F) * found.x, found.y, -metal::tan(0.25F * turned));
         };
         return (struck() ? centered() : stated()) * float3(span, span, 1.0F);
     }

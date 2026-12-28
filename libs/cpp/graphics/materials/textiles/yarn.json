@@ -10,7 +10,30 @@
         "flower": { "base": "oval", "shape": { "first": [0.01, 0.009, 1.0, 0.0] } },
         "fleck": { "base": "oval", "shape": { "operation": "box", "first": [0.0035, 0.0035, 0.0, 0.0] } },
         "wide_fleck": { "base": "oval", "shape": { "operation": "box", "first": [0.0055, 0.004, 0.0, 0.0] } },
+        "green_stem_rows": { "base": "leaf_rows", "shape": { "frame": { "rows": { "[2]": [0.0, -0.005] } } } },
+        "green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.0317, -0.0167] } } } },
+        "small_green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.03, -0.0305] } } } },
+        "leaf_green_rows": { "base": "flower_rows", "shape": { "frame": { "rows": { "[2]": [0.0573, 0.0093] } } } },
+        "green_stem": { "base": "fleck", "shape": { "first": [0.0021, 0.0027, 0.0, 0.0] } },
+        "green": { "base": "fleck", "shape": { "first": [0.0042, 0.0045, 0.0, 0.0] } },
+        "small_green": { "base": "fleck", "shape": { "first": [0.0023, 0.0023, 0.0, 0.0] } },
         "outline": { "shape": { "operation": "banded", "first": [0.004, 0.0, 0.0, 0.0] } }
+    },
+    "field_shape": {
+        "patola_yellow": {
+            "figures": ["leaf_fleck_rows", "fleck", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"],
+            "depth": 2
+        },
+        "patola_green": { "figures": ["green_stem_rows", "green_stem", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"], "depth": 2 },
+        "patola_outlines": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "outline"], "depth": 2 },
+        "patola_indigo_ties": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 }
+    },
+    "material_strand_break": {
+        "staple": { "source": "Cotton and wool spun of short fibers thin on a crest, part there and open into a tuft no longer than a float. The figures are estimates", "strength": 0.7, "recoil": 0.0002, "fray": 0.0009, "spring": 0.0004 },
+        "frayed": { "source": "Hemp, manila and cotton pull apart fiber by fiber. The figures are estimates", "strength": 0.6, "recoil": 0.004, "fray": 0.02, "spring": 0.002 },
+        "splintered": { "source": "Cane, willow and bamboo snap over a crossing and split along the grain. The figures are estimates", "strength": 0.5, "recoil": 0.0006, "fray": 0.004, "spring": 0.0006 },
+        "torn_leaf": { "source": "Rush wears through on its rail and unrolls. The figures are estimates", "strength": 0.55, "recoil": 0.002, "fray": 0.008, "spring": 0.001 },
+        "sprung_wire": { "source": "Wires laid straight spring out of the rope once they part, ISO 4309 counts them. The figures are estimates", "strength": 0.5, "recoil": 0.003, "fray": 0.012, "spring": 0.0025 }
     },
     "material_yarn": {
         "indigo": {
@@ -18,7 +41,7 @@
             "color": [0.019, 0.027, 0.047],
             "melange": [{ "name": "blend", "color": [0.03, 0.042, 0.072], "share": 0.12 }],
             "core": [0.34, 0.36, 0.37],
-            "core_share": 0.03,
+            "core_share": 0.003,
             "dye_depth": 4e-5,
             "diameter": 0.0004,
             "twist": 477.0,
@@ -28,7 +51,8 @@
             "slubs": [{ "name": "slub", "frequency": 3.0, "length": 0.03, "swell": 0.25 }],
             "looseness": 0.3,
             "shade": 0.1,
-            "wander": 0.06
+            "wander": 0.06,
+            "breaking": "staple"
         },
         "indigo_slub": { "base": "indigo", "fiber": { "tuft": 7.0 }, "core_share": 0.14, "abrasion": 6e-5, "diameter": 0.00054, "plies": 2, "ply_press": 0.35, "ply_twist": -280.0, "slubs": { "slub": { "color": [0.12, 0.165, 0.23], "share": 0.45, "frequency": 12.0, "length": 0.014, "swell": 0.48 } } },
         "jute": {
@@ -45,9 +69,10 @@
             "slubs": [{ "name": "slub", "frequency": 5.0, "length": 0.009, "swell": 0.3 }],
             "looseness": 0.52,
             "shade": 0.04,
-            "wander": 0.11
+            "wander": 0.11,
+            "breaking": "staple"
         },
-        "linen": { "fiber": "flax", "color": [0.25, 0.4, 0.68], "diameter": 0.00031, "twist": 560.0, "unevenness": 0.2, "reach": 0.015, "drift": 5.3, "slubs": [{ "name": "slub", "frequency": 5.0, "length": 0.012, "swell": 0.8 }], "looseness": 0.28, "shade": 0.05, "wander": 0.06 },
+        "linen": { "fiber": "flax", "color": [0.25, 0.4, 0.68], "diameter": 0.00031, "twist": 560.0, "unevenness": 0.2, "reach": 0.015, "drift": 5.3, "slubs": [{ "name": "slub", "frequency": 5.0, "length": 0.012, "swell": 0.8 }], "looseness": 0.28, "shade": 0.05, "wander": 0.06, "breaking": "staple" },
         "patola": {
             "fiber": "silk",
             "color": [0.49, 0.36, 0.235],
@@ -61,17 +86,13 @@
             "wander": 0.05,
             "dyeing": {
                 "baths": [
-                    { "name": "yellow", "color": [0.41, 0.215, 0.052], "strength": 1.0, "open": { "field": { "stage": "field_shape", "figures": ["leaf_fleck_rows", "fleck", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 } } },
+                    { "name": "yellow", "color": [0.41, 0.215, 0.052], "strength": 1.0, "open": { "field": { "stage": "field_shape", "base": "patola_yellow" } } },
                     {
                         "name": "red",
                         "color": [0.155, 0.0097, 0.0175],
                         "strength": 1.0,
                         "open": {
-                            "field": {
-                                "stage": "field_shape",
-                                "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "outline", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"],
-                                "depth": 2
-                            },
+                            "field": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_shape", "base": "patola_outlines" }, "second": { "stage": "field_shape", "base": "patola_yellow" } },
                             "knots": [
                                 [-0.03, 0.03],
                                 [0.03, -0.03]
@@ -84,14 +105,15 @@
                         "color": [0.02, 0.042, 0.05],
                         "strength": 0.15,
                         "open": {
-                            "field": { "stage": "field_shape", "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 },
+                            "field": { "stage": "field_shape", "base": "patola_indigo_ties" },
                             "knots": [
                                 [-0.03, 0.032],
                                 [0.03, -0.028]
                             ],
                             "blend": "linear"
                         }
-                    }
+                    },
+                    { "name": "second_indigo", "color": [0.02, 0.042, 0.05], "strength": 1.85, "open": { "field": { "stage": "field_shape", "base": "patola_green" } } }
                 ],
                 "bundle": 8,
                 "bleed": 0.0006,
@@ -113,10 +135,11 @@
             "drift": 5.3,
             "looseness": 0.6,
             "shade": 0.05,
-            "wander": 0.06
+            "wander": 0.06,
+            "breaking": "staple"
         },
-        "worsted": { "fiber": "wool", "color": [0.3, 0.012, 0.015], "diameter": 0.00041, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 440.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06 },
-        "cable_cotton": { "fiber": "cotton", "color": [0.7, 0.66, 0.57], "diameter": 0.00042, "plies": 2, "ply_press": 0.35, "ply_twist": -370.0, "twist": 550.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.03, "wander": 0.06 },
+        "worsted": { "fiber": "wool", "color": [0.3, 0.012, 0.015], "diameter": 0.00041, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 440.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06, "breaking": "staple" },
+        "cable_cotton": { "fiber": "cotton", "color": [0.7, 0.66, 0.57], "diameter": 0.00042, "plies": 2, "ply_press": 0.35, "ply_twist": -370.0, "twist": 550.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.03, "wander": 0.06, "breaking": "staple" },
         "aran": { "fiber": "wool", "color": [0.62, 0.57, 0.47], "diameter": 0.0021, "plies": 4, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.3, "shade": 0.05, "wander": 0.06 },
         "filament_silk": { "fiber": "silk", "diameter": 0.00012, "color": [0.55, 0.42, 0.3], "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 },
         "flecked_wool": {
@@ -133,7 +156,7 @@
             "shade": 0.06,
             "wander": 0.08
         },
-        "fine_cotton": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 },
+        "fine_cotton": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06, "breaking": "staple" },
         "organza": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 },
         "textured_polyester": { "fiber": "polyester", "color": [0.6, 0.55, 0.48], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }
     }

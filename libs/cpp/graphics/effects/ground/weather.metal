@@ -42,9 +42,10 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
     metal::texture2d<float, metal::access::read> beyond [[texture(10)]],
     constant effect_ground_weather_frame& frame [[buffer(0)]],
     constant effect_ground_spell* const spells [[buffer(1)]]) {
+    const constant effect_ground_weather_scene& stated = frame.scene;
     const uint2 position = grid_position();
     const float2 at = shading::sample_position(position);
-    const Scene_picture picture{frame.view, frame.seen, frame.level, depth, levels, beyond};
+    const Scene_picture picture{stated.view, stated.whole, stated.level, depth, levels, beyond};
     const float2 uv = at / extent_of(picture.view.camera.lens);
     const Ray sight = picture.ray(at);
     const float3 point = picture.met(at);
@@ -52,9 +53,9 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
     const auto share_of = [&](const metal::texture2d<float> shares) { return metal::is_null_texture(shares) ? 1.0F : metal::saturate(shares.sample(scene_light, uv, metal::level(0.0F)).r); };
 
     const auto weathered = [&] {
-        const effect_ground ground = frame.ground;
+        const effect_ground ground = stated.ground;
         const effect_ground_snow snow = ground.snow;
-        const effect_ground_light light = frame.light;
+        const effect_ground_light light = stated.light;
         const float3 sunward(light.direction);
         const metal::texture2d<float> given = normals;
         const float3 normal = metal::is_null_texture(given) ? picture.normal(at, point, sight.direction) : safe_normalize(given.sample(scene_light, uv, metal::level(0.0F)).xyz);
@@ -66,10 +67,10 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         const auto sheltered = [&] {
             constexpr uint taps = 4U;
             constexpr float farthest = 20.0F;
-            const shading::Depth_shade above{frame.shelter, shelter, 0.02F};
-            const shading_camera_depth coding = frame.shelter.depth;
-            const Projected below = camera_pixel(frame.shelter, float4(point, 1.0F));
-            const float2 place = below.point / extent_of(frame.shelter.camera.lens);
+            const shading::Depth_shade above{stated.shelter, shelter, 0.02F};
+            const shading_camera_depth coding = stated.shelter.depth;
+            const Projected below = camera_pixel(stated.shelter, float4(point, 1.0F));
+            const float2 place = below.point / extent_of(stated.shelter.camera.lens);
             const float fallen = Scene_picture::holds(place) ? below.depth - coding(shelter.read(Scene_picture::stored(shelter, place)).r) : 0.0F;
             const float softness = 0.03F + metal::clamp(fallen, 0.0F, farthest) * frame.spread * metal::length(float2(frame.slant));
             const float turn = unit_draws(int4(int2(position), 0, 0), frame.fall.seed).x;
@@ -80,7 +81,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         };
         const float open = metal::is_null_texture(shelter) ? 1.0F : sheltered();
         const float2 reached = open * float2(metal::smoothstep(0.0F, 0.3F, seen_sky), metal::smoothstep(0.0F, 0.6F, seen_sky)) * share_of(cover);
-        const Settled found = Ground_weather{ground}({point, normal, footprint, seen_sky, lit * metal::max(metal::dot(normal, sunward), 0.0F), reached}, spells, frame.spells);
+        const Settled found = Ground_weather{ground}({point, normal, footprint, seen_sky, lit * metal::max(metal::dot(normal, sunward), 0.0F), reached}, spells, stated.storm.count);
 
         const auto arriving = [&](const float3 facing) { return lit * metal::max(metal::dot(facing, sunward), 0.0F) * float3(light.sun) + seen_sky * (0.5F + 0.5F * facing.y) * float3(light.sky); };
         const auto wet = [&] {
@@ -106,7 +107,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
                 const float3 heading = metal::normalize(float3(turned.x, metal::max(turned.y, 0.01F), turned.z));
                 const float rough = metal::mix(0.02F, frame.waves, found.flooded) + rippled.slope_variance();
                 const float strength = shine * dielectric_fresnel(metal::max(-metal::dot(mirror, sight.direction), 0.01F), water_index);
-                return bed * (1.0F - strength) + strength * reflected(picture, frame.surroundings, point, heading, 2.0F * metal::sqrt(rough), pixel, footprint, frame.steps);
+                return bed * (1.0F - strength) + strength * reflected(picture, stated.surroundings, point, heading, 2.0F * metal::sqrt(rough), pixel, footprint, stated.steps);
             };
             return (shine > 0.0F ? mirrored() : bed) + given_off;
         };
@@ -125,6 +126,6 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         return Weathered{float4(color * base.a, base.a), float4(found.moisture, 1000.0F * float3(found.film, found.puddle, found.snow))};
     };
     const Weathered drawn = present(point) ? weathered() : Weathered{base, float4(0.0F)};
-    write_bound(output, display_encoded(metal::min(drawn.picture, float(HALF_MAX)), frame.encoding), position);
+    write_bound(output, display_encoded(metal::min(drawn.picture, float(HALF_MAX)), stated.encoding), position);
     write_bound(settled, drawn.settled, position);
 }

@@ -29,7 +29,7 @@ public sealed class PresentationTarget : IDisposable {
     public PixelExtent Extent { get; } = PixelExtent.Validated(8, 8).ThrowIfFail();
 
     public PictureView Standing(double meters) => new(Matrix4x4.CreateScale(1f, 1f, -1f),
-        new Camera(Matrix4x4.Identity, new Projection.Orthographic(Extent, ViewWindow.Centered(2f, Extent).ThrowIfFail()), None), UnitsNet.Length.FromMeters(meters));
+        new Camera(Matrix4x4.Identity, new LensProjection.Orthographic(Extent, ViewWindow.Centered(2f, Extent).ThrowIfFail()), None), UnitsNet.Length.FromMeters(meters));
 
     public IMTLTexture Sheet(Vector4 color) => TextureSamples.Texture(_device, Extent, PixelSamples.Create(Extent.Width, Extent.Height, _ => color));
 

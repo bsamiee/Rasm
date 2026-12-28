@@ -141,8 +141,16 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Light from every direction, clouds included, for lighting a scene. Equirectangular, with the world's first axis in the middle and the second to its left")]
     public Fin<Picture> Panorama(EffectContext context)
         => from shape in Fault.Unless(context.Extent.Width == 2 * context.Extent.Height, ImagingReason.Range, context.Extent)
-           from seen in Seen(context with { Camera = Some(new Camera(s_middle, new Projection.Equirectangular(context.Extent), None)) })
+           from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
            select context.Field(seen).Converted(s_light, context.Encoding);
+
+    [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from place in Distance ? Some(new EffectReach(0)) : Coverage.Sky.Reach(context)
+           from seen in Seen(context).ToOption()
+           from reach in reads(Distance ? seen with { Scene = Some<Picture>(new Picture.Frame()), Depth = context.Guide(PlaneRole.Depth) } : seen).ToOption()
+           select reach | place;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from seen in Seen(context)
@@ -156,7 +164,7 @@ public sealed record Sky : IEffect<Sky> {
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
         return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((camera, faces, galaxy, electrons, energy) => new ProceduralField.SkyView(
-                this, context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+                this, context.Time.IsSome && !context.Rendering ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
                 Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy, Volumes = context.Volumes.Map(static grid => grid.Cells),
             }).As();
 

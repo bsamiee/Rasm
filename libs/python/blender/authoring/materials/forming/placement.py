@@ -17,7 +17,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.aggregates import Fractures, trace_distances
-from rasm.materials.forming.fields import Place
+from rasm.materials.forming.fields import LENGTHS, Place
 from rasm.materials.forming.processes import Process, Stock
 from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
@@ -112,18 +112,16 @@ class _Placement(msgspec.Struct, frozen=True):
     ) -> Outcome[tuple[bpy.types.Node, ...]]:
         """Places items behind each other, on stock of their own where the tree shades no surface yet."""
 
-        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
-            def behind(nodes: tuple[bpy.types.Node, ...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
-                lead = next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
-                return self.joined(item, lead or after, None if lead else before).map(lambda node: (*nodes, node))
+        def lead(nodes: tuple[bpy.types.Node, ...], /) -> bpy.types.Node | None:
+            return next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
 
-            return done.bind(behind)
+        def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
+            return done.bind(lambda nodes: self.joined(item, lead(nodes) or after, None if lead(nodes) else before).map(lambda node: (*nodes, node)))
 
         if _shaded(self.tree) is not None:
             return reduce(added, given, Ok(()))
-        stated = bool(given) and isinstance(given[0], Stock)
-        opened = self.opened(material, given[0] if stated else Stock(meters_per_unit=self.meters_per_unit))
-        return reduce(added, given[1:] if stated else given, opened.map(lambda stock: (stock,)))
+        opening, further = (given[0], given[1:]) if given and isinstance(given[0], Stock) else (Stock(), given)
+        return reduce(added, further, self.opened(material, opening).map(lambda stock: (stock,)))
 
     def opened(self, material: bpy.types.Material, opening: Process | GroupFunction[...], /) -> Outcome[bpy.types.Node]:
         """Starts a chain below whatever the tree holds: stock, the node that shades it, and the material output, relief kept in the shading until a mesh is divided for it."""
@@ -160,7 +158,7 @@ class _Placement(msgspec.Struct, frozen=True):
         return self.added(item, lead).bind(lambda node: linked(node).map(lambda _: node))
 
     def added(self, item: Process | GroupFunction[...], beside: bpy.types.Node | None, corner: tuple[float, float] = (0.0, 0.0), /) -> Outcome[bpy.types.Node]:
-        """Adds the node of a process or a node function with the values it holds, a process under a seed no other of its kind has and a function at the scale of the scene."""
+        """Adds the node of a process or a node function with the values it holds, at the scale of the scene and a process under a seed no other of its kind has."""
         term = item()
         composed = tuple(address for address, value in term.inputs if isinstance(value, Expr))
         if composed:
@@ -171,8 +169,7 @@ class _Placement(msgspec.Struct, frozen=True):
         seeded = {"seed": next(float(seed) for seed in count() if seed not in seeds)} if values.get("seed") == 0.0 else {}
 
         def recorded(group: NodeGroup, /) -> Outcome[bpy.types.Node]:
-            scaled = isinstance(item, GroupFunction) and any(socket.key == "meters_per_unit" for socket in group.interface.socket_items("INPUT"))
-            given = {**values, **seeded, **({"meters_per_unit": self.meters_per_unit} if scaled else {})}
+            given = _in_scene(group, {**values, **seeded}, self.meters_per_unit)
             added = group.insert(self.tree, NAMESPACE, given, after=beside, location=corner, gap=SURFACE_CHAIN.gap, versioned=True, scope=self.rollback)
             return added.bind(lambda node: placed.write(node).map(lambda _: _titled(node, group.name)))
 
@@ -284,6 +281,23 @@ def _definition(term: Expr, /) -> Outcome[NodeGroup]:
     return typed(NodeGroup, term.kind, term.content)
 
 
+def _in_scene[V: Value | bpy.types.ID](group: NodeGroup, given: Mapping[Identifier, V], meters_per_unit: float, /) -> dict[Identifier, V | Value]:
+    """What the inputs of a definition take in a scene: every length, stated in meters, in units of the scene, and the size of a unit wherever none is stated."""
+
+    def entered(value: V | Value, /) -> V | Value:
+        match value:
+            case int() | float():
+                return value / meters_per_unit
+            case tuple():
+                return tuple(lane / meters_per_unit for lane in value if isinstance(lane, int | float))
+            case _:
+                return value
+
+    sockets = tuple(group.interface.socket_items("INPUT"))
+    lengths = {socket.key: entered(given.get(socket.key, socket.default_value)) for socket in sockets if socket.refined in LENGTHS}
+    return {**given, **lengths, **{socket.key: meters_per_unit for socket in sockets if socket.key.endswith("meters_per_unit") and given.get(socket.key, 1.0) == 1.0}}
+
+
 def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
     """Input or output of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
     keyed = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets)
@@ -294,11 +308,17 @@ def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool
 
 
 def update_processes(
-    holder: bpy.types.Material | bpy.types.NodeTree, processes: Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], ...]]] = PROCESSES, /, *, scope: ExitStack | None = None
+    holder: bpy.types.Material | bpy.types.NodeTree,
+    processes: Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], ...]]] = PROCESSES,
+    /,
+    *,
+    meters_per_unit: float = 1.0,
+    scope: ExitStack | None = None,
 ) -> Outcome[tuple[bpy.types.Node, ...]]:
     """Moves the nodes of a material to the definitions this release has, every value, link and keyframe staying on its control.
 
-    A control the new definition no longer has goes. Nodes of processes that are not among those given stay as they are.
+    A control the new definition no longer has goes, and one it adds starts at its default in a scene
+    of `meters_per_unit`. Nodes of processes that are not among those given stay as they are.
 
     Returns:
         The nodes that changed.
@@ -311,7 +331,7 @@ def update_processes(
             case Some(Placed(source=source, shape=shape)) if source in current:
                 item = current[source]
                 term = _reshaped(type(item)(), shape)() if isinstance(item, Process) else item(**shape)
-                return _definition(term).bind(partial(_renewed, rollback, node))
+                return _definition(term).bind(partial(_renewed, rollback, node, meters_per_unit))
             case _:
                 return Ok(())
 
@@ -320,7 +340,7 @@ def update_processes(
         return commit(nodes.map(lambda held: tuple(chain.from_iterable(held))), rollback, scope)
 
 
-def _renewed(rollback: ExitStack, node: bpy.types.Node, group: NodeGroup, /) -> Outcome[tuple[bpy.types.Node, ...]]:
+def _renewed(rollback: ExitStack, node: bpy.types.Node, meters_per_unit: float, group: NodeGroup, /) -> Outcome[tuple[bpy.types.Node, ...]]:
     """Gives a node the current version of its group: one in the file whose sockets stand where the old ones do, else a copy of its own group edited to it, so Blender keeps what belongs to each socket."""
     wanted, old = group.version(), group_tree(node).to_optional()
     if old is None or wanted.ownership.tag(NAMESPACE, old).is_some():
@@ -340,7 +360,10 @@ def _renewed(rollback: ExitStack, node: bpy.types.Node, group: NodeGroup, /) -> 
         return attached(copy).bind(lambda _: reconcile_tree(wanted, copy, NAMESPACE, scope=rollback)).bind(lambda _: OwnershipTag(key=wanted.key).write(NAMESPACE, copy))
 
     ready = next((tree for tree, _ in wanted.ownership.blocks(NAMESPACE) if fits(tree)), None)
-    return (build_id(copy_id(old), edited, rollback) if ready is None else attached(ready)).map(lambda _: (_titled(node, group.name),))
+    added = {key: value for key, value in _in_scene(group, {}, meters_per_unit).items() if key not in held.inputs}
+    moved = build_id(copy_id(old), edited, rollback) if ready is None else attached(ready)
+    filled = moved.bind(lambda _: KeyedTree.used_by(node, NAMESPACE)).bind(lambda keyed: keyed.write(node, added, scope=rollback))
+    return filled.map(lambda _: (_titled(node, group.name),))
 
 
 # --- [OBJECTS]
@@ -373,7 +396,7 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
 
     Args:
         control: Number, vector or color input of any node, as `control_socket` finds it.
-        values: Value each object holds from now on.
+        values: Value each object holds from now on, a length in units of the scene as the control holds it.
         name: Property the values go under, the node and the control in words when none is given.
         scope: Holds the undo steps when given.
 
@@ -446,54 +469,81 @@ def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m
         def spaced(tree: bpy.types.NodeTree, /) -> Outcome[object]:
             stocks = tuple(node for inner in nested((tree,)) for node in inner.nodes if Placed.of(Stock()).made(node))
             asked = stocks if spacing_m is not None or receiver.get(_SPACING) is not None else ()
-            varied = (control_socket(node, "step").bind(partial(vary_by_object, values={receiver: spacing_m or 0.0}, name=_SPACING, scope=rollback)) for node in asked)
+            varied = (control_socket(node, "step").bind(partial(vary_by_object, values={receiver: (spacing_m or 0.0) / meters_per_unit}, name=_SPACING, scope=rollback)) for node in asked)
             return completed(varied) if stocks else Error(Fault.of(Reason.ABSENT, material, member=Stock))
 
         shown = tree_of(material).bind(spaced).bind(lambda _: write(material, {"displacement_method": method}, scope=rollback))
         return commit(shown.bind(lambda _: subdivided(receiver, material, spacing_m, NAMESPACE, meters_per_unit=meters_per_unit, scope=rollback)), rollback, scope)
 
 
-def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[bpy.types.NodesModifier]:
-    """Rains on an object, and wets its material with what runs, soaks in and dries.
+def rain_on(receiver: bpy.types.Object, /, *, attribute: str | None = None, meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
+    """Rains on an object, and wets its materials with what runs, soaks in and dries.
 
-    The storm is a modifier and the wetting a Water process, both under one attribute, so each can be
-    changed alone and an object can hold several storms, the rain and what falls from a gutter. Objects
-    that share a material share its Water process, which leaves those without a storm dry.
+    The storm is a modifier and the wetting a Water process in each material, all under one attribute,
+    `water` or the next free name when none is given. Each can be changed alone, and an object can hold
+    several storms, the rain and what falls from a gutter. Objects that share a material share its Water
+    process, which leaves those without a storm dry.
 
     Returns:
-        The modifier, whose inputs are the weather.
+        The modifier, whose inputs are the weather, and a fault for each material that cannot show it.
     """
-    return _written(receiver, storm, {"attribute": attribute, "flow_meters_per_unit": meters_per_unit}, Water(attribute=attribute), meters_per_unit, scope)
+    name, first = attribute or _free(receiver, "water"), min((scene.frame_start for scene in receiver.users_scene), default=1)
+    return _written(receiver, storm, {"attribute": name, "frame_start": first}, Water(attribute=name), meters_per_unit, scope)
 
 
 def crack_along(
-    receiver: bpy.types.Object, curves: Sequence[bpy.types.Object], /, *, attribute: str = "drawn_cracks", meters_per_unit: float = 1.0, scope: ExitStack | None = None
-) -> Outcome[bpy.types.NodesModifier]:
+    receiver: bpy.types.Object, curves: Sequence[bpy.types.Object], /, *, attribute: str | None = None, meters_per_unit: float = 1.0, scope: ExitStack | None = None
+) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
     """Opens drawn curves as cracks in an object, those of up to three objects as three generations, the widest first.
 
-    The distances are a modifier and the cracks a Fractures process, both under one attribute. The
-    process grows none of its own until its Share is raised.
+    The distances are a modifier and the cracks a Fractures process in each material, all under one
+    attribute, `drawn_cracks` or the next free name when none is given. The process grows none of its
+    own until its Share is raised.
 
     Returns:
-        The modifier, whose inputs name the curves.
+        The modifier, whose inputs name the curves, and a fault for each material that cannot show them.
     """
     if not 0 < len(curves) <= 3:
         return Error(Fault.of(Reason.OUTSIDE, receiver, len(curves), member="one to three objects of curves"))
-    inputs: dict[Identifier, Value | bpy.types.ID] = {"attribute": attribute, "meters_per_unit": meters_per_unit, **dict(zip(("primary", "secondary", "tertiary"), curves, strict=False))}
-    return _written(receiver, trace_distances, inputs, Fractures(attribute=attribute, share=0.0), meters_per_unit, scope)
+    name, drawn = attribute or _free(receiver, "drawn_cracks"), zip(("primary", "secondary", "tertiary"), curves, strict=False)
+    return _written(receiver, trace_distances, {"attribute": name, **dict(drawn)}, Fractures(attribute=name, share=0.0, aperture=0.002, depth=0.003, soaking=0.001), meters_per_unit, scope)
+
+
+def _kept(receiver: bpy.types.Object, /) -> dict[int, tuple[str, object]]:
+    """Definition and attribute of every modifier that keeps something on the mesh, by its place in the stack."""
+    used = ((place, item, held) for place, item in enumerate(receiver.modifiers) if isinstance(item, bpy.types.NodesModifier) for held in KeyedTree.used_by(item, NAMESPACE).to_option().to_list())
+    return {place: (tag.key, name) for place, item, held in used for tag in OwnershipTag.read(NAMESPACE, held.tree).to_list() for name in held.value(item, "attribute").to_option().to_list()}
+
+
+def _free(receiver: bpy.types.Object, stem: str, /) -> str:
+    """The name, numbered where a modifier of the object keeps something under it."""
+    taken = {name for _, name in _kept(receiver).values()}
+    return next(name for name in chain((stem,), (f"{stem}_{index}" for index in count(2))) if name not in taken)
 
 
 def _written(
     receiver: bpy.types.Object, group: GroupFunction[...], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
-) -> Outcome[bpy.types.NodesModifier]:
-    """Gives an object a modifier that writes an attribute, and its material the process that reads it where it has none yet."""
-    material = receiver.active_material
-    trees = () if material is None else tree_of(material).map(lambda tree: nested((tree,))).default_value(())
-    read = any(Placed.read(node) == Some(Placed.of(reading)) for tree in trees for node in tree.nodes)
+) -> Outcome[tuple[bpy.types.NodesModifier, tuple[Fault, ...]]]:
+    """Gives an object a modifier that writes an attribute, before those whose divided mesh would hold water apart, and every material that processes form the one that reads it."""
+    materials = tuple(dict.fromkeys(slot.material for slot in receiver.material_slots if slot.material is not None))
+
+    def reads(tree: bpy.types.NodeTree, /) -> bool:
+        return any(Placed.read(node) == Some(Placed.of(reading)) for inner in nested((tree,)) for node in inner.nodes)
+
     with ExitStack() as rollback:
-        worn = Ok(()) if read else place_processes(receiver, (reading,), meters_per_unit=meters_per_unit, scope=rollback)
-        installed = worn.bind(lambda _: group.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
-        return commit(installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, inputs, scope=rollback)), rollback, scope)
+        blind = {material: tree for material in materials for tree in tree_of(material).to_option().to_list() if not reads(tree)}
+        formed = tuple(material for material, tree in blind.items() if material.is_editable and _shaded(tree) is not None)
+        faults = chain.from_iterable(Fault.of(Reason.ABSENT, material, member="process that shows this") for material in blind if material not in formed)
+        placed = completed(place_processes(holder, (reading,), meters_per_unit=meters_per_unit, scope=rollback) for holder in (formed if materials else (receiver,)))
+        divided = next((place for place, (key, _) in _kept(receiver).items() if key.startswith(trace_distances.key)), None)
+
+        def ahead(modifier: bpy.types.NodesModifier, /) -> Outcome[None]:
+            stack = receiver.modifiers
+            return Ok(None) if divided is None else bpy_call(receiver, stack.move, stack.find(modifier.name), divided)
+
+        installed = placed.bind(lambda _: group.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
+        attached = installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, _in_scene(group.group, inputs, meters_per_unit), scope=rollback))
+        return commit(attached.bind(lambda modifier: ahead(modifier).map(lambda _: (modifier, tuple(faults)))), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

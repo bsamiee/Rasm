@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using Xunit;
 

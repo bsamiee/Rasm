@@ -6,7 +6,7 @@ from typing import Annotated, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Amount, fading, Fronts, Length, Population, Relief, Share, Signed, Temperature, Variation, Years
+from rasm.materials.forming.fields import Amount, fading, Fronts, Length, Population, Relief, Share, Signed, Temperature, usual, Variation, Years
 from rasm.materials.forming.processes import Crust, Layer, number, picked, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.closures import conductor_colors
 from rasm.materials.surfaces.inputs import Color, Ior
@@ -53,7 +53,7 @@ class Metal(Process, frozen=True, kw_only=True):
     measured: Annotated[Share, msgspec.Meta(description="1 reflects as the measured metal does, 0 takes Color and Edge Tint")] = 1.0
     color: Color = (0.82, 0.55, 0.32, 1.0)
     edge_tint: Annotated[Color, msgspec.Meta(description="Tint of what it reflects at a grazing angle")] = (0.95, 0.91, 0.87, 1.0)
-    roughness: Annotated[Share, msgspec.Meta(description="Roughness inside the finest mark", extra={"usual": (0.03, 0.6)})] = 0.24
+    roughness: Annotated[Share, msgspec.Meta(description="Roughness inside the finest mark"), usual(0.03, 0.6)] = 0.24
     mottle: Annotated[Variation, msgspec.Meta(description="Change of that roughness")] = Variation(amount=0.1, raggedness=0.55)
     swell: Annotated[Relief, msgspec.Meta(description="Departure of the sheet from flat")] = Relief(height=0.0001, wavelength=0.25, raggedness=0.4)
     skin: Annotated[Relief, msgspec.Meta(description="Cast or rolled skin")] = Relief(height=0.000002, wavelength=0.0008)
@@ -79,10 +79,10 @@ class Metal(Process, frozen=True, kw_only=True):
 class Climate(msgspec.Struct, frozen=True, kw_only=True):
     """Air a metal stands in, by the measures of ISO 9223."""
 
-    temperature: Annotated[Temperature, msgspec.Meta(description="Mean of the year", extra={"usual": (253.0, 313.0)})] = 284.0
-    humidity: Annotated[Share, msgspec.Meta(description="Relative humidity, mean of the year", extra={"usual": (0.34, 0.93)})] = 0.76
-    sulfur: Annotated[Settling, msgspec.Meta(description="Sulfur dioxide settling in a day, 2 in the country and 90 beside industry", extra={"usual": (0.7, 150.0)})] = 15.0
-    chloride: Annotated[Settling, msgspec.Meta(description="Sea salt settling in a day, 3 inland and 300 on a shore", extra={"usual": (0.4, 760.0)})] = 5.0
+    temperature: Annotated[Temperature, msgspec.Meta(description="Mean of the year"), usual(253.0, 313.0)] = 284.0
+    humidity: Annotated[Share, msgspec.Meta(description="Relative humidity, mean of the year"), usual(0.34, 0.93)] = 0.76
+    sulfur: Annotated[Settling, msgspec.Meta(description="Sulfur dioxide settling in a day, 2 in the country and 90 beside industry"), usual(0.7, 150.0)] = 15.0
+    chloride: Annotated[Settling, msgspec.Meta(description="Sea salt settling in a day, 3 inland and 300 on a shore"), usual(0.4, 760.0)] = 5.0
 
 
 class Pollutant(msgspec.Struct, frozen=True, kw_only=True):
@@ -109,7 +109,7 @@ class Product(Crust, frozen=True, kw_only=True):
     """Layer a metal turns into."""
 
     swelling: Annotated[Amount, msgspec.Meta(description="Thickness of it for each thickness of metal lost, after what washed away")] = 3.05
-    limit: Annotated[Length, msgspec.Meta(description="Thickness at which it dissolves as fast as it grows", extra={"usual": (0.000004, 0.01)})] = 0.01
+    limit: Annotated[Length, msgspec.Meta(description="Thickness at which it dissolves as fast as it grows"), usual(0.000004, 0.01)] = 0.01
     onset: Annotated[Years, msgspec.Meta(description="Time before the first of it forms")] = 0.0
 
     def grown(self, lost: Expr, years: Expr, uneven: Expr, /) -> Layer:
@@ -175,9 +175,9 @@ class Corrosion(Process, frozen=True, kw_only=True):
     fronts: Fronts = Fronts(spacing=0.03, delay=0.5, speed=0.02, raggedness=0.45)
     crumble: Annotated[Variation, msgspec.Meta(description="Thickness from grain to grain of the crust")] = Variation(amount=0.35, wavelength=0.001, raggedness=0.55)
     pits: Annotated[Population, msgspec.Meta(description="Hollows attack dug")] = Population(raggedness=0.25)
-    digging: Annotated[Share, msgspec.Meta(description="Depth of a pit over its radius", extra={"usual": (0.05, 0.6)})] = 0.2
-    bleed: Annotated[Length, msgspec.Meta(description="Distance dissolved metal soaks past a front", extra={"usual": (0.0, 0.03)})] = 0.004
-    stain: Annotated[Length, msgspec.Meta(description="Thickness of what it leaves at the front", extra={"usual": (0.0, 0.00002)})] = 0.000005
+    digging: Annotated[Share, msgspec.Meta(description="Depth of a pit over its radius"), usual(0.05, 0.6)] = 0.2
+    bleed: Annotated[Length, msgspec.Meta(description="Distance dissolved metal soaks past a front"), usual(0.0, 0.03)] = 0.004
+    stain: Annotated[Length, msgspec.Meta(description="Thickness of what it leaves at the front"), usual(0.0, 0.00002)] = 0.000005
     preference: Preference = Preference(edge=1.0, reach=0.002, places=Variation(amount=0.9, wavelength=0.12, raggedness=0.55))
 
     @override
@@ -208,9 +208,9 @@ class Tarnish(Process, frozen=True, kw_only=True):
     """Grows a film thinner than light is long on bright metal, which colors it straw, violet and blue as it thickens."""
 
     age: Annotated[Years, msgspec.Meta(description="Time since it was polished")] = 1.0
-    growth: Annotated[Amount, msgspec.Meta(description="Share of the last thickness the film gains in a year", extra={"unit": "1/a", "usual": (0.05, 5.0)})] = 0.8
-    wear: Annotated[Amount, msgspec.Meta(description="Share of the film hands or cloths rub off in a year", extra={"unit": "1/a", "usual": (0.0, 5.0)})] = 0.0
-    limit: Annotated[Length, msgspec.Meta(description="Thickness it stops at", extra={"usual": (0.00000002, 0.0000004)})] = 0.00000012
+    growth: Annotated[Amount, msgspec.Meta(description="Share of the last thickness the film gains in a year", extra={"unit": "1/a"}), usual(0.05, 5.0)] = 0.8
+    wear: Annotated[Amount, msgspec.Meta(description="Share of the film hands or cloths rub off in a year", extra={"unit": "1/a"}), usual(0.0, 5.0)] = 0.0
+    limit: Annotated[Length, msgspec.Meta(description="Thickness it stops at"), usual(0.00000002, 0.0000004)] = 0.00000012
     ior: Ior = 2.6
     unevenness: Annotated[Variation, msgspec.Meta(description="Change of its growth")] = Variation(amount=0.35, wavelength=0.04)
     dulling: Annotated[Share, msgspec.Meta(description="Share of the light a full film takes")] = 0.15

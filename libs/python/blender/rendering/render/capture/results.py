@@ -362,17 +362,13 @@ def _copied(file: Written, path: Path, /) -> Outcome[Path]:
 def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...], finish: Callable[[tuple[Written, ...]], Outcome[None]], /) -> Outcome[Path | None]:
     """Returns the integer file a frame was written to, or writes one in the scene's format, `None` for a movie."""
     render = scene.render
-    match files:
-        case (file,):
-            return _copied(file, folder / f"codes{Path(file.path).suffix}")
-        case (_, _, *_):
-            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
-        case _ if render.is_movie_format:
-            return Ok(None)
-        case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
-            return Error(Fault.of(Reason.UNMET, scene, member="one written file for all camera views"))
-        case _:
-            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
+    if len(files) == 1:
+        return _copied(files[0], folder / f"codes{Path(files[0].path).suffix}")
+    if not files and render.is_movie_format:
+        return Ok(None)
+    if files or (render.use_multiview and render.image_settings.views_format == "INDIVIDUAL"):
+        return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
+    return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
 
 
 def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:

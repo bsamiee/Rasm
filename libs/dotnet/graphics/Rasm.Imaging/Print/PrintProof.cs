@@ -29,7 +29,7 @@ public closed record Printing : ProceduralField {
 
     [Description("Directions rows run along, averaged over so many pixels: those of strokes, then of a surface, then of a normal map, and of the picture where none of them leads. None crosses an outline")]
     public sealed record Form(Picture Picture, float Smoothing) : Printing {
-        public Seq<BrushStroke> Strokes { get; init; }
+        public Seq<LiquifyStroke> Strokes { get; init; }
         public Option<Picture> Positions { get; init; }
         public Option<Picture> Normals { get; init; }
         public Option<Picture> Outlines { get; init; }
@@ -71,9 +71,9 @@ public sealed partial record PagePhotograph {
     public PanoramaProjection Lens { get; init; } = new PanoramaProjection.Rectilinear();
 
     [Description("The lens as it draws a photograph of this many pixels")]
-    public Fin<Projection> Projected(PixelExtent extent)
+    public Fin<LensProjection> Projected(PixelExtent extent)
         => from window in ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
-           from seen in Lens.Of(new Projection.Rectilinear(extent, window))
+           from seen in Lens.Of(new LensProjection.Rectilinear(extent, window))
            select seen;
 }
 

@@ -26,7 +26,6 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<LocalDate> Max { get; init; }
     public Option<LocalTime> MinTime { get; init; }
     public Option<LocalTime> MaxTime { get; init; }
-    public Option<Factor> Fine { get; init; }
     public Option<string> Pattern { get; init; }
 
     public override View Build(BuildContext context) {
@@ -58,7 +57,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 (held, next) => clock.In(next, days.Get(held).Calendar), restored: bound.Restored)).IfNone(bound);
             return new DateEditor<TDate>(shown, clock, clock.In(seed, calendar).IfFail(seed),
                 In(first, calendar).Map(date => clock.At(date, MinTime.IfNone(LocalTime.Midnight))),
-                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, context).Drawn(Kind, Fine, Pattern);
+                In(last, calendar).Map(date => clock.At(date, MaxTime.IfNone(LocalTime.MaxValue))), calendar, context).Drawn(Kind, Pattern);
         }
 
         View Interval(Bound<DateInterval> interval) {
@@ -87,7 +86,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
     where TDate : notnull, IComparable<TDate> {
     private CultureInfo Culture { get; } = Value.Formatted(Context.Format).Culture;
 
-    internal View Drawn(ControlKind kind, Option<Factor> fine, Option<string> stated) {
+    internal View Drawn(ControlKind kind, Option<string> stated) {
         IPattern<TDate> pattern = Clock.Pattern(stated, Culture, Held);
         TextField entry = TextField.Projected(Value, Displayed, (held, typed) => Clock.Pattern(stated, Culture, held.IfNone(Held)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => Clock.In(parsed.Value, Calendar).Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
@@ -112,9 +111,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
                     Adjustment.End end => End(held, end.Sign),
                     Adjustment.Number number => Placed(held, number.Value, StepSize.Normal),
                 }),
-            }) {
-                Fine = fine,
-            }.Speaking(_ => Value.Value.Map(Displayed)), entry).Stretched(PhysicalAxis.Horizontal).Showing(Value);
+            }).Speaking(_ => Value.Value.Map(Displayed)), entry).Stretched(PhysicalAxis.Horizontal).Showing(Value);
     }
 
     // --- [LIMITS]

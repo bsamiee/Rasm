@@ -258,7 +258,7 @@
         }),
       };
       const matters = [recognition, preference, ratings, differences];
-      const matter = (room) => matters[study.questions[room].matter - 1];
+      const matter = (room) => matters[Number.parseInt(room, 10) - 1];
       const done = (room) => matter(room).done(drafts[room]);
 
       const wording = (words) =>
@@ -359,16 +359,16 @@
       at("next").onclick = () => go(rooms[rooms.indexOf(view.room) + 1]);
       at("save").onclick = () => {
         const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given(drafts[room])]));
-        const file = new Blob([JSON.stringify({ saved: new Date().toISOString(), answers, drafts })], { type: "application/json" });
+        const file = new Blob([JSON.stringify([new Date().toISOString(), answers, drafts])], { type: "application/json" });
         const link = h("a", { href: URL.createObjectURL(file), download: "answers.json" });
         link.click();
         URL.revokeObjectURL(link.href);
         at("place").value = "Saved as answers.json in your downloads. Put it beside this page, or send it back to whoever gave you this folder.";
       };
       at("open").onchange = async ({ target }) => {
-        const saved = JSON.parse(await target.files[0].text());
-        rooms.filter((room) => room in saved.drafts).forEach((room) => {
-          drafts[room] = saved.drafts[room];
+        const [, , saved] = JSON.parse(await target.files[0].text());
+        rooms.filter((room) => room in saved).forEach((room) => {
+          drafts[room] = saved[room];
           localStorage.setItem(kept(room), JSON.stringify(drafts[room]));
         });
         go(rooms.find((room) => !done(room)));

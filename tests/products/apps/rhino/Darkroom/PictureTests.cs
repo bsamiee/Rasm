@@ -21,6 +21,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.AppKit;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
@@ -45,13 +46,13 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Seq<FrameRatio.Paper> imperial = FrameRatio.Regional(CultureInfo.GetCultureInfo("en-US"));
         FrameRatio.Paper a2 = Assert.Single(metric, static paper => paper.Size == SheetSize.A2) with { Orientation = SheetOrientation.Landscape };
         FrameRatio.Paper arch = Assert.Single(imperial, static paper => paper.Size == SheetSize.ArchD) with { Orientation = SheetOrientation.Portrait, Dpi = 144d };
-        QueuedRender view = Studio.Shot("Plan") with { Region = new RenderRegion.Share(Assert.Single(a2.Area(new Size(1024, 768)).ToSeq())) };
+        QueuedRender view = Studio.Shot("Plan") with { Region = Some<RenderRegion>(new RenderRegion.Share(Assert.Single(a2.Area(new Size(1024, 768)).ToSeq()))) };
 
         Assert.DoesNotContain(metric, static paper => paper.Size == SheetSize.ArchD);
         Assert.DoesNotContain(imperial, static paper => paper.Size == SheetSize.A2);
         Assert.Equal((new Size(7016, 4961), new Size(24 * 144, 36 * 144)), (a2.Pixels, arch.Pixels));
-        Assert.Equal(RegionOutput.Window, Assert.IsType<RenderStart.Region>(view.Job.Start).Output);
-        Assert.Equal(RegionOutput.Enlarged, Assert.IsType<RenderStart.Region>((view with { Size = a2.RenderSize }).Job.Start).Output);
+        Assert.Equal((view.Region, RegionOutput.Window), (view.Job.Region, view.Job.Output));
+        Assert.Equal(RegionOutput.Enlarged, (view with { Size = a2.RenderSize }).Job.Output);
     }
 
     [Fact]
@@ -94,7 +95,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
                 let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
                 from drawn in use(RenderPicture.Shown(room, frames[0], room.Shown(session))(size))
                 from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
-                from image in use(IO.lift(Assert.IsType<Rasm.Skia.Media.ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
+                from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
                 select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
             select shown).OnMainThread);

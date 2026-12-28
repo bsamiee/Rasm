@@ -52,7 +52,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(valid))).RunAsync(token);
         Reservation excess = valid with { Id = 2, During = new Interval(noon, noon + hour + NodaTime.Duration.FromTicks(10)) };
         _ = await Expect.FailReasonAsync(store.Run(Tables.Write(WriteMode.Insert, Seq(excess))), StorageReason.PreconditionFailed);
-        _ = await Expect.FailReasonAsync(store.Run(Tables.Delete(Filter.Compare((Coverage row) => row.Id, 2))), StorageReason.PreconditionFailed);
+        _ = await Expect.FailReasonAsync(store.Run(Tables.Delete(Filter.Of(static (Coverage row) => row.Id == 2))), StorageReason.PreconditionFailed);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand retained = db.CreateCommand("SELECT (SELECT count(*) FROM reservations), (SELECT count(*) FROM coverage)");
         await using NpgsqlDataReader counts = await retained.ExecuteReaderAsync(token);
@@ -88,7 +88,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         ColumnRef<Reading> sensor = ColumnRef.Of((Reading row) => row.Sensor);
         (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, Readings([
-            new SchemaSpec<Reading>.Index("active_sensor", IndexKind.Unique, [sensor], Filter.Compare((Reading row) => row.Id, 0, CompareOp.Gt)),
+            new SchemaSpec<Reading>.Index("active_sensor", IndexKind.Unique, [sensor], Filter.Of(static (Reading row) => row.Id > 0)),
         ]));
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using (Store managed = await address.Open(s_now).RunAsync(token))

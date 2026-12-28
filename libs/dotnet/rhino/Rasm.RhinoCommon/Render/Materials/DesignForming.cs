@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Maps to be formed, read at any size. The identity holds the design, its pictures, its width and what a wall is laid and measured from, and neither a machine nor a version")]
-public sealed record FinishMaps(UInt128 Identity, Func<PixelExtent, Seq<material_property>, IO<MaterialMaps>> Read) {
+public sealed record FinishMaps(UInt128 Identity, Func<PixelExtent, Seq<MaterialProperty>, IO<MaterialMaps>> Read) {
     [Description("Identities under which the same maps were formed before, as an edit around a wall that moved no measured value")]
     public Seq<UInt128> Earlier { get; init; }
 }
@@ -56,7 +56,7 @@ public class DesignForming {
     public virtual IO<Option<PixelFrame>> Picture(MaterialDesign design, DesignPicture asked)
         => (from library in Library(design)
             from program in use(library.Compile(design))
-            from maps in program.Bake(new MaterialDomain.Tile(asked.Extent) { Width = Some(asked.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp) }, [material_property.color, material_property.coat_slope])
+            from maps in program.Bake(new MaterialDomain.Tile(asked.Extent) { Width = Some(asked.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp) }, [MaterialProperty.Color, MaterialProperty.CoatSlope])
             from lit in IO.lift(() => Lit(maps))
             select Some(lit)).Bracket();
 
@@ -65,7 +65,7 @@ public class DesignForming {
         Vector3 sky = rig.Sky.Light;
         (Vector3 Toward, Vector3 Light)[] lamps = [.. rig.Lamps.Map(static lamp => (lamp.Toward, lamp.Light))];
         Vector3 facing = Falling(Vector3.UnitZ);
-        return maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), material_property.color, [material_property.coat_slope],
+        return maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Color, [MaterialProperty.CoatSlope],
             (texel, color) => new Vector4(color.AsVector3() * Falling(Vector3.Normalize(new Vector3(-texel.coat_slope.X, texel.coat_slope.Y, 1f))) / facing, color.W));
 
         Vector3 Falling(Vector3 normal) => lamps.Aggregate(sky, (held, lamp) => held + (float.Max(0f, Vector3.Dot(normal, lamp.Toward)) * lamp.Light));
@@ -111,7 +111,7 @@ public class DesignForming {
         static UInt128 On(UInt128 design, UInt128 laid) => ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(design).Integer(laid));
     }
 
-    private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, UnitsNet.Length pitch, LaidDomain part, Seq<material_property> properties, MaterialExr format, Stream stream)
+    private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, UnitsNet.Length pitch, LaidDomain part, Seq<MaterialProperty> properties, MaterialExr format, Stream stream)
         => (from extent in IO.lift(PixelExtent.Validated(part.Area.Width, part.Area.Height))
             from points in use(library.Texture(extent))
             from charts in use(library.Texture(extent, lanes: 1, texture_scalar.uint32))

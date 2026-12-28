@@ -70,6 +70,8 @@ test('waits until ready for the Nx task each reused webServer row runs, however 
         "{ command: 'nx run no-wait:serve', reuseExistingServer: true, wait: {} }",
         "{ command: 'nx run twice:serve', reuseExistingServer: true }",
         "{ command: 'nx run twice:serve', reuseExistingServer: true }",
+        `{ command: "pnpm exec nx run 'quoted:serve'", cwd: '../..', reuseExistingServer: true }`,
+        "{ command: 'nx serve outside', cwd: '../../..', reuseExistingServer: true }",
         "{ command: 'nx run launched:serve', reuseExistingServer: false }",
         "{ command: 'nx run unstated:serve' }",
         "{ command: 'nx run stdout:serve', reuseExistingServer: true, wait: { stdout: /ready/ } }",
@@ -80,15 +82,20 @@ test('waits until ready for the Nx task each reused webServer row runs, however 
         "{ command: 'npx nx run flagged:serve --port=4200', reuseExistingServer: true }",
         "{ command: 'npx nx@latest serve versioned', reuseExistingServer: true }",
         "{ command: 'npx nx run configured:serve:production', reuseExistingServer: true }",
+        "{ command: 'nx serve $APP', reuseExistingServer: true }",
+        "{ command: 'nx serve app>log', reuseExistingServer: true }",
+        "{ command: 'nx serve app && echo ready', reuseExistingServer: true }",
+        `{ command: "nx serve '*'", reuseExistingServer: true }`,
+        `{ command: "nx run '!app:serve'", reuseExistingServer: true }`,
     ];
     const graph = await workspace.write({ 'apps/e2e/package.json': '{ "name": "e2e" }', 'apps/e2e/playwright.config.js': `module.exports = { webServer: [${webServer.join()}] };\n` }).graph(plugin);
 
     expect(graph.nodes['e2e']?.data.targets?.['test']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([
-        { projects: ['bun', 'bunx', 'no-env', 'no-wait', 'npx', 'pnpm', 'twice'], target: 'serve', waitFor: 'ready' },
+        { projects: ['bun', 'bunx', 'no-env', 'no-wait', 'npx', 'pnpm', 'quoted', 'twice'], target: 'serve', waitFor: 'ready' },
         { projects: ['bare', 'yarn'], target: 'dev', waitFor: 'ready' },
     ]);
     expect(warn.mock.calls.flat().map((line) => /^(?<file>\S+): webServer command "(?<command>[^"]+)"/v.exec(String(line))?.slice(1))).toStrictEqual(
-        ['npx nx run flagged:serve --port=4200', 'npx nx@latest serve versioned', 'npx nx run configured:serve:production'].map((command) => ['apps/e2e/playwright.config.js', command]),
+        ['npx nx run flagged:serve --port=4200', 'npx nx@latest serve versioned', 'npx nx run configured:serve:production', 'nx serve $APP', 'nx serve app>log', 'nx serve app && echo ready', "nx serve '*'", "nx run '!app:serve'"].map((command) => ['apps/e2e/playwright.config.js', command]),
     );
 });
 
@@ -96,6 +103,34 @@ test.concurrent('keeps pack waiting on the reused server after test, as Nx stops
     const graph = await workspace.write(suites(undefined, { webServer: { command: 'nx run app1:serve', reuseExistingServer: true } })).graph(plugin, OUTPUT);
 
     expect(graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([{ projects: ['app1'], target: 'serve', waitFor: 'ready' }]);
+});
+
+test.concurrent('keeps a nondefault project out of the default run even when both projects are unnamed', async ({ workspace }) => {
+    const projects = [{}, { default: false, testDir: '../../manual', webServer: { command: 'nx serve manual', reuseExistingServer: true, port: 4300 } }];
+    const graph = await workspace.write(suites(undefined, { projects })).graph(plugin);
+    const target = graph.nodes['e2e']?.data.targets?.['test'];
+
+    expect(target?.dependsOn?.filter(Predicate.isObject)).toStrictEqual([]);
+    expect(target?.inputs).not.toContainEqual({ env: 'HTTPS_PROXY' });
+    expect(target?.inputs).not.toContain('{workspaceRoot}/manual/**/*');
+});
+
+test.concurrent.for([true, false])('limits a setup server with reuseExistingServer=%s to the pack project that needs it', async (reuseExistingServer, { workspace }) => {
+    const projects = [
+        { name: 'suite', testMatch: '**/*.spec.js' },
+        { name: 'media', testMatch: '**/*.media.js', outputDir: suiteOutput('media'), dependencies: ['setup'] },
+        { name: 'setup', testMatch: '**/start.js', webServer: { command: 'nx serve preview', reuseExistingServer, port: 4300 } },
+    ];
+    const graph = await workspace.write(suites(undefined, { projects })).graph(plugin, OUTPUT);
+    const targets = graph.nodes['e2e']?.data.targets;
+    const waiting = (name: string) => targets?.[name]?.dependsOn?.filter(Predicate.isObject);
+
+    expect(waiting('test')).toStrictEqual([]);
+    expect(waiting('pack')).toStrictEqual(reuseExistingServer ? [{ projects: ['preview'], target: 'serve', waitFor: 'ready' }] : []);
+    expect(targets?.['test']?.inputs).not.toContainEqual({ env: 'HTTPS_PROXY' });
+    expect(targets?.['pack']?.inputs).toContainEqual({ env: 'HTTPS_PROXY' });
+    expect(targets?.['test']?.parallelism).not.toBe(false);
+    expect(targets?.['pack']?.parallelism === false).toBe(!reuseExistingServer);
 });
 
 test.concurrent.for([

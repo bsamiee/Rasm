@@ -132,7 +132,7 @@ internal static class RenderRows {
         Option<(RenderRegion.Share Region, KeptGeneration Source)> patch =
             from frame in workspace.Picture.Frame
             from source in workspace.Picture.Kept
-            where workspace.Now is { Size: RenderSize.Viewport, Overscan: 0d, Region: RenderRegion.Full, Series.IsNone: true }
+            where workspace.Now is { Size.Pixels.IsNone: true, Overscan: 0d, Region.IsNone: true, Series.IsNone: true }
                 && workspace.View.Entry == Some(source.Entry)
                 && !workspace.Picture.Changes.Global
             from area in RenderRegion.Around(frame.Camera, workspace.Picture.Changes.Bounds, padPixels: 0, minimumPixels: 1)
@@ -141,7 +141,7 @@ internal static class RenderRows {
             Overlays.Said(Wording.Write(culture, "Pill.ChangesTitle", ("count", workspace.Picture.Changes.Count))),
             .. patch.Map<Row<Workspace>>(plan => Row.Run<Workspace>(Wording.Write(culture, "Pill.Patch"), held =>
                 QueueRun.Repair(held.Document, held.Now, plan.Source, plan.Region))).ToSeq(),
-            Row.Run<Workspace>(All(), static held => RenderPreview.Render(held.Document, held.Now with { Region = new RenderRegion.Full() })),
+            Row.Run<Workspace>(All(), static held => RenderPreview.Render(held.Document, held.Now with { Region = None })),
             Row.Change<Workspace>(Wording.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];
     }

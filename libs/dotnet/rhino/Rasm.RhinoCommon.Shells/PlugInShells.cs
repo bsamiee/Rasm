@@ -57,8 +57,8 @@ internal sealed record ShellPlan(ImmutableArray<ShellSource> Sources, ImmutableA
 internal static class ShellDiagnostics {
     internal static readonly DiagnosticDescriptor s_missingType = new("SHELL001", "Generator row names no type",
         "Shell, registration or projected field row '{0}' names no type", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
-    internal static readonly DiagnosticDescriptor s_missingInput = new("SHELL002", "Bind parameter has no compatible host member",
-        "{0} parameter {1} has no compatible member of host {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
+    internal static readonly DiagnosticDescriptor s_missingInput = new("SHELL002", "Nothing supplies a parameter of a shell",
+        "{0} parameter {1} is neither host {2} nor registrations it takes", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
     internal static readonly DiagnosticDescriptor s_missingOverride = new("SHELL003", "Callback has no compatible override",
         "{0} member {1} matches no overridable signature of host {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
     internal static readonly DiagnosticDescriptor s_duplicate = new("SHELL004", "Shell name is already taken",

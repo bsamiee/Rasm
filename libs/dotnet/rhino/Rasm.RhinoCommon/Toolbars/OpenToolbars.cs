@@ -150,7 +150,6 @@ internal static class ToolbarCallbacks {
     private static readonly NamedCallback s_activeTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
     private static readonly NamedCallback s_selectTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.SetAtiveContainerItem");
     private static readonly NamedCallback s_layoutItems = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.GetWindowLayoutMenuItems");
-    private static readonly NamedCallback s_layoutNames = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.WindowLayoutNames");
     private static readonly NamedCallback s_importLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.ImportWindowLayout");
     private static readonly NamedCallback s_restoreLayout = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.RestoreWindowLayout");
     private static readonly NamedCallback s_layoutCommand = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.WindowLayoutOnCommand");
@@ -177,13 +176,7 @@ internal static class ToolbarCallbacks {
                         Id = Some(row.Second),
                         BuiltIn = index < core,
                     }).Strict())
-                    : None)
-            | @catch(static error => !error.Is(Errors.Cancelled) && error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ =>
-                from saved in LayoutNames(defaults: false)
-                from all in LayoutNames(defaults: true)
-                let builtIn = all.Take(int.Max(0, all.Count - saved.Count)).Map(static name => new WindowLayout(name) { BuiltIn = true })
-                let stored = saved.Map(static name => new WindowLayout(name))
-                select (builtIn + stored).Strict());
+                    : None);
 
     internal static IO<Unit> ImportLayout(RhinoDoc doc, FilePath file) => Answered(s_importLayout, doc, args => args.Set("filename", file.To()), file);
 
@@ -221,9 +214,6 @@ internal static class ToolbarCallbacks {
             && english.Length == ids.Length && local.Length == ids.Length
                 ? Some(toSeq(ids).Map((id, index) => new Listed(id, english[index], local[index])).Strict())
                 : None);
-
-    private static IO<Seq<string>> LayoutNames(bool defaults)
-        => s_layoutNames.Call(args => args.Set("defaults", defaults), static args => args.TryGetStrings("names", out string[] names) ? Some(Conversions.Rows(names)) : None);
 
     private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, Action<NamedParametersEventArgs> enter, object subject)
         => callback.Call(args => {

@@ -174,6 +174,7 @@ struct Placement_maps {
     id<MTLTexture> _Nullable distances{};
     id<MTLTexture> _Nullable units{};
     id<MTLBuffer> _Nullable rows{};
+    id<MTLBuffer> _Nullable regions MEANING("Regions of a mask on a mesh, by the entries of units"){};
     id<MTLBuffer> _Nullable stock{};
     id<MTLBuffer> _Nullable outlines{};
 };

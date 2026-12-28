@@ -72,6 +72,16 @@ it.for([
 it.for([
     { edit: 'root solution references another runtime a file of the project is in', before: { 'libs/lib/view.page.ts': 'export {};\n' }, files: { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.page.json" }] }' } },
     { edit: 'missing config a runtime extends appears', before: { 'tsconfig.node.json': '{ "extends": "./tsconfig.page.json", "include": ["**/*.ts"] }' }, files: { 'tsconfig.layer.json': '{ "extends": "./tsconfig.base.json" }' } },
+    {
+        edit: 'package preset appears above a nearer package that supplies only its sibling',
+        before: {
+            'tsconfig.node.json': '{ "extends": "./app/tsconfig.json", "include": ["**/*.ts"] }',
+            'app/tsconfig.json': '{ "extends": ["preset/base", "preset/strict"] }',
+            'app/node_modules/preset/package.json': '{ "name": "preset" }',
+            'app/node_modules/preset/base.json': '{ "compilerOptions": { "composite": true } }',
+        },
+        files: { 'node_modules/preset/strict.json': '{ "compilerOptions": { "strict": true } }' },
+    },
     { edit: 'package without TypeScript files gains one', before: {}, files: { 'libs/bare/index.ts': 'export {};\n' } },
     { edit: 'nested project takes ownership of the files in its folder', before: {}, files: { 'libs/lib/concept/project.json': '{ "name": "nested" }' } },
 ])('infers from its cache what a cold read infers after a $edit', async ({ before, files }, { workspace }) => {

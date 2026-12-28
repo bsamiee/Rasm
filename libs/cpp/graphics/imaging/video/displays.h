@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -48,13 +49,6 @@ typedef struct SUBJECT(pattern) Display_layout {
     Display_aperture apertures[display_aperture_capacity];
 } Display_layout;
 
-typedef struct SUBJECT(color) Display_primaries {
-    packed_float2 red PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full red drive, 0 for a display of one color") LANES("x", "y") USUAL(0.0F, 0.85F);
-    packed_float2 green PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full green drive") LANES("x", "y") USUAL(0.0F, 0.85F);
-    packed_float2 blue PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of a full blue drive") LANES("x", "y") USUAL(0.0F, 0.85F);
-    packed_float2 white PARAMETER(parameter_unit_one, -1.0F, 1.0F, "CIE 1931 xy of white, or of the one color") LANES("x", "y") USUAL(0.0F, 0.85F);
-} Display_primaries;
-
 // --- [HOUSING]
 
 typedef struct SUBJECT(light) Display_glass {
@@ -102,7 +96,7 @@ typedef struct SUBJECT(light) Display_screen {
 typedef struct SUBJECT(light) Display_phosphor {
     packed_float3 decay PARAMETER(parameter_unit_second, 0.0F, 100.0F, "Time each color glows on until it falls to 1/e, 0 for light that ends with its drive") LANES("red", "green", "blue")
         USUAL(0.0F, 0.1F);
-    Display_primaries primaries;
+    shading_primaries primaries;
 } Display_phosphor;
 
 typedef struct SUBJECT(age) Display_magnet {
@@ -216,7 +210,6 @@ typedef struct SUBJECT(form) Display_view {
 static_assert(sizeof(imaging_raster_lines) == 12U && alignof(imaging_raster_lines) == 4U);
 static_assert(sizeof(Display_aperture) == 36U && alignof(Display_aperture) == 4U);
 static_assert(sizeof(Display_layout) == 612U && alignof(Display_layout) == 4U);
-static_assert(sizeof(Display_primaries) == 32U && alignof(Display_primaries) == 4U);
 static_assert(sizeof(Display_glass) == 16U && alignof(Display_glass) == 4U);
 static_assert(sizeof(Display_face) == 56U && alignof(Display_face) == 4U);
 static_assert(sizeof(Display_wall) == 36U && alignof(Display_wall) == 4U);
@@ -287,7 +280,6 @@ static inline Display_view imaging_display_view(const imaging_display display) {
 
 #else
 
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
@@ -435,11 +427,11 @@ Mask(Screen, Tile) -> Mask<Screen, Tile>;
 
 // --- [COLORS]
 
-static inline auto monochrome(const Display_primaries primaries) -> bool { return primaries.red[1] <= 0.0F; }
+static inline auto monochrome(const shading_primaries primaries) -> bool { return primaries.red[1] <= 0.0F; }
 
-static inline auto colored(const Display_primaries primaries, const float3 drive) -> float3 {
-    const auto mixed = [&] { return primary_matrix(primaries.red, primaries.green, primaries.blue, primaries.white) * drive; };
-    const float3 light = monochrome(primaries) ? tristimulus(primaries.white) * luminance(drive) : mixed();
+static inline auto colored(const shading_primaries primaries, const float3 drive) -> float3 {
+    const auto mixed = [&] { return transform(shading_primary_matrix(primaries)) * drive; };
+    const float3 light = monochrome(primaries) ? float3(shading_tristimulus(primaries.white)) * luminance(drive) : mixed();
     const float3 shown = metal::max(transform(rec709_gamut.from_xyz) * light, 0.0F);
     return shown * safe_div(light.y, luminance(shown));
 }

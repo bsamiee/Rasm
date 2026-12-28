@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
@@ -9,6 +10,10 @@ public import SchedulingLayout
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public protocol PictureSequence: Sendable { func picture(at time: Duration, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture }
+
+extension ImageTexture: PictureSequence { public func picture(at _: Duration, eye _: ImageFrame.Eye?) -> Self { self } }
 
 public struct ImageFrame: Sendable {
     public enum Eye: Int, CaseIterable, Sendable {
@@ -61,8 +66,9 @@ extension ImagingQueue {
     public func picture(_ picture: ImageTexture, width: Int, height: Int, fit: picture_fit = .covering) async throws(RenderingError) -> ImageTexture {
         let texture = picture.texture
         let drawn = try self.picture(rendered: texture)
-        let isDrawnHere = texture.device === device && picture.orientation == drawn.orientation && picture.alpha == .premultiplied && picture.colorSpace?.name == drawn.colorSpace?.name
-        return texture.width == width && texture.height == height && isDrawnHere ? picture : try await self.picture(of: picture.image(), width: width, height: height, fit: fit)
+        let isStored = texture.device === device && texture.width == width && texture.height == height && picture.alpha == .premultiplied
+        let isAlike = picture.orientation == drawn.orientation && picture.colorSpace?.name == drawn.colorSpace?.name
+        return isStored && isAlike ? picture : try await self.picture(of: picture.image(), width: width, height: height, fit: fit)
     }
 
     // --- [STILLS]
@@ -82,39 +88,64 @@ extension ImagingQueue {
         pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) -> [URL] {
         try timeline.requireFrames()
-        try memory.admit(width: width, height: height, bytesPerPixel: MemoryLayout<SIMD4<Float16>>.stride)
         let layout = layout ?? (colorContract.dynamicRange.isExtended ? .rgba16Float : .rgba8)
         let stored: PixelColorSpace = colorContract.prefersDisplayP3 ? .displayP3 : .sRGB
-        let texture = try makeTexture(width: width, height: height)
         let names = url.numbered(timeline.count)
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await names.enumerated().async.forEach { index, name async throws(RenderingError) in
-                try RenderingError.checkCancellation()
-                _ = try await draw(ImageFrame(queue: self, timeline: timeline, index: index, eye: nil, texture: texture, pace: pace))?.completion()
-                try await RasterRevision(picture(rendered: texture)).export(
-                    to: staging.appending(component: name), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext)
-                await progress?(Double(index + 1) / Double(names.count))
+            try await write(timeline, width: width, height: height, within: memory, pace: pace, progress: progress, draw: draw) { [self] frames async throws(RenderingError) in
+                try await RasterRevision(picture(rendered: frames[0].texture)).export(
+                    to: staging.appending(component: names[frames[0].index]), as: encoding, layout: layout, colorSpace: layout.isFloating ? nil : stored.cgColorSpace, context: ciContext)
             }
             return names
         }
+    }
+
+    func write(
+        _ timeline: ImageTimeline, width: Int, height: Int, eyes: [ImageFrame.Eye?] = [nil], within memory: PixelBudget, pace: scheduling_pace, progress: (@Sendable (Double) async -> Void)?,
+        draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?, keep: @escaping @Sendable ([ImageFrame]) async throws(RenderingError) -> Void
+    ) async throws(RenderingError) {
+        let bytes = MemoryLayout<SIMD4<Float16>>.stride * eyes.count
+        try memory.admit(width: width, height: height, bytesPerPixel: bytes)
+        let depth = min(timeline.count, ring.depth.rawValue, memory.bytes / (width * height * bytes))
+        let textures = try (0..<depth).map { _ throws(RenderingError) in try eyes.map { _ throws(RenderingError) in try makeTexture(width: width, height: height) } }
+        let (free, lend) = AsyncStream<Int>.makeStream()
+        let (drawn, hand) = AsyncStream<(frames: [ImageFrame], submissions: [GPUSubmission])>.makeStream()
+        textures.indices.forEach { index in lend.yield(index) }
+        async let kept = Result { () async throws(RenderingError) in
+            defer { lend.finish() }
+            try await drawn.forEach { frames, submissions async throws(RenderingError) in
+                try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission.completion() }
+                try await keep(frames)
+                lend.yield(frames[0].index + depth)
+                await progress?(Double(frames[0].index + 1) / Double(timeline.count))
+            }
+        }
+        try await free.prefix(timeline.count).forEach { index async throws(RenderingError) in
+            try RenderingError.checkCancellation()
+            let frames = zip(eyes, textures[index % depth]).map { eye, texture in ImageFrame(queue: self, timeline: timeline, index: index, eye: eye, texture: texture, pace: pace) }
+            var submissions: [GPUSubmission] = []
+            try await frames.async.forEach { frame async throws(RenderingError) in
+                let submission = try await draw(frame)
+                submissions.append(contentsOf: [submission].compacted())
+            }
+            hand.yield((frames, submissions))
+        }
+        hand.finish()
+        try await kept.get()
+        try RenderingError.checkCancellation()
     }
 }
 
 extension URL {
     fileprivate func numbered(_ count: Int) -> [String] {
-        let digits = max(4, String(count).count)
-        let (stem, type) = (deletingPathExtension().lastPathComponent, pathExtension)
-        return count == 1
-            ? [lastPathComponent]
-            : (1...count).map { number in
-                let text = String(number)
-                return "\(stem)-\(String(repeating: "0", count: digits - text.count))\(text).\(type)"
-            }
+        let (stem, type, digits) = (deletingPathExtension().lastPathComponent, pathExtension, max(4, String(count).count))
+        let numbers = (1...count).map { number in "\(number)" }.map { number in String(repeating: "0", count: digits - number.count) + number }
+        return count == 1 ? [lastPathComponent] : numbers.map { number in "\(stem)-\(number).\(type)" }
     }
 }
 
 extension CIImage {
-    fileprivate func placed(in area: CGRect, fit: picture_fit) -> CIImage {
+    func placed(in area: CGRect, fit: picture_fit) -> CIImage {
         let scale = SIMD2(area.width / extent.width, area.height / extent.height)
         let side =
             switch fit {

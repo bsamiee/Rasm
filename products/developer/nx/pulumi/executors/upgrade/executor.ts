@@ -43,8 +43,7 @@ const upgradeExecutor = executor(Options, function* ({ dryRun }, { parallel, pro
     ].map((pin) => ({
         ...pin,
         listing: runProcess(['gh', 'api', '--paginate', '--jq', '.[] | select(.draft | not) | (.assets |= map(select(.digest)))', `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
-            Effect.map(Struct.get('stdout')),
-            Effect.flatMap((stdout) => decodeReleases(String.split(stdout.trim(), '\n').filter(String.isNonEmpty))),
+            Effect.flatMap(({ lines }) => decodeReleases(lines.filter(String.isNonEmpty))),
             Effect.map((entries) => entries.map((entry) => ({ ...entry, version: entry.version.replace(/^v/v, '') }))),
         ),
     }));

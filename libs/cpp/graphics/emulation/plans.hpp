@@ -16,7 +16,7 @@ namespace graphics::emulation {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Supplied {
-    std::uint32_t role;
+    std::uint32_t role{};
     const Image* _Nullable image{};
     void* _Nullable buffer{};
 };

@@ -132,14 +132,30 @@ PRESET simulation_particle_emission simulation_particle_emission_puff = {.burst 
 
 PRESET simulation_particle_emission simulation_particle_emission_pulsed = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
-PRESET simulation_particle_birth simulation_particle_birth_spark SOURCE("Angle grinder on mild steel, radius 50 +- 20 um, thrown at the 34 m/s of its disk (Guillen 2019)") = {
+PRESET simulation_particle_birth simulation_particle_birth_spark SOURCE(
+    "Iron without carbon, which burns out and never bursts. Radius 50 +- 20 um at the 34 m/s of an angle grinder's disk (Guillen 2019)") = {
     .life = 2.0F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
+};
+
+PRESET simulation_particle_birth simulation_particle_birth_steel_spark SOURCE(
+    "Spark of mild steel, which bursts at an even chance a meter, 1/e left after 24 to 33 cm (Guillen 2019). Half have burst after 20 cm, which they fly in 6.4 ms") = {
+    .life = 6.4e-3F, .life_spread = 1.7F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
 };
 
 PRESET simulation_particle_birth simulation_particle_birth_ember = {.life = INFINITY, .radius = 5.0e-4F, .radius_spread = 0.7F, .scatter = 0.3F, .temperature = 1200.0F, .density = 299.0F};
 
 PRESET simulation_particle_birth simulation_particle_birth_dust = {
     .life = 12.0F, .life_spread = 0.5F, .radius = 1.0e-5F, .radius_spread = 0.8F, .scatter = 0.02F, .temperature = 293.0F, .density = 1500.0F
+};
+
+PRESET simulation_particle_child_source simulation_particle_child_source_steel_burst SOURCE(
+    "Star at the end of a spark, whose drops keep its velocity on the whole. A tenth as wide as the spark (Kimura and Inoue 2022), thrown at the 4 to 14 m/s that the tension of liquid iron gives. "
+    "6 to 10 rays of 10 to 30 mm in a photograph of the U.S. Air Force (8748261672)") = {
+    .parents = 1U,
+    .occasion = simulation_particle_occasion_death,
+    .count = 8U,
+    .inherited = 1.0F,
+    .birth = {.life = 0.02F, .radius = 6.0e-6F, .radius_spread = 0.5F, .speed = 9.0F, .speed_spread = 0.5F, .cone = 3.14159265F, .temperature = 2000.0F, .density = 7870.0F}
 };
 
 PRESET simulation_particle_grid_source simulation_particle_grid_source_coarse_sand = {.width = 2.2e-3F, .birth = {.life = INFINITY, .radius = 1.1e-3F, .temperature = 293.0F, .density = 2650.0F}};
@@ -235,28 +251,33 @@ template <typename Inside>
 }
 
 struct Occasions {
-    simulation_particle parent;
+    simulation_particle parent MEANING("After the step, or where it ended within it");
     simulation_particle_child_source source;
     float interval;
 
-    auto heeds() const -> bool { return (source.parents >> parent.source & 1U) != 0U; }
+    auto heeds() const -> bool { return parent.life >= 0.0F && (source.parents >> parent.source & 1U) != 0U; }
 
-    auto count(const bool ended) const -> uint {
-        const float lived = metal::min(parent.age + interval, parent.life);
-        const float passed = metal::floor(lived / source.every) - metal::floor(parent.age / source.every);
-        const uint times = source.occasion == simulation_particle_occasion_death ? uint(ended) : source.every > 0.0F ? uint(metal::clamp(passed, 0.0F, 65535.0F)) : 0U;
+    auto turns(const float age) const -> float {
+        constexpr float early = 0x1p-10F;
+        return metal::floor(age / source.every + early);
+    }
+
+    auto count() const -> uint {
+        const float passed = turns(metal::min(parent.age, parent.life)) - turns(parent.began(interval));
+        const uint times = source.occasion == simulation_particle_occasion_death ? uint(parent.ended()) : source.every > 0.0F ? uint(metal::clamp(passed, 0.0F, 65535.0F)) : 0U;
         return heeds() ? times * source.count : 0U;
     }
 
     auto moment(const uint child) const -> float {
-        const float left = parent.life - parent.age;
-        const float flown = (metal::floor(parent.age / source.every) + 1.0F + float(child / metal::max(source.count, 1U))) * source.every - parent.age;
-        return metal::clamp(source.occasion == simulation_particle_occasion_death ? left : flown, 0.0F, interval);
+        const float began = parent.began(interval);
+        const float turn = (turns(began) + 1.0F + float(child / metal::max(source.count, 1U))) * source.every - began;
+        return source.occasion == simulation_particle_occasion_death ? parent.flown(interval) : metal::clamp(turn, 0.0F, parent.flown(interval));
     }
 
-    auto origin(const simulation_particle then, const float4 color) const -> Particle_origin {
-        const float3 velocity(then.velocity);
-        return {float3(then.position), safe_normalize(velocity), source.inherited * velocity, color, parent.kin};
+    auto origin(const float at, const float3 way, const float4 color) const -> Particle_origin {
+        const float3 velocity(parent.velocity);
+        const float left = 1.0F - safe_div(at, parent.flown(interval), 1.0F);
+        return {float3(parent.position) - left * way, safe_normalize(velocity), source.inherited * velocity, color, parent.kin};
     }
 };
 

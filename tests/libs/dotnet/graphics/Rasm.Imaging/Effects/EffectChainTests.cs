@@ -39,6 +39,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         { static _ => ImmutableArray.Create(3, 5), ImagingReason.Malformed, 1 },
         { static _ => new { Kind = s_exposure, State = new { Stops = 4f } }, ImagingReason.Malformed, 1 },
         { static _ => new { Id = Guid.NewGuid(), Kind = s_exposure, State = new { Stops = ImmutableArray.Create(2, 4) } }, ImagingReason.Malformed, s_exposure },
+        { static _ => new { Id = Guid.NewGuid(), Kind = s_exposure, State = new { Stops = 2f, Gone = 4f } }, ImagingReason.Malformed, s_exposure },
         { static _ => new { Id = Guid.NewGuid(), Kind = "unknown", State = new { Weights = ImmutableArray.Create(1, 5, 9) }, Vendor = "unknown" }, ImagingReason.Missing, "unknown" },
         { static taken => new { Id = taken, Kind = s_exposure, State = new { Stops = 3f } }, ImagingReason.Repeated, new Guid(7, 0, 0, new byte[8]) },
     };
@@ -292,7 +293,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectChain chain = EffectChain.Validated([
             EffectSamples.Entry(OutputDither.Default),
             EffectSamples.Entry(new SceneExposure(2f)) with { Mix = 0.75f },
-            EffectSamples.Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.DisplayP3)),
+            EffectSamples.Entry(new ImageFormation(ToneMapping.Reinhard, DisplayDevice.DisplayP3)),
             EffectSamples.Entry(new SceneExposure(2f)) with { Mix = 0.25f }]).ThrowIfFail();
 
         EffectGraph graph = Drawn(chain, EffectSamples.Context(Some(OutputDepth.UInt10)) with { Exposure = -1d }).Run();
@@ -340,7 +341,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [InlineData(true, false)]
     public void DitherRequiresBothFormationAndIntegerDepth(bool formed, bool integerDepth) {
         EffectChain chain = EffectChain.Validated([
-            EffectSamples.Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.Srgb)) with { On = formed },
+            EffectSamples.Entry(new ImageFormation(ToneMapping.Reinhard, DisplayDevice.Srgb)) with { On = formed },
             EffectSamples.Entry(OutputDither.Default),
         ]).ThrowIfFail();
 

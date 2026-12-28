@@ -1,6 +1,6 @@
-import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Function, Layer, Option, Predicate, Result, Stream, Struct } from 'effect';
+import { Cache, Cause, Context, Duration, Effect, Equal, Exit, FileSystem, flow, Function, Layer, Match, Option, Predicate, Result, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
-import type { DblQuoted, File, ShParserOptions, Word } from 'sh-syntax';
+import { createSourceIndex, type DblQuoted, ErrorCode, type File, isIncomplete, type ShParserOptions, type Word } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { analyze } from '#/analysis/analyze';
 import { AnalysisContext } from '#/analysis/context';
@@ -30,7 +30,19 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
         // --- [PARSING]
 
-        const attempt = <A>({ binary }: Dialect, source: string, work: () => A) => Effect.try({ try: work, catch: (cause) => ShellError.fromParser({ binary, source, cause }) });
+        const attempt = <A>({ binary }: Dialect, source: string, work: () => A) =>
+            Effect.try({
+                try: work,
+                catch: (cause) =>
+                    Match.value(cause).pipe(
+                        Match.when({ code: ErrorCode.Parse }, () => {
+                            const offset = Predicate.hasProperty(cause, 'pos') && Predicate.hasProperty(cause.pos, 'offset') && Predicate.isNumber(cause.pos.offset) ? Option.some(createSourceIndex(source)(cause.pos.offset)) : Option.none();
+                            return ShellError.of({ _tag: 'Syntax', offset, incomplete: isIncomplete(cause) }, binary, cause);
+                        }),
+                        Match.when({ code: ErrorCode.Language }, () => ShellError.of({ _tag: 'Dialect' }, binary, cause)),
+                        Match.orElse(() => ShellError.of({ _tag: 'Unavailable' }, binary, cause)),
+                    ),
+            });
         const split = (node: Word | DblQuoted): Option.Option<Word> => {
             const isBraced = node.parts.some((part) => part.type === 'Lit' && part.value.includes('{'));
             const { changed = false, word } = isBraced ? processor.splitBraces({ type: 'Word', start: node.start, end: node.end, parts: node.parts }) : {};
@@ -46,7 +58,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         const services = {
             findUsage,
             maxLoopedCommands,
-            parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, AnalysisContext.initial(Scope.start({ dialect }))),
+            parse: (source: string, dialect: Dialect) => assemble({ source, redacted: [] }, AnalysisContext.initial(Scope.start({ dialect, processor }))),
             probe: (binary: string, environment: Dialect['environment']) => Effect.option(probeDialect({ binary, environment })),
             read: (path: string) =>
                 fs.readFileString(path).pipe(
@@ -67,41 +79,42 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 
         // --- [SCRIPTS]
 
+        class ParsedScript extends Script {
+            readonly invocations: Script['invocations'];
+            readonly after: Script['after'];
+            readonly edit: Script['edit'];
+            readonly format: Script['format'];
+
+            constructor(text: Pick<Script, 'source' | 'redacted'>, tree: Tree, state: Input['state'], analysis: ReturnType<typeof analyze>) {
+                const { scope } = state;
+                const { dialect } = scope;
+                super(text, tree, scope, split);
+                this.invocations = Effect.map(analysis, Struct.get('invocations'));
+                this.after = Effect.map(analysis, ({ after }) => Option.map(after, Struct.get('scope')));
+                this.edit = Effect.fn('Script.edit')((edits: Parameters<Script['edit']>[0]) => Editor.apply(this, edits, { assemble: (edited) => assemble(edited, state), findUsage }));
+                this.format = Effect.fn('Script.format')(function* (printing = {}) {
+                    const printed = yield* attempt(dialect, text.source, () => processor(tree.syntax, { ...printing, variant: dialect.variant }));
+                    return yield* assemble({ source: printed, redacted: text.redacted.slice(0, 1).map(({ secret }) => ({ start: 0, end: printed.length, secret })) }, state);
+                });
+            }
+        }
         const prepare = Effect.fnUntraced(function* (text: Pick<Script, 'source' | 'redacted'>, state: Input['state'], options?: SyntaxOptions, parsed?: File): Effect.fn.Return<{ readonly script: Script; readonly after: Effect.Effect<Option.Option<Input['state']>, ShellError> }, ShellError> {
-            const { scope } = state;
-            const { dialect } = scope;
-            const tree = Tree.index(text.source, parsed ?? (yield* parseSyntax(text.source, dialect, options)));
+            const tree = Tree.index(text.source, parsed ?? (yield* parseSyntax(text.source, state.scope.dialect, options)));
             const word = options?.stopAt ?? '';
             const source = word !== '' && text.source.includes(word) ? prefix(text.source, tree, word) : text.source;
             const analysis = yield* Effect.cachedWithTTL(
                 Effect.suspend(() => analyze(script, services, state)),
                 timeToLive,
             );
-            const after = Effect.map(analysis, Struct.get('after'));
-            const script: Script = Equal.byReferenceUnsafe(
-                new Script({
-                    source,
-                    redacted: text.redacted,
-                    scope,
-                    tree,
-                    split: Function.memoize(split),
-                    invocations: Effect.map(analysis, ({ invocations }) => invocations),
-                    after: Effect.map(after, Option.map(Struct.get('scope'))),
-                    edit: Effect.fn('Script.edit')((edits: Parameters<Script['edit']>[0]) => Editor.apply(script, edits, { assemble: (edited) => assemble(edited, state), findUsage })),
-                    format: Effect.fn('Script.format')(function* (printing = {}) {
-                        const printed = yield* attempt(dialect, source, () => processor(tree.syntax, { ...printing, variant: dialect.variant }));
-                        return yield* assemble({ source: printed, redacted: text.redacted.slice(0, 1).map(({ secret }) => ({ start: 0, end: printed.length, secret })) }, state);
-                    }),
-                }),
-            );
-            return { script, after };
+            const script: Script = Equal.byReferenceUnsafe(new ParsedScript({ source, redacted: text.redacted }, tree, state, analysis));
+            return { script, after: Effect.map(analysis, Struct.get('after')) };
         });
         const assemble = (text: Pick<Script, 'source' | 'redacted'>, state: Input['state'], options?: SyntaxOptions): Effect.Effect<Script, ShellError> => Effect.map(prepare(text, state, options), Struct.get('script'));
         const start = Effect.fnUntraced(function* ({ dialect, cwd, operands = [] }: Request) {
             const resolve = (path: string | undefined) => Effect.option(Effect.flatMap(Effect.fromNullishOr(path), fs.realPath));
             const logical = dialect.environment['PWD'];
             const [physical, linked] = yield* Effect.all([resolve(cwd), cwd === undefined ? Effect.succeedNone : resolve(logical)], { concurrency: 'unbounded' });
-            return AnalysisContext.initial(Scope.start({ dialect, operands, pwd: Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical }));
+            return AnalysisContext.initial(Scope.start({ dialect, processor, operands, pwd: Option.isSome(physical) && Equal.equals(physical, linked) ? Option.fromUndefinedOr(logical) : physical }));
         });
 
         // --- [INTERACTIVE_INPUT]
@@ -118,20 +131,24 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         );
                     const read = Effect.fnUntraced(function* ({ state, pending }: Input, part: string | undefined): Effect.fn.Return<readonly [Input, readonly (Result.Result<Script, ShellError> | undefined)[]], ShellError> {
                         const source = pending + (part ?? '');
-                        const boundary = part === undefined || (part.endsWith('\n') && !continued.test(source));
+                        const newline = part?.endsWith('\n') === true;
+                        const continuation = newline && continued.test(source);
+                        const boundary = part === undefined || (newline && !continuation);
                         const candidate = stopAt !== '' && source.includes(stopAt, Math.max(0, pending.length - stopAt.length + 1));
-                        const fragment = candidate ? Effect.orElseSucceed(parseSyntax(source, dialect, { stopAt }), Function.constUndefined) : Effect.undefined;
+                        const fragment = candidate || (continuation && source.includes('#')) ? Effect.orElseSucceed(parseSyntax(source, dialect, { stopAt }), Function.constUndefined) : Effect.undefined;
                         const receive = boundary ? line(source) : fragment;
                         const finish = () => (source === '' ? Effect.undefined : parseSyntax(source, dialect, options));
                         const result = yield* Effect.result(part === undefined ? finish() : receive);
                         const syntax = Result.getOrUndefined(result);
                         const prepared = yield* syntax === undefined || (syntax.stmts.length === 0 && !candidate) ? Effect.undefined : prepare({ source, redacted: [] }, state, options, syntax);
                         const stopped = prepared !== undefined && prepared.script.source.length < source.length;
-                        const ready = prepared !== undefined && (boundary || stopped) && prepared.script.tree.syntax.stmts.length > 0;
+                        const tree = prepared?.script.tree;
+                        const complete = boundary || (continuation && tree?.nodes('Comment').some((comment) => /^\r?\n$/v.test(source.slice(tree.end(comment)))) === true);
+                        const ready = prepared !== undefined && (complete || stopped) && prepared.script.tree.syntax.stmts.length > 0;
                         const after = yield* ready ? prepared.after : Effect.succeedSome(state);
                         const emitted = ready ? [Result.succeed(prepared.script)] : [];
                         const events = Result.match(result, { onFailure: (failure) => [Result.fail(failure)], onSuccess: () => emitted });
-                        const next = { state: Option.getOrElse(after, () => state), pending: boundary && (syntax !== undefined || Result.isFailure(result)) ? '' : source };
+                        const next = { state: Option.getOrElse(after, () => state), pending: complete && (syntax !== undefined || Result.isFailure(result)) ? '' : source };
                         return [next, stopped || Option.isNone(after) ? [...events, undefined] : events];
                     });
                     return chunks.pipe(
@@ -153,7 +170,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             parseStream,
             script: (base: Dialect | Script) => {
                 const [dialect, origin] = base instanceof Script ? [base.dialect, Option.some(base)] : [base, Option.none<Script>()];
-                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, AnalysisContext.initial(Scope.start({ dialect }))), findUsage };
+                const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, AnalysisContext.initial(Scope.start({ dialect, processor }))), findUsage };
                 return Effect.fn('Shell.script')((strings: TemplateStringsArray, ...expressions: Parameters<typeof Editor.interpolate>[3]) => Editor.interpolate(host, origin, strings, expressions));
             },
         } as const;

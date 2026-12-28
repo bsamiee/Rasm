@@ -1,4 +1,4 @@
-public import CoreGraphics
+internal import CoreGraphics
 public import EffectsLayout
 public import Foundation
 internal import Imaging
@@ -115,7 +115,10 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         return record
     }
 
-    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] { stated(in: stage).scene.refusals + geometry.refusals + (guide?.field?.refusals ?? []) + (density?.refusals ?? []) }
+    public func refusals(in stage: TransitionStage) -> [RenderingError.Refusal] {
+        let parts: [[RenderingError.Refusal]] = [stated(in: stage).scene.refusals, geometry.refusals, guide?.field?.refusals ?? [], density?.refusals ?? []]
+        return Array(parts.joined())
+    }
 
     internal func held(in stage: TransitionStage) -> effect_transition {
         var record = stated(in: stage)
@@ -128,7 +131,8 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         let scaled = { (count: UInt32) in UInt32(max(1, (Double(count) * budget.sampleScale).rounded())) }
         let lamp = light?.seen(from: stage.frame.bounds.size, in: context)
         var record = paints.reduce(into: self.record) { record, paint in record[keyPath: paint.place] = paint.color.light(at: paint.place, in: context) }
-        (record.scene.timing.progress, record.scene.timing.rate) = (Float(stage.progress), Float(stage.rate ?? duration.map { seconds in 1 / seconds } ?? 1))
+        let usual: Double = duration.map { seconds in 1 / seconds } ?? 1
+        (record.scene.timing.progress, record.scene.timing.rate) = (Float(stage.progress), Float(stage.rate ?? usual))
         (record.scene.frame.taps, record.scene.camera.steps) = (scaled(scene.frame.taps), scaled(scene.camera.steps))
         record.scene.frame.index = stage.frameNumber
         record.scene.frame.side = measuresPoints ? Float(stage.extent.min()) : scene.frame.side

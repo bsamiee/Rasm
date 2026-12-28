@@ -24,12 +24,14 @@ using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
+using scheduling::inside_whole;
 using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -54,12 +56,6 @@ auto lobes(const imaging_glare_spread& spread) -> std::span<const imaging_glare_
 auto causes_of(const imaging_glare_scene& scene) { return borrowed(scene.causes.first, scene.causes.count); }
 
 auto scatters_in_air(const imaging_glare& glare) -> bool { return std::max({glare.air.extinction.x, glare.air.extinction.y, glare.air.extinction.z}) > 0.0F; }
-
-auto is_part(const imaging_glare_scene& scene) -> bool { return scene.whole.x > 0U && scene.whole.y > 0U; }
-
-auto whole_of(const imaging_glare_scene& scene, const scheduling_request& request) -> metal_grid_origin {
-    return is_part(scene) ? scene.whole : metal_grid_origin{.x = request.width, .y = request.height};
-}
 
 auto caused(const imaging_glare_scene& scene, const imaging_glare_cause& cause, float side) -> imaging_glare_spread {
     auto spread = imaging_glare_caused(cause, scene.size * side, scene.size * scene.glare.radian);
@@ -94,15 +90,11 @@ auto accepted(const imaging_glare_scene& scene, const scheduling_request& reques
     };
     const auto turned = scatters_in_air(scene.glare) || std::ranges::contains(causes, imaging_glare_kind_eye, &imaging_glare_cause::kind);
     const auto held = std::ranges::fold_left(causes, 0U, [&](std::uint32_t count, const imaging_glare_cause& cause) { return count + caused(scene, cause, side).count; });
-    const auto lies = [&](scheduling::Control_name control, std::uint32_t first, std::uint32_t drawn, std::uint32_t whole) {
-        return within(control, first, 0.0, is_part(scene) && !afar ? static_cast<double>(whole) - drawn : greatest_finite);
-    };
     return every(within("causes.count", causes.size(), !spreads || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit),
         within("causes.lobes", held, 0.0, imaging_glare_lobe_limit),
         within_limits(scene, scene.strength, scene.size),
         within("halvings", scene.halvings, afar ? 1.0 : 0.0, imaging_glare_halving_limit),
-        lies("origin.x", scene.origin.x, request.width, scene.whole.x),
-        lies("origin.y", scene.origin.y, request.height, scene.whole.y))
+        inside_whole(scene, request))
         .and_then([&] { return within("glare.radian", scene.glare.radian, turned ? least_normal : 0.0, greatest_finite); })
         .and_then([&] { return each_row(causes, scattered); });
 }

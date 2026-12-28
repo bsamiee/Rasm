@@ -54,12 +54,12 @@ typedef struct Tone_curve_logarithmic_parameters {
 typedef struct Tone_curve_rational_parameters {
     metal_table_texture statistic MEANING("Measured light shown as paper white, in place of the stated white");
     Tone_curve_parameters tone_curve;
-    float exposure MEANING("Factor on the light before the curve");
+    float exposure PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Factor on the light before the curve") USUAL(0.25F, 4.0F);
     float white PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Light shown as paper white") USUAL(1.0F, 16.0F);
     Tone_curve_white role MEANING("Whether white is left where the curve puts it, scales the curve, or sets its quadratic term");
-    float ceiling MEANING("Highest level the curve gives, where 1 is paper white, or the peak on a brighter display");
-    packed_float2 numerator MEANING("Quadratic and linear term above the line");
-    packed_float3 denominator MEANING("Quadratic, linear and constant term below it");
+    float ceiling PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Highest level the curve gives, where 1 is paper white, or the peak on a brighter display");
+    packed_float2 numerator PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic and linear term above the line") LANES("quadratic", "linear");
+    packed_float3 denominator PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic, linear and constant term below it") LANES("quadratic", "linear", "constant");
 } Tone_curve_rational_parameters;
 
 typedef struct Eetf_parameters {
@@ -67,7 +67,7 @@ typedef struct Eetf_parameters {
     float peak PARAMETER(parameter_unit_candela_per_square_meter, 0x1p-23F, __FLT_MAX__, "Peak luminance of the display that shows it") USUAL(100.0F, 2000.0F);
     float black PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Level of its black, as a share of the coded range");
     float knee_offset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How early below the peak the roll-off starts, 0 at the peak itself and 0.5 as ITU-R BT.2408 states it") USUAL(0.0F, 1.0F);
-    Dynamic_range_parameters signal;
+    float white PARAMETER(parameter_unit_candela_per_square_meter, 0x1p-23F, __FLT_MAX__, "Luminance light 1 of the picture stands for") USUAL(80.0F, 203.0F);
 } Eetf_parameters;
 
 typedef struct Photoreceptor_parameters {
@@ -98,25 +98,15 @@ static_assert(sizeof(Tone_curve_sigmoid_parameters) == 36U && alignof(Tone_curve
 static_assert(sizeof(Tone_curve_segmented_parameters) == 48U && alignof(Tone_curve_segmented_parameters) == 4U);
 static_assert(sizeof(Tone_curve_logarithmic_parameters) == 40U && alignof(Tone_curve_logarithmic_parameters) == 8U);
 static_assert(sizeof(Tone_curve_rational_parameters) == 64U && alignof(Tone_curve_rational_parameters) == 8U);
-static_assert(sizeof(Eetf_parameters) == 24U && alignof(Eetf_parameters) == 4U);
+static_assert(sizeof(Eetf_parameters) == 20U && alignof(Eetf_parameters) == 4U);
 static_assert(sizeof(Photoreceptor_parameters) == 64U && alignof(Photoreceptor_parameters) == 8U);
 static_assert(sizeof(Night_sight) == 96U && alignof(Night_sight) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline Tone_curve_rational_parameters tone_curve_reinhard(const Tone_curve_parameters tone_curve, const float white) {
-    const Tone_curve_rational_parameters curve = {
-        .statistic = {},
-        .tone_curve = tone_curve,
-        .exposure = 1.0F,
-        .white = white,
-        .role = tone_curve_white_bent,
-        .ceiling = __FLT_MAX__,
-        .numerator = {0.0F, 1.0F},
-        .denominator = {0.0F, 1.0F, 1.0F},
-    };
-    return curve;
-}
+#ifndef __METAL_VERSION__
+
+// --- [CURVES]
 
 static inline Tone_curve_rational_parameters tone_curve_hable(
     const Tone_curve_parameters tone_curve, const float a, const float b, const float c, const float d, const float e, const float f, const float white) {
@@ -133,21 +123,40 @@ static inline Tone_curve_rational_parameters tone_curve_hable(
     return curve;
 }
 
-static inline Tone_curve_rational_parameters tone_curve_aces_fitted(const Tone_curve_parameters tone_curve) {
-    const Tone_curve_rational_parameters curve = {
-        .statistic = {},
+MEANING("Keeps middle gray and its contrast, and shows black at the stated light. skew above 0 opens the shadows and brings the lights to white sooner") static inline Tone_curve_sigmoid_parameters
+tone_curve_sigmoid(const Tone_curve_parameters tone_curve, const float contrast, const float skew, const float black) {
+    const float gray = tone_curve.middle_gray;
+    const float paper = __builtin_powf(5.0F, -skew);
+    const float response = __builtin_powf(gray / tone_curve.peak, 1.0F / paper);
+    const float fog = __builtin_powf(black / tone_curve.peak, 1.0F / paper);
+    const float slope = contrast * (1.0F - gray) / (1.0F - response);
+    const float film = slope / paper;
+    const float shift = __builtin_logf(gray / black) / slope + (__builtin_log1pf(-fog) - __builtin_log1pf(-response)) / film;
+    const Tone_curve_sigmoid_parameters curve = {.tone_curve = tone_curve, .offset = black > 0.0F ? gray / __builtin_expm1f(shift) : 0.0F, .exponent = film, .skew = paper, .shown_gray = gray};
+    return curve;
+}
+
+MEANING("Hable's toe, straight part and shoulder, which reaches white the stated stops above 1. All else but gamma runs from 0 to 1") static inline Tone_curve_segmented_parameters
+tone_curve_segmented(
+    const Tone_curve_parameters tone_curve, const float toe_strength, const float toe_length, const float stops, const float shoulder_length, const float shoulder_angle, const float gamma) {
+    const float toe = 0.5F * __builtin_powf(__builtin_fminf(__builtin_fmaxf(toe_length, 0.0F), 1.0F), 2.2F);
+    const float lift = (1.0F - __builtin_fminf(__builtin_fmaxf(toe_strength, 0.0F), 1.0F)) * toe;
+    const float above = __builtin_fmaxf(stops, 0.0F);
+    const float white = toe - lift + __builtin_exp2f(above);
+    const float overshoot = __builtin_fminf(__builtin_fmaxf(shoulder_angle, 0.0F), 1.0F) * above;
+    const Tone_curve_segmented_parameters curve = {
         .tone_curve = tone_curve,
-        .exposure = 0.6F,
-        .white = 1.0F,
-        .role = tone_curve_white_none,
-        .ceiling = 1.0F,
-        .numerator = {2.51F, 0.03F},
-        .denominator = {2.43F, 0.59F, 0.14F},
+        .toe = {toe, lift},
+        .shoulder = toe + (1.0F - __builtin_fminf(__builtin_fmaxf(shoulder_length, 1.0e-5F), 0.99999F)) * (1.0F - lift),
+        .end = white * (1.0F + 2.0F * overshoot),
+        .top = 1.0F + 0.5F * overshoot,
+        .gamma = gamma,
+        .white = white
     };
     return curve;
 }
 
-#ifdef __METAL_VERSION__
+#else
 
 // --- [HUE]
 
@@ -268,12 +277,6 @@ private:
         float gain;
         float peak;
 
-        static auto of(const Curve paper, const Tone_curve_parameters display) -> Display_curve {
-            const float gray = paper(display.middle_gray);
-            const float gain = display.peak == 1.0F ? 1.0F : gray > 0.0F ? paper.restored(gray / display.peak) / display.middle_gray : 1.0F / display.peak;
-            return {paper, gain, display.peak};
-        }
-
         template <typename Light>
         auto operator()(const Light light) const -> Light {
             return peak * paper(gain * light);
@@ -291,12 +294,6 @@ private:
         float skew;
         float peak;
         float level;
-
-        static auto of(const Tone_curve_sigmoid_parameters curve) -> Sigmoid_curve {
-            const Tone_curve_parameters display = curve.tone_curve;
-            const float gray = inverse_softplus(metal::log(display.peak / curve.shown_gray) / curve.skew) + curve.exponent * metal::log(curve.offset + display.middle_gray);
-            return {curve.offset, curve.exponent, curve.skew, display.peak, gray};
-        }
 
         template <typename Light>
         auto operator()(const Light light) const -> Light {
@@ -321,19 +318,6 @@ private:
         float2 scale;
         float2 power;
         float white;
-
-        static auto of(const Tone_curve_segmented_parameters curve) -> Segmented_curve {
-            const float2 toe(curve.toe);
-            const float knee = toe.y + curve.shoulder - toe.x;
-            const float ceiling = metal::powr(curve.top, curve.gamma);
-            const float bent = metal::powr(knee, curve.gamma);
-            const float2 slope = curve.gamma * float2(toe.x, curve.end - curve.shoulder) * float2(1.0F, metal::powr(knee, curve.gamma - 1.0F));
-            const float2 scale(metal::powr(toe.y, curve.gamma), bent - ceiling);
-            const float2 power = safe_div(slope, float2(toe.y, ceiling - bent), float2(1.0F));
-            const Segmented_curve stated{toe, curve.shoulder, curve.end, curve.gamma, ceiling, scale, power, 1.0F};
-            const float white = stated(curve.white);
-            return {toe, curve.shoulder, curve.end, curve.gamma, ceiling, scale, power, white > 0.0F ? white : 1.0F};
-        }
 
         template <typename Light>
         auto operator()(const Light light) const -> Light {
@@ -361,17 +345,6 @@ private:
         float scale;
         float ceiling;
 
-        static auto of(const Tone_curve_rational_parameters curve) -> Rational_curve {
-            const float2 above(curve.numerator);
-            const float3 below(curve.denominator);
-            const float level = curve.role == tone_curve_white_none ? 1.0F : white_of(curve.statistic, curve.white);
-            const float white = curve.exposure * level;
-            const float bend = below.x + (below.y - above.y) / white + below.z / (white * white);
-            const Rational_curve stated{float2(curve.role == tone_curve_white_bent ? bend : above.x, above.y), below, curve.exposure, 1.0F, FLT_MAX};
-            const float shown = curve.role == tone_curve_white_scaled ? stated(level) : 1.0F;
-            return {stated.numerator, below, curve.exposure, shown > 0.0F ? 1.0F / shown : 1.0F, curve.ceiling};
-        }
-
         template <typename Light>
         auto operator()(const Light light) const -> Light {
             const Light x = metal::min(exposure * light, farthest);
@@ -395,11 +368,6 @@ private:
         float white;
         float scale;
 
-        static auto of(const Tone_curve_logarithmic_parameters curve) -> Logarithmic_curve {
-            const float white = white_of(curve.statistic, curve.white);
-            return {-metal::log2(curve.bias), metal::log(white), curve.tone_curve.peak * M_LN10_F / log1p(white)};
-        }
-
         template <typename Light>
         auto operator()(const Light light) const -> Light {
             const Light held = metal::min(light, FLT_MAX);
@@ -421,8 +389,6 @@ private:
         static constexpr constant float desaturation = 0.15F;
         float peak;
         float start;
-
-        static auto of(const Tone_curve_parameters display) -> Neutral_curve { return {display.peak, 0.8F * metal::min(display.peak, 1.0F) - fresnel}; }
 
         auto operator()(const float3 light) const -> float3 {
             const float3 held = metal::min(light, FLT_MAX);
@@ -455,19 +421,49 @@ private:
         return white > 0.0F ? white : 1.0F;
     }
 
-    static auto curve_of(const Tone_curve_sigmoid_parameters parameters) -> Sigmoid_curve { return Sigmoid_curve::of(parameters); }
-
-    static auto curve_of(const Tone_curve_segmented_parameters parameters) -> Display_curve<Segmented_curve> {
-        return Display_curve<Segmented_curve>::of(Segmented_curve::of(parameters), parameters.tone_curve);
+    template <typename Curve>
+    static auto shown_by(const Tone_curve_parameters display, const Curve paper) -> Display_curve<Curve> {
+        const float gray = paper(display.middle_gray);
+        const float gain = display.peak == 1.0F ? 1.0F : gray > 0.0F ? paper.restored(gray / display.peak) / display.middle_gray : 1.0F / display.peak;
+        return {paper, gain, display.peak};
     }
 
-    static auto curve_of(const Tone_curve_rational_parameters parameters) -> Display_curve<Rational_curve> {
-        return Display_curve<Rational_curve>::of(Rational_curve::of(parameters), parameters.tone_curve);
+    static auto curve_of(const Tone_curve_sigmoid_parameters curve) -> Sigmoid_curve {
+        const Tone_curve_parameters display = curve.tone_curve;
+        const float gray = inverse_softplus(metal::log(display.peak / curve.shown_gray) / curve.skew) + curve.exponent * metal::log(curve.offset + display.middle_gray);
+        return {curve.offset, curve.exponent, curve.skew, display.peak, gray};
     }
 
-    static auto curve_of(const Tone_curve_logarithmic_parameters parameters) -> Logarithmic_curve { return Logarithmic_curve::of(parameters); }
+    static auto curve_of(const Tone_curve_segmented_parameters curve) -> Display_curve<Segmented_curve> {
+        const float2 toe(curve.toe);
+        const float knee = toe.y + curve.shoulder - toe.x;
+        const float ceiling = metal::powr(curve.top, curve.gamma);
+        const float bent = metal::powr(knee, curve.gamma);
+        const float2 slope = curve.gamma * float2(toe.x, curve.end - curve.shoulder) * float2(1.0F, metal::powr(knee, curve.gamma - 1.0F));
+        const float2 scale(metal::powr(toe.y, curve.gamma), bent - ceiling);
+        const float2 power = safe_div(slope, float2(toe.y, ceiling - bent), float2(1.0F));
+        const Segmented_curve stated{toe, curve.shoulder, curve.end, curve.gamma, ceiling, scale, power, 1.0F};
+        const float white = stated(curve.white);
+        return shown_by(curve.tone_curve, with<&Segmented_curve::white>(stated, white > 0.0F ? white : 1.0F));
+    }
 
-    static auto curve_of(const Tone_curve_parameters parameters) -> Neutral_curve { return Neutral_curve::of(parameters); }
+    static auto curve_of(const Tone_curve_rational_parameters curve) -> Display_curve<Rational_curve> {
+        const float2 above(curve.numerator);
+        const float3 below(curve.denominator);
+        const float level = curve.role == tone_curve_white_none ? 1.0F : white_of(curve.statistic, curve.white);
+        const float white = curve.exposure * level;
+        const float bend = below.x + (below.y - above.y) / white + below.z / (white * white);
+        const Rational_curve stated{float2(curve.role == tone_curve_white_bent ? bend : above.x, above.y), below, curve.exposure, 1.0F, FLT_MAX};
+        const float shown = curve.role == tone_curve_white_scaled ? stated(level) : 1.0F;
+        return shown_by(curve.tone_curve, with<&Rational_curve::scale, &Rational_curve::ceiling>(stated, shown > 0.0F ? 1.0F / shown : 1.0F, curve.ceiling));
+    }
+
+    static auto curve_of(const Tone_curve_logarithmic_parameters curve) -> Logarithmic_curve {
+        const float white = white_of(curve.statistic, curve.white);
+        return {-metal::log2(curve.bias), metal::log(white), curve.tone_curve.peak * M_LN10_F / log1p(white)};
+    }
+
+    static auto curve_of(const Tone_curve_parameters display) -> Neutral_curve { return {display.peak, 0.8F * metal::min(display.peak, 1.0F) - Neutral_curve::fresnel}; }
 
     template <typename Parameters>
     static auto display_of(const Parameters parameters) -> Tone_curve_parameters {
@@ -483,7 +479,7 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const bool mirrored = parameters.black <= 0.0F;
     const float fitted = metal::min(parameters.peak, parameters.source);
     const Perceptual_quantizer absolute;
-    const Perceptual_quantizer signal{parameters.signal.white};
+    const Perceptual_quantizer signal{parameters.white};
     const float black = absolute.encoded(float3(0.0F)).x;
     const float3 levels = absolute.encoded(float3(parameters.source, fitted, parameters.black * fitted)) - black;
     const float ceiling = levels.x;
@@ -531,7 +527,7 @@ inline auto night_sight_applied(const float3 color, const Night_sight sight) -> 
     const float rods = scotopic(light) / scotopic(basis * float3(1.0F));
     const float level = metal::log2(metal::max(light.y * sight.candela, FLT_MIN));
     const float dark = 1.0F - metal::smoothstep(metal::log2(sight.rods_alone), metal::log2(sight.cones_alone), level);
-    const float3 seen = transform(sight.working.from_xyz) * (tristimulus(float2(sight.cast)) * rods);
+    const float3 seen = transform(sight.working.from_xyz) * (float3(shading_tristimulus(sight.cast)) * rods);
     return metal::mix(color, seen, sight.share * dark);
 }
 #endif

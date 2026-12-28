@@ -50,7 +50,8 @@ static_assert(sizeof(Pattern_reach) == 16U && sizeof(Pattern_fit) == 40U && size
 
 // --- [COUNTS]
 
-MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times, const float whole) {
+MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times) {
+    const float whole = SCALAR(floor)(times);
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
     return count < 16777216.0F ? count : 16777216.0F;
 }
@@ -100,13 +101,14 @@ static inline Pattern_fit pattern_joined(const Pattern_fit held, const Pattern_t
     return fit.change < held.change ? fit : held;
 }
 
-static inline Pattern_reach pattern_step(const Pattern_turned lines, const float width, const float height, const float x, const float y, const bool level, const float beside, const float beyond) {
+static inline Pattern_reach pattern_step(
+    const Pattern_turned lines, const float width, const float height, const float x, const float y, const bool level, const int32_t beside, const int32_t beyond) {
     const bool crossed = pattern_is_crossed(lines);
-    const float up = crossed ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + beside : 0.0F;
+    const float up = crossed ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + STATIC_CAST(float, beside) : 0.0F;
     const float across = lines.along.x * (crossed && !level ? 16.0F : 1.0F);
     const float down = lines.along.y * (crossed && level ? 16.0F : 1.0F);
     const float column = __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
-    return pattern_reached(lines, width, height, column + beyond, up);
+    return pattern_reached(lines, width, height, column + STATIC_CAST(float, beyond), up);
 }
 
 MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline Pattern_fit pattern_fitted(
@@ -117,21 +119,20 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
     Pattern_fit fit = open;
     fit.change = __FLT_MAX__;
     for (int32_t first = 0; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
-        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, STATIC_CAST(float, first / 2 - 1), STATIC_CAST(float, first % 2));
+        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, first / 2 - 1, first % 2);
         for (int32_t second = 0; second < 10; second++) {
             const bool square = second > 7;
-            const float beside = square ? 0.0F : STATIC_CAST(float, second / 2 - 1);
-            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, beside, STATIC_CAST(float, second % 2));
+            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
             fit = pattern_joined(fit, lines, across, down, pattern_side_flags_across | pattern_side_flags_down);
         }
     }
     for (int32_t side = 0; side < 2; side++) {
         const bool level = side == 0;
-        const float right = level ? width : 0.0F;
-        const float below = level ? 0.0F : height;
-        const bool sought = repeats && right + below > 0.0F && fit.change > most;
+        const float wide = level ? width : 0.0F;
+        const float high = level ? 0.0F : height;
+        const bool sought = repeats && wide + high > 0.0F && fit.change > most;
         for (int32_t trial = 0; trial < 8 && sought; trial++) {
-            const Pattern_reach reach = pattern_step(lines, right, below, right, below, level, STATIC_CAST(float, trial / 2 - 1), STATIC_CAST(float, trial % 2));
+            const Pattern_reach reach = pattern_step(lines, wide, high, wide, high, level, trial / 2 - 1, trial % 2);
             const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
             const Pattern_fit straight = pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
             fit = pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
@@ -164,8 +165,7 @@ struct Lattice_repeat {
     static auto fitted(const Pattern_period period, const float2 pitch, const float2 unit = float2(1.0F)) -> Lattice_repeat {
         const float2 module = pitch * unit;
         const float2 times = metal::select(float2(0.0F), safe_div(period.length, module), period.length > 0.0F && module > 0.0F);
-        const float2 whole = metal::floor(times);
-        const float2 nearest(pattern_repeat_count(times.x, whole.x), pattern_repeat_count(times.y, whole.y));
+        const float2 nearest(pattern_repeat_count(times.x), pattern_repeat_count(times.y));
         const bool2 closes = metal::abs(times / metal::max(nearest, 1.0F) - 1.0F) <= pattern_most_change(period.stretch);
         const float2 count = unit * metal::select(float2(0.0F), nearest, closes);
         return {count, metal::select(pitch, period.length / metal::max(count, 1.0F), count > 0.0F)};
@@ -189,6 +189,10 @@ MEANING("Steps of upright rows and columns, or of either alone where the other d
 MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats") static inline auto wrapped_index(const int index, const int count) -> int {
     const int left = count > 0 ? index % count : index;
     return left < 0 && count > 0 ? left + count : left;
+}
+
+static inline auto shared_step(const uint2 steps) -> uint {
+    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
 }
 
 struct Repeating_lattice {
@@ -223,9 +227,13 @@ struct Repeating_lattice {
         return metal::max(widest.x, widest.y) < narrow ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
-    auto rows() const -> int;
+    MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") auto rows() const -> int {
+        return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
+    }
 
-    auto columns() const -> int;
+    MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") auto columns() const -> int {
+        return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
+    }
 
     auto cells() const -> int2 {
         const int2 across = metal::abs(steps[0]);
@@ -237,18 +245,6 @@ struct Repeating_lattice {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto shared_step(const uint2 steps) -> uint {
-    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
-}
-
-MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") inline auto Repeating_lattice::rows() const -> int {
-    return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
-}
-
-MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") inline auto Repeating_lattice::columns() const -> int {
-    return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
-}
 
 MEANING("Sides of a tile with each open one, 0, laid square to the other") static inline auto tile_sides(const metal::float2x2 sides) -> metal::float2x2 {
     const bool2 held(metal::any(sides[0] != 0.0F), metal::any(sides[1] != 0.0F));
@@ -270,6 +266,22 @@ static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {
 
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
+MEANING("Two shortest steps between the places two steps reach, one of them 0 where there is but one") static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2 {
+    struct Reduced {
+        metal::float2x2 steps;
+        bool settled;
+    };
+
+    const auto reduced = [](const uint, const Reduced held) {
+        const bool ordered = metal::length_squared(held.steps[0]) <= metal::length_squared(held.steps[1]);
+        const float2 shorter = held.steps[int(!ordered)];
+        const float2 longer = held.steps[int(ordered)];
+        const float times = metal::rint(safe_div(metal::dot(shorter, longer), metal::length_squared(shorter)));
+        return Reduced{metal::float2x2(shorter, longer - times * shorter), times == 0.0F};
+    };
+    return fold(Steps<16U>(), Reduced{cell, false}, reduced, [](const Reduced held) { return !held.settled; }).steps;
+}
+
 struct Lattice_tiling {
     metal::float2x2 laid MEANING("Takes a place counted in cells to one where whole cells lie from edge to edge of the tile");
     int2 period MEANING("Cells after which the first axis and the second come round, 0 for never");
@@ -283,13 +295,8 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
     };
 
     const auto fitted = [&] {
-        const auto rounded = [](const uint, const metal::float2x2 held) {
-            const float2 squared(metal::length_squared(held[0]), metal::length_squared(held[1]));
-            const float turns = metal::rint(safe_div(metal::dot(held[0], held[1]), metal::min(squared.x, squared.y)));
-            return squared.x > squared.y ? metal::float2x2(held[0] - turns * held[1], held[1]) : metal::float2x2(held[0], held[1] - turns * held[0]);
-        };
-        const metal::float2x2 tile = fold(Steps<6U>(), sides, rounded);
-        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells), metal::floor(metal::abs(cells))), cells); };
+        const metal::float2x2 tile = shortest_steps(sides);
+        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells)), cells); };
         const auto whole = [&](const float2 side) {
             const float2 near = metal::rint(side);
             const float2 upright = metal::abs(side.x) >= metal::abs(side.y) ? float2(counted(side.x), 0.0F) : float2(0.0F, counted(side.y));

@@ -43,7 +43,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         graphics_session** opened = &session;
         void* error = null;
         void** told = &error;
-        return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
+        return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(error: null, typeof(NativeMethods))
             .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
             .Map(_ => new GraphicsSession(*opened));
 

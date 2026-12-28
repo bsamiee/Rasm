@@ -32,11 +32,11 @@ public enum RegionOutput {
     Enlarged = (int)rhino_render_region_output.enlarged,
 }
 
-public closed record Renderer {
-    public sealed record Current : Renderer;
-    public sealed record Installed(Guid PlugIn) : Renderer;
-    public sealed record Own(RenderEngine Engine) : Renderer;
+[Description("What draws a picture: a renderer by its plug-in, or one this plug-in brings. The one a person chose in Rhino where nothing is named")]
+public readonly union Renderer(Guid, RenderEngine) {
+    public static Renderer Current => default;
 
+    [Description("The renderer a person renders with, by its plug-in")]
     public static Preference<Guid> Chosen { get; } = Preference.Of(
         IO.lift(static () => Utilities.DefaultRenderPlugInId),
         static id => Calls.Accepted(() => Utilities.SetDefaultRenderPlugIn(id)),
@@ -44,99 +44,85 @@ public closed record Renderer {
 
     public IO<Guid> Id
         => this switch {
-            Current => Chosen.Read,
-            Installed { PlugIn: var plugIn } => IO.pure(plugIn),
-            Own => IO.lift(static () => Session.Product),
+            Guid plugIn => IO.pure(plugIn),
+            RenderEngine => IO.lift(static () => Session.Product),
+            null => Chosen.Read,
         };
-}
 
-public closed record RenderStart {
-    public sealed record Full : RenderStart;
-    public sealed record Region(ViewportTarget Viewport, RenderRegion Area, RegionOutput Output = RegionOutput.Window) : RenderStart {
-        public IO<T> Framed<T>(RhinoDoc doc, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
-            => Framed(doc, doc, (port, crop) => body(port, crop.Map(static held => held.Area)));
-
-        internal IO<T> Framed<T>(RhinoDoc doc, RenderSettingsSource source, Func<ViewportRef, Fin<RenderCrop>, IO<T>> body)
-            => Viewports.With(doc, Viewport, port => RenderSettingsSource.Read(source, settings =>
-                use(() => settings.SafeFrame).Map(frame => {
-                    Size size = port.Viewport.Size;
-                    int width = settings.UseViewportSize ? size.Width : settings.ImageSize.Width;
-                    return Area.Of(size, frame).Bind(area => {
-                        double height = double.Round(width * (double)area.Height / area.Width, MidpointRounding.ToEven);
-                        return Fault.Unless(Output is not RegionOutput.Enlarged || (width > 0 && height <= int.MaxValue), RhinoReason.OutOfRange, (width, height))
-                            .Map(_ => new RenderCrop(port.View, size, area, Output, Output is RegionOutput.Enlarged ? new Size(width, int.Max(1, (int)height)) : area.Size));
-                    });
-                }).Bracket()).Bind(crop => body(port, crop))).OnMainThread;
-    }
-
-    [Description("The camera a render from here draws with, cropped to the region it renders")]
-    public IO<CameraView> Opening(RhinoDoc doc, Option<CameraView> camera = default) => Within(doc, camera, static source => source.WithCamera<CameraView>(IO.pure));
-
-    internal IO<T> Within<T>(RhinoDoc doc, Option<CameraView> camera, Func<RenderSource, IO<T>> render)
-        => this switch {
-            Full => render(new RenderSource(doc, this, camera, None)),
-            Region region => region.Framed(doc, doc, (port, area) =>
-                from crop in IO.lift(area)
-                from opening in camera.Match(Some: IO.pure, None: () => CameraView.Read(doc, port))
-                from framed in IO.lift(crop.Placed(opening))
-                from result in render(new RenderSource(doc, this, Some(framed), Some(crop)))
-                select result),
-        };
+    public override string ToString() => this switch { Guid plugIn => plugIn.ToString(), RenderEngine engine => engine.Caption.Local, null => nameof(Current) };
 }
 
 internal sealed record RenderCrop(RhinoView View, Size Viewport, Rectangle Area, RegionOutput Output, Size Extent) {
-    internal Fin<CameraView> Placed(CameraView camera) => camera.Sized(Viewport).Bind(view => view.Cropped(Area));
+    internal static IO<RenderCrop> Of(RhinoDoc doc, ViewportTarget viewport, RenderRegion region, RegionOutput output, RenderSettings settings)
+        => Viewports.With(doc, viewport, port => use(() => settings.SafeFrame).Bind(frame => IO.lift(() => {
+            Size size = port.Viewport.Size;
+            int width = settings.UseViewportSize ? size.Width : settings.ImageSize.Width;
+            return region.Of(size, frame).Bind(area => {
+                double height = double.Round(width * (double)area.Height / area.Width, MidpointRounding.ToEven);
+                return Fault.Unless(output is not RegionOutput.Enlarged || (width > 0 && height <= int.MaxValue), RhinoReason.OutOfRange, (width, height))
+                    .Map(_ => new RenderCrop(port.View, size, area, output, output is RegionOutput.Enlarged ? new Size(width, int.Max(1, (int)height)) : area.Size));
+            });
+        })).Bracket()).OnMainThread;
+
+    internal Fin<CameraView> Placed(CameraView camera) => camera.Sized(Viewport).Bind(view => view.Cropped(Area)).Bind(view => view.Sized(Extent));
 }
 
-internal sealed record RenderSource(RhinoDoc Document, RenderStart Start, Option<CameraView> Camera, Option<RenderCrop> Crop) {
+internal sealed record RenderSource(RhinoDoc Document, Option<CameraView> Camera, Option<RenderCrop> Crop) {
     internal Option<CameraView> Previous { get; init; }
 
-    internal IO<T> WithCamera<T>(Func<CameraView, IO<T>> body)
-        => Camera.Match(
-            Some: body,
-            None: () => IO.env.Bind(scope =>
-                (from source in use(() => new RenderSourceView(Document))
-                 from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(() => CameraView.Of(view, Document))
-                 from value in body(camera).Scoped(Some(scope))
-                 select value).Bracket().OnMainThread));
+    internal IO<T> WithCamera<T>(Func<CameraView, IO<T>> body) => Camera.Match(Some: IO.pure, None: () => RenderView.Rendering(Document)).Bind(body);
 }
 
-public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
-    public bool Linear { get; init; }
+[Description("A material shown in one picture, in place of one of the model or of all of them. The model keeps its own")]
+public sealed record MaterialOverride([property: Description("Makes the material, and releases it with the scope")] Func<RhinoDoc, IO<RenderMaterial>> Made) {
+    public MaterialOverride(RenderMaterial material) : this(_ => IO.pure(material)) { }
 
-    public static MaterialOverride Clay(Guid provider, float albedo = 0.8f, float roughness = 0.5f)
-        => new(material => {
-            material.ToPhysicallyBased();
-            (material.PhysicallyBased.BaseColor, material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
-        }, provider) { Linear = true };
+    [Description("The material whose place it takes. That of every object without one")]
+    public Option<Guid> Replaces { get; init; }
 
-    public IO<T> Within<T>(RhinoDoc doc, IO<T> body)
-        => (from gamma in iff(Linear, Lights.PreProcessGamma(doc), IO.pure(1f)).As()
+    [Description("Shades a new material. Colors stated in linear light are brought to the gamma of the model")]
+    public static MaterialOverride Shaded(Action<Material> shade, bool linear = false)
+        => new(doc =>
+            from gamma in iff(linear, Lights.PreProcessGamma(doc), IO.pure(1f)).As()
             from encoded in use(static () => new Material())
-            from shaded in IO.lift(() => Shade(encoded))
+            from shaded in IO.lift(() => shade(encoded))
             from colored in IO.lift(() => encoded.IsPhysicallyBased switch {
                 true => ignore(encoded.PhysicallyBased.BaseColor = Color4f.ApplyGamma(encoded.PhysicallyBased.BaseColor, 1f / gamma)),
                 false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(RhinoTheme.ToUnicolour(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma)))),
             })
             from render in use(() => RenderMaterial.FromMaterial(encoded, doc))
-            from prepared in Contents.Ready(doc, Some(render))
-            let inputs = ContentKeys.Of(nameof(MaterialOverride), stream => stream.Integer(render.RenderHash))
+            select render);
+
+    public static MaterialOverride Clay(float albedo = 0.8f, float roughness = 0.5f)
+        => Shaded(material => {
+            material.ToPhysicallyBased();
+            (material.PhysicallyBased.BaseColor, material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
+        }, linear: true);
+
+    [Description("Shows the materials in every render of the model while something runs. One that names what it replaces goes before one that does not")]
+    public static IO<T> Within<T>(RhinoDoc doc, Seq<MaterialOverride> overrides, IO<T> body)
+        => (from product in IO.lift(static () => Session.Product)
+            from shown in overrides.MapM(row => row.Made(doc).Map(material => (row.Replaces, Material: material)))
+            let replaced = toHashMap(shown.Choose(static row => row.Replaces.Map(id => (id, row.Material))))
+            let other = shown.Find(static row => row.Replaces.IsNone).Map(static row => row.Material)
+            from prepared in Contents.Ready(doc, Some(shown.Map(static row => row.Material)
+                + (other.IsSome ? [] : Contents.Worn(doc).Filter(worn => !replaced.ContainsKey(worn.Id)))))
+            let inputs = ContentKeys.Of(nameof(MaterialOverride), stream => stream.Rows(shown,
+                static (hash, row) => hash.Id(row.Replaces.IfNone(Guid.Empty)).Integer(row.Material.RenderHash)))
             from registered in new MeshProvider(
                     nameof(MaterialOverride),
-                    Provider,
+                    ContentKeys.Of(nameof(MaterialOverride), stream => stream.Id(product)).Id,
                     (request, document, _) => IO.pure(Conversions.Present(request.Display.IsNone && document.RuntimeSerialNumber == doc.RuntimeSerialNumber, inputs)),
-                    (_, _, _, _, previous) => IO.pure(IO.lift(() => previous.Iter(instance => (instance.Material, instance.IsForcedMaterial) = (render, true))).Map(_ => previous)))
+                    (_, _, _, _, previous) => IO.pure(IO.lift(() => previous.Iter(instance =>
+                        (Optional(instance.Material).Bind(held => replaced.Find(held.Id)) || other).Iter(material => (instance.Material, instance.IsForcedMaterial) = (material, true))))
+                        .Map(_ => previous)))
                 .Register
             from ready in MeshRequest.Ready(doc, [])
             from value in body
             select value).Bracket();
 }
 
-public sealed record JobSnapshot(RhinoDoc Document, RenderJob Job, Option<RenderSession> Session, Option<RenderSessionState> State) {
-    public Option<(int Index, int Count)> Tile { get; init; }
-}
-
+[Description("One picture: which view, which part of it, how large and by which renderer. What is left out follows the render settings of the model, which stay as they are")]
 public sealed unsafe record RenderJob {
     private sealed record Placement(Func<CameraView, Fin<CameraView>> Placed) {
         internal Option<CameraView> Camera { get; init; }
@@ -152,7 +138,7 @@ public sealed unsafe record RenderJob {
             => Camera.Traverse(camera => camera.Cropped(tile.Drawn)).As().Map(cropped => new Placement(view => Placed(view).Bind(whole => whole.Cropped(tile.Drawn))) {
                 Camera = cropped,
                 Pixels = Some(tile.Drawn.Size),
-                Steps = [new RenderSize.Fixed(tile.Drawn.Size).Chosen, Backdrop(tile, picture, gamma)],
+                Steps = [new RenderSize(tile.Drawn.Size).Chosen, Backdrop(tile, picture, gamma)],
                 Closes = true,
             });
     }
@@ -188,12 +174,11 @@ public sealed unsafe record RenderJob {
             return session;
         }
 
-        internal IO<Option<RenderSession>> Read
-            => IO.lift(() => Id).Bind(RenderSession.Find).Map(found => found.Map(Frame));
+        internal IO<Option<RenderSession>> Read => IO.lift(() => Id).Bind(RenderSession.Find);
 
         internal IO<Unit> Release(bool stop, bool close)
             => when(stop || close, Read.Bind(found => found.Traverse(held =>
-                when(stop, held.Stop).As().Ensuring(when(close, held.Close))).As().Map(unit))).As();
+                when(stop, held.Control(SessionControl.Stop).Map(unit)).As().Ensuring(when(close, held.Control(SessionControl.Close).Map(unit)).As())).As().Map(unit))).As();
 
         internal IO<RenderSession> Follow
             => (from id in IO.lift(() => Id)
@@ -214,8 +199,8 @@ public sealed unsafe record RenderJob {
                                 _ when held.Closed => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unavailable, current.Id)),
                                 _ when Traced(held.Clones, Started) != current.Id => IO.pure(Option<RenderSession>.None),
                                 _ when state.Canceled || state.Status is RenderStatus.Canceled => IO.fail<Option<RenderSession>>(Errors.Cancelled),
-                                RenderStatus.Completed when !held.Failed.Contains(current.Id) => Completed(Frame(current)).Map(Some),
-                                var status when status.Live && !held.Failed.Contains(current.Id) =>
+                                RenderStatus.Completed when !held.Failed.Contains(current.Id) => Completed(current).Map(Some),
+                                _ when state.Open && !held.Failed.Contains(current.Id) =>
                                     Session.Waited(token => _turns.WaitAsync(token).ToUnit()).Map(static _ => Option<RenderSession>.None),
                                 _ => IO.fail<Option<RenderSession>>(Fault.Of(RhinoReason.Unfinished, (current.Id, state.Status))),
                             }
@@ -230,26 +215,41 @@ public sealed unsafe record RenderJob {
     private static readonly Atom<HashMap<uint, Invocation>> s_running = Atom(HashMap<uint, Invocation>());
 
     private readonly Option<bool> _closes;
+    private readonly Option<RegionOutput> _output;
 
-    public Renderer Renderer { get; init; } = new Renderer.Current();
-    public RenderStart Start { get; init; } = new RenderStart.Full();
+    public Renderer Renderer { get; init; }
+    public Option<RenderView> View { get; init; }
+
+    [Description("The part of the view to render. The whole view without one")]
+    public Option<RenderRegion> Region { get; init; }
+
+    [Description("Where a region goes. As a picture of the stated size where one is stated, else into a window at the pixels it has in the viewport")]
+    public RegionOutput Output {
+        get => _output.IfNone(Size.Exists(static size => size.Pixels.IsSome) ? RegionOutput.Enlarged : RegionOutput.Window);
+        init => _output = Some(value);
+    }
+
+    public Option<RenderSize> Size { get; init; }
+    public Option<CameraView> Camera { get; init; }
+
+    [Description("A border rendered around the picture, as a share of its size on each side")]
+    [Range(0d, 1d)] public double Overscan { get; init; }
+
+    [Description("Renders the picture in parts, for one larger than memory")]
+    public Option<PictureTiles> Tiles { get; init; }
+    public Seq<MaterialOverride> Materials { get; init; }
+    public Seq<Step<RenderSettings>> Settings { get; init; }
     public RunMode Mode { get; init; } = RunMode.Scripted;
     public bool Preview { get; init; }
-    public Option<RenderView> View { get; init; }
-    public Option<CameraView> Camera { get; init; }
-    public Option<RenderSize> Size { get; init; }
-    [Range(0d, 1d)] public double Overscan { get; init; }
-    public Option<PictureTiles> Tiles { get; init; }
-    public Seq<Step<RenderSettings>> Settings { get; init; }
 
+    [Description("Closes the render window once the picture is taken")]
     public bool Closes {
-        get => _closes.IfNone(Renderer is Renderer.Own && Start is not RenderStart.Region { Output: RegionOutput.Viewport });
+        get => _closes.IfNone(Renderer is RenderEngine && !(Region.IsSome && Output is RegionOutput.Viewport));
         init => _closes = Some(value);
     }
 
     public Option<NodaTime.Duration> Time { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
-    public Option<MaterialOverride> Material { get; init; }
 
     internal Seq<Step<RenderSettings>> Steps => [.. View.Map(static view => view.Chosen).ToSeq(), .. Size.Map(static size => size.Chosen).ToSeq(), .. Settings];
 
@@ -270,64 +270,76 @@ public sealed unsafe record RenderJob {
                 new Size(int.Max(largest.Width, tile.Drawn.Width), int.Max(largest.Height, tile.Drawn.Height)))),
             None: Fin<Size> () => picture);
 
-    private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && ((Overscan is 0d && Tiles.IsNone) || Start is RenderStart.Full), RhinoReason.OutOfRange, (Start, Overscan, Tiles));
+    private Option<RenderRegion> Borrowed => Region.Filter(_ => Output is not RegionOutput.Enlarged);
 
-    private bool Moves => Camera.IsSome || Overscan > 0d;
+    private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && ((Overscan is 0d && Tiles.IsNone) || Borrowed.IsNone), RhinoReason.OutOfRange, (Region, Output, Overscan, Tiles));
 
-    private Fin<RenderView> Selected(RenderSettings settings, bool moves)
-        => RenderView.Of(settings).Bind(view => Fault.Unless(Start is RenderStart.Region || !moves || view is not RenderView.Snapshot,
-            RhinoReason.Unsupported, (view, Camera, Overscan, Tiles)).Map(_ => view));
+    private bool Moves(RenderView view)
+        => Camera.IsSome || Overscan > 0d || (Region.IsSome && (Borrowed.IsNone || view.Source is RenderSettings.RenderingSources.NamedView));
 
-    private IO<Placement> Placing(RhinoDoc doc, RenderView view, IO<Size> extent)
-        => Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
-            .Bind(opening => Start is RenderStart.Region ? IO.pure(new Placement(Fin.Succ) { Camera = Some(opening) }) :
-                from size in extent
-                from framed in IO.lift(opening.Sized(size).Bind(camera => camera.Overscanned(Overscan)))
-                let pixels = Conversions.Present(framed.Padded.Pixels != size, framed.Padded.Pixels)
-                select new Placement(camera => camera.Sized(size).Bind(sized => sized.Overscanned(Overscan)).Map(static frame => frame.Padded)) {
-                    Camera = Some(framed.Padded),
-                    Window = pixels.Map(_ => framed.DataWindow),
-                    Pixels = pixels,
-                    Steps = pixels.Map(static fixedSize => new RenderSize.Fixed(fixedSize).Chosen).ToSeq(),
-                });
+    private Fin<RenderView> Selected(RenderSettings settings, bool divided = false) {
+        RenderView view = RenderView.Of(settings);
+        return Fault.Unless(view.Source is not RenderSettings.RenderingSources.SnapShot || !(divided || Region.IsSome || Moves(view)),
+            RhinoReason.Unsupported, (view, Region, Camera, Overscan, Tiles)).Map(_ => view);
+    }
+
+    private IO<Placement> Placing(RhinoDoc doc, RenderView view, RenderSettings settings, IO<Size> extent)
+        => from opening in Camera.Match(Some: camera => IO.lift(() => camera.In(doc.ModelUnits)).OnMainThread, None: () => view.Camera(doc))
+           from placement in Borrowed.IsSome ? IO.pure(new Placement(Fin.Succ) { Camera = Some(opening) }) : (
+               from crop in Region.Traverse(region => RenderCrop.Of(doc, view.Target, region, Output, settings)).As()
+               from size in crop.Match(Some: static held => IO.pure(held.Extent), None: () => extent)
+               let placed = fun((CameraView camera) => crop.Match(Some: held => held.Placed(camera), None: () => camera.Sized(size)).Bind(sized => sized.Overscanned(Overscan)))
+               from framed in IO.lift(placed(opening))
+               let widened = framed.Padded.Pixels != size
+               let pixels = Conversions.Present(widened || crop.IsSome, framed.Padded.Pixels)
+               select new Placement(camera => placed(camera).Map(static frame => frame.Padded)) {
+                   Camera = Some(framed.Padded),
+                   Window = Conversions.Present(widened, framed.DataWindow),
+                   Pixels = pixels,
+                   Steps = pixels.Map(static stated => new RenderSize(stated).Chosen).ToSeq(),
+               })
+           select placement;
 
     public IO<T> Inspect<T>(RhinoDoc doc, Func<Size, RenderSettings, IO<T>> read)
         => (from valid in IO.lift(Framing)
             from settings in use(RenderSettingsSource.Snapshot(doc))
             from edited in EditStage.InPlace<RenderSettings>().Apply(settings, Steps)
-            from view in IO.lift(Selected(edited, Moves))
-            from size in Start switch {
-                RenderStart.Full => edited.UseViewportSize ? view.ViewportSize(doc) : IO.pure(edited.ImageSize),
-                RenderStart.Region region => region.Framed(doc, new RenderSettingsSource.Detached(edited), static (_, area) => IO.lift(area.Map(static crop => crop.Extent))),
-            }
-            from extent in Overscan > 0d ? Placing(doc, view, IO.pure(size)).Map(placement => placement.Pixels.IfNone(size)) : IO.pure(size)
+            from view in IO.lift(Selected(edited))
+            from size in Region.Match(
+                Some: region => RenderCrop.Of(doc, view.Target, region, Output, edited).Map(static crop => crop.Extent),
+                None: () => edited.UseViewportSize ? view.ViewportSize(doc) : IO.pure(edited.ImageSize))
+            from extent in Overscan > 0d ? Placing(doc, view, edited, IO.pure(size)).Map(placement => placement.Pixels.IfNone(size)) : IO.pure(size)
             from cut in IO.lift(Tiles.Traverse(tiles => tiles.Of(extent)).As())
-            from divisible in IO.lift(Selected(edited, Moves || cut.Exists(static tiles => tiles.Count > 1)))
+            from divisible in IO.lift(Selected(edited, cut.Exists(static tiles => tiles.Count > 1)))
             from result in read(extent, edited)
             select result).Bracket().OnMainThread;
+
+    [Description("The camera the picture is taken through, cut to its region and widened by its border, with the viewport it is drawn in")]
+    public IO<(CameraView Camera, ViewportTarget Viewport)> Opening(RhinoDoc doc)
+        => Inspect(doc, (_, settings) =>
+            from view in IO.lift(Selected(settings))
+            from size in settings.UseViewportSize ? view.ViewportSize(doc) : IO.pure(settings.ImageSize)
+            from placement in Placing(doc, view, settings, IO.pure(size))
+            from opening in IO.lift(placement.Camera.ToFin(Fault.Of(RhinoReason.Missing, view)))
+            from camera in Borrowed.Match(
+                Some: region => RenderCrop.Of(doc, view.Target, region, Output, settings).Bind(crop => IO.lift(crop.Placed(opening))),
+                None: () => IO.pure(opening))
+            select (camera, view.Target));
 
     // --- [RUNS]
 
     public static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_running).Signal();
 
-    public static Option<RenderJob> Running(RhinoDoc doc) => s_running.Value.Find(doc.RuntimeSerialNumber).Map(static held => held.Job);
+    [Description("Every job that runs, with the render it has open. Between two tiles, and while a job begins, there is none")]
+    public static IO<Seq<(RhinoDoc Document, RenderJob Job, Option<RenderSession> Session)>> Running
+        => s_running.ValueIO.Bind(static running => running.AsIterable().ChooseM(static row => row.Value.Current.Map(session =>
+            Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => (document, row.Value.Job, session)))));
 
     public static IO<Option<RenderSession>> Current(RhinoDoc doc)
         => IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber)).Bind(found => found.Map(static run => run.Current).IfNone(IO.pure(Option<RenderSession>.None)));
 
-    internal static IO<Option<(RenderJob Job, RenderSession Session)>> Observed(RhinoDoc doc, RenderSession session)
-        => s_running.ValueIO.Map(jobs =>
-            from active in jobs.Find(doc.RuntimeSerialNumber)
-            from open in active.Open
-            where open.Id == session.Id
-            select (active.Job, open.Frame(session)));
-
-    public static IO<Seq<JobSnapshot>> Jobs
-        => s_running.ValueIO.Bind(static running => running.AsIterable().ChooseM(static row =>
-            from session in row.Value.Current
-            from state in session.Traverse(static held => held.State).As()
-                | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
-            select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state) { Tile = row.Value.Tile })));
+    internal static RenderSession Described(RenderSession session)
+        => toSeq(s_running.Value.Values).Choose(static run => run.Open).Find(open => open.Id == session.Id).Map(open => open.Frame(session)).IfNone(session);
 
     public static IO<Option<RenderSessionState>> Control(RhinoDoc doc, SessionControl control)
         => from active in IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
@@ -348,10 +360,9 @@ public sealed unsafe record RenderJob {
         return Held(doc, invocation => Tiles.Match(
             None: () => Whole(doc, invocation, Finished),
             Some: tiles =>
-                from view in Viewed(doc)
-                from placement in Placing(doc, view, RenderFraming.Extent.Read(doc))
-                from picture in IO.lift(placement.Cut(tiles))
-                from value in picture.Tiles.Count is 1 ? Whole(doc, invocation, Finished) : Joined(doc, invocation, placement, picture, kept, work)
+                from placed in Placed(doc)
+                from picture in IO.lift(placed.Placement.Cut(tiles))
+                from value in picture.Tiles.Count is 1 ? Whole(doc, invocation, Finished) : Joined(doc, invocation, placed.Placement, picture, kept, work)
                 select value));
 
         IO<T> Finished(RenderSession session) => RenderedView.Of(doc, this, session).Bind(work);
@@ -369,26 +380,29 @@ public sealed unsafe record RenderJob {
             from result in RenderSettingsSource.Within(doc, Steps, body(held)).Scoped(Some(scope))
             select result).Bracket();
 
-    private IO<RenderView> Viewed(RhinoDoc doc, bool moves = false) => RenderSettingsSource.Read(doc, settings => IO.lift(Selected(settings, moves || Moves)));
+    private IO<(RenderView View, Placement Placement)> Placed(RhinoDoc doc)
+        => RenderSettingsSource.Read(doc, settings =>
+            from view in IO.lift(Selected(settings))
+            from placement in Placing(doc, view, settings, RenderSize.Rendering.Read(doc))
+            select (view, placement));
 
     private IO<T> Whole<T>(RhinoDoc doc, Invocation invocation, Func<RenderSession, IO<T>> finished)
-        => !Moves ? Rendered(doc, invocation, new Placement(Fin.Succ), finished) :
-            from view in Viewed(doc)
-            from placement in Placing(doc, view, RenderFraming.Extent.Read(doc))
-            from value in Placed(doc, invocation, view, placement, finished)
-            select value;
+        => from view in RenderSettingsSource.Read(doc, settings => IO.lift(Selected(settings)))
+           from value in Moves(view)
+               ? Placed(doc).Bind(placed => Drawn(doc, invocation, view, placed.Placement, finished))
+               : Rendered(doc, invocation, view, new Placement(Fin.Succ), finished)
+           select value;
 
-    private IO<T> Placed<T>(RhinoDoc doc, Invocation invocation, RenderView view, Placement placement, Func<RenderSession, IO<T>> finished) {
-        ViewportTarget target = Start is RenderStart.Region region ? region.Viewport : view.Target;
-        Seq<Step<RenderSettings>> steps = Start is RenderStart.Full && view is RenderView.Named ? new RenderView.Active().Chosen.Cons(placement.Steps) : placement.Steps;
-        IO<T> rendered = Rendered(doc, invocation, placement, finished);
-        return RenderSettingsSource.Within(doc, steps, placement.Camera.Match(Some: camera => camera.Within(doc, target, rendered), None: () => rendered));
+    private IO<T> Drawn<T>(RhinoDoc doc, Invocation invocation, RenderView view, Placement placement, Func<RenderSession, IO<T>> finished) {
+        IO<T> rendered = Rendered(doc, invocation, view, placement, finished);
+        return RenderSettingsSource.Within(doc, view.Source is RenderSettings.RenderingSources.NamedView ? RenderView.Active.Chosen.Cons(placement.Steps) : placement.Steps,
+            placement.Camera.Match(Some: camera => camera.Within(doc, view.Target, rendered), None: () => rendered));
     }
 
     private IO<T> Joined<T>(RhinoDoc doc, Invocation invocation, Placement whole, (CameraView Camera, Seq<PictureTile> Tiles) picture,
         Option<FolderPath> kept, Func<RenderedView, IO<T>> work) {
         Size size = picture.Camera.Pixels;
-        return (from view in Viewed(doc, moves: true)
+        return (from view in RenderSettingsSource.Read(doc, settings => IO.lift(Selected(settings, divided: true)))
                 from gamma in Lights.PreProcessGamma(doc)
                 from folder in kept.Match(Some: IO.pure, None: static () => Scopes.Acquired(
                     IO.lift(static () => FolderPath.From(Directory.CreateTempSubdirectory().FullName)), static scratch => IO.lift(() => Directory.Delete(scratch.To(), recursive: true))))
@@ -404,7 +418,7 @@ public sealed unsafe record RenderJob {
             => from path in IO.lift(TileFile(folder, tile, size))
                from done in IO.lift(() => File.Exists(path.To()))
                from written in unless(done, IO.lift(whole.Of(tile, size, gamma)).Bind(placement =>
-                   Placed(doc, invocation with { Tile = Some((index, picture.Tiles.Count)) }, view, placement, session =>
+                   Drawn(doc, invocation with { Tile = Some((index, picture.Tiles.Count)) }, view, placement, session =>
                        FilePublication.WritePath(path, target => session.Frame.Write(target), durability: Durability.Content)))).As()
                select path;
     }
@@ -430,14 +444,20 @@ public sealed unsafe record RenderJob {
 
     // --- [SESSIONS]
 
-    private IO<T> Rendered<T>(RhinoDoc doc, Invocation invocation, Placement placement, Func<RenderSession, IO<T>> finished) {
-        IO<T> start = Start.Within(doc, placement.Camera, opened => (
+    private IO<T> Rendered<T>(RhinoDoc doc, Invocation invocation, RenderView view, Placement placement, Func<RenderSession, IO<T>> finished) {
+        IO<T> start = (
             from scope in IO.env
-            let placed = opened.Crop.Map<Func<CameraView, Fin<CameraView>>>(static crop => crop.Placed).IfNone(() => placement.Placed)
-            from previous in IO.lift(() => PreviousCamera.Traverse(view => placed(view.In(doc.ModelUnits))).As()).OnMainThread
-            let source = opened with { Previous = previous }
+            from crop in Borrowed.Traverse(region => RenderSettingsSource.Read(doc, settings => RenderCrop.Of(doc, view.Target, region, Output, settings))).As()
+            let placed = crop.Map<Func<CameraView, Fin<CameraView>>>(static held => held.Placed).IfNone(() => placement.Placed)
+            from camera in crop.Match(
+                Some: held => placement.Camera.Match(Some: IO.pure, None: () => CameraView.Read(doc, view.Target)).Bind(opening => IO.lift(held.Placed(opening))).Map(Some),
+                None: () => IO.pure(placement.Camera))
+            from previous in IO.lift(() => PreviousCamera.Traverse(earlier => placed(earlier.In(doc.ModelUnits))).As()).OnMainThread
+            let source = new RenderSource(doc, camera, crop) { Previous = previous }
             let watch = new RenderWatch(session => session with {
-                SourceCamera = source.Camera,
+                Job = Some(this),
+                Tile = invocation.Tile,
+                SourceCamera = camera,
                 DataWindow = placement.Window.IfNone(session.DataWindow),
                 Placed = placed,
             }) { Pixels = placement.Pixels }
@@ -448,16 +468,16 @@ public sealed unsafe record RenderJob {
                     >> active.Follow.Bind(finished).Scoped(Some(scope)))
                     .Ensuring(result => active.Release(result.IsFail && scope.Token.IsCancellationRequested, placement.Closes || Closes));
             }).Uninterrupted
-            select value).Bracket());
-        return Material.Match(Some: material => material.Within(doc, start), None: () => Contents.Ready(doc) >> start);
+            select value).Bracket();
+        return Materials.IsEmpty ? Contents.Ready(doc) >> start : MaterialOverride.Within(doc, Materials, start);
     }
 
     private IO<T> Started<T>(RenderSource source, Func<Guid, IO<T>> finished)
-        => Renderer is Renderer.Own own
-            ? EnginePipeline.Run(source, own.Engine, Mode, Preview, finished)
+        => Renderer is RenderEngine engine
+            ? EnginePipeline.Run(source, engine, Mode, Preview, finished)
             : IO.lift(() => {
                 rhino_render_request request = new() {
-                    renderer = Renderer is Renderer.Installed installed ? installed.PlugIn : Guid.Empty,
+                    renderer = Renderer is Guid plugIn ? plugIn : Guid.Empty,
                     area = source.Crop.Map(static crop => crop.Area).IfNone(Rectangle.Empty),
                     view = source.Crop.Map(static crop => crop.View.RuntimeSerialNumber).IfNone(0u),
                     output = source.Crop.Map(static crop => (rhino_render_region_output)crop.Output).IfNone(rhino_render_region_output.window),

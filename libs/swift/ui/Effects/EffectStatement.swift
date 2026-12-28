@@ -102,8 +102,7 @@ extension Effect {
         let own: [String: JSONValue] =
             switch base {
             case let unread as UnreadEffect: unread.stated.entries ?? [:]
-            case let kept as any Effect & Encodable: try parts.tagged(kept, by: "effect")
-            default: throw .refused(.init(.unfit, at: String(describing: type(of: base)), stating: "\(String(describing: type(of: base))) has no written form until it is Codable"))
+            case let kept: try parts.tagged(kept, by: "effect")
             }
         let controls = try layers.map { layer throws(RenderingError) in try layer.control(by: parts) }.compactMap(\.self)
         let limits = try layers.map { layer throws(RenderingError) in try layer.limit(by: parts) }.compactMap(\.self)
@@ -145,10 +144,10 @@ extension JSONValue {
         let entries = entries ?? [:]
         let name = entries["effect"]?.text ?? "Nothing"
         let own = entries.filter { key, _ in !["name", "following", "limits"].contains(key) }
-        func decoded<Kept: Effect & Decodable>(_: Kept.Type) throws(RenderingError) -> any Effect { try parts.decoded(Kept.self, from: DesignParts.untagged(own, by: "effect"), at: entries["name"]?.text ?? name) }
+        func decoded<Kept: Effect>(_: Kept.Type) throws(RenderingError) -> any Effect { try parts.decoded(Kept.self, from: DesignParts.untagged(own, by: "effect"), at: entries["name"]?.text ?? name) }
         let base: any Effect =
             switch parts.kind(of: entries, by: "effect") {
-            case let kept as any (Effect & Decodable).Type: try decoded(kept)
+            case let kept as any Effect.Type: try decoded(kept)
             case .some, nil: throw .refused(.init(.unknown, at: name, stating: "This build has no effect named \(name). It stays in the design and draws nothing"))
             }
         let driven = try Self.driven(base, by: (entries["following"]?.list ?? [])[...], parts)

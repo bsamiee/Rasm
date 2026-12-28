@@ -19,7 +19,7 @@ namespace MaterialStudio.Library;
 
 internal sealed record SavedDesign(string Text) {
     public Option<string> Folder { get; init; }
-    public Option<Rasm.Imaging.Analysis.Appearance> Look { get; init; }
+    public Option<PictureAppearance> Look { get; init; }
     public Option<string> Picture { get; init; }
 }
 
@@ -70,7 +70,7 @@ internal static class SavedDesigns {
            select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)
                .Map(design.At).IfNone(design);
 
-    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<Rasm.Imaging.Analysis.Appearance> Look, Option<string> Picture) seen, PresetLocation to)
+    internal static IO<Unit> Keep(RhinoDoc doc, MaterialDesign design, string name, (Option<PictureAppearance> Look, Option<string> Picture) seen, PresetLocation to)
         => from saved in to is PresetLocation.Shared { Folder: var folder } ? Gathered(design, name, folder)
                : IO.pure(new SavedDesign(design.To()) { Folder = design.Origin })
            from added in Library.Add(Some(doc), name, to, saved with { Look = seen.Look, Picture = seen.Picture }, Some($"Keep {name}"))

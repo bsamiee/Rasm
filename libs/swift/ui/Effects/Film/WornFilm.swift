@@ -13,7 +13,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct WornFilm: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct WornFilm: DrawnEffect, FieldFollower {
     @TaggedCodable(tag: "kind") public enum Advance: Equatable, Sendable {
         case every(_ frames: Int32)
         case at(_ frame: Int32)
@@ -69,7 +69,7 @@ internal import simd
     public var camera: Strip? = .negative
     public var print: Strip? = .print
     public var gate: Gate? = nil
-    public var controls: [FieldControl] = []
+    public var members: [FieldMember<effect_worn_film>] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,7 +81,7 @@ extension WornFilm {
     public var withoutFlashes: Self {
         with { film in
             film.gate?.motion.flicker = 0
-            film.controls = controls.filter { control in control.offset != Self.place(of: \.gate.flicker) }
+            film.members = members.filter { member in member.offset != Self.place(of: \.gate.flicker) }
             film.leaks = leaks.compactMap { leak in leak.light.steady.map { light in Leak(light: light, tint: leak.tint, advance: leak.advance) } }
         }
     }
@@ -89,7 +89,7 @@ extension WornFilm {
     public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
         let reach: field_reach = Self.place(of: member) < Self.gateMembers.lowerBound ? .element : following.reach
         let control = FieldControl(member, following: Following(following.field, lane: following.lane, reach: reach, response: following.response))
-        return with { film in film.controls.append(control) }
+        return with { film in film.members.append(.control(control)) }
     }
 
     private var isVisible: Bool { !leaks.isEmpty || camera != nil || print != nil || gate != nil }
@@ -135,10 +135,10 @@ extension WornFilm {
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
             gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
         let reach = effect_worn_film_reach(record.held)
-        let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
+        let moves = members.contains { member in Self.gateMembers.contains(member.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            record, members: controls.map(FieldMember.control), payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
+            record, members: members, payload: lists.compactMap(\.self).reduce(RecordRows(), +), colors: exposed.map { leak in leak.tint.displayP3(in: frame.context) },
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }

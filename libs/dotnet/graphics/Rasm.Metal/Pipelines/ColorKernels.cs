@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -12,6 +14,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Textures;
 using Wacton.Unicolour;
 
 namespace Rasm.Metal.Pipelines;
@@ -22,6 +25,7 @@ internal static class ColorKernels {
     private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelFrame> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
+    private static readonly ConditionalWeakTable<object, Fin<PixelFrame>> s_tables = [];
     private static readonly PixelExtent s_hueTable = PixelExtent.Validated(InternalMetalTypes.imaging_aces_table_width, InternalMetalTypes.imaging_aces_table_rows).ThrowIfFail();
     private static readonly Func<(float Peak, Gamut Limit), (Aces_rendering Rendering, Picture Tables)> s_renderings = memoUnsafe<(float Peak, Gamut Limit), (Aces_rendering Rendering, Picture Tables)>(Rendered);
 
@@ -31,10 +35,10 @@ internal static class ColorKernels {
         return transform switch {
             ColorTransform.Cube cube => Call(KernelRecord.Of(bind => new Cube_parameters {
                 interpolation = cube.Interpolation.Code(), size = (uint)cube.Lattice.Size, domain_minimum = cube.Lattice.DomainMinimum, domain_maximum = cube.Lattice.DomainMaximum,
-                lattice = bind(cube.Lattice), kept_tone = cube.KeptTone, kept_color = cube.KeptColor, extended = cube.Extended.Flag,
+                lattice = bind(Tabled(cube.Lattice, static lattice => lattice.Data)), kept_tone = cube.KeptTone, kept_color = cube.KeptColor, extended = cube.Extended.Flag,
             })),
             ColorTransform.ChannelCurve curve => Call(KernelRecord.Of(bind => new Channel_curve_parameters {
-                table = bind(curve.Table), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
+                table = bind(Tabled(curve.Table, static table => table.Data)), domain_minimum = curve.Table.DomainMinimum, domain_maximum = curve.Table.DomainMaximum,
                 red = Spanned(curve.Inversion, 0), green = Spanned(curve.Inversion, 1), blue = Spanned(curve.Inversion, 2), length = (uint)curve.Table.Length,
                 flags = (curve.Table.HalfDomain ? Channel_curve_flags.channel_curve_flag_half_domain : Channel_curve_flags.channel_curve_flag_none)
                     | (curve.Inversion.IsSome ? Channel_curve_flags.channel_curve_flag_inverted : Channel_curve_flags.channel_curve_flag_none),
@@ -74,10 +78,10 @@ internal static class ColorKernels {
             })),
             ColorTransform.RgbCurve curve => Call(KernelRecord.Of(bind => new Rgb_curve_parameters {
                 style = curve.Style.Parameters(), preserve_hue = curve.PreserveHue,
-                curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
+                curves = bind(Knotted([(curve.Red, None), (curve.Green, None), (curve.Blue, None), (curve.Master, None)])),
             })),
             ColorTransform.HueCurve curve => Call(KernelRecord.Of(bind => new Hue_curve_parameters {
-                style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
+                style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => (curve.Curves.Find(kind).IfNone([]), kind.Period)))),
             })),
             ColorTransform.HueRange range => [Selective(input, range)],
             ColorTransform.Moves moves => Carried(moves),
@@ -85,14 +89,14 @@ internal static class ColorKernels {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
             }).Called(ShaderFunction.ImagingGamutFit)],
             ColorTransform.SelectiveColor selective => Call(KernelRecord.Of(bind => new Selective_color_parameters {
-                families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)), count = (uint)selective.Inks.Hues.Count,
+                families = selective.Inks.Hues.IsEmpty ? default : bind(Knotted(Families(selective.Inks.Hues))),
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
-            ColorTransform.Wheels wheels => Call(KernelRecord.Of(new Wheels_parameters {
-                global = Wheel(wheels.Global), shadows = Wheel(wheels.Shadows), midtones = Wheel(wheels.Midtones), highlights = Wheel(wheels.Highlights),
-                shadows_end = wheels.ShadowsEnd, highlights_start = wheels.HighlightsStart, highlights_end = wheels.HighlightsStart + wheels.HighlightsWidth,
-                luminance = wheels.Working.Luminance, saturation = new Vector3(wheels.ShadowSaturation, wheels.MidtoneSaturation, wheels.HighlightSaturation),
+            ColorTransform.Wheels { Grade: var grade, Working: var working } => Call(KernelRecord.Of(new Wheels_parameters {
+                global = Wheel(grade.Global), shadows = Wheel(grade.Shadows), midtones = Wheel(grade.Midtones), highlights = Wheel(grade.Highlights),
+                shadows_end = grade.ShadowsEnd, highlights_start = grade.HighlightsStart, highlights_end = grade.HighlightsStart + grade.HighlightsWidth,
+                luminance = working.Luminance, saturation = new Vector3(grade.ShadowSaturation, grade.MidtoneSaturation, grade.HighlightSaturation),
             })),
             ColorTransform.Ramp ramp => Call(KernelRecord.Of(bind => {
                 (Picture colors, Fin<PixelFrame> opacity) = Ramped(ramp.Colors);
@@ -111,7 +115,7 @@ internal static class ColorKernels {
                 return new Aces_parameters { tables = bind(tables), rendering = rendering, inverted = aces.Inverted.Flag };
             })),
             ColorTransform.Eetf eetf => Call(KernelRecord.Of(new Eetf_parameters {
-                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = new() { white = (float)eetf.White.Nits },
+                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, white = (float)eetf.White.Nits,
             })),
             ColorTransform.Photoreceptor receptor => Call(KernelRecord.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
@@ -134,12 +138,22 @@ internal static class ColorKernels {
         static Seq<KernelRecord> Curved(shading_transfer curve, bool inverted) => [KernelRecord.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called(ShaderFunction.ImagingTransfer)];
     }
 
+    [Description("Colors of a table of a file as texels, folded into rows where they are more than a texture is wide")]
+    private static Fin<PixelFrame> Tabled<T>(T table, Func<T, ReadOnlySpan<float>> colors) where T : class
+        => s_tables.GetOrAdd(table, static (held, read) => {
+            int count = read((T)held).Length / 3;
+            return PixelExtent.Validated(int.Min(count, TexturePool.MaximumExtent), (count - 1) / TexturePool.MaximumExtent + 1).Map(extent => new PixelFrame(default, extent, extent, new PixelContent.Values(), texels => {
+                texels.Clear();
+                read((T)held).AsSpan2D(count, 3).CopyTo(texels.AsSpan2D(texels.Length / 4, 4)[..count, ..3]);
+            }));
+        }, colors);
+
     private static (Picture Colors, Fin<PixelFrame> Opacity) Ramped(RampTable ramp)
         => s_ramps.GetValue(ramp, static held => new(Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
             colors,
             PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], new PixelContent.Values()))).ThrowIfFail())).Value;
 
-    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(GradingTone tone, Grading_style_code style) {
+    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(ToneZones tone, Grading_style_code style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
             uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
@@ -153,13 +167,9 @@ internal static class ColorKernels {
         static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
     }
 
-    private static Fin<PixelFrame> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
-
-    private static Seq<Vector4> Knots(Option<CurveKnots> knots)
-        => knots.Match(
-            Some: static curve => new Vector4(curve.X.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
-                .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
-            None: static () => Seq(Vector4.Zero));
+    private static Fin<PixelFrame> Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)
+        => Rows(curves.Map(static curve => new Vector4(curve.Knots.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
+            .Cons(toSeq(curve.Knots).Map(static knot => new Vector4(knot, 0f)))));
 
     private static Fin<PixelFrame> Rows(Seq<Seq<Vector4>> rows) {
         int width = rows.Map(static row => row.Count).Max(1);
@@ -174,9 +184,11 @@ internal static class ColorKernels {
 
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
-        Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
-        return PixelFrame.Row([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], new PixelContent.Values(), ordered.Count);
+    [Description("Density each channel gains by hue. A family holds its ink with a slope of 0, and those of a turn before and after lead across its ends")]
+    private static Seq<(Arr<Vector3> Knots, Option<float> Period)> Families(Seq<(float Center, InkChange Change)> hues) {
+        Seq<(float Center, Vector3 Density)> around = toSeq(Seq(-1f, 0f, 1f).Bind(turn => hues.Map(hue => (Center: hue.Center + turn, Density: hue.Change.Ink + new Vector3(hue.Change.Black))))
+            .OrderBy(static hue => hue.Center)).Strict();
+        return Seq(0, 1, 2).Map(channel => (toArray(around.Map(hue => new Vector3(hue.Center, hue.Density[channel], 0f))), Some(0f)));
     }
 
     private static unsafe (Aces_rendering Rendering, Picture Tables) Rendered((float Peak, Gamut Limit) display) {

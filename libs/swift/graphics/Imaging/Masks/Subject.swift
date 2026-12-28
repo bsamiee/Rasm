@@ -4,7 +4,9 @@ internal import CoreImage.CIFilterBuiltins
 internal import CoreVideo
 internal import Foundation
 public import ImagingLayout
+@unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 internal import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,7 +39,7 @@ extension RasterRevision {
             let red = CIVector(x: 1, y: 0, z: 0, w: 0)
             (gray.rVector, gray.gVector, gray.bVector) = (red, red, red)
             switch gray.outputImage {
-            case let image?: return try RasterRevision(image.stretched(over: bounds), layout: BitmapLayout(.byte, isGray: true), colorSpace: CGColorSpace(name: CGColorSpace.linearGray))
+            case let image?: return try RasterRevision(image.placed(in: bounds, fit: .stretched), layout: BitmapLayout(.byte, isGray: true), colorSpace: CGColorSpace(name: CGColorSpace.linearGray))
             case nil: throw .renderFailed(nil)
             }
         default: return nil
@@ -46,19 +48,23 @@ extension RasterRevision {
 }
 
 extension Renderer {
-    public func cutout(of picture: RasterRevision, by matte: RasterRevision, parting foreground: imaging_foreground = .standard) async throws(RenderingError) -> RasterRevision {
-        let shape = try matte.edited { image in image.stretched(over: picture.bounds) }
-        let mask = try await imageContext().picture(of: shape, role: .mask).texture
+    public func cutout(
+        of picture: RasterRevision, by matte: RasterRevision, before scene: RasterRevision? = nil, parting foreground: imaging_foreground = .hair
+    ) async throws(RenderingError) -> RasterRevision {
+        let queue = try imageContext(color: PixelContract(keeping: picture.layout))
+        func laid(_ revision: RasterRevision, fit: picture_fit, role: ColorRole) async throws(RenderingError) -> any MTLTexture {
+            try await queue.picture(of: revision.edited { image in image.placed(in: picture.bounds, fit: fit) }, role: role).texture
+        }
+        let mask = try await laid(matte, fit: .stretched, role: .mask)
+        let behind: (any MTLTexture)? =
+            switch scene {
+            case let scene?: try await laid(scene, fit: .covering, role: .working)
+            case nil: nil
+            }
         return try await edited(picture) { source, queue throws(RenderingError) in
             let output = try queue.makeTexture(width: source.texture.width, height: source.texture.height)
-            return (try queue.picture(rendered: output), [.plan(foreground.plan(of: source.texture, matte: mask, into: output))])
+            let role: imaging_foreground_role = behind == nil ? .cutout : .composed
+            return (try queue.picture(rendered: output), [.plan(foreground.plan(of: source.texture, matte: mask, before: behind, into: [role: output]))])
         }
-    }
-}
-
-extension CIImage {
-    fileprivate func stretched(over bounds: CGRect) -> CIImage {
-        let turn = CGAffineTransform(translationX: -extent.minX, y: -extent.minY).concatenating(CGAffineTransform(scaleX: bounds.width / extent.width, y: bounds.height / extent.height))
-        return clampedToExtent().transformed(by: turn.concatenating(CGAffineTransform(translationX: bounds.minX, y: bounds.minY))).cropped(to: bounds)
     }
 }

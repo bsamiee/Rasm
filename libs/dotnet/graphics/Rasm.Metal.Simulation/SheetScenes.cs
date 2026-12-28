@@ -36,7 +36,7 @@ public sealed record WaveScene(
         => BoundSheet.Of<simulation_wave_scene>(renderer, nameof(simulation_wave_scene.bodies), Bodies, Forcing, Speeds, Raised).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_wave_scene>(new[] {
             new simulation_wave_scene {
                 speed = (float)Speed.MetersPerSecond, damping = (float)Damping.PerSecond, absorption = (float)Shore.Meters, passing = sheet.Passing,
-                bodies = pins.Of<simulation_body>(sheet.Bodies), body_count = (nuint)sheet.Bodies.Length, follows = sheet.Fields.Stated(pins),
+                bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
                 forcing = SimulationLibrary.Pointer(sheet.Textures[0]), speeds = SimulationLibrary.Pointer(sheet.Textures[1]), raised = SimulationLibrary.Pointer(sheet.Textures[2]),
             },
         })));
@@ -102,7 +102,7 @@ public sealed record ReactionScene([property: Description("Kind, spacing and spe
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer)
         => BoundSheet.Of<simulation_reaction_scene>(renderer, nameof(simulation_reaction_scene.bodies), Bodies, Raised, Rates, Pace, Grain).Map(sheet => new BoundScene((_, pins) => (nint)pins.Of<simulation_reaction_scene>(new[] {
             new simulation_reaction_scene {
-                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = pins.Of<simulation_body>(sheet.Bodies), body_count = (nuint)sheet.Bodies.Length, follows = sheet.Fields.Stated(pins),
+                parameters = Pattern.Parameters(), passing = sheet.Passing, bodies = new() { first = pins.Of<simulation_body>(sheet.Bodies), count = (uint)sheet.Bodies.Length }, follows = sheet.Fields.Stated(pins),
                 raised = SimulationLibrary.Pointer(sheet.Textures[0]), rates = SimulationLibrary.Pointer(sheet.Textures[1]), pace = SimulationLibrary.Pointer(sheet.Textures[2]), grain = SimulationLibrary.Pointer(sheet.Textures[3]),
             },
         })));

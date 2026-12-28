@@ -16,8 +16,6 @@ namespace shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [RELIEF]
-
 struct Tangent_plane {
     float3 across;
     float3 down;
@@ -53,8 +51,6 @@ struct Slope_moments {
     float2 mean = float2(0.0F);
     float variance = 0.0F;
     float2 covariance = float2(0.0F);
-
-    auto squared_widths() const -> metal::float2x2 { return metal::float2x2(float2(variance + covariance.x, covariance.y), float2(covariance.y, variance - covariance.x)); }
 };
 
 struct Surface_relief {
@@ -69,8 +65,6 @@ struct Surface_relief {
     float wall_share = 1.0F;
     float wall_from = 0.0F;
 };
-
-// --- [SURFACES]
 
 static inline auto is_opaque(const float transmission, const float metalness, const float thin_wall) -> bool { return thin_wall < 0.5F && transmission * (1.0F - metalness) <= 0.0F; }
 
@@ -95,7 +89,6 @@ struct Lit_surface {
     bool walks MEANING("Light that enters is followed inside the body, as in a path tracer. Otherwise it crosses the thickness of the surface at this place");
 
     static constexpr constant float grazing_cosine = 0x1p-7F;
-    static constexpr constant float clearest_variance = 0x1p-13F;
 
     [[gnu::always_inline]] static auto facing(
         const thread metal_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false) -> Lit_surface {
@@ -114,11 +107,13 @@ struct Lit_surface {
             const float3 mirrored = metal::reflect(-toward, normal);
             const float rise = metal::dot(mirrored, outward);
             const float3 raised = metal::sqrt(1.0F - lowest * lowest) * safe_normalize(mirrored - rise * outward) + lowest * outward;
-            return basis(rise < lowest ? safe_normalize(toward + raised) : normal, plane.across);
+            const metal::float3x3 upright = basis(rise < lowest ? safe_normalize(toward + raised) : normal, plane.across);
+            return metal::float3x3(upright[0], side * handedness * upright[1], upright[2]);
         };
         const auto detail = [&](const metal::float3x3 at, const Slope_moments slopes) {
             const auto chart = metal::float2x2(at[0] * axes, at[1] * axes) * metal::dot(geometric_normal, at[2]);
-            const auto local = metal::transpose(chart) * slopes.squared_widths() * chart;
+            const auto local =
+                metal::transpose(chart) * metal::float2x2(slopes.variance + slopes.covariance.x, slopes.covariance.y, slopes.covariance.y, slopes.variance - slopes.covariance.x) * chart;
             return float3(local[0].x, local[1].y, local[0].y);
         };
         const auto parted = [&]() -> Inner_wall {
@@ -148,22 +143,11 @@ struct Lit_surface {
             return depth > 0.0F && depth < deepest && reached >= relief.wall_from && reached < relief.wall_depth ? mirrored() : Inner_wall{};
         };
         const bool holds_wall = metal::min(surface.transmission.a, relief.wall_depth) > 0.0F && metal::any(toward != 0.0F) && (side > 0.0F || !walks);
-        const float2 upward(1.0F, side * handedness);
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
         return {
-            .surface = with<&metal_surface_properties::anisotropy,
-                &metal_surface_properties::haze_anisotropy,
-                &metal_surface_properties::coat_anisotropy,
-                &metal_surface_properties::fuzz_lean,
-                &metal_surface_properties::haze_lean,
-                &metal_surface_properties::coat>(surface,
-                surface.anisotropy * upward,
-                surface.haze_anisotropy * upward,
-                surface.coat_anisotropy * upward,
-                surface.fuzz_lean * upward,
-                side * surface.haze_lean * upward,
-                float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
+            .surface =
+                with<&metal_surface_properties::haze_lean, &metal_surface_properties::coat>(surface, side * surface.haze_lean, float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
             .frame = base,
             .coat_frame = coat,
             .outward = outward,
@@ -187,8 +171,7 @@ struct Lit_surface {
 
     MEANING("Whether light that leaves along a direction goes on in another medium") auto crosses(const float3 direction) const -> bool { return metal::dot(direction, outward) < 0.0F && !is_pane(); }
 
-    MEANING("Medium it goes on in: the clear body from the front, the open from within, or the flesh under the face for a sample that enters") auto interior(const bool enters = false) const
-        -> Interior {
+    MEANING("Medium it goes on in, the flesh under the face for a sample that enters") auto interior(const bool enters = false) const -> Interior {
         const Base base{surface, frame};
         return enters ? Interior{base.flesh(), surface.subsurface_radius.a} : front ? Interior{base.glass(), surface.scattering.a} : Interior{};
     }
@@ -205,7 +188,7 @@ struct Lit_surface {
     auto is_clear_pane() const -> bool {
         const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze.a + surface.conductor.a + inner.share;
         const float clouded = surface.thickness * metal::max3(surface.scattering.x, surface.scattering.y, surface.scattering.z);
-        return covered + clouded <= 0.0F && metal::min(walled(), surface.transmission.a) >= 1.0F && variance() <= clearest_variance;
+        return covered + clouded <= 0.0F && metal::min(walled(), surface.transmission.a) >= 1.0F && variance() <= 0x1p-13F;
     }
 
     [[gnu::always_inline]] auto viewed_along(const Passage passage) const { return viewed(layered(surface, frame, coat_frame, base_slope_covariance, coat_slope_covariance), passage); }
@@ -216,15 +199,11 @@ struct Lit_surface {
         return Base{surface, frame, base_slope_covariance}.substance(passage(-direction, exterior_ior)).wall(-metal::dot(direction, frame[2])).transmitted;
     }
 
-    MEANING("Share of the light around that reaches a place beside others like it, which hand on what they return") auto reaching(const float3 returned) const -> float3 {
-        return safe_div(float3(seen), 1.0F - returned * (1.0F - seen));
-    }
-
     template <typename Lobes, typename Around>
     [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {
         const metal::float2x3 colors = reflectances();
         const float3 returned = metal::saturate(colors[0] + colors[1]);
-        const float3 found = reaching(returned);
+        const float3 reaching = safe_div(float3(seen), 1.0F - returned * (1.0F - seen));
         const auto opened = [&](const float3 normal) { return Mirror_lobe::lambertian(safe_normalize(metal::mix(open, normal, seen))); };
         const auto sheltered = [&](const Mirror_lobe lobe) -> Foreground {
             const Mirror_lobe shown = lobe.leaving();
@@ -234,12 +213,12 @@ struct Lit_surface {
                 const float3 way = safe_normalize(open - metal::dot(open, shown.axis) * shown.axis);
                 const float spread = metal::atan(metal::max(metal::any(way != 0.0F) ? shown.breadth(way) : shown.slope(), Mirror_lobe::narrowest));
                 const float share = metal::smoothstep(-spread, spread, rim - away);
-                return {lobe, float3(share), contribution((1.0F - share) * returned * found, [&] { return around.received(opened(outward), Cosine_response{}).radiance; })};
+                return {lobe, float3(share), contribution((1.0F - share) * returned * reaching, [&] { return around.received(opened(outward), cosine_response()).radiance; })};
             };
             const bool hides = seen < 1.0F && metal::dot(shown.axis, outward) > 0.0F;
-            return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), found} : parted();
+            return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), reaching} : parted();
         };
-        return response.lit(Occluded_surroundings{around, sheltered}) + Seen_light{safe_div(response.emitted(), float3(white_luminance)), float3(0.0F)};
+        return response.lobes.lit(Occluded_surroundings{around, sheltered}) + Seen_light{safe_div(response.lobes.outgoing.emitted, float3(white_luminance)), float3(0.0F)};
     }
 
     template <typename Around>

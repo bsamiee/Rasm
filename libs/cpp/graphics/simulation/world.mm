@@ -9,13 +9,18 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/plan.hpp"
+#include "graphics/simulation/interface_digest.h"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::iterate;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
+using graphics::scheduling::Opening;
+using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
+using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
 using graphics::scheduling::valid;
@@ -26,29 +31,23 @@ namespace graphics::simulation {
 
 // --- [STORAGE]
 
-auto Pool::leased(const Kind& kind, const std::shared_ptr<Lease>& lease, std::invocable auto make) -> std::expected<id<MTLResource>, Failure> {
+auto Pool::resource(const scheduling_resource& content, const Shape& shape, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLResource>, Failure> {
+    const bool buffered = content.kind == scheduling_resource_kind_buffer;
+    const auto& [width, height, depth] = shape.extent;
+    const auto kind = buffered ? Kind{.extent = {content.bytes}} : Kind{.extent = {width, height, depth, shape.levels, shape.slices}, .format = shape.format, .usage = shape.usage, .type = shape.type};
+    const auto made = [&] {
+        constexpr auto erased = [](id<MTLResource> held) static { return held; };
+        return buffered ? scheduling::buffer(memory_, content.bytes, MTLResourceStorageModeShared).transform(erased) : scheduling::texture(memory_, shape).transform(erased);
+    };
     const std::unique_lock held{access_};
     auto& alike = entries_[kind];
     const auto idle = std::ranges::find_if(alike, [](const Entry& entry) static { return entry.lease.expired(); });
-    const auto added = [&] { return std::invoke(std::move(make)).transform([&](id<MTLResource> made) { return alike.insert(alike.end(), Entry{.resource = made}); }); };
+    const auto added = [&] { return made().transform([&](id<MTLResource> fresh) { return alike.insert(alike.end(), Entry{.resource = fresh}); }); };
     return (idle != alike.end() ? std::expected<std::vector<Entry>::iterator, Failure>{idle} : added()).transform([&](std::vector<Entry>::iterator entry) {
         entry->lease = lease;
         entry->turn = turn_;
         lease->bytes += entry->resource.allocatedSize;
         return entry->resource;
-    });
-}
-
-auto Pool::image(const Shape& shape, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLTexture>, Failure> {
-    const auto& [width, height, depth] = shape.extent;
-    return leased({.extent = {width, height, depth, shape.levels, shape.slices}, .format = shape.format, .usage = shape.usage, .type = shape.type}, lease, [&] {
-        return scheduling::texture(memory_, shape);
-    }).transform([](id<MTLResource> held) static { return static_cast<id<MTLTexture>>(held); });
-}
-
-auto Pool::room(std::size_t length, MTLResourceOptions options, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLBuffer>, Failure> {
-    return leased({.extent = {length}, .options = options}, lease, [&] { return scheduling::buffer(memory_, length, options); }).transform([](id<MTLResource> held) static {
-        return static_cast<id<MTLBuffer>>(held);
     });
 }
 
@@ -69,15 +68,48 @@ auto Pool::trim(std::uint64_t rest) -> void {
 
 // --- [PLANS]
 
-auto Step::run(scheduling::Operation operation) -> std::expected<std::shared_ptr<const Lease>, Failure> {
-    Fresh fresh{pool};
-    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return fresh.kept(content, shape); };
+auto request_of(std::span<const scheduling::Bound> resources, std::uint64_t wanted) -> scheduling_request {
+    const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
+        const auto& [role, bound] = row;
+        return bits | (bound.resource != nil ? roles(static_cast<std::uint32_t>(role)) : 0U);
+    });
+    return {.held = held & ~wanted, .wanted = wanted};
+}
+
+auto accepted(const scheduling::Operation& operation) -> std::expected<std::optional<std::int64_t>, Failure> {
+    constexpr auto usual_bytes = 1UZ << 16U;
+    scheduling_refusal refusal{};
+    auto request = operation.request;
+    request.kept = std::numeric_limits<std::uint64_t>::max();
+    std::vector<std::byte> storage(usual_bytes);
+    const auto ask = [&] { return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal); };
+    const auto needed = ask();
+    storage.resize(std::max(needed, usual_bytes));
+    const auto stated = needed > usual_bytes ? ask() : needed;
+    const auto remembered = [&] {
+        scheduling_plan plan{};
+        std::ranges::copy(std::span{storage}.first(sizeof(plan)), std::as_writable_bytes(std::span{&plan, 1UZ}).begin());
+        return plan.earlier != 0U ? std::optional{std::int64_t{plan.earlier} - 1} : std::nullopt;
+    };
+    return stated > 0U ? std::expected<std::optional<std::int64_t>, Failure>{remembered()} : scheduling::refused(refusal);
+}
+
+auto Step::run(scheduling::Operation operation, scheduling::Stream frames) -> std::expected<Results, Failure> {
+    const auto lease = std::make_shared<Lease>();
+    operation.stream = &frames;
+    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return pool.resource(content, shape, lease); };
     return queue.steps(std::span{&operation, 1UZ})
         .and_then([&](const scheduling::Recording& recording) {
             retained.push_back(recording.retained);
             return schedule.run(recording.steps);
         })
-        .and_then([&] { return fresh.lease(); });
+        .transform([&] {
+            std::vector made(std::from_range, operation.resources);
+            std::ranges::for_each(std::views::indices(made.size()),
+                [&](std::size_t role) { made[role] = scheduling::includes(operation.request.held, static_cast<std::uint32_t>(role)) ? scheduling::Bound{} : made[role]; });
+            bytes += lease->bytes;
+            return Results{.frames = std::move(frames), .made = std::move(made), .lease = lease};
+        });
 }
 
 // --- [MEMBERS]
@@ -92,10 +124,10 @@ auto Member::scene_at(std::int64_t frame) const -> std::optional<const Scene_ent
     return early && forgotten_ ? std::nullopt : std::optional<const Scene_entry&>{(early ? next : std::prev(next))->second};
 }
 
-auto Member::join(std::int64_t frame) -> void {
+auto Member::join(std::int64_t frame, Scene_entry first) -> void {
     made_ = frame;
     spent_ = frame - 1;
-    change(frame, std::move(first_));
+    change(frame, std::move(first));
 }
 
 auto Member::opens(std::int64_t standing, std::int64_t target) const -> std::int64_t { return std::max(made_, target > standing && states_.contains(standing) ? standing + 1 : standing); }
@@ -192,24 +224,15 @@ auto Member::retire() -> void {
 
 // --- [STEPS]
 
-auto Member::open(Step& step, std::int64_t settled) -> std::expected<void, Failure> {
+auto Member::reach(Step& step, std::optional<std::int64_t> opening) -> std::expected<void, Failure> {
     const auto frame = step.moment.frame;
     const auto found = states_.find(frame);
-    settled_ = settled;
-    return (found != states_.end() ? std::expected<State_entry, Failure>{found->second} : blank(step, scene_at(frame)->held.get())).transform([&](State_entry state) {
+    const auto before = opening ? nullptr : running_->second.held;
+    settled_ = opening.value_or(settled_);
+    step.begins = opening || scenes_.contains(frame);
+    return (found != states_.end() ? std::expected<State_entry, Failure>{found->second} : solved(step, scene_at(frame)->held.get(), before.get())).transform([&](State_entry state) {
         running_.emplace(frame, std::move(state));
     });
-}
-
-auto Member::reach(Step& step) -> std::expected<void, Failure> {
-    const auto frame = step.moment.frame;
-    const auto found = states_.find(frame);
-    const auto solved = [&] {
-        const auto before = running_->second.held;
-        step.begins = scenes_.contains(frame);
-        return stepped(step, scene_at(frame)->held.get(), before.get());
-    };
-    return (found != states_.end() ? std::expected<State_entry, Failure>{found->second} : solved()).transform([&](State_entry state) { running_.emplace(frame, std::move(state)); });
 }
 
 auto Member::keep() -> std::expected<void, Failure> {
@@ -223,7 +246,7 @@ auto Member::keep() -> std::expected<void, Failure> {
 
 // --- [MEMBERSHIP]
 
-auto World::leased(Needs needs) const -> std::expected<Needs, Failure> {
+auto World::lease(Needs& needs) const -> std::expected<void, Failure> {
     return each(needs.named, [&](Named& row) {
         const auto entry = pool_.lease(row.allocation);
         row.lease = entry ? entry->lock() : nullptr;
@@ -232,7 +255,7 @@ auto World::leased(Needs needs) const -> std::expected<Needs, Failure> {
                 .cause = Cause::missing,
                 .reason = "names a result of a frame that was let go before the scene took it, so another frame may stand in it",
                 .control = row.member}});
-    }).transform([&] { return std::move(needs); });
+    });
 }
 
 auto World::absorb(std::int64_t target) -> void {
@@ -366,9 +389,17 @@ auto World::runs(std::int64_t target) const -> std::vector<Run> {
 
 auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, Failure> {
     std::vector<std::shared_ptr<const void>> retained{};
-    const auto step = [&](const Run& run, std::int64_t frame) {
-        return Step{
-            .queue = *library_.queue, .schedule = schedule, .pool = pool_, .retained = retained, .moment = {.frame = frame, .interval = clock_->frame}, .order = run.member->order(), .begins = true
+    const auto reach = [&](std::int64_t frame, bool opens) {
+        return [&, frame, opens](const Run& run) {
+            Step step{
+                .queue = *queue_,
+                .schedule = schedule,
+                .pool = pool_,
+                .retained = retained,
+                .moment = {.frame = opens ? run.start.frame : frame, .interval = clock_->frame},
+                .order = run.member->order()
+            };
+            return run.member->reach(step, opens ? std::optional{run.start.settled} : std::nullopt);
         };
     };
     const auto finished = [&](std::ranges::input_range auto& due, auto work) {
@@ -377,24 +408,16 @@ auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t t
         });
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
-    const auto opened = [&](const Run& run) {
-        auto begun = step(run, run.start.frame);
-        return run.member->open(begun, run.start.settled);
-    };
     const auto passed = [&](std::int64_t frame) {
         const auto done = frame < target ? static_cast<double>(frame - first) / static_cast<double>(target - first) : 1.0;
         std::ranges::for_each(borrowed(share), [&](double& told) { std::atomic_ref<double>{told}.store(done, std::memory_order_relaxed); });
         std::ranges::for_each(frame < target ? std::optional{Present{.standing = standing_, .first = frame, .last = target}} : std::nullopt, [&](const Present& present) { settle(present); });
     };
     passed(first);
-    return finished(runs, opened).and_then([&] {
+    return finished(runs, reach(first, true)).and_then([&] {
         return each(std::views::iota(first + 1, target + 1), [&](std::int64_t frame) {
             auto due = runs | std::views::filter([&](const Run& run) { return run.start.frame < frame; });
-            const auto reached = [&](const Run& run) {
-                auto next = step(run, frame);
-                return run.member->reach(next);
-            };
-            return finished(due, reached).transform([&] { passed(frame); });
+            return finished(due, reach(frame, false)).transform([&] { passed(frame); });
         });
     });
 }
@@ -416,7 +439,7 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
             }};
         };
         const auto solve = [&] {
-            return library_.queue->submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
+            return queue_->submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
                 standing_ = target;
                 publish();
                 prune();
@@ -443,6 +466,22 @@ auto World::frame() const -> std::shared_ptr<const Frame> {
 using graphics::simulation::World;
 
 // --- [INTERFACE]
+
+auto simulation_interface_verify(uint64_t digest) noexcept -> scheduling_status { return digest == simulation_interface_digest ? scheduling_status_done : scheduling_status_unsupported; }
+
+auto simulation_library_open(
+    METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_shaders* shaders, size_t count, const scheduling_opening* _Nullable opening, simulation_library** library, void** error) noexcept
+    -> scheduling_status {
+    return reported(error, [&] {
+        return required(static_cast<id<MTL4CommandQueue>>(queue), nil, "the solvers need a Metal 4 command queue", Cause::missing)
+            .and_then([&](id<MTL4CommandQueue> held) { return Queue::open(held, Opening::of(borrowed(opening), borrowed(shaders, count), simulation_interface_digest)); })
+            .transform([&](std::shared_ptr<Queue> opened) { *library = std::make_unique<simulation_library>(std::move(opened)).release(); });
+    });
+}
+
+auto simulation_library_usage_read(const simulation_library* library) noexcept -> scheduling_usage { return library->queue->usage(); }
+
+auto simulation_library_destroy(simulation_library* _Nullable library) noexcept -> void { std::default_delete<simulation_library>{}(library); }
 
 auto simulation_world_create(simulation_library* library, const simulation_clock* clock, simulation_world** world, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {

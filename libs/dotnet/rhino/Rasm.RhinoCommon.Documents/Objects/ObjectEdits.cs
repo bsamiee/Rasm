@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.FileIO;
 using Rhino.Runtime;
 using Rhino.UI.Gumball;
 
@@ -293,11 +292,7 @@ public static unsafe class ObjectEdits {
     // --- [FACTS]
 
     extension(RhinoObject o) {
-        public Option<GumballFrame> GumballFrame => Conversions.Present(o.TryGetGumballFrame(out GumballFrame frame), frame);
-
         public Option<GumballFrame> AlignedGumballFrame => Conversions.Present(o.TryGetGumballFrameForCurrentAlignment(out GumballFrame frame), frame);
-
-        public Option<Transform> DynamicTransform => Conversions.Present(o.GetDynamicTransform(out Transform dragged), dragged);
 
         public Option<bool> Closed
             => (o.ShortDescriptionWithClosedStatus(prepend: false, plural: false, out int status), status) switch {
@@ -305,7 +300,5 @@ public static unsafe class ObjectEdits {
                 (_, 2) => true,
                 _ => None,
             };
-
-        public IO<string> Description() => use(static () => new TextLog()).Bind(log => IO.lift(() => o.Description(log)).Map(_ => log.ToString())).Bracket();
     }
 }

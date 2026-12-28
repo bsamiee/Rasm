@@ -106,7 +106,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public bool SnapToCues { get; init; }
     public Option<Func<Lane<T>, float, Option<T>>> Inserted { get; init; }
     public bool Removable { get; init; }
-    public Option<Factor> Fine { get; init; }
 
     public Timeline(Key key, string name, PlotPlane.Track plane, Seq<T> items, Func<T, Key> keyOf, Func<T, Cue> timed)
         : this(plane, Bound.ReadOnly<Seq<Lane<T>>>(key, name, [new Lane<T>(key, "", items) { Locked = true }]), keyOf, Lens<T, Cue>.New(timed, static _ => identity)) { }
@@ -180,7 +179,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         Seq<Guide> guides = _guides.IfNone(() => [frame.Domain.Ruled(along, format)]);
         View strip = Playhead.Match<View>(
             Some: head => new Scrubber(frame.Plane, head) {
-                Domain = Domain, Bounds = frame.Total, Navigation = frame.Navigate, Ground = marked, Fine = Fine,
+                Domain = Domain, Bounds = frame.Total, Navigation = frame.Navigate, Ground = marked,
                 Detents = frame.Detents.Map(static held => held.At).Distinct().Strict(), Guides = guides,
             },
             None: () => frame.Strip(marked) with { Guides = guides, Behavior = Behavior.None with { Interaction = frame.Navigate.Map<Interaction>(static part => part) } });
@@ -343,7 +342,6 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         }) {
             Chosen = Timeline.Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
             Marquee = Marquee.Box,
-            Fine = Timeline.Fine,
             Detents = (Frame.Detents.Filter(held => held.Path != Row.Path).Map(static held => held.At)
                 + Timeline.Playhead.Filter(_ => Timeline.SnapToCues).Bind(static head => head.Value).ToSeq()).Distinct().Map(Frame.At).Strict(),
             Face = (key, _) => shown.Find(key).Filter(static held => held.Slot is 0)
@@ -351,7 +349,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         }.Drawn(Frame.Plane, ground).Grown();
 
         CueGrips Read(Seq<T> current) {
-            KeyedIndex<(T Item, Cue Cue)> source = current == _lane.Items ? _index : Timeline.Indexed(current);
+            KeyedIndex<(T Item, Cue Cue)> source = Keyed.Same(current, _lane.Items) ? _index : Timeline.Indexed(current);
             return ReferenceEquals(source, _index) ? shown : Gripped(source, Timeline.Visible(source, Frame));
         }
 
@@ -392,7 +390,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     }
 
     private Fin<Lane<T>> Reconciled(Lane<T> current, Seq<T> next) {
-        return current.Items == _lane.Items ? current with { Items = next } : Joined(Timeline.Indexed(current.Items), Timeline.Indexed(next));
+        return Keyed.Same(current.Items, _lane.Items) ? current with { Items = next } : Joined(Timeline.Indexed(current.Items), Timeline.Indexed(next));
 
         Fin<Lane<T>> Joined(KeyedIndex<(T Item, Cue Cue)> actual, KeyedIndex<(T Item, Cue Cue)> edited) {
             Seq<Key> affected = _index.Entries.Map(static entry => entry.Key).Distinct().Filter(key =>

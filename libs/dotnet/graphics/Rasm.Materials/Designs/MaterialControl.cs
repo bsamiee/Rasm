@@ -133,8 +133,12 @@ public sealed class MaterialControl<T> where T : unmanaged {
     [Description("Who set its number. None for a part, whose controls answer one by one")]
     public Option<MaterialOrigin> Origin(MaterialDesign design) => Held(design).Bind(static held => held.Step.Origin(held.Path));
 
-    [Description("Name of the preset a part stands on")]
-    public Option<string> Base(MaterialDesign design) => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Base);
+    [Description("Preset a part stands on")]
+    public Option<MaterialPreset<T>> Base(MaterialDesign design)
+        => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Base).Map(name => new MaterialPreset<T>(name, _listing));
+
+    [Description("Where a part came from, as the file of a drawing a path follows")]
+    public Option<string> Source(MaterialDesign design) => Held(design).Bind(static held => held.Step.Entry(held.Path)).Bind(static entry => entry.Source);
 
     [Description("The control as an editor shows it, in the unit a person reads")]
     public Option<Field<MaterialDesign>> Field(MaterialDesign design) => Held(design).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
@@ -187,7 +191,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
         => Driving((place, held) => MaterialEdit.Stated(place, held.Followed(Some((field, lane, reach)), response)));
 
     [Description("Goes back to the number and keeps the field and its points")]
-    public MaterialEdit Hold() => At(static place => MaterialEdit.Stated(place, ("follows", JsonValue.Create(false))));
+    public MaterialEdit Hold() => At(static place => MaterialEdit.Stated(place, ("follows", JsonValue.Create(value: false))));
 
     [Description("Goes back to the number and forgets the field")]
     public MaterialEdit Release() => At(static place => MaterialEdit.Remove($"{place}.field"));

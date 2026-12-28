@@ -1,12 +1,14 @@
+import { createRequire } from 'node:module';
 import { assert, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import type { ShellError } from '@rasm/shell/errors';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Arbitrary, Array, Effect, Match, Option, Path, Redacted, Result, Schema, Stream, Struct } from 'effect';
+import { Arbitrary, Array, Effect, Match, Option, Path, Predicate, Redacted, Result, Schema, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import shSyntax from 'sh-syntax/package.json' with { type: 'json' };
+import type { Processor } from 'sh-syntax/sync';
 import { InstalledDialects } from '#/installed-dialects';
 import { InstalledShell } from '#/installed-shell';
 
@@ -120,6 +122,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
     it.effect.each([
         { name: 'program word', source: template`${'rec'} a`, args: [['a']] },
         { name: 'program after command wrapper', source: template`command ${'rec'} b`, args: [['b']] },
+        { name: 'a flag whose variable name is a separate word', source: template`cmd=printf; "$cmd" ${'-v'} answer %s ready; rec "$answer"`, args: [['ready']] },
         { name: 'program list after assignment', source: template`X=1 ${['rec', 'c']}`, args: [['c']] },
         { name: 'numeric and boolean values', source: template`rec ${-1.5} ${true} ${[0, false]}`, args: [['-1.5', 'true', '0', 'false']] },
         { name: 'whole brace words', source: template`rec {${'1..3'}} {${'a,b'}}`, args: [['{1..3}', '{a,b}']] },
@@ -272,6 +275,17 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
 
     // --- [PARSING]
 
+    it.effect(
+        'keeps the CommonJS parser cause and its UTF-16 syntax position',
+        Effect.fnUntraced(function* () {
+            const module = Schema.Struct({ processor: Schema.declare((input: unknown): input is Processor => Predicate.isFunction(input)) });
+            const shell = yield* Shell.make(yield* Schema.decodeUnknownEffect(module)(createRequire(import.meta.url)('sh-syntax/sync')));
+            const error = yield* Effect.flip(shell.parse('echo "𝄞" "open', { dialect: Dialect.of('bash') }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Syntax', offset: Option.some(10), incomplete: true });
+            assert.instanceOf(error.cause, SyntaxError);
+        }),
+    );
+
     it.effect.each([
         { binary: 'dash', source: '[[ -n x ]]' },
         { binary: '/bin/sh', source: '[[ -n x ]]' },
@@ -372,6 +386,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
     );
 
     it.effect.each([
+        { name: 'an exit with a backslash inside its trailing comment', chunks: ['exit 3 # note\\\n'], request: {}, calls: [{ program: 'exit', args: ['3'] }] },
         { name: 'an exit after a failed substitution followed by malformed source', chunks: ['rec before\nignored=$(false) || ex', 'it 3\n)\nrec unreachable\n'], request: {}, calls: [{ args: ['before'] }, { program: 'exit', args: ['3'] }] },
         { name: 'a split stop word after a heredoc and comment', chunks: ['rec <<EOF\nSTOP\nEOF\n# STOP\nST', 'OP\nrec unreachable'], request: { stopAt: 'STOP' }, calls: [{ args: [], input: 'STOP\n' }] },
         { name: 'a split stop word after a quoted lookalike', chunks: ["rec 'é $$'\n$", '$stop\nif "broken'], request: { stopAt: '$$' }, calls: [{ args: ['é $$'] }] },

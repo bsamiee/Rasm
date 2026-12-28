@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -31,37 +32,48 @@ internal sealed record FieldChain<TSource>(ReadOnlyMemory<byte> Record, ReadOnly
     internal IO<FieldChain<TBound>> Bound<TBound>(Func<TSource, IO<TBound>> bind) where TBound : notnull => Pictures.MapM(bind).Map(bound => new FieldChain<TBound>(Record, Bytes, bound));
 }
 
+[Description("Numbers side by side in a record that follow a field, by the bytes before them")]
+internal sealed record FieldControl(Field Field, int Offset, int Lanes) {
+    internal field_reach Reach { get; init; }
+    internal parameter_scalar Scalar { get; init; }
+
+    internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field) where TRecord : unmanaged where TNumber : unmanaged
+        => new(field, Field.Offset(member), Unsafe.SizeOf<TNumber>() / sizeof(float));
+}
+
 [Description("Fields a caller reads itself, by their numbers from 1, and fields that numbers of its record follow")]
 internal sealed record FieldGraph(params Seq<Field> Results) {
+    private static readonly FrozenDictionary<Type, field_kind> s_kinds = new Dictionary<Type, field_kind> {
+        [typeof(field_value)] = field_kind.value, [typeof(field_time)] = field_kind.time, [typeof(field_ramp)] = field_kind.ramp, [typeof(field_combination)] = field_kind.combination,
+        [typeof(field_picture)] = field_kind.picture, [typeof(field_touches)] = field_kind.touches, [typeof(field_pressing)] = field_kind.pressing, [typeof(field_shape)] = field_kind.shape,
+        [typeof(field_stroke)] = field_kind.stroke, [typeof(field_noise)] = field_kind.noise, [typeof(field_scatter)] = field_kind.scatter, [typeof(field_ornament)] = field_kind.ornament,
+    }.ToFrozenDictionary();
+
     internal Seq<FieldControl> Controls { get; init; }
 
     [Description("Types a native library adds after the shared ones, and their count")]
     internal (nint Types, int Count) Added { get; init; }
-    internal Seq<(Field Field, field_measure Measure, field_distribution Distribution)> Measurements { get; init; }
 
     [Description("Width and height of the picture an effect lies on, in the lengths of its site")]
     internal Vector2 Extent { get; init; }
     internal float Time { get; init; }
     internal float Shutter { get; init; }
 
-    internal bool IsEmpty => Results.IsEmpty && Controls.IsEmpty;
-
     // --- [LOWERING]
 
-    internal Fin<FieldChain<Picture>> Lowered(ReadOnlyMemory<byte> record = default) => IsEmpty ? new FieldChain<Picture>(record, default, []) : Chained(record);
+    internal Fin<FieldChain<Picture>> Lowered(ReadOnlyMemory<byte> record = default) => Results.IsEmpty && Controls.IsEmpty ? new FieldChain<Picture>(record, default, []) : Chained(record);
 
     private unsafe Fin<FieldChain<Picture>> Chained(ReadOnlyMemory<byte> record) {
         List<object> held = [];
         List<Picture> sources = [];
-        List<Field> fields = [.. Field.Ordered(Results + Controls.Map(static control => control.Field) + Measurements.Map(static row => row.Field))];
+        Seq<Field> results = Results.Map(static field => field.Shown).Strict();
+        List<Field> fields = [.. Field.Ordered(results + Controls.Map(static control => control.Field))];
         byte[] answered = Pinned(record.Span);
         field_graph graph = new() {
             fields = Rows(toSeq(fields).Map(Node)), field_count = (nuint)fields.Count,
             controls = Rows(Controls.Map(Control)), control_count = (nuint)Controls.Count,
-            results = Rows(Results.Map(Number)), result_count = (nuint)Results.Count,
+            results = Rows(results.Map(Number)), result_count = (nuint)results.Count,
             added = (field_type*)Added.Types, added_count = (nuint)Added.Count,
-            measurements = Rows(Measurements.Map(row => new field_measurement { field = Number(row.Field), measure = row.Measure, distribution = Rows(Seq(row.Distribution)) })),
-            measurement_count = (nuint)Measurements.Count,
             extent = Extent, time = Time, shutter = Shutter,
         };
         field_storage unknown = default;
@@ -76,29 +88,38 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
             .Map(_ => new FieldChain<Picture>(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
 
-        uint Number(Field field) => (uint)fields.IndexOf(field) + 1u;
+        uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 
         field_node Node(Field field) {
-            byte[] bytes = Pinned(field.Record.Span);
-            toSeq(field.Parts.OfType<FieldPart.Reading>()).Iter(read => MemoryMarshal.Write(bytes.AsSpan(read.Offset), Number(read.Field)));
-            toSeq(field.Parts.OfType<FieldPart.Showing>()).Iter(shown => shown.Picture.Iter(picture => {
+            byte[] bytes = Pinned(field.Bytes.Span);
+            Linked<FieldPart.Reading>().Iter(read => MemoryMarshal.Write(bytes.AsSpan(read.Offset), Number(read.Field)));
+            Linked<FieldPart.Showing>().Iter(shown => shown.Picture.Iter(picture => {
                 sources.Add(picture);
                 MemoryMarshal.Write(bytes.AsSpan(shown.Offset), (nint)sources.Count);
             }));
-            toSeq(field.Parts.OfType<FieldPart.Listing>()).Iter(list => {
+            Linked<FieldPart.Listing>().Iter(list => {
                 MemoryMarshal.Write(bytes.AsSpan(list.Offset), (nint)Address(Pinned(list.Rows.Span)));
                 MemoryMarshal.Write(bytes.AsSpan(list.Offset + sizeof(nint)), (uint)list.Count);
             });
-            Seq<field_control> controls = toSeq(field.Parts.OfType<FieldPart.Following>()).Map(part => Control(part.Control)).Strict();
-            return new() { type = (uint)field.Kind, record = Address(bytes), controls = Rows(controls), control_count = (uint)controls.Count };
+            Seq<field_control> controls = Linked<FieldPart.Following>().Map(static part => new FieldControl(part.Field, part.Offset, part.Lanes) {
+                Reach = part.Once ? field_reach.surface : field_reach.texel,
+                Scalar = part.Number == typeof(uint) ? parameter_scalar.uint32 : part.Number == typeof(int) ? parameter_scalar.int32 : parameter_scalar.float32,
+            }).Map(Control).Strict();
+            return new() {
+                type = (uint)(s_kinds.TryGetValue(field.Record, out field_kind kind) ? kind : field_kind.added), record = Address(bytes), controls = Rows(controls), control_count = (uint)controls.Count,
+            };
+
+            Seq<TPart> Linked<TPart>() where TPart : FieldPart => field.Parts.Choose(static part => part is TPart linked ? Some(linked) : None);
         }
 
         field_control Control(FieldControl control)
             => new() {
-                field = Number(control.Field), lane = control.Lane, reach = control.Reach, offset = (uint)control.Offset, lanes = (uint)control.Lanes, scalar = control.Scalar,
-                rows = control.Within.Map(static place => (uint)place.List + 1u).IfNone(0u), row = control.Within.Map(static place => (uint)place.Row).IfNone(0u),
-                response = control.Answer.Map(answer => new field_response {
-                    blend = answer.Blend, measure = answer.Measure, knots = new() { first = Rows(answer.Knots), count = (uint)answer.Knots.Count },
+                field = Number(control.Field), lane = control is { Lanes: 1, Field.Lane: FieldLane.Each } ? field_lane.x : (field_lane)control.Field.Lane,
+                reach = control.Reach, offset = (uint)control.Offset, lanes = (uint)control.Lanes, scalar = control.Scalar,
+                response = control.Field.Response.Map(curve => new field_response {
+                    blend = curve.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),
+                    measure = curve.Measure.Map(value: field_measure.value, area: field_measure.area, piece: field_measure.piece),
+                    knots = new() { first = Rows(curve.Knots.Map(static knot => new field_knot { at = (float)knot.At, value = knot.Value })), count = (uint)curve.Knots.Count },
                 }).IfNone(default(field_response)),
             };
 
@@ -176,9 +197,7 @@ internal static class FollowedNumbers {
     extension(FieldGraph graph) {
         [Description("The graph with a number of a record that varies with a picture")]
         internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, field_reach reach = field_reach.texel) where TRecord : unmanaged
-            => number.Followed.Fold(graph, (held, follows) => held with {
-                Controls = held.Controls.Add(FieldControl.Of(member, follows.Field, follows.Answer, reach: reach) with { Offset = start + FieldControl.Place(member) }),
-            });
+            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + Field.Offset(member), Reach = reach }) });
     }
 
     extension<TSource>(BoundRecord<TSource> record) where TSource : notnull {
@@ -186,6 +205,6 @@ internal static class FollowedNumbers {
         internal Fin<BoundRecord<TSource>> Following<TRecord>(VaryingNumber number, Func<Picture, TSource> source, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
             where TRecord : unmanaged
             => number.Followed.IsNone ? record : new FieldGraph().Following(number, member).Lowered(record.Bytes)
-                .Map(chain => chain.Behind(record.Handles, source, Some(FieldControl.Place(start))));
+                .Map(chain => chain.Behind(record.Handles, source, Some(Field.Offset(start))));
     }
 }

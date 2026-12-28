@@ -17,7 +17,7 @@ extern "C" {
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
 #include "graphics/imaging/film/photograph.h"
-#include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace bench::imaging {

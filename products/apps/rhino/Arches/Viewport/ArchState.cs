@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Arches.Placement;
 using Arches.Viewport.Controls;
@@ -104,16 +105,23 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
             },
             None: () => Fitted(Arch with { Span = span })));
 
-    public static StateSource<ArchState> OneBay(StateSource<ArchState> row, int bay) {
-        return new(row.Targets.Map(targets => targets.Filter(static target => target.Value.Touched)
-                .Choose(target => At(target.Value).Map(one => target with { Value = one })).Strict()), row.Changed,
-            commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched
-                ? At(state).ToFin(Fault.Of(ArchReason.NoArch, bay)).Bind(one => commit.Change(target, one))
-                    .Bind(one => state.Arch.Varied(bay, _ => one.Arch)).Map(state.With)
-                : state))) { Atomic = row.Atomic };
+    private Fin<ArchState> Bay(int bay)
+        => Arch.Stood.At(bay).Map(one => this with { Arch = one, Placed = one, Stored = one }).ToFin(Fault.Of(ArchReason.NoArch, bay));
 
-        Option<ArchState> At(ArchState state) => state.Arch.Stood.At(bay).Map(one => state with { Arch = one, Placed = one, Stored = one });
-    }
+    private Fin<ArchState> Within(Key target, Commit<ArchState> commit, Seq<int> bays)
+        => Arch.Varied(bays.Map<(int, Func<Arch, Fin<Arch>>)>(bay => (bay, _ => Bay(bay).Bind(one => commit.Change(target, one)).Map(static one => one.Arch))).Strict()).Map(With);
+
+    public static StateSource<ArchState> OneBay(StateSource<ArchState> row, int bay)
+        => new(row.Targets.Map(targets => targets.Filter(static target => target.Value.Touched)
+                .Choose(target => target.Value.Bay(bay).ToOption().Map(one => target with { Value = one })).Strict()), row.Changed,
+            commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => state.Touched ? state.Within(target, commit, [bay]) : state))) { Atomic = row.Atomic };
+
+    [Description("The row, where what is written goes to the arches altered on their own as well")]
+    public static StateSource<ArchState> EveryBay(StateSource<ArchState> row)
+        => row with {
+            Write = commit => row.Write(new Commit<ArchState>(commit.Name, (target, state) => commit.Change(target, state)
+                .Bind(next => next.Touched ? next.Within(target, commit, next.Arch.Row.Altered) : next))),
+        };
 
     // --- [DOCUMENTS]
 

@@ -16,7 +16,7 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
 4. Preview: `uv run --no-config --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 5. Delete the kit once the report is read
 
-`modVite` from `@rasm/claude-mods/plugin/vite.node` splits the bundle as the validator reads it (the mod's modules, one library chunk, one chunk per JSON module), copies `package.json` `files`, and adds the parser a mod with `Bash.layer` compiles.
+`modVite` from `@rasm/claude-mods/plugin/vite.node` splits the bundle as the validator reads it (the mod's modules, one library chunk, one chunk per JSON module), copies `package.json` `files`, and adds the parser for mods that use `Bash.layer()`.
 
 Sessions started with `CLAUDE_CODE_PLUGIN_DIR_WATCH=1` and `--plugin-dir <kit>` write the engine's declarations to `<kit>/.claude-plugin/types`, which type the kit in an editor.
 

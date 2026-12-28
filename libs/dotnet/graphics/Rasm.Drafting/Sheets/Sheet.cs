@@ -96,7 +96,7 @@ public sealed record Sheet {
         => (form || Convention.TitleBlocks.Map(forms => forms.At(Size))).Map(held => held.Marks(block, At(DrawingScale.Full)).Moved(DrawingSpace.Right - held.Width, DrawingSpace.Bottom))
             .IfNone(static () => new DrawingMarks());
 
-    public DrawingMarks RevisionTable(Seq<Revision> revisions, RevisionTableForm form)
+    public DrawingMarks RevisionTable(Seq<RevisionEntry> revisions, RevisionTableForm form)
         => form.Marks(revisions, At(DrawingScale.Full)).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
 
     private DrawingMarks Edges(

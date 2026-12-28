@@ -11,7 +11,8 @@ import { describe, expect } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const ELSEWHERE = NxWorkspace.Platform.literals.find((system) => system !== process.platform);
+const REMOTES = NxWorkspace.Platform.literals.filter((system) => system !== process.platform);
+const [ELSEWHERE, OTHER] = REMOTES;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -133,6 +134,29 @@ describe('a run that leaves targets to another system', () => {
         const { stdout } = await workspace.run('sh', ['hand-back'], { env: { PATH: process.env['PATH'] } });
 
         expect(stdout.trimEnd().split('\n').at(-1)).toBe(last);
+    });
+
+    it('batches matching projects by remote system, configuration and exact forwarded arguments', { concurrent: true }, async ({ workspace }) => {
+        const remote = { executor: 'nx:noop', metadata: { platforms: [ELSEWHERE] } };
+        const targets = {
+            build: { executor: 'nx:noop', dependsOn: ['build--pack', 'build--tools', { target: 'build--native', params: 'forward' }, { target: 'build--native', configuration: 'debug', params: 'forward' }, { target: 'build--native', configuration: 'release', params: 'forward' }] },
+            'build--native': { ...remote, metadata: { ...remote.metadata, configurations: { release: { platforms: [OTHER] } } }, configurations: { debug: {}, release: {} } },
+            'build--pack': remote,
+            'build--tools': { executor: 'nx:noop', metadata: { platforms: [OTHER] } },
+        };
+        workspace.install(...packages).write({ ...files, 'one/project.json': Formatter.formatJson({ name: 'one', targets }), 'two/project.json': Formatter.formatJson({ name: 'two', targets }) });
+        await workspace.run(execPath, [NX, 'run-many', '-t', 'build', '-p', 'one,two', '--', 'a,b', '--', 'two words', '', '--'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: REMOTES.join(' '), NAVGAN_HAND_BACK: 'hand-back' } });
+
+        workspace.commands({ 'run-on': String.raw`printf '<%s>' "$@"; printf '\n'` });
+        const { stdout } = await workspace.run('sh', ['hand-back'], { env: { PATH: process.env['PATH'] } });
+
+        expect(stdout.trimEnd().split('\n')).toStrictEqual([
+            `<${ELSEWHERE}><nx><run-many><-t><build--native><-p><one,two><--><a,b><--><two words><><-->`,
+            `<${ELSEWHERE}><nx><run-many><-t><build--native><-c><debug><-p><one,two><--><a,b><--><two words><><-->`,
+            `<${OTHER}><nx><run-many><-t><build--native><-c><release><-p><one,two><--><a,b><--><two words><><-->`,
+            `<${ELSEWHERE}><nx><run-many><-t><build--pack><-p><one,two>`,
+            `<${OTHER}><nx><run-many><-t><build--tools><-p><one,two>`,
+        ]);
     });
 
     it('sends each target of a project in one call, and runs every call before it ends with the status of a failed one', { concurrent: true }, async ({ workspace }) => {

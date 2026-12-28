@@ -13,6 +13,13 @@
 
 enum { imaging_aces_table_width = 361, imaging_aces_table_rows = 2 };
 
+CONSTANT float imaging_aces_reference = 100.0F;
+CONSTANT float imaging_aces_cone_exponent = 0.42F;
+CONSTANT float imaging_aces_cone_offset = 27.13F;
+CONSTANT float imaging_aces_contrast = 1.15F;
+CONSTANT float imaging_aces_flare = 0.04F;
+CONSTANT float imaging_aces_hues = 360.0F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Aces_rendering {
@@ -62,72 +69,64 @@ typedef struct Aces_rendering {
 
     [[gnu::always_inline, gnu::flatten]] auto table_entry(const uint2 position, const uint width) const -> float4 {
         const uint intervals = metal::max(width - 1U, 1U);
-        const float nominal = float(position.x % intervals) * (hue_turn / float(intervals));
+        const float nominal = float(position.x % intervals) * (imaging_aces_hues / float(intervals));
         return position.y == 0U ? float4(reach_limit(nominal), 0.0F, 0.0F, 0.0F) : float4(cusp_at(knotted<1U>(nominal)), 0.0F);
     }
 
 private:
-    static constexpr constant float hue_turn = 360.0F;
-    static constexpr constant float reference_luminance = 100.0F;
-    static constexpr constant float cone_exponent = 0.42F;
-    static constexpr constant float cone_offset = 0.2713F * reference_luminance;
-    static constexpr constant float tonescale_contrast = 1.15F;
-    static constexpr constant float tonescale_flare = 0.04F;
     static constexpr constant float smooth_cusps = 0.12F;
     static constexpr constant float focus_gain_blend = 0.3F;
     static constexpr constant float compression_threshold = 0.75F;
-    static constexpr constant float hull_gamma_step = 0.4F;
-    static constexpr constant float hull_gamma_accuracy = 1e-5F;
 
     template <typename T>
     static auto cone_response(const T value) -> T {
-        const T response = metal::fast::powr(metal::abs(value), cone_exponent);
-        return metal::copysign(response / (cone_offset + response), value);
+        const T response = metal::fast::powr(metal::abs(value), imaging_aces_cone_exponent);
+        return metal::copysign(response / (imaging_aces_cone_offset + response), value);
     }
 
     template <typename T>
     static auto cone_light(const T value) -> T {
         const T limited = metal::min(metal::abs(value), 0.99F);
-        return metal::copysign(metal::fast::powr(cone_offset * limited / (1.0F - limited), 1.0F / cone_exponent), value);
+        return metal::copysign(metal::fast::powr(imaging_aces_cone_offset * limited / (1.0F - limited), 1.0F / imaging_aces_cone_exponent), value);
     }
 
     auto to_rgb(const metal_packed_float3x3 from_cone, const float3 aab) const -> float3 { return transform(from_cone) * cone_light(transform(cone_from_aab) * aab); }
 
     auto to_jmh(const metal_packed_float3x3 to_cone, const float3 rgb) const -> float3 {
         const float3 aab = transform(aab_from_cone) * cone_response(transform(to_cone) * rgb);
-        const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (hue_turn / (2.0F * M_PI_F)) : 0.0F;
-        const float3 jmh = float3(reference_luminance * metal::fast::powr(metal::max(aab.x, 0.0F), gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + hue_turn : hue);
+        const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (imaging_aces_hues / (2.0F * M_PI_F)) : 0.0F;
+        const float3 jmh = float3(imaging_aces_reference * metal::fast::powr(metal::max(aab.x, 0.0F), gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + imaging_aces_hues : hue);
         return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
     }
 
-    auto to_aab(const float2 jm, const float2 direction) const -> float3 { return float3(metal::fast::powr(jm.x / reference_luminance, 1.0F / gamma), jm.y * direction); }
+    auto to_aab(const float2 jm, const float2 direction) const -> float3 { return float3(metal::fast::powr(jm.x / imaging_aces_reference, 1.0F / gamma), jm.y * direction); }
 
     template <bool Inverse>
     auto tonescaled(const float lightness) const -> float {
-        const float response = white * metal::fast::powr(metal::abs(lightness) / reference_luminance, 1.0F / gamma);
+        const float response = white * metal::fast::powr(metal::abs(lightness) / imaging_aces_reference, 1.0F / gamma);
         const float linear = cone_light(response) / adaptation;
         const auto expanded = [&] {
             const float z = metal::clamp(linear, 0.0F, inverse_limit);
-            const float level = (z + metal::fast::sqrt(z * (4.0F * tonescale_flare + z))) * 0.5F;
-            return level > 0.0F ? s2 / (metal::fast::powr(m2 / level, 1.0F / tonescale_contrast) - 1.0F) : 0.0F;
+            const float level = (z + metal::fast::sqrt(z * (4.0F * imaging_aces_flare + z))) * 0.5F;
+            return level > 0.0F ? s2 / (metal::fast::powr(m2 / level, 1.0F / imaging_aces_contrast) - 1.0F) : 0.0F;
         };
         const auto compressed = [&] {
-            const float level = m2 * metal::fast::powr(linear / (linear + s2), tonescale_contrast);
-            return level * level / (level + tonescale_flare);
+            const float level = m2 * metal::fast::powr(linear / (linear + s2), imaging_aces_contrast);
+            return level * level / (level + imaging_aces_flare);
         };
         const float toned = Inverse ? expanded() : compressed();
         const float adapted = cone_response(toned * adaptation) / white;
-        return reference_luminance * metal::fast::powr(adapted, gamma);
+        return imaging_aces_reference * metal::fast::powr(adapted, gamma);
     }
 
     static auto hue_axis(const float hue) -> float2 {
-        const float turn = hue * (2.0F / hue_turn);
+        const float turn = hue * (2.0F / imaging_aces_hues);
         return float2(metal::cospi(turn), metal::sinpi(turn));
     }
 
     static auto table_sample(const Step_texels tables, const float hue, const uint row) -> float4 {
         const uint last = tables.get_width() - 1U;
-        const float sample = metal::clamp(hue, 0.0F, hue_turn) * (float(last) / hue_turn);
+        const float sample = metal::clamp(hue, 0.0F, imaging_aces_hues) * (float(last) / imaging_aces_hues);
         const uint lower = metal::min(uint(sample), last);
         const float4 value = tables.read(uint2(lower, row));
         return lower < last && sample > float(lower) ? metal::mix(value, tables.read(uint2(lower + 1U, row)), sample - float(lower)) : value;
@@ -145,7 +144,7 @@ private:
         const auto knot = [&](const uint index) { return float2(nominal_hues[index], float(nominal_counts[index])); };
         const uint above = partition_point(0U, nominal_length, [&](const uint index) { return knot(index)[Domain] <= at; });
         const float2 low = above == 0U ? float2(0.0F) : knot(above - 1U);
-        const float2 high = above == nominal_length ? float2(hue_turn) : knot(above);
+        const float2 high = above == nominal_length ? float2(imaging_aces_hues) : knot(above);
         const float span = high[Domain] - low[Domain];
         const float share = span > 0.0F ? metal::saturate((at - low[Domain]) / span) : 1.0F;
         return metal::mix(low[1U - Domain], high[1U - Domain], share);
@@ -247,30 +246,22 @@ private:
     }
 
     template <typename Margin>
-    static auto root_of(const Margin margin, const float2 span, const float accuracy) -> float {
-        const auto bracketed = [&] {
-            const float2 root_interval = fold(
-                Steps<uint(FLT_MANT_DIG) + 1U>(),
-                span,
-                [&](const uint, const float2 bounds) {
-                    const float middle = 0.5F * (bounds.x + bounds.y);
-                    const float residual = margin(middle);
-                    return residual > 0.0F ? float2(middle, bounds.y) : residual < 0.0F ? float2(bounds.x, middle) : float2(middle);
-                },
-                [&](const float2 bounds) { return bounds.y - bounds.x > metal::max(accuracy, FLT_EPSILON * bounds.y); });
-            return 0.5F * (root_interval.x + root_interval.y);
-        };
-        return margin(span.y) >= 0.0F ? span.y : margin(span.x) <= 0.0F ? span.x : bracketed();
+    static auto root_of(const Margin margin, const float2 span) -> float {
+        const float2 found = fold(Steps<uint(FLT_MANT_DIG)>(), span, [&](const uint, const float2 held) {
+            const float middle = 0.5F * (held.x + held.y);
+            return margin(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
+        });
+        return 0.5F * (found.x + found.y);
     }
 
     auto reach_limit(const float hue) const -> float {
-        const float achromatic = metal::fast::powr(limit_j / reference_luminance, 1.0F / gamma);
+        const float achromatic = metal::fast::powr(limit_j / imaging_aces_reference, 1.0F / gamma);
         const float2 direction = hue_axis(hue);
         const auto least = [&](const float m) {
             const float3 rgb = to_rgb(reach_from_cone, float3(achromatic, m * direction));
             return metal::min3(rgb.r, rgb.g, rgb.b);
         };
-        return root_of(least, float2(0.0F, 1300.0F), 1e-2F);
+        return root_of(least, float2(0.0F, 1300.0F));
     }
 
     auto hull_gamma_inverse(const float2 cusp, const float2 direction) const -> float {
@@ -290,8 +281,7 @@ private:
             const float lowest = fold(Steps<5U>(), float(INFINITY), peak, [&](const float held) { return held >= ceiling; });
             return 1.0F - lowest / ceiling;
         };
-        const float2 range = float2(hull_gamma_accuracy, hull_gamma_step * metal::ceil(5.0F / hull_gamma_step));
-        return 1.0F / root_of(shortfall, range, hull_gamma_accuracy);
+        return 1.0F / root_of(shortfall, float2(1e-5F, 5.2F));
     }
 
     auto cusp_at(const float hue) const -> float3 {
@@ -306,9 +296,9 @@ private:
         const float3 high = corner(above);
         const auto remaining = [&](const float share) {
             const float turn = hue - placed(metal::mix(low, high, share)).z;
-            return turn - hue_turn * metal::rint(turn / hue_turn);
+            return turn - imaging_aces_hues * metal::rint(turn / imaging_aces_hues);
         };
-        const float share = root_of(remaining, float2(0.0F, 1.0F), 1e-7F);
+        const float share = root_of(remaining, float2(0.0F, 1.0F));
         const float2 cusp = placed(metal::mix(low, high, share)).xy * float2(1.0F, 1.0F + 0.27F * smooth_cusps);
         return float3(cusp, hull_gamma_inverse(cusp, hue_axis(hue)));
     }

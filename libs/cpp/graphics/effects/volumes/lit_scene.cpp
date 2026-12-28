@@ -45,6 +45,7 @@ using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::standing_whole;
+using scheduling::texture;
 using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
@@ -188,6 +189,10 @@ constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>
     return {.kind = scheduling_resource_kind_volume, .format = format, .extent = {cells[0], cells[1], cells[2]}, .levels = levels};
 }
 
+constexpr auto each_cell(const char* function, const std::array<std::uint32_t, 3>& cells, float weight) -> scheduling_pass {
+    return {.function = function, .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = weight};
+}
+
 // --- [REFUSALS]
 
 auto accepted(const effect_volume_scene& scene, const scheduling_request& request, const Lit_scene& lit) -> std::expected<void, scheduling_refusal> {
@@ -304,18 +309,12 @@ auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::ui
         std::ranges::transform(extent, extent.begin(), [at](std::uint32_t side) { return std::max(side >> at, 1U); });
         return extent;
     };
-    const auto written = [&](std::uint32_t at, const char* function, float weight) {
-        const auto extent = level(at);
-        return scheduling_pass{.function = function, .grid = {extent[0], extent[1], extent[2]}, .cut = scheduling_axis_flags_all, .weight = weight};
-    };
-    const auto bound = [emission](std::uint32_t slot, std::uint32_t at, scheduling_access access) {
-        return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(emission), .access = access, .level = at + 1U};
-    };
-    std::vector arguments{bound(0U, 0U, scheduling_access_written)};
+    std::vector arguments{texture(0U, emission, scheduling_access_written, 1U)};
     std::ranges::for_each(joined({std::array{held.glow}, held.grids, std::array{held.matter}}), [&](Resource read) { arguments.push_back(plan.bound(arguments, read, scheduling_access_read)); });
-    plan.add(written(0U, "effect_volume_emission", 27.0F), std::move(arguments), {.records = {Record{lit.frame}, Record{Volume_cells{.volume = index, .cells = {cells[0], cells[1], cells[2]}}}}});
-    std::ranges::for_each(std::views::iota(1U, std::uint32_t{volume_levels}),
-        [&](std::uint32_t at) { plan.add(written(at, "effect_volume_emission_level", 1.0F), {bound(0U, at, scheduling_access_written), bound(1U, at - 1U, scheduling_access_read)}); });
+    plan.add(each_cell("effect_volume_emission", cells, 27.0F), std::move(arguments), {.records = {Record{lit.frame}, Record{index}}});
+    std::ranges::for_each(std::views::iota(1U, std::uint32_t{volume_levels}), [&](std::uint32_t at) {
+        plan.add(each_cell("effect_volume_emission_level", level(at), 1.0F), {texture(0U, emission, scheduling_access_written, at + 1U), texture(1U, emission, scheduling_access_read, at)});
+    });
     return emission;
 }
 
@@ -332,11 +331,9 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
         const auto cells = Extent{lit.volumes[index].size}.cells(lit.frame.view.cells, 1U);
         const auto kept = grid(scheduling_format_rgba16_float, cells);
         const auto searched = static_cast<float>(lit.frame.view.shadow_samples * lit.filled);
-        const auto made =
-            plan.run({.function = "effect_volume_illumination", .grid = {cells[0], cells[1], cells[2]}, .cut = scheduling_axis_flags_all, .weight = 4.0F * searched + (burning ? 1160.0F : 0.0F)},
-                std::array{burning ? kept : scheduling_resource{}, stored ? kept : scheduling_resource{}},
-                {.resources = joined({std::array{held.glow}, held.grids, emissions, std::array{held.matter, held.emitters}}),
-                    .records = {Record{lit.frame}, Record{Volume_cells{.volume = index, .cells = {cells[0], cells[1], cells[2]}}}}});
+        const auto made = plan.run(each_cell("effect_volume_illumination", cells, 4.0F * searched + (burning ? 1160.0F : 0.0F)),
+            std::array{burning ? kept : scheduling_resource{}, stored ? kept : scheduling_resource{}},
+            {.resources = joined({std::array{held.glow}, held.grids, emissions, std::array{held.matter, held.emitters}}), .records = {Record{lit.frame}, Record{index}}});
         held.flames.push_back(made[0]);
         held.depths.push_back(made[1]);
     });

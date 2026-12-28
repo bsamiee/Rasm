@@ -18,7 +18,7 @@ public sealed class RenderJobTests {
             from settings in use(static () => new RenderSettings {
                 BackgroundStyle = BackgroundStyle.Gradient, BackgroundColorTop = Color.FromArgb(255, 16, 25), BackgroundColorBottom = Color.FromArgb(0, 16, 25),
             })
-            from written in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), RenderJob.Backdrop(new PictureTile(lower, lower), new Size(100, 80), gamma: 1.8f))
+            from written in RenderSettingsSource.Edit(settings, RenderJob.Backdrop(new PictureTile(lower, lower), new Size(100, 80), gamma: 1.8f))
             select (settings.BackgroundColorTop, settings.BackgroundColorBottom)).Bracket().OnMainThread);
 
         Assert.Equal((Color.FromArgb(217, 16, 25), Color.FromArgb(0, 16, 25)), backed);

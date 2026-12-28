@@ -41,6 +41,8 @@ typedef struct SUBJECT(form) material_taut_line {
 #ifdef __METAL_VERSION__
     auto run() const -> float2 { return float2(to) - float2(from); }
 
+    MEANING("Meters along a way from its start") auto past(const Surface_location at, const float2 way) const -> Dual<2> { return plane_axis(at, way) - metal::dot(float2(from), way); }
+
     auto ridge(const Surface_location at, const float breadth) const -> Dual<2>;
 #endif
 } material_taut_line;
@@ -75,6 +77,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
     float joining PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How folds join toward a tie: 0 where each runs its whole length alone, 1 where the pull eases with distance, 2 where it stays even")
         USUAL(0.0F, 1.0F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Spread in where neighbors join, 0 where all of them join at one distance from the tie") USUAL(0.4F, 0.9F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Farthest a fold runs from its tie before the sheet takes it up, half of them ending within a third of that, 0 for no limit")
+        USUAL(0.0F, 0.03F);
     float sag PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Depth the sheet hangs between what holds it, billowing below 0") USUAL(0.0F, 0.05F);
     float banding PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the thick and thin bands an uneven draw leaves across the pull, 0 for an even one") USUAL(0.0F, 0.1F);
     float yielding PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Stretch at which the plastic begins to whiten") USUAL(0.1F, 2.0F);
@@ -107,31 +111,25 @@ struct Taut_sheet {
 inline auto material_taut_line::ridge(const Surface_location at, const float breadth) const -> Dual<2> {
     const float whole = metal::length(run());
     const float2 heading = safe_normalize(run());
-    const float2 square(-heading.y, heading.x);
-    const Dual<2> along = (plane_axis(at, heading) - metal::dot(float2(from), heading)) / whole;
-    const auto standing = [&] {
-        return mound(plane_axis(at, square) - metal::dot(float2(from), square), Dual<2>(breadth), Dual<2>(at.footprint())) * smoothstep(0.0F, 1.0F, along * (1.0F - along) * 4.0F);
-    };
+    const Dual<2> along = past(at, heading) / whole;
+    const auto standing = [&] { return mound(past(at, float2(-heading.y, heading.x)), breadth, at.footprint()) * smoothstep(0.0F, 1.0F, along * (1.0F - along) * 4.0F); };
     return whole > 0.0F && along.value > 0.0F && along.value < 1.0F ? standing() : Dual<2>();
 }
 
 inline auto material_slack::hung(const Surface_location at, const float thickness, const uint field) const -> Dual<2> {
     constexpr float arc = 3.0F / 8.0F;
     constexpr float bump = 105.0F / 128.0F;
-    const metal::array<float2, 2> starts{{float2(lines[0].from), float2(lines[1].from)}};
     const metal::array<float2, 2> headings{{safe_normalize(lines[0].run()), safe_normalize(lines[1].run())}};
     const float2 fall = safe_normalize(headings[0] + headings[1]);
-    const float2 middle = 0.5F * (starts[0] + starts[1]);
-    const float2 beside = starts[1] - starts[0] + 0.5F * (lines[1].run() - lines[0].run());
-    const float side = metal::sign(fall.x * beside.y - fall.y * beside.x);
-    const auto inward = [&](const float2 heading, const float turn) { return float2(-heading.y, heading.x) * turn; };
-    const metal::array<float2, 2> normals{{inward(headings[0], side), inward(headings[1], -side)}};
-    const auto distance = [&](const uint line) { return plane_axis(at, normals[line]) - metal::dot(starts[line], normals[line]); };
-    const Dual<2> first = distance(0U);
-    const Dual<2> gap = first + distance(1U);
+    const float2 across_top = float2(lines[1].from) - float2(lines[0].from);
+    const float2 top = float2(lines[0].from) + 0.5F * across_top;
+    const float side = metal::sign(wedge(fall, across_top + 0.5F * (lines[1].run() - lines[0].run())));
+    const metal::array<float2, 2> normals{{float2(-headings[0].y, headings[0].x) * side, float2(headings[1].y, -headings[1].x) * side}};
+    const Dual<2> first = lines[0].past(at, normals[0]);
+    const Dual<2> gap = first + lines[1].past(at, normals[1]);
 
     const float opening = metal::dot(normals[0] + normals[1], fall);
-    const float width = metal::max(metal::dot(middle - starts[0], normals[0]) + metal::dot(middle - starts[1], normals[1]), 0.0F);
+    const float width = metal::max(0.5F * metal::dot(across_top, normals[0] - normals[1]), 0.0F);
     const float reach = metal::dot(0.5F * (lines[0].run() + lines[1].run()), fall);
     const float stiffness = wrinkle_spacing * metal::sqrt(thickness) * metal::powr(carried, -0.25F);
     const auto widened = [&](const auto place) {
@@ -143,7 +141,7 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
     const auto folded = [&] {
         const Dual<2> across = first / gap;
         const Dual<2> bow = across * (1.0F - across) * 4.0F;
-        const Dual<2> level = plane_axis(at, fall) - metal::dot(middle, fall) - gap * bow * metal::sqrt(arc * excess);
+        const Dual<2> level = plane_axis(at, fall) - metal::dot(top, fall) - gap * bow * metal::sqrt(arc * excess);
         const Dual<2> spacing = sqrt(widened(level) + FLT_MIN) * stiffness;
         const Dual<2> phase = level * 2.0F / (spacing + stiffness * metal::sqrt(width));
         const float most = metal::floor(2.0F * reach / (stiffness * (metal::sqrt(widened(reach)) + metal::sqrt(width))));
@@ -160,8 +158,11 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
         };
         const float hanging = metal::smoothstep(0.0F, 1.0F, bow.value) * spacing.value;
         const float lost = 2.0F * excess * (1.0F - 0.5F * broken) * hanging * hanging;
+        const float stood = hanging * metal::sqrt(bump * excess * rise);
+        const float mean = stood * rise * (16.0F / 15.0F) * (1.0F - seen);
+        const float power = stood * stood * rise * (256.0F / 315.0F) * (1.0F - seen * seen);
         const bool inside = level.value > 0.0F && number < most;
-        return inside ? fold_at() + hidden(phase, lost, seen) : Dual<2>();
+        return inside ? fold_at() + with<&Dual<2>::value, &Dual<2>::variance>(hidden(phase, lost, seen), mean, metal::fdim(power, mean * mean)) : Dual<2>();
     };
     const bool between = first.value > 0.0F && first.value < gap.value;
     const Dual<2> folds = excess * fullness > 0.0F && between ? folded() : Dual<2>();
@@ -175,7 +176,7 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
     constexpr float narrowing = 0.45F;
     constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
     constexpr float cell = 0.6F;
-    constexpr float reach = 0.5F;
+    constexpr float unbroken = 0.5F;
     constexpr float contrast = 0.6F;
     constexpr float lobes = 3.0F;
     const float caliper = thickness > 0.0F ? thickness : stated;
@@ -197,7 +198,7 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
         const Surface_location own = metal::float3x3(float3(axis[0], 0.0F), float3(axis[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at;
         const float width = stiffness * metal::sqrt(span) * metal::powr(strain, -0.25F);
         const float height = amplitude * metal::sqrt(gathering * narrowing * strain) * width;
-        const Dual<2> folds = height > 0.0F ? undulation(own, float3(reach * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();
+        const Dual<2> folds = height > 0.0F ? undulation(own, float3(unbroken * span, cell * width, 1.0F), branch(seed, 1U)) * (M_SQRT1_2_F * height) : Dual<2>();
         const Dual<2> uneven = banding > 0.0F ? max(1.0F + contrast * undulation(own, float3(banding, 8.0F * banding, 1.0F), branch(seed, 2U)), 0.0F) : Dual<2>(1.0F);
         return {folds, strain * uneven};
     };
@@ -222,13 +223,18 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
             const float start = stagger * unit_draws(seed, index, as_type<uint>(int(octave)), as_type<uint>(int(own))).x;
             const Dual<2> split = smoothstep(start, 1.0F - stagger + start, doubling - octave);
             const Dual<2> wave = mix(cospi(phase * 2.0F), -cospi(phase * 4.0F), split) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
-            const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span)));
+            const auto ended = [&] {
+                const Dual<2> shorter = cospi((around * lobes + draw.y) * 2.0F) + cospi((around * (2.0F * lobes + 1.0F) + draw.x) * 2.0F) - 2.0F;
+                return 1.0F - smoothstep(0.5F, 1.0F, (away - tie.radius) / (exp(shorter * (0.75F * M_LN2_F)) * reach));
+            };
+            const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span))) * (reach > 0.0F ? ended() : Dual<2>(1.0F));
             const float share = metal::sqrt(gathering * tie.pull);
             const float width = math_tau * away.value / number.value;
             const float seen = frequency_clamp(at.footprint() / width);
             const Dual<2> height = (amplitude * share * math_tau * tie.radius) / number * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
             const float slope = 2.0F * share * eased.value * fading.value;
-            return wave * height * seen + at.hidden(slope * slope, seen);
+            const float power = (0.5F + 0.25F * contrast * contrast) * height.value * height.value * (1.0F - seen * seen);
+            return wave * height * seen + with<&Dual<2>::variance>(at.hidden(slope * slope, seen), power);
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;

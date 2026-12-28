@@ -57,9 +57,9 @@ inline auto prevailing(std::span<const shading_weather_spell> lived) -> shading_
     const auto rate = std::lerp(before.fall.rate, spell.fall.rate, share);
     const auto frozen = std::lerp(before.fall.rate * before.fall.frozen, spell.fall.rate * spell.fall.frozen, share);
     spell.wind.velocity = {
-        std::lerp(before.wind.velocity.x, spell.wind.velocity.x, share),
-        std::lerp(before.wind.velocity.y, spell.wind.velocity.y, share),
-        std::lerp(before.wind.velocity.z, spell.wind.velocity.z, share)
+        .x = std::lerp(before.wind.velocity.x, spell.wind.velocity.x, share),
+        .y = std::lerp(before.wind.velocity.y, spell.wind.velocity.y, share),
+        .z = std::lerp(before.wind.velocity.z, spell.wind.velocity.z, share)
     };
     spell.fall.frozen = rate > 0.0F ? frozen / rate : spell.fall.frozen;
     spell.fall.rate = rate;

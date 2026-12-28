@@ -22,10 +22,5 @@
     "peerDependencies": {
         "@types/node": "catalog:peers",
         "effect": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "@types/node": {
-            "optional": true
-        }
     }
 }

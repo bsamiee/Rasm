@@ -73,4 +73,10 @@ extension FieldPicture {
     public static func image(_ image: CGImage, holds: field_picture_content = .color) -> Self { Self(.image(image), holds: holds) }
 
     public static func made(_ source: some PictureSource, holds: field_picture_content = .color) -> Self { Self(.made(source), holds: holds) }
+
+    public func holding(_ content: field_picture_content) -> Self {
+        var picture = self
+        picture.holds = content
+        return picture
+    }
 }

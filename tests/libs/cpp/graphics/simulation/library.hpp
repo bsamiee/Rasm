@@ -18,7 +18,6 @@
 #include <vector>
 
 #include "graphics/simulation/fluids/flow.h"
-#include "graphics/simulation/library.h"
 #include "graphics/simulation/world.h"
 #include "metal/compute_harness.hpp"
 

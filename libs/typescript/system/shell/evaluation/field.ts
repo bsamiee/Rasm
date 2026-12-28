@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Option, Path, Predicate, type Redacted, String, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Formatter, Function, Glob, Hash, HashSet, Iterable, Option, Path, Predicate, type Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
 import type { Dialect } from '#/syntax/dialect';
 
@@ -142,11 +142,12 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
         return this.#update(pieces, (pattern) => `${Glob.escape(prefix)}${pattern}${Glob.escape(suffix)}`);
     }
 
-    fill(pattern: RegExp, origin: Origin): { readonly field: Field; readonly isFed: boolean } {
+    substitute(pattern: RegExp | readonly RegExp[], origin: Origin): { readonly field: Field; readonly isFed: boolean } {
         const input = Piece.Unknown({ origins: HashSet.make(origin) });
+        const patterns = Array.ensure(pattern).map(globalPattern);
         const pieces = this.pieces.flatMap((piece): readonly Piece[] => {
             const text = piece._tag === 'Text' ? piece.text : '';
-            const [end, cut] = Array.mapAccum(piece._tag === 'Text' ? text.matchAll(pattern) : [], 0, (offset, { index, 0: whole, groups }) => {
+            const [end, cut] = Array.mapAccum(piece._tag === 'Text' ? matches(text, patterns) : [], 0, (offset, { index, 0: whole, groups }) => {
                 const literal = groups?.['literal'];
                 return [index + whole.length, [Piece.Text({ text: text.slice(offset, index) }), literal === undefined ? input : Piece.Text({ text: literal })]] as const;
             });
@@ -185,6 +186,32 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const globalPattern = Function.memoize((pattern: RegExp) => new RegExp(pattern, pattern.global ? pattern.flags : `${pattern.flags}g`));
+const matches = (text: string, patterns: readonly RegExp[]): Iterable<RegExpExecArray> => {
+    const search = (pattern: RegExp, lastIndex = 0) => {
+        const from = lastIndex === 0 ? pattern : Object.assign(new RegExp(pattern), { lastIndex });
+        const remaining = text.matchAll(from).filter(({ index }) => index >= lastIndex);
+        return { pattern, remaining, match: remaining.next().value };
+    };
+    const combine = () =>
+        Iterable.unfold(
+            patterns.map((pattern) => search(pattern)),
+            (choices) => {
+                const first = choices.reduce((left, right) => ((left.match?.index ?? Infinity) <= (right.match?.index ?? Infinity) ? left : right));
+                return Option.map(Option.fromUndefinedOr(first.match), (match) => {
+                    const wide = (first.pattern.unicode || first.pattern.unicodeSets) && (text.codePointAt(match.index) ?? 0) > 0xff_ff;
+                    const next = match.index + (match[0].length || (wide ? 2 : 1));
+                    const advance = (choice: typeof first) => (choice === first ? { ...choice, match: choice.remaining.next().value } : search(choice.pattern, next));
+                    const advanced = choices.map((choice) => {
+                        const overlaps = choice.match === undefined ? choice.pattern.sticky : choice.match.index < next;
+                        return overlaps ? advance(choice) : choice;
+                    });
+                    return [match, advanced] as const;
+                });
+            },
+        );
+    return Array.match(patterns, { onEmpty: () => [], onNonEmpty: ([first]) => (patterns.length === 1 ? text.matchAll(first) : combine()) });
+};
 const stringSegment = (text: string) => `_${text.replaceAll('/', SEPARATOR)}`;
 const plain = Option.liftPredicate(Array.every(Piece.$is('Text')));
 const isWritten = Predicate.or(Piece.$is('Text'), Piece.$is('Glob'));

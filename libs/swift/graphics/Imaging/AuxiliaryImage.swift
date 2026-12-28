@@ -1,7 +1,5 @@
 internal import AVFoundation
 public import CoreGraphics
-@unsafe @preconcurrency public import CoreImage
-internal import CoreVideo
 public import Foundation
 internal import ImageIO
 
@@ -53,23 +51,6 @@ public struct AuxiliaryImage: Sendable {
         info[kCGImageAuxiliaryDataInfoMetadata] = tags.flatMap { tags in CGImageMetadataCreateFromXMPData(tags as CFData) }
         info[kCGImageAuxiliaryDataInfoColorSpace] = colorSpace
         return info as CFDictionary
-    }
-
-    // --- [PICTURE]
-
-    public var image: CIImage? {
-        let format: CIFormat? =
-            switch layout[kCGImagePropertyPixelFormat as String].map({ code in OSType(truncatingIfNeeded: code) }) {
-            case kCVPixelFormatType_DepthFloat16?, kCVPixelFormatType_DisparityFloat16?, kCVPixelFormatType_OneComponent16Half?: .Rh
-            case kCVPixelFormatType_DepthFloat32?, kCVPixelFormatType_DisparityFloat32?, kCVPixelFormatType_OneComponent32Float?: .Rf
-            case kCVPixelFormatType_OneComponent8?: .R8
-            default: nil
-            }
-        return switch (format, layout[kCGImagePropertyWidth as String], layout[kCGImagePropertyHeight as String], layout[kCGImagePropertyBytesPerRow as String]) {
-        case (let format?, let width?, let height?, let row?) where height > 0 && pixels.count >= row * height:
-            CIImage(bitmapData: pixels, bytesPerRow: row, size: CGSize(width: width, height: height), format: format, colorSpace: nil)
-        default: nil
-        }
     }
 
     func turned(by orientation: CGImagePropertyOrientation, as kind: AuxiliaryImageKind) -> Self? {

@@ -1,11 +1,11 @@
-using System.Collections.Generic;
-using System.Globalization;
+using System.ComponentModel;
 using Arches.Placement;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Inspection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Editing.Fields;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents.Host;
@@ -86,7 +86,7 @@ internal static class ArchPreview {
         => new(arch.Stood.Filter(static bay => bay.Ring.IsSome).Map(bay => Linework(style, Joints(bay))));
 
     private static Seq<Primitive> Joints(Arch bay)
-        => ArchStone.Shown(bay).Bind(static stone => stone.Unit.Beds).Distinct().Map<Primitive>(joint => new Primitive.Path(bay.At(joint.Intrados), bay.At(joint.Extrados))).Strict();
+        => ArchStone.Shown(bay).Map<Primitive>(stone => GuideDrawing.Path(bay.At(stone.Face), closed: true)).Strict();
 
     private static WidgetPart Linework(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Line, Style = style };
 
@@ -199,171 +199,88 @@ internal static class ArchPreview {
 
     // --- [CHANGES]
 
-    public static Widget Echo(ArchState before, ArchState after)
-        => before.Arch == after.Arch || after.Menu.IsSome ? Widget.Empty
-            : (from first in before.Arch.Stood.Last
-               from last in after.Arch.Stood.Last
-               from row in Change(before, after, first.Span.End, last.Span.End)
-               select Echoed(before, after, row.Name, row.Value, row.At)).IfNone(Widget.Empty);
+    private static readonly Func<ArchState, Point3d> s_top = static state => state.Arch.Top;
+    private static readonly Func<ArchState, Point3d> s_crown = static state => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
+    private static readonly Func<ArchState, Point3d> s_foot = static state => state.Arch.Span.End;
+    private static readonly Func<ArchState, Point3d> s_back = static state => state.Arch.Back(state.Arch.Span.End);
+    private static readonly Func<ArchState, Point3d> s_end = static state => state.Arch.Stood.Last.Map(static bay => bay.Span.End).IfNone(state.Arch.Span.End);
 
-    private static Option<(string Name, Func<ArchState, Readout> Value, Func<ArchState, Point3d> At)> Change(ArchState before, ArchState after, Point3d beforeEnd, Point3d afterEnd) {
-        static Point3d Top(ArchState state) => state.Arch.Top;
-        static Point3d Edge(ArchState state) => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
-        Point3d End(ArchState state) => ReferenceEquals(state, before) ? beforeEnd : afterEnd;
-        static Point3d Back(ArchState state) => state.Arch.Back(state.Arch.Span.End);
-        static Point3d Arm(ArchState state) => state.Arch.Span.At(0.95d);
-        static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
-        Point3d origin = before.Arch.Span.Frame.Origin;
-        bool start = before.Arch.Span.Start.DistanceTo(after.Arch.Span.Start) > before.Arch.Span.End.DistanceTo(after.Arch.Span.End);
+    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_first = [
+        (ArchParameters.Type, s_top), (ArchParameters.Lobes, s_top), (ArchParameters.Crown, s_top), (ArchParameters.Span, s_foot), (ArchParameters.Rise, s_top), (ArchParameters.Stilt, s_foot),
+    ];
 
-        return Changed("Opening", static state => state.Arch.Wall.IsSome, static state => state.Arch.Wall.IsSome ? "Cut" : "Uncut", Back)
-            || Changed("Profile", static state => state.Title, static state => Readout.Of($"{state.Title}  {Readout.Length(state.Rise)}"), Top)
-            || Count("Lobes", static state => state.Lobes, Top)
-            || Changed("Crown", static state => state.Crown, static state => Item.Named(unit, state.Crown).Name, Top)
-            || Length("Span", static state => state.Span, state => start ? state.Arch.Span.Start : state.Arch.Span.End, Apart)
-            || Length("Rise", static state => state.Rise, Top)
-            || Length("Stilt", static state => state.Arch.Stilt, static state => state.Arch.Facing.PointAt(-state.Span / 2d, 0d))
-            || Changed("Ring", static state => state.Ring, static state => state.Arch.Ring.IsNone ? "Line" : Readout.Length(state.Ring), Edge)
-            || Count("Rings", static state => state.Stone.Orders.Count, Edge)
-            || Length("Step between rings", static state => ArchParameters.Step(state.Stone), Edge)
-            || Changed("Whole bricks", static state => ArchParameters.Rough(state.Stone), static state => ArchParameters.Rough(state.Stone) ? "On" : "Off", Edge)
-            || Length("Foot", static state => state.Stone.Foot, static state => state.Arch.Facing.PointAt(state.Span / 2d + state.Stone.Foot, 0d))
-            || Count("Bays", static state => state.Bays, End)
-            || Length("Pier", static state => state.Pier, End)
-            || Changed("Depth", static state => (state.Depth, state.Arch.OutwardDepth), static state => Readout.Length(state.Depth), Back)
-            || Angle("Splay", static state => state.Stone.LeftJamb, static state => state.Arch.Back(state.Arch.Span.Start))
-            || Angle("Splay", static state => state.Stone.RightJamb, Back)
-            || Angle("Abutment", static state => state.Stone.Slope, Arm)
-            || Changed("Keystone", static state => (state.Stone.Keystone, state.Stone.KeyProjection),
-                static state => state.Stone.Keystone ? Readout.Length(state.Stone.KeyProjection) : "Off", Edge)
-            || Changed("Key width", static state => state.Stone.KeyWidth, static state => string.Create(CultureInfo.CurrentCulture, $"{state.Stone.KeyWidth:0.##} ×"), Edge)
-            || Count("Stones", static state => state.Stone.Count, Edge)
-            || Length("Joint", static state => state.Stone.Joint, Edge)
-            || Changed("Back", static state => state.Stone.Corner, static state => Item.Named(unit, state.Stone.Corner).Name, Edge)
-            || Changed("Turn", static state => state.Arch.Span.Frame.XAxis, static state => Readout.Angle(state.Heading), Arm,
-                static (first, second) => (first - second).Length > RhinoMath.SqrtEpsilon)
-            || Angle("Tilt", static state => state.Tilt, Top, Apart)
-            || Length("Move", state => origin.DistanceTo(state.Arch.Span.Frame.Origin), static state => state.Arch.Span.Frame.Origin, Apart);
+    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_last = [
+        (ArchParameters.Bays, s_end), (ArchParameters.Pier, s_end), (ArchParameters.Depth, s_back), (ArchParts.Left.Value, static state => state.Arch.Back(state.Arch.Span.Start)),
+        (ArchParts.Right.Value, s_back), (ArchParameters.Slope, s_foot), (ArchParameters.Heading, s_foot), (ArchParameters.Tilt, s_top),
+    ];
 
-        Option<(string, Func<ArchState, Readout>, Func<ArchState, Point3d>)> Changed<T>(string name, Func<ArchState, T> read, Func<ArchState, Readout> format,
-            Func<ArchState, Point3d> at, Func<T, T, bool>? differs = null) where T : notnull {
-            (T from, T to) = (read(before), read(after));
-            return (differs?.Invoke(from, to) ?? !EqualityComparer<T>.Default.Equals(from, to)) ? Some((name, format, at)) : None;
-        }
+    private static readonly Seq<(Property<ArchState> Of, Func<ArchState, Point3d> At)> s_told = (s_first
+        + ArchParts.All.Map(static handle => handle.Value).Filter(static value => value.Key != ArchParameters.Thrust.Key && !(s_first + s_last).Exists(row => row.Of.Key == value.Key))
+            .Map(static value => (Of: value, At: s_crown)) + s_last).Strict();
 
-        Option<(string, Func<ArchState, Readout>, Func<ArchState, Point3d>)> Length(string name, Func<ArchState, double> read,
-            Func<ArchState, Point3d> at, Func<double, double, bool>? differs = null) => Changed(name, read, state => Readout.Length(read(state)), at, differs);
+    private static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
 
-        Option<(string, Func<ArchState, Readout>, Func<ArchState, Point3d>)> Angle(string name, Func<ArchState, double> read,
-            Func<ArchState, Point3d> at, Func<double, double, bool>? differs = null) => Changed(name, read, state => Readout.Angle(read(state)), at, differs);
+    [Description("What the last edit changed: the first of its settings, as it was and as it is, over the arch as it stood")]
+    public static Widget Echo(ArchState before, ArchState after) {
+        (ArchSpan was, ArchSpan now) = (before.Arch.Span, after.Arch.Span);
+        bool left = was.Start.DistanceTo(now.Start) > was.End.DistanceTo(now.End);
+        return before.Arch == after.Arch || after.Menu.IsSome ? Widget.Empty
+            : (s_told.Find(row => Differs(row.Of)).Map(row => row.Of.Key == ArchParameters.Span.Key && left
+                    ? Told(row.Of.Name, Value(row.Of, before), Value(row.Of, after), was.Start, now.Start)
+                    : Told(row.Of.Name, Value(row.Of, before), Value(row.Of, after), row.At(before), row.At(after)))
+                || before.Arch.Stood.Zip(after.Arch.Stood).Find(static pair => Apart(pair.First.Length, pair.Second.Length)).Map(pair =>
+                    Told("Opening", Readout.Length(pair.First.Length), Readout.Length(pair.Second.Length), pair.First.Span.End, pair.Second.Span.End))
+                || Conversions.Present(Apart(was.Frame.Origin.DistanceTo(now.Frame.Origin), 0d),
+                    Echoed(before.Arch, after.Arch, Readout.Of($"Moved {Readout.Length(was.Frame.Origin.DistanceTo(now.Frame.Origin))}"), was.Frame.Origin, now.Frame.Origin)))
+                .IfNone(Widget.Empty);
 
-        Option<(string, Func<ArchState, Readout>, Func<ArchState, Point3d>)> Count(string name, Func<ArchState, int> read, Func<ArchState, Point3d> at)
-            => Changed(name, read, state => read(state).ToString(CultureInfo.CurrentCulture), at);
+        bool Differs(Property<ArchState> of)
+            => (from first in of.Number(before) from last in of.Number(after) select Apart(first, last)).IfNone(() => !of.Differences(before, after).IsEmpty);
+
+        static Readout Value(Property<ArchState> of, ArchState state) => of.In(new Snapshot<ArchState>([state], static (_, _) => unitIO)).Rescaled(state.Metre);
+
+        Widget Told(Readout name, Readout from, Readout to, Point3d start, Point3d end)
+            => Echoed(before.Arch, after.Arch, Readout.Of($"{name}  {from} → {to.Weighted(Font.FontWeight.Medium).Accented(1d)}"), start, end);
     }
 
-    private static Widget Echoed(ArchState before, ArchState after, string name, Func<ArchState, Readout> value, Func<ArchState, Point3d> at) {
-        (Point3d from, Point3d to) = (at(before), at(after));
-        WidgetPart start = WidgetPart.Anchored(from);
-        WidgetPart end = WidgetPart.Anchored(to);
+    private static Widget Echoed(Arch before, Arch after, Readout said, Point3d from, Point3d to) {
+        (WidgetPart start, WidgetPart end) = (WidgetPart.Anchored(from), WidgetPart.Anchored(to));
         Scalar apart = ScalarPoint.OnScreen(start).Distance(ScalarPoint.OnScreen(end)) >= 7d;
-        Widget trail = before.Arch.Shape == after.Arch.Shape && before.Arch.Span == after.Arch.Span && before.Arch.Row == after.Arch.Row
-            && before.Arch.Ring.IsSome && after.Arch.Ring.IsSome
-            && (before.Stone.Count, before.Stone.Joint, before.Stone.Keystone, before.Stone.KeyWidth, before.Stone.Orders, before.Stone.Level)
-                != (after.Stone.Count, after.Stone.Joint, after.Stone.Keystone, after.Stone.KeyWidth, after.Stone.Orders, after.Stone.Level)
-            ? Seams(before.Arch, s_trace) + Seams(after.Arch, s_active.Faded(0.32d))
-            : before.Arch.Contour == after.Arch.Contour && before.Arch.Row == after.Arch.Row ? Widget.Empty : Contour(before.Arch, s_trace);
-        return new Widget(start, end)
-            + Note(to, Readout.Of($"{name}  {value(before)} → {value(after).Weighted(Font.FontWeight.Medium).Accented(1d)}"))
-            + trail
+        bool relaid = (before.Shape, before.Span, before.Row) == (after.Shape, after.Span, after.Row) && before.Ring != after.Ring;
+        return new Widget(start, end) + Note(to, said)
+            + (relaid ? Seams(before, s_trace) + Seams(after, s_active.Faded(0.32d)) : Widget.Empty)
+            + (before.Contour == after.Contour && before.Row == after.Row ? Widget.Empty : Contour(before, s_trace))
             + GuideDrawing.Trace(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active).While(apart)
             + GuideDrawing.Trace(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }).While(apart);
     }
 
     // --- [TRANSFORMS]
 
+    private static readonly WidgetStyleSheet s_motion = new(HashMap(
+        ((WidgetRole.Line, Option<uint>.None), WidgetStyle.Empty.Stroked(GuideDrawing.Active, 1.65d)),
+        ((WidgetRole.Sweep, Option<uint>.None), new WidgetStyle { Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })));
+
     public static Widget Transforming(WidgetState<ArchState> widget, Transform transform, RhinoViewport viewport) {
-        ArchState state = widget.Value;
-        Arch before = state.Arch;
-        return FrameChange.Of(before.Span.Frame, transform).Bind(change => before.Moved(transform).Map(moved => (change, moved)))
-            .ToOption().Filter(result => result.moved != before).Map(result => {
-                (FrameChange change, Arch moved) = result;
-                Point3d origin = before.Span.Frame.Origin;
-                Point3d here = moved.Span.Frame.Origin;
-                Vector3d shift = here - origin;
-                Seq<Arch> rest = state.Menu.IsSome ? widget.Targets.Tail.Choose(target => target.Arch.Moved(transform).ToOption()) : [];
-                Widget ground = Monoid.combine(moved.Cons(rest).Map(static next => Preview(next))) + Contour(before, s_trace)
-                    + GuideDrawing.Trace(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
-                    + GuideDrawing.Trace(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active);
-                Widget motion = (change.Scale - new Vector3d(1d, 1d, 1d)).Length > RhinoMath.SqrtEpsilon
-                    ? Sized(moved, Graduation.Linear(widget.Units))
-                    : Turned(before.Span.Frame, moved.Span.Frame).Match(
-                        Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
-                            + Travel(here - shift * turn.Axis * turn.Axis, here, Graduation.Linear(widget.Units)),
-                        None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
-                return ground + motion + CalloutViewport.Of(viewport)
-                    .Bind(screen => new ArchDetail(state.With(moved), viewport, screen, []).Moved(before, widget)).Map(static pose => pose.Widget).IfNone(Widget.Empty);
-            }).IfNone(Widget.Empty);
+        (ArchState state, Arch before) = (widget.Value, widget.Value.Arch);
+        return (from change in FrameChange.Of(before.Span.Frame, transform)
+                from moved in before.Moved(transform)
+                select (Scaled: (change.Scale - new Vector3d(1d, 1d, 1d)).Length > RhinoMath.SqrtEpsilon, Moved: moved)).ToOption().Filter(result => result.Moved != before).Map(result => {
+                    Arch moved = result.Moved;
+                    Seq<Arch> rest = state.Menu.IsSome ? widget.Targets.Tail.Choose(target => target.Arch.Moved(transform).ToOption()) : [];
+                    return Monoid.combine(moved.Cons(rest).Map(static next => Preview(next))) + Contour(before, s_trace)
+                        + GuideDrawing.Trace(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
+                        + GuideDrawing.Trace(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active)
+                        + (result.Scaled ? Sized(moved, Graduation.Linear(widget.Units))
+                            : Manipulators.Motion(before.Span.Frame, moved.Span.Frame, double.Max(before.Length / 2d, before.Top.DistanceTo(before.Span.Frame.Origin)),
+                                viewport, widget.Units, Graduation.Angular(widget.Document)).Styled(s_motion) + Clearance(state, moved, widget.Units.Tolerances))
+                        + CalloutViewport.Of(viewport).Bind(screen => new ArchDetail(state.With(moved), viewport, screen, []).Moved(before, widget)).Map(static pose => pose.Widget).IfNone(Widget.Empty);
+                }).IfNone(Widget.Empty);
     }
-
-    private static Widget Travel(Point3d from, Point3d to, Seq<Graduation> graduation) {
-        double length = from.DistanceTo(to);
-        return length > RhinoMath.ZeroTolerance
-            ? Ruler(from, to, length, graduation)
-                + GuideDrawing.Trace(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active)
-                + Note(to, Readout.Length(length).Sized(20d) + "  Move\n"
-                    + Readout.Of($"X  {Readout.Length(to.X)}   Y  {Readout.Length(to.Y)}   Z  {Readout.Length(to.Z)}"))
-            : Widget.Empty;
-    }
-
-    private static WidgetPart Ruler(Point3d from, Point3d to, double length, Seq<Graduation> graduation)
-        => GuideDrawing.Trace(new Primitive.Ruler(new Track(new Primitive.Path(from, to), 0d, length), graduation) {
-            TickSpacing = 12d, Spacing = 56d, Ends = false,
-        }, s_ink);
 
     private static Widget Sized(Arch arch, Seq<Graduation> graduation)
-        => Ruler(arch.Span.Start, arch.Span.End, arch.Length, graduation)
-            + Note(arch.Top, Readout.Length(arch.Length).Sized(20d) + "  Span\n" + Readout.Of($"Rise  {Readout.Length(arch.Rise)}")
+        => GuideDrawing.Trace(new Primitive.Ruler(new Track(new Primitive.Path(arch.Span.Start, arch.Span.End), 0d, arch.Length), graduation) { TickSpacing = 12d, Spacing = 56d, Ends = false }, s_ink)
+            + Note(arch.Top, Readout.Of($"{Readout.Length(arch.Length).Sized(20d)}  Span\nRise  {Readout.Length(arch.Rise)}")
                 + arch.Ring.Map(static ring => Readout.Of($"   Depth  {Readout.Length(ring.Depth)}")).IfNone(static () => new Readout()));
-
-    private static Option<(Vector3d Axis, double Angle)> Turned(Plane original, Plane moved)
-        => Quaternion.Rotation(original, moved).GetRotation(out double angle, out Vector3d axis)
-            && double.Ieee754Remainder(angle, double.Tau) is var shortest && double.Abs(shortest) > RhinoMath.SqrtEpsilon && !axis.IsTiny()
-                ? Some((axis, shortest)) : None;
-
-    private static Widget Sweep(Arch before, Arch moved, Vector3d axis, double turn, RhinoViewport viewport, Seq<Graduation> graduation) {
-        Point3d original = before.Span.Frame.Origin;
-        Vector3d shift = moved.Span.Frame.Origin - original;
-        Vector3d planar = shift - shift * axis * axis;
-        Point3d pivot = original + (planar + Vector3d.CrossProduct(axis, planar) / double.Tan(turn / 2d)) / 2d;
-        Plane originalFrame = before.Span.Frame;
-        Vector3d radial = Seq(original - pivot, originalFrame.XAxis, originalFrame.YAxis, originalFrame.ZAxis)
-            .Map(direction => direction - direction * axis * axis).Find(direction => direction.Length > RhinoMath.SqrtEpsilon).IfNone(Vector3d.Zero);
-        Plane plane = new(pivot, radial, Vector3d.CrossProduct(axis, radial));
-        double radius = double.Max(before.Length / 2d, before.Top.DistanceTo(original)) + original.DistanceTo(pivot);
-        double low = double.Min(0d, turn);
-        double high = double.Max(0d, turn);
-        double margin = double.Min(double.DegreesToRadians(28d), before.Length / (2d * radius));
-        Point3d At(double radians) => plane.PointAt(radius * double.Cos(radians), radius * double.Sin(radians));
-        Interval extent = new(low - margin, high + margin);
-        Track sweep = Track.Along(new Arc(new Circle(plane, radius), extent)) with { From = extent.T0, To = extent.T1 };
-        (string kind, double repeat) = (axis.IsParallelTo(originalFrame.XAxis), axis.IsParallelTo(Vector3d.ZAxis)) switch {
-            (not 0, _) => ("Tilt", moved.Span.Tilt.IfNone(0d) - before.Span.Tilt.IfNone(0d)),
-            (_, not 0) => ("Turn", double.Ieee754Remainder(moved.Span.Heading - before.Span.Heading, double.Tau)),
-            _ => ("Rotate", double.Abs(turn)),
-        };
-        Point3d end = At(turn);
-        Point2d centerScreen = viewport.WorldToClient(pivot);
-        Point2d endScreen = viewport.WorldToClient(end);
-        Point3d label = centerScreen.IsValid && endScreen.IsValid && centerScreen.DistanceTo(endScreen) > 18d ? end : moved.Top;
-        return GuideDrawing.Trace(new Primitive.Ruler(sweep, graduation) {
-            Facing = RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
-        }, s_ink.Faded(0.65d))
-            + GuideDrawing.Trace(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })
-            + GuideDrawing.Trace(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })
-            + GuideDrawing.Trace(new Primitive.Path(pivot, At(0d)), s_trace)
-            + GuideDrawing.Trace(new Primitive.Path(pivot, end), s_active)
-            + Note(label, Readout.Angle(repeat).Sized(20d) + $"  {kind}");
-    }
 
     private static Widget Clearance(ArchState state, Arch moved, Tolerances tolerances) {
         double parallel = double.Cos(tolerances.Angle);
@@ -382,8 +299,8 @@ internal static class ArchPreview {
         })).Map(Some).DefaultIfEmpty(None).MinBy(static pair => pair.Map(static gap => gap.Distance).IfNone(double.PositiveInfinity)).Map(pair => {
             bool overlap = pair.Distance < -tolerances.Absolute;
             WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
-            Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "Bearings meet"
-                : (Readout)(overlap ? "Bearing overlap  " : "Clear between bearings  ") + Readout.Length(double.Abs(pair.Distance));
+            Readout apart = Readout.Length(double.Abs(pair.Distance));
+            Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "The feet meet" : overlap ? Readout.Of($"The feet overlap by {apart}") : Readout.Of($"{apart} clear between the feet");
             return GuideDrawing.Trace(new Primitive.Path(pair.Start, pair.End), style) + Note(pair.Start + (pair.End - pair.Start) / 2d, readout);
         }).IfNone(Widget.Empty);
 

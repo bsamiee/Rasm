@@ -120,7 +120,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
         });
 
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
-    public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
+    public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => (from raster in use(Raster(domain, memory, pace))
             from maps in raster.Maps(properties, progress: progress)
             select maps).Bracket();
@@ -128,7 +128,7 @@ public sealed unsafe class MaterialProgram : IDisposable {
     // --- [SAMPLING]
 
     [Description("Reads single points of the material. Relief, weather and pictures without an extent of their own span the width the program shows itself at, from the origin on")]
-    public IO<ImmutableArray<Vector4>> Sample(material_property property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
+    public IO<ImmutableArray<Vector4>> Sample(MaterialProperty property, ReadOnlyMemory<Vector3> metersInMaterial, UnitsNet.Length footprint)
         => MaterialLibrary.Apart(_ => {
             Vector4[] values = new Vector4[metersInMaterial.Length];
             return Called((program, error) => {

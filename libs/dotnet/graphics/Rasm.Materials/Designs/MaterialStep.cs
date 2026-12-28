@@ -26,7 +26,10 @@ public sealed unsafe class MaterialStep {
     [Description("Where it stands, as formed[1].with[0] or fields.heat")]
     public string Place { get; }
 
-    public MaterialRecord Stage { get; }
+    internal MaterialRecord Stage { get; }
+
+    [Description("What it is, as Fired clay")]
+    public string Kind => Stage.Title;
 
     public Seq<MaterialEntry> Entries { get; }
 
@@ -41,14 +44,14 @@ public sealed unsafe class MaterialStep {
 
     public Option<string> Name { get; }
 
-    [Description("Preset it stands on")]
-    public Option<string> Base => Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Base);
+    [Description("What a person reads of the preset it stands on")]
+    public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
 
     [Description("What edits and controls call it: its name, else its place")]
     public string Key => Name.IfNone(Place);
 
     [Description("What a person reads")]
-    public string Title => Name.IfNone(Stage.Title);
+    public string Title => Name.IfNone(Kind);
 
     [Description("Whether the presets give another value today for a control its author never set")]
     internal bool IsEarlier => _earlier.Value;
@@ -121,6 +124,15 @@ public sealed unsafe class MaterialStep {
 
     [Description("Every place inside the stage, through the entries its lists have")]
     private Seq<MaterialPlace> Held => Listing.Places(Stage, None, static (record, _) => record.Parameters, Count);
+
+    [Description("Paths of the numbers that draw how its pieces lie and differ. Another number there is another load of the same")]
+    public Seq<string> Draws => Paths(static member => member is MaterialParameter.Number { Seed: true });
+
+    [Description("Paths of the years that it or what grew on it has stood")]
+    public Seq<string> Ages => Paths(static member => member is MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growing_years.age) or nameof(material_fading.years) });
+
+    private Seq<string> Paths(Func<MaterialParameter, bool> asked)
+        => Listing.Places(Stage).Filter(place => asked(place.Parameter) && place.Around.ForAll(static outer => outer.Entry.IsNone)).Map(static place => place.Path).Strict();
 
     [Description("Every place that holds a name of a lot, a kind or a joint")]
     internal Seq<string> Words => Held.Filter(static place => place.Parameter is MaterialParameter.Word).Map(static place => place.Path);

@@ -13,6 +13,7 @@ const { it } = Workspace;
 const DELIVERY = ['attach', 'install', 'nx-release-publish'];
 const PANEL_TEST = 'def test_panel():\n    pass\n';
 const RENDER_BENCHMARK = 'def test_render(benchmark):\n    pass\n';
+const REQUIRED = ["sys_platform == 'darwin' and platform_machine == 'arm64'", "sys_platform == 'linux' and platform_machine == 'x86_64'"];
 
 const manifest = (platforms?: readonly string[]) => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n${platforms === undefined ? '' : `platforms = ${Formatter.formatJson(platforms)}\n`}`;
 const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
@@ -21,7 +22,8 @@ const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2
 
 describe('extension projects', () => {
     it.for([
-        { case: 'the platforms its lock requires over the ones its manifest lists', required: ["sys_platform == 'darwin' and platform_machine == 'arm64'", "sys_platform == 'linux' and platform_machine == 'x86_64'"], listed: ['windows-x64'], platforms: ['darwin', 'linux'] },
+        { case: 'the platforms its lock requires where its manifest lists none', required: REQUIRED, platforms: ['darwin', 'linux'] },
+        { case: 'the platforms its manifest lists over the ones its lock requires', required: REQUIRED, listed: ['linux-x64'], platforms: ['linux'] },
         { case: 'the platforms its manifest lists under a lock requiring none', required: [], listed: ['windows-x64', 'windows-arm64'], platforms: ['win32'] },
         { case: 'no platform when neither names one', required: [], platforms: undefined },
     ])('states $case', async ({ required, listed, platforms }, { workspace }) => {

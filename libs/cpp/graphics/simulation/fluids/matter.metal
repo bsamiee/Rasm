@@ -1,5 +1,5 @@
 #include "combustion.h"
-#include "flow.h"
+#include "flow.hpp"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -180,10 +180,8 @@ struct Standing {
     auto covered(const int3 cell) const -> bool { return fine.holds(cell) && open(earlier, cell) && !open(faces, cell); }
 
     auto pushed_out(const int3 cell) const -> Load {
-        const float ways = fold(Steps<6U>(), 0.0F, [&](const uint side, const float held) {
-            const int3 beside = fine.around(cell + side_step(side));
-            return held + float(fine.holds(beside) && open(faces, beside));
-        });
+        const auto clear = [&](const int3 beside) { return float(open(faces, beside)); };
+        const float ways = fold(Steps<6U>(), 0.0F, [&](const uint side, const float held) { return held + fine.beside(cell, side_step(side), 0.0F, clear); });
         return loaded(cell).scaled(safe_div(1.0F, ways));
     }
 
@@ -204,12 +202,10 @@ struct Standing {
         constexpr float apart = 4.0F;
         const float own = held.fuel + held.products;
         const auto blend = [&](const int3 way) {
-            const int3 beside = fine.around(cell + way);
-            const auto read = [&] {
+            return fine.beside(cell, way, own, [&](const int3 beside) {
                 const float4 lanes = matter.read(uint3(beside));
-                return lanes.y + lanes.w;
-            };
-            return fine.holds(beside) && open(faces, beside) ? read() : own;
+                return open(faces, beside) ? lanes.y + lanes.w : own;
+            });
         };
         const float3 change = 0.5F * along_axes([&](const uint axis) { return blend(axis_unit(axis)) - blend(-axis_unit(axis)); });
         const float uneven = metal::saturate(apart * metal::length(change) / metal::max(own, FLT_MIN));
@@ -351,10 +347,7 @@ struct Standing {
             const Load held = loaded(uint3(donor));
             const float share = drained.read(uint3(donor)).r / filled(uint3(donor), step.part);
             const auto sharpened = [&] {
-                const auto beside = [&](const int3 offset) {
-                    const int3 near = fine.around(donor + offset);
-                    return fine.holds(near) && transport.opened(near) ? loaded(uint3(near)) : held;
-                };
+                const auto beside = [&](const int3 step) { return fine.beside(donor, step, held, [&](const int3 near) { return transport.opened(near) ? loaded(uint3(near)) : held; }); };
                 return held.bent(beside(-axis_unit(axis)), beside(axis_unit(axis)), direction * 0.5F * step.numbers.fluid.sharpness * (1.0F - share));
             };
             const bool sharp = advection > 0.0F && step.numbers.fluid.sharpness > 0.0F && share < 1.0F;

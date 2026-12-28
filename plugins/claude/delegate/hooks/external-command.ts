@@ -1,19 +1,15 @@
 import { Bash } from '@rasm/claude-mods/session/bash';
 import { Format } from '@rasm/intl/format';
-import { ProcessTable } from '@rasm/process/table';
-import { Array, ByteSize, Cause, Data, DateTime, Duration, Effect, Equal, FileSystem, Match, Option, Path, Record, Schedule, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Data, DateTime, Effect, FileSystem, Match, Option, Path, Record, Schema, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
-const MODEL = ['--model', '-m'] as const;
-const SAMPLES = 4;
+const MODEL = new Set(['--model', '-m']);
 const FORMAT = new Format({ locales: 'en' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Processes = Effect.Success<ProcessTable['Service']['processes']>;
 
 const Fields = Schema.Record(Schema.String, Schema.Json);
 
@@ -21,46 +17,28 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
     static readonly read = Effect.fnUntraced(
         function* (source: string, agentId?: string) {
             const shell = yield* Bash.use((bash) => bash.shell(agentId));
-            const script = yield* shell.parse(source);
-            const process = yield* shell.command(script);
-            const invocations = (yield* script.invocations).filter(({ contexts }) => Array.isReadonlyArrayEmpty(contexts));
-            const invocation = yield* Effect.fromOption(Array.findFirst(invocations, ({ program }) => program._tag !== 'Shell'));
-            const { label, words } = invocation;
-            const following = Option.isNone(invocation.arguments.usage)
-                ? Option.flatMap(
-                      Array.findFirstIndex(words, (word) => word.spells(...MODEL)),
-                      (index) => Array.get(words, index + 1),
-                  )
-                : Option.none();
-            const fields = invocations.flatMap(({ writes, words: commandWords }) => [...writes, ...commandWords.slice(1).map(Struct.get('field'))]);
-            return new ExternalCommand({
-                label: label === '' ? source : label,
-                model: Option.flatMap(
-                    Option.orElse(Array.head(invocation.flagValues('--model')), () => following),
-                    ({ text }) => text,
-                ),
-                cwd: shell.path.resolve(),
-                files: Array.dedupe(Array.getSomes(fields.map(({ text }) => text)).map((word) => shell.path.resolve(word))),
-                process,
+            const { script, command } = yield* shell.command(yield* shell.parse(source));
+            const wrappers = (yield* script.invocations).filter((call) => call.host._tag === 'Local' && call.contexts.length === 0 && call.runs('exec'));
+            const targets = wrappers.flatMap(Struct.get('inner'));
+            const [head] = targets;
+            const target = wrappers.length === 1 && targets.length === 1 && head?.program._tag === 'External' && head.program.name !== '' ? head : undefined;
+            const model = Option.flatMap(Option.fromUndefinedOr(target), (call) => {
+                const {
+                    words,
+                    arguments: { usage, flags },
+                } = call;
+                const unknown = () =>
+                    Option.flatMap(
+                        Array.findFirst(flags, ({ spelling }) => MODEL.has(spelling)),
+                        ({ word, spelling, values: [attached] }) => attached?.text ?? Option.filter(words[words.indexOf(word) + 1]?.text ?? Option.none(), (text) => word.spells(spelling) && !text.startsWith('-')),
+                    );
+                return Option.isSome(usage) ? (call.flagValues('--model')[0]?.text ?? Option.none()) : unknown();
             });
+            const fields = [...wrappers.flatMap(Struct.get('writes')), ...targets.flatMap(({ words: [, ...args], arguments: { writes } }) => [...writes, ...args.map(Struct.get('field'))])];
+            return new ExternalCommand({ label: target?.label ?? source, model, cwd: shell.path.resolve(), files: Array.dedupe(Array.getSomes(fields.map(({ text }) => text)).map((word) => shell.path.resolve(word))), process: command });
         },
         Effect.mapError(({ message }) => message),
     );
-
-    static readonly awaitIdle = (pid: number, duration: Duration.Duration) =>
-        Stream.fromEffectSchedule(
-            Effect.tapError(sample(pid), (error) => Effect.logWarning('quiet time unread', Cause.fail(error))),
-            Schedule.spaced(Duration.divideUnsafe(duration, SAMPLES)),
-        ).pipe(
-            Stream.sliding(SAMPLES + 1),
-            Stream.filter((window) => window.every(Equal.equals(Array.headNonEmpty(window)))),
-            Stream.runHead,
-            Effect.flatMap(Effect.fromOption),
-            Effect.map((window) => {
-                const { processes, cpu, write } = Array.headNonEmpty(window);
-                return [`${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(duration)}`, ...Option.toArray(write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`)];
-            }),
-        );
 
     describeWrites = Effect.fnUntraced(function* (this: ExternalCommand, since: DateTime.Utc) {
         const { cwd, files } = this;
@@ -82,22 +60,6 @@ class ExternalCommand extends Data.Class<{ readonly label: string; readonly mode
 
 const decodeFields = Schema.decodeOption(Schema.fromJsonString(Fields));
 const isFields = Schema.is(Fields);
-
-const subtree = (processes: Processes, root: Processes[number]): Processes => [root, ...processes.filter(({ parentPid }) => parentPid === root.pid).flatMap((child) => subtree(processes, child))];
-
-const sample = Effect.fnUntraced(function* (pid: number) {
-    const [fs, table] = yield* Effect.all([FileSystem.FileSystem, ProcessTable]);
-    const running = yield* table.processes;
-    const root = yield* Effect.fromOption(Array.findFirst(running, (process) => process.pid === pid));
-    const processes = subtree(running, root);
-    const [writes, cpu] = yield* Effect.all([table.filesOpenForWrite(processes), table.cpuTime(processes)], { concurrency: 'unbounded' });
-    const isWritten = ({ path }: (typeof writes)[number]) =>
-        Effect.orElseSucceed(
-            Effect.map(fs.stat(path), ({ size }) => !ByteSize.isZero(size)),
-            () => false,
-        );
-    return { processes, cpu, write: yield* Effect.findFirst(writes, isWritten) };
-});
 
 const describe = (fields: typeof Fields.Type, isOuter: boolean): readonly string[] =>
     Record.toEntries(fields).flatMap(([key, value]) =>

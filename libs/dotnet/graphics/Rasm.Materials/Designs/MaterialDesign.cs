@@ -131,7 +131,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Width one repeat spans to show the material, as its last substance asks")]
     public UnitsNet.Length Width
-        => (Steps.Filter(static step => step.Stage.Role == Some(material_role.substance)).Last || Steps.Last).Map(static step => step.Stage.Width).Filter(static width => width > 0f)
+        => (Steps.Filter(static step => step.Stage.Role == Some(MaterialRole.Substance)).Last || Steps.Last).Map(static step => step.Stage.Width).Filter(static width => width > 0f)
             .Map(static width => UnitsNet.Length.FromMeters(width)).IfNone(UnitsNet.Length.FromMeters(1d));
 
     private MaterialDesign(string text, Fin<Held> bound) => (_text, Bound) = (text, bound);
@@ -151,10 +151,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public static Fin<MaterialDesign> Of<TStage>(string name, MaterialPreset<TStage> preset, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, preset), library);
 
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
-
-    [Description("Starts from a listed stage. The design holds its text where the native library is missing")]
-    public static Fin<MaterialDesign> Of(MaterialRecord stage, MaterialPreset preset, MaterialLibrary? library = null)
-        => Read(new JsonObject { ["formed"] = new JsonArray(new JsonObject { ["stage"] = stage.Name, ["base"] = preset.Name }) }.ToJsonString(), library);
 
     [Description("A material composed in code: its fields and stages are added to a design that has none")]
     public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));

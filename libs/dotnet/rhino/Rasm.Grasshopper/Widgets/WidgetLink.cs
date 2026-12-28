@@ -64,11 +64,11 @@ public abstract record WidgetLink<TState> where TState : notnull {
 
     // --- [DATA]
 
-    internal abstract Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state);
+    internal abstract Fin<(TState State, ParameterBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state);
 
     internal abstract bool Same(TState left, TState right);
 
-    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
+    internal abstract Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture);
 
     // --- [POSES]
 
@@ -113,7 +113,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     // --- [DATA]
 
-    internal override Fin<(TState State, WidgetBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state)
+    internal override Fin<(TState State, ParameterBinding Binding)> Read(Solving solving, Port port, WidgetItem<TState> item, TState state)
         => from index in solving.Layout.Located(port, Side.Input)
            from parameter in Conversions.Cast<AbstractParameter>(solving.Layout.Inputs[index], Key)
            from prior in Conversions.Cast<Tree<T>>(parameter.PersistentDataWeak, Key)
@@ -121,27 +121,25 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            let target = Locate(item, tree)
            let pear = target.Bind(at => PearAt(tree, at))
            from value in pear.Map(held => Property.Written(state, held.Item)).IfNone(() => state)
-           select (value, new WidgetBinding(parameter, Access.Item, target, prior,
-               parameter.IsDriven() || target.Bind(at => PearAt(prior, at)).Exists(static held => held.Meta.HasReferenceId()),
-               pear.Map(static held => held.Meta ?? MetaData.Empty)));
+           select (value, ParameterBinding.Of(parameter, Access.Item, target) with { Meta = pear.Map(static held => held.Meta ?? MetaData.Empty) });
 
     private static Option<Pear<T>> PearAt(Tree<T> tree, Site site)
         => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
 
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
-    internal override Fin<DocumentEdit> Stored(Component owner, Port port, WidgetBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
+    internal override Fin<DocumentEdit> Stored(Component owner, Port port, ParameterBinding binding, Seq<(Site Site, TState State)> states, Guid gesture)
         => from admitted in states.Traverse(row => Property.Read(row.State)
                .Traverse(value => Property.Domain(row.State).Admitted(value)).As().Map(value => (row.Site, Value: value))).As()
            from edits in toSeq(admitted.GroupBy(static row => row.Site)).Traverse(sites => toSeq(sites.Select(static row => row.Value).Distinct().Take(2)) switch {
                [var value] => value.Match(Some: held => Carried(port, held), None: static () => Fin.Succ<object?>(value: null)).Map(held => (Site: sites.Key, Held: held)),
                _ => Fault.Of(RhinoReason.Mismatched, (Key, sites.Key)),
            }).As()
-           from stored in binding.Parameter.Match(
-               Some: parameter => edits.FoldM(binding.Persistent, (tree, edit) => port.Wire.Packed(binding.Access, edit.Held)
-                       .Map(data => tree.WithData(edit.Site, binding.Access, data, preserve: edit.Held is not (IPear or ITwig or ITree), s_compact))).As()
-                   .Map(tree => DocumentEdit.SetData(parameter, tree, Some(binding.Persistent), gesture)),
-               None: () => edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held)))
+           from stored in binding.Parameter.IsNone
+               ? edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held))
+               : edits.Traverse(edit => port.Wire.Packed(binding.Access, edit.Held)
+                       .Map(data => (edit.Site, Data: data, Leaf: 0, Preserve: edit.Held is not (IPear or ITwig or ITree)))).As()
+                   .Bind(packed => binding.Written(packed, s_compact, gesture))
            select stored;
 
     private static Fin<object?> Carried(Port port, T value)
@@ -240,23 +238,11 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             (_, Quaternion, _) => values is [var a, var b, var c, var d] && values.ForAll(double.IsFinite)
                 && new Quaternion(a, b, c, d) is { IsValid: true, IsZero: false } turn
                 ? Conversions.Cast<T>(turn) : Fault.Of(RhinoReason.Invalid, Key),
-            (_, Transform, _) => values is [var m00, var m01, var m02, var m03, var m10, var m11, var m12, var m13, var m20, var m21, var m22, var m23]
-                && values.ForAll(double.IsFinite)
-                && (Transform.Identity with {
-                    M00 = m00,
-                    M01 = m01,
-                    M02 = m02,
-                    M03 = m03,
-                    M10 = m10,
-                    M11 = m11,
-                    M12 = m12,
-                    M13 = m13,
-                    M20 = m20,
-                    M21 = m21,
-                    M22 = m22,
-                    M23 = m23,
-                }) is { IsValid: true, IsAffine: true } affine
-                ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
+            (_, Transform, _) => values.Count is 12 && values.ForAll(double.IsFinite)
+                && toSeq(values.AsEnumerable().Index()).Fold(Transform.Identity, static (motion, row) => {
+                    motion[row.Index / 4, row.Index % 4] = row.Item;
+                    return motion;
+                }) is { IsValid: true, IsAffine: true } affine ? Conversions.Cast<T>(affine) : Fault.Of(RhinoReason.Invalid, Key),
             _ => BoundComponents.With(held, values),
         });
 

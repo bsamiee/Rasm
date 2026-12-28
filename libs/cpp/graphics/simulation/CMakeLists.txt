@@ -25,4 +25,4 @@ target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} INCLUDE_TARGETS $
 
 # --- [LISTING]
 
-target_listing(${PROJECT_NAME} EXPORTS simulation_ PACKAGES ${PROJECT_NAME} FROM graphics/effects graphics/shading)
+target_listing(${PROJECT_NAME} graphics/simulation EXPORTS simulation_ FROM graphics/effects)

@@ -100,9 +100,7 @@ Raster::Raster(const Raster_shape& shape)
     levels_.reserve(shape.levels);
     std::ranges::transform(std::views::indices(shape.levels), std::back_inserter(levels_), [&, offset = 0UZ](std::uint32_t at) mutable {
         auto size = shape.level(at);
-#pragma clang unsafe_buffer_usage begin
-        size.first = pixels_.data() + std::exchange(offset, offset + size.slice * size.depth);
-#pragma clang unsafe_buffer_usage end
+        size.first = pixels_.view().subspan(std::exchange(offset, offset + size.slice * size.depth), size.slice * size.depth).data();
         return size;
     });
     image_.level = levels_.data();
@@ -115,12 +113,12 @@ auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const 
     const auto made = [&] {
         auto smaller = std::make_unique<Raster>(Raster_shape{
             .scalar = picture.scalar,
+            .volume = volume,
             .lanes = picture.lanes,
             .width = halved(whole.width),
             .height = halved(whole.height),
             .depth = volume ? halved(whole.depth) : whole.depth,
             .levels = static_cast<std::uint32_t>(std::bit_width(longest)) - 1U,
-            .volume = volume,
         });
         const auto levels = smaller->levels();
         std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t at) { reduce(picture.scalar, at > 0U ? levels[at - 1U] : whole, levels[at], picture.lanes); });

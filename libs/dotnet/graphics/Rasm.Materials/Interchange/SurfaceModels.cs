@@ -18,7 +18,7 @@ internal static class SurfaceExchange {
 }
 
 internal sealed record SurfaceModel(
-    Func<material_texel, Func<string, Vector4>, Option<metal_surface_properties>, material_texel> Raise, Seq<material_property> Always, params Seq<(string Port, Seq<material_property> Properties)> Given) {
+    Func<material_texel, Func<string, Vector4>, Option<metal_surface_properties>, material_texel> Raise, Seq<MaterialProperty> Always, params Seq<(string Port, Seq<MaterialProperty> Properties)> Given) {
     internal const string GltfName = "gltf_pbr";
     internal const string SpecularGlossinessName = "specular_glossiness";
     internal const string PreviewName = "UsdPreviewSurface";
@@ -26,31 +26,31 @@ internal sealed record SurfaceModel(
     internal const float GltfCoatIndex = 1.5f;
     private const float UsualReflectance = 0.04f;
 
-    private static readonly Seq<material_property> s_coat = [
-        material_property.coat, material_property.coat_roughness, material_property.coat_ior, material_property.coat_darkening, material_property.coat_slope,
+    private static readonly Seq<MaterialProperty> s_coat = [
+        MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening, MaterialProperty.CoatSlope,
     ];
-    private static readonly Seq<material_property> s_seen = [
-        material_property.@base, material_property.conductor, material_property.specular, material_property.specular_roughness, material_property.specular_ior, material_property.geometry_opacity,
-        material_property.slope, material_property.visibility,
+    private static readonly Seq<MaterialProperty> s_seen = [
+        MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.Specular, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.GeometryOpacity,
+        MaterialProperty.Slope, MaterialProperty.Visibility,
     ];
     private static readonly SurfaceModel s_openPbr = new(static (start, port, _) => OpenPbr(start, port), FidelityTable.OpenPbr.Own.Filter(static property => property is not (
-        material_property.height or material_property.coat_height or material_property.haze or material_property.haze_roughness or material_property.haze_anisotropy or material_property.haze_within)).Strict());
+        MaterialProperty.Height or MaterialProperty.CoatHeight or MaterialProperty.Haze or MaterialProperty.HazeRoughness or MaterialProperty.HazeAnisotropy or MaterialProperty.HazeWithin)).Strict());
     private static readonly SurfaceModel s_gltf = new(Gltf, s_seen,
-        ("anisotropy_strength", [material_property.anisotropy]), ("emissive", [material_property.emission]), ("retroreflection", [material_property.retroreflection]), ("clearcoat", s_coat),
-        ("transmission", [material_property.transmission, material_property.transmission_depth, material_property.dispersion, material_property.thickness, material_property.geometry_thin_walled]),
-        ("diffuse_transmission", [material_property.subsurface, material_property.subsurface_scatter_anisotropy, material_property.geometry_thin_walled]),
-        ("sheen_color", [material_property.fuzz, material_property.fuzz_roughness]),
-        ("iridescence", [material_property.thin_film_weight, material_property.thin_film_thickness, material_property.thin_film_ior]));
+        ("anisotropy_strength", [MaterialProperty.Anisotropy]), ("emissive", [MaterialProperty.Emission]), ("retroreflection", [MaterialProperty.Retroreflection]), ("clearcoat", s_coat),
+        ("transmission", [MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Dispersion, MaterialProperty.Thickness, MaterialProperty.GeometryThinWalled]),
+        ("diffuse_transmission", [MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled]),
+        ("sheen_color", [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness]),
+        ("iridescence", [MaterialProperty.ThinFilmWeight, MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor]));
 
     internal static FrozenDictionary<string, SurfaceModel> Listed { get; } = new Dictionary<string, SurfaceModel>(StringComparer.Ordinal) {
         ["open_pbr_surface"] = s_openPbr,
         ["standard_surface"] = s_openPbr with { Raise = static (start, port, _) => OpenPbr(start, name => Standard(port, name)) },
         [GltfName] = s_gltf,
         [SpecularGlossinessName] = s_gltf with { Raise = SpecularGlossiness },
-        [PreviewName] = new(Preview, s_seen.Add(material_property.transmission), ("clearcoat", s_coat), ("displacement", [material_property.height]), ("emissiveColor", [material_property.emission])),
+        [PreviewName] = new(Preview, s_seen.Add(MaterialProperty.Transmission), ("clearcoat", s_coat), ("displacement", [MaterialProperty.Height]), ("emissiveColor", [MaterialProperty.Emission])),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    internal Seq<material_property> Stated(Func<string, bool> gives) => Always + Given.Filter(row => gives(row.Port)).Bind(static row => row.Properties);
+    internal Seq<MaterialProperty> Stated(Func<string, bool> gives) => Always + Given.Filter(row => gives(row.Port)).Bind(static row => row.Properties);
 
     // --- [OPEN_PBR]
 
@@ -258,7 +258,7 @@ internal sealed record SurfaceModel(
     // --- [ONE_HIGHLIGHT]
 
     internal static Option<metal_surface_properties> Coated(MaterialValues stated)
-        => Some(stated.Texel.surface).Filter(_ => stated.Includes(material_property.coat_ior) && stated.Includes(material_property.coat_darkening) && material_property.coat.Lanes.Take(3).All(stated.Lanes.Contains));
+        => Some(stated.Texel.surface).Filter(_ => stated.Includes(MaterialProperty.CoatIor) && stated.Includes(MaterialProperty.CoatDarkening) && MaterialProperty.Coat.Lanes.Take(3).All(stated.Lanes.Contains));
 
     private static material_texel Raised(material_exchange seen, material_texel start, Option<metal_surface_properties> coated) {
         (Vector3 tint, float index, float darkening) = coated.Map(static finish => (finish.coat.AsVector3(), finish.coat_ior, finish.coat_darkening)).IfNone((Vector3.One, seen.coat_index, 0f));
@@ -285,13 +285,13 @@ internal sealed record SurfaceModel(
                 conductor = new Vector4(bare, seen.metalness).AsVector128(),
                 specular = Tinted(specular, strongest),
                 roughness = roughness,
-                ior = float.Min(coated.IsNone && strongest > 1f ? surface_reflectance_index(facing * strongest) : seen.index, material_property.specular_ior.Channel.Most),
+                ior = float.Min(coated.IsNone && strongest > 1f ? surface_reflectance_index(facing * strongest) : seen.index, MaterialProperty.SpecularIor.Channel.Most),
                 anisotropy = Vector64.Create(stretch.X, stretch.Y),
                 retroreflection = seen.retroreflection,
                 opacity = seen.opacity,
                 transmission = new Vector4(Vector3.Min(seen is { transmission: > 0f, depth: <= 0f } ? bare : seen.attenuation, Vector3.One), seen.transmission).AsVector128(),
                 transmission_depth = seen.depth,
-                dispersion = float.Min(seen.dispersion, material_property.dispersion.Channel.Most),
+                dispersion = float.Min(seen.dispersion, MaterialProperty.Dispersion.Channel.Most),
                 thickness = seen.thickness,
                 thin_wall = sheet ? 1f : 0f,
                 subsurface = new Vector4(sheet ? Vector3.Min(seen.passing / filter, Vector3.One) : Vector3.One, seen.passed).AsVector128(),

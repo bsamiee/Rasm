@@ -12,11 +12,6 @@ public sealed record Timing {
     public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = Bounce.Create(0.1f) };
     public TimingCurve Hue { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(600), Easing.EaseInOut);
     public TimingCurve Throw { get; init; } = new TimingCurve.Decay(NodaTime.Duration.FromMilliseconds(320));
-    public HashMap<StyleRole, TimingCurve> Roles { get; init; }
-
-    public Option<TimingCurve> For(StyleRole role) => role.Lineage.Choose(Roles.Find).Head;
-
-    public TimingCurve For(StyleRole role, TimingCurve fallback) => For(role).IfNone(fallback);
 
     public Timing At(MotionLevel level)
         => level.Switch(
@@ -25,8 +20,7 @@ public sealed record Timing {
             less: static timing => timing.Reduced(timing.Tone.Reduced(), timing.Fade.Reduced(), timing.Hue.Reduced()),
             none: static timing => timing.Reduced(TimingCurve.Instant, TimingCurve.Instant, TimingCurve.Instant));
 
-    private Timing Reduced(TimingCurve tone, TimingCurve fade, TimingCurve hue)
-        => this with { Tone = tone, Fade = fade, Move = fade, Hue = hue, Throw = fade, Roles = Roles.Map(curve => curve.Animates ? fade : TimingCurve.Instant) };
+    private Timing Reduced(TimingCurve tone, TimingCurve fade, TimingCurve hue) => this with { Tone = tone, Fade = fade, Move = fade, Hue = hue, Throw = fade };
 }
 
 [SmartEnum<int>]

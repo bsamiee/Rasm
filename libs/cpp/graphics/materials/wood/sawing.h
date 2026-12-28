@@ -27,6 +27,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     float angle_scatter PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Range of that turn between logs, as a sawyer keeps boards near the quarter") USUAL(0.0F, 0.5F);
     float direction PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Direction the grain runs in from the length of the board");
     float dip PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the face and the stem, 0 along it and 1.57 for end grain");
+    float dip_scatter PARAMETER(
+        parameter_unit_radian, 0.0F, 1.5708F, "Range of that angle between logs, as few lie dead straight on the saw. It arches the years on a flat face and runs its pores out") USUAL(0.0F, 0.12F);
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards turned across the others, which shows their ends in the edge of a crossed stack");
     float flipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with the pith side up, which cup the other way and show the hollow of a split culm");
     float reversed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with their tips the other way");
@@ -81,25 +83,6 @@ struct Wood_cut {
     [[gnu::always_inline]] auto raised(const Dual<2> height) const -> Wood_cut {
         const float3 out = location().normal();
         return with<&Wood_cut::point>(*this, Dual_vector<3, 2>::made([&](const int axis) { return point[axis] + height * out[axis]; }));
-    }
-
-    auto normal() const -> Dual_vector<3, 2> {
-        const auto step = [&](const int side) { return Dual_vector<3, 2>::made([&](const int axis) { return Dual<2>(point[axis].slope[side], point[axis].curvature[side]); }); };
-        const auto right = step(0);
-        const auto down = step(1);
-        const auto face = Dual_vector<3, 2>::made([&](const int axis) {
-            const int a = (axis + 1) % 3;
-            const int b = (axis + 2) % 3;
-            return right[a] * down[b] - right[b] * down[a];
-        });
-        const Dual<2> extent = length(face);
-        return extent.value > 0.0F ? face * (outward / extent) : Dual_vector<3, 2>{};
-    }
-
-    auto direction(const Dual<3> axis) const -> Dual_vector<3, 2> {
-        const auto heading = gradient(axis.without_unresolved_variance());
-        const Dual<3> extent = length(heading);
-        return Dual_vector<3, 2>::made([&](const int lane) { return extent.value > 0.0F ? composed<3>(heading[lane] / extent, point) : Dual<2>(); });
     }
 };
 
@@ -176,8 +159,9 @@ struct Wood_cut {
         return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
     });
 
-    const float2 lean = bearing(dip + M_PI_2_F * float(draw.x < crossing));
-    const float opened = angle + angle_scatter * (unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).x - 0.5F);
+    const float2 stray = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).xy - 0.5F;
+    const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
+    const float opened = angle + angle_scatter * stray.x;
     const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
     const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
     const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};

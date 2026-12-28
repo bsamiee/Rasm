@@ -74,7 +74,7 @@ public sealed class ShellFixture {
 public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<ShellFixture> {
     [Fact]
     public void ASecondHostGetsItsOwnEntryAndOverridesOnlyTheMatchingRenderOverload() {
-        const string Shells = "T:Hosts.Renderer|T:Hosts.Other+Canvas|T:Hosts.Exported=AttachCanvas";
+        const string Shells = "T:Hosts.Callbacks|T:Hosts.Other+Canvas|T:Hosts.Exported=AttachCanvas";
         (Compilation body, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate("""
             using System;
             namespace Hosts {
@@ -84,17 +84,12 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                     public virtual int Render(int width, bool blowup) => -1;
                     public virtual bool Load(int mode, ref string message, out int status) => throw new NotSupportedException();
                     public virtual string? Label(string key) => key;
-                    protected int Read(int key) => key;
-                    protected string Read(string key) => key;
                 }
-                public sealed record Readers(Func<int, int> ReadById, Func<string, string> ReadByName);
-                public sealed class Callbacks(Readers readers) {
-                    public int Render(int width, bool blowup) => readers.ReadById(blowup ? width * 2 : width);
-                    public (bool Accepted, string Message, int Status) Load(int mode) => (mode > 0, readers.ReadByName("load"), mode);
+                public sealed class Callbacks {
+                    public static Callbacks Bind<T>(Engine host) where T : IRender => new();
+                    public int Render(int width, bool blowup) => blowup ? width * 2 : width;
+                    public (bool Accepted, string Message, int Status) Load(int mode) => (mode > 0, "load", mode);
                     public string? Label(string key) => null;
-                }
-                public static class Renderer {
-                    public static Callbacks Bind<T>(Engine host, Readers readers) where T : IRender => new(readers);
                 }
                 public abstract class Canvas {
                     public abstract int Width { get; }
@@ -110,9 +105,9 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             namespace Sample {
                 public sealed partial class Draft : Hosts.IRender {
                     public static void Main() {
-                        var callbacks = PlugInEntry.Draft(new Hosts.Engine(), id => id + 3, key => key.ToUpperInvariant());
-                        Xunit.Assert.Equal(17, callbacks.Render(7, true));
-                        Xunit.Assert.Equal((false, "LOAD", -5), callbacks.Load(-5));
+                        var callbacks = PlugInEntry.Draft(new Hosts.Engine());
+                        Xunit.Assert.Equal(14, callbacks.Render(7, true));
+                        Xunit.Assert.Equal((false, "load", -5), callbacks.Load(-5));
                         Xunit.Assert.Null(callbacks.Label("title"));
                     }
                 }

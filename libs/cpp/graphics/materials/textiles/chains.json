@@ -23,7 +23,7 @@
                                 "field": "knee",
                                 "knots": [
                                     [-0.07, 0.2],
-                                    [0.04, 0.03]
+                                    [0.04, 0.003]
                                 ],
                                 "blend": "linear"
                             }
@@ -35,7 +35,7 @@
         },
         "stonewashed_denim": {
             "synonyms": ["washed jeans", "prewashed denim"],
-            "source": "One wash rubs the crests of the warp down to its white core and leaves loose indigo on the weft. Its 60 um are those of material_weave/denim_washed. How much indigo settles back is an estimate",
+            "source": "One wash rubs the crests of the warp down to its white core and leaves loose indigo on the weft. Its 60 um are those of material_weave/denim_washed. Cellulases that stain little settle 2 to 4% of the indigo back and a plain one 8% (US patent 5916799), 0.013 to 0.05 as a depth here. That 60 um of wear goes with 0.018 is an estimate",
             "width": 0.1,
             "fields": { "wash": { "stage": "field_value", "value": 6e-5, "least": 0.0, "most": 0.00015, "unit": "meter" } },
             "stages": [
@@ -47,7 +47,7 @@
                         "field": "wash",
                         "knots": [
                             [0.0, 0.0],
-                            [0.00015, 0.03]
+                            [0.00015, 0.045]
                         ],
                         "blend": "linear"
                     }
@@ -56,23 +56,25 @@
         },
         "darned_tartan": {
             "synonyms": ["mended kilt", "darned moth hole"],
-            "source": "A hole a moth ate through a worsted tartan, darned 3 mm past its edge. Sizes are estimates",
+            "source": "A hole a moth ate through a worsted tartan, darned 10 mm past its edge as Dillmont teaches, over one thread of the cloth and under the next. Size of the hole is an estimate",
             "width": 0.06,
             "fields": { "hole": { "stage": "field_shape", "figures": [{ "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.03, -0.03] } }, "first": [0.0042, 0.0055, 2.0, 0.0] } }] } },
             "stages": [
                 { "stage": "material_weave", "base": "royal_stewart" },
                 { "stage": "material_stamping", "shapes": { "outline": { "field": "hole" }, "raggedness": 0.0003 }, "open": 1.0 },
                 {
-                    "stage": "material_layer",
-                    "base": "film",
+                    "stage": "material_mixture",
                     "share": {
                         "field": "hole",
                         "knots": [
-                            [0.0026, 1.0],
-                            [0.0034, 0.0]
+                            [0.0008, 1.0],
+                            [0.0012, 0.5],
+                            [0.0096, 0.5],
+                            [0.0104, 0.0]
                         ]
                     },
-                    "leveling": 0.5,
+                    "contrast": 1.0,
+                    "relief": 5000.0,
                     "with": [{ "stage": "material_weave", "base": "darning" }]
                 }
             ]

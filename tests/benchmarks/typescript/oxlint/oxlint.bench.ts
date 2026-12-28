@@ -1,17 +1,18 @@
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { layer } from '@effect/platform-node/NodeServices';
+import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { extractCorpus } from '@rasm/bench/extract-corpus';
 import { Workload } from '@rasm/bench/workload';
-import { Duration, Effect, FileSystem, Formatter, PathFilter, Record, Schema, Stream } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { runProcess } from '@rasm/process/run';
+import { Duration, Effect, FileSystem, Formatter, PathFilter, Record, Schema, Struct } from 'effect';
 import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };
 import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const OXLINT = join(dirname(fileURLToPath(import.meta.resolve('oxlint/package.json'))), manifest.bin.oxlint);
+const OXLINT = fileURLToPath(new URL(manifest.bin.oxlint, import.meta.resolve('oxlint/package.json')));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,8 +26,7 @@ describe('oxlint-plugin-taraz', () => {
     it('oxlint process over pinned sources with every plugin rule', ({ bench, signal }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
-            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-            const run = Effect.runPromiseWith(yield* Effect.context());
+            const run = Effect.runPromiseWith(yield* Effect.context<NodeServices>());
             const corpus = yield* extractCorpus(join(import.meta.dirname, 'fixtures'), 'ce8d5df2af667ebd9e2bd2c4cc617b7611ceb045');
             const sources = yield* fs.glob(PathFilter.select('**/*.ts'), { root: corpus });
             const config = join(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-oxlint-' }), 'config.json');
@@ -37,17 +37,14 @@ describe('oxlint-plugin-taraz', () => {
                     workload('oxlint every rule sources', {
                         work: (cwd) =>
                             run(
-                                ChildProcess.make(process.execPath, [OXLINT, '--threads=1', `--config=${config}`, '--disable-nested-config', '--no-ignore', '--format=json', cwd], { cwd }).pipe(
-                                    spawner.spawn,
-                                    Effect.flatMap(({ stdout, exitCode }) => Effect.all({ stdout: stdout.pipe(Stream.decodeText, Stream.mkString), exitCode }, { concurrency: 'unbounded' })),
-                                    Effect.scoped,
+                                runProcess([execPath, OXLINT, '--threads=1', `--config=${config}`, '--disable-nested-config', '--no-ignore', '--format=json', cwd], { cwd }).pipe(
+                                    Effect.map(Struct.get('stdout')),
                                     Effect.timed,
-                                    Effect.map(([elapsed, output]) => ({ ...output, overriddenDuration: Duration.toMillis(elapsed) })),
+                                    Effect.map(([elapsed, stdout]) => ({ stdout, overriddenDuration: Duration.toMillis(elapsed) })),
                                 ),
                                 { signal },
                             ),
-                        verify: ({ stdout, exitCode }) => {
-                            assert.strictEqual(exitCode, 0);
+                        verify: ({ stdout }) => {
                             const report = decodeReport(stdout);
                             assert.deepStrictEqual([report.number_of_files, report.number_of_rules], [sources.length, rules.length]);
                         },

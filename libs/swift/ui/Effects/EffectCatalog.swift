@@ -28,7 +28,7 @@ extension DesignCatalog {
 
     private static let filters: Self = [
         "blur": Blur.self, "backdrop_blur": BackdropBlur.self, "guided_filter": GuidedFilter.self, "local_tone": LocalTone.self, "sharpen": Sharpen.self, "edge_matte": EdgeMatte.self,
-        "debanding": Debanding.self, "edge_antialias": EdgeAntialias.self
+        "debanding": Debanding.self, "edge_antialias": EdgeAntialias.self, "retouch": Retouch.self, "deblurring": Deblurring.self
     ]
 
     private static let camera: Self = [
@@ -36,7 +36,7 @@ extension DesignCatalog {
         "camera_motion_blur": CameraMotionBlur.self, "relight": Relight.self
     ]
 
-    private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self]
+    private static let color: Self = ["grade": Grade.self, "gain_map": GainMap.self, "color_match": ColorMatch.self, "field_preview": FieldPreview.self, "scaled_colors": ScaledColors.self]
 
     private static let warping: Self = [
         "warp": Warp.self, "ripple": Ripple.self, "emboss": Emboss.self, "pixel_sort": PixelSort.self, "warp_radial": Warp.Radial.self, "warp_poles": Warp.Poles.self, "warp_brush": Warp.Brush.self,
@@ -47,7 +47,7 @@ extension DesignCatalog {
 
     private static let pictures: Self = [
         "worn_film": WornFilm.self, "film_photograph": FilmPhotograph.self, "played_video": PlayedVideo.self, "display_face": DisplayFace.self, "datamosh": Datamosh.self,
-        "block_glitch": BlockGlitch.self, "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "halftone_print": HalftonePrint.self, "painting": Painting.self,
+        "block_glitch": BlockGlitch.self, "saved_picture": SavedPicture.self, "printed_sheet": PrintedSheet.self, "painting": Painting.self,
         "kuwahara": Kuwahara.self, "stipple": Stipple.self, "mosaic": Mosaic.self, "glyph_mosaic": GlyphMosaic.self, "contours": Contours.self, "hatched_lines": HatchedLines.self
     ]
 
@@ -72,6 +72,6 @@ extension DesignCatalog {
         "simulation_particle_burning": simulation_particle_burning.self, "simulation_particle_heat": simulation_particle_heat.self, "simulation_particle_move": simulation_particle_move.self,
         "simulation_particle_collision": simulation_particle_collision.self, "simulation_particle_end": simulation_particle_end.self, "simulation_particle_look": simulation_particle_look.self,
         "simulation_particle_reading": simulation_particle_reading.self, "simulation_fluid_source": simulation_fluid_source.self, "simulation_body": simulation_body.self,
-        "effect_volume": effect_volume.self
+        "effect_volume": effect_volume.self, "effect_sky_fog": effect_sky_fog.self, "effect_cloud_deck": effect_cloud_deck.self, "effect_cloud_drawing": effect_cloud_drawing.self
     ]
 }

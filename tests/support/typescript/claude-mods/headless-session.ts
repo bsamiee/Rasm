@@ -1,11 +1,8 @@
 import process from 'node:process';
-import { type Cause, Context, Effect, FileSystem, Path, Queue, Schema, Semaphore, Stream } from 'effect';
+import { type Cause, Context, Effect, Fiber, FileSystem, Path, Pull, Queue, Schema, Semaphore, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Prompt = Schema.fromJsonString(Schema.Struct({ type: Schema.tag('user'), message: Schema.Struct({ role: Schema.tag('user'), content: Schema.String }) }));
-const Reply = Schema.fromJsonString(Schema.Struct({ type: Schema.Literal('result'), result: Schema.String }));
 
 class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/testing-claude-mods/headless-session/HeadlessSession', {
     make: Effect.fnUntraced(function* ({ plugins, home, env, flags = [] }: { readonly plugins: readonly string[]; readonly home?: string; readonly env?: Readonly<Record<string, string>>; readonly flags?: readonly string[] }) {
@@ -15,35 +12,34 @@ class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/testing-
         const [prompts, turn] = yield* Effect.all([Queue.unbounded<string, Cause.Done>(), Semaphore.make(1)]);
         const child = yield* ChildProcess.make('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...plugins.flatMap((plugin) => ['--plugin-dir', plugin]), '--strict-mcp-config', '--setting-sources', '', ...flags], {
             cwd: folder,
-            env: { PATH: process.env['PATH'], HOME: folder, SHELL: '/bin/sh', CLAUDE_CONFIG_DIR: path.join(folder, 'config'), ANTHROPIC_API_KEY: 'none', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ...env },
+            env: { PATH: process.env['PATH'], HOME: folder, SHELL: '/bin/sh', CLAUDE_CONFIG_DIR: path.join(folder, 'config'), CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1', ANTHROPIC_API_KEY: 'none', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ...env },
             extendEnv: false,
+            forceKillAfter: '5 seconds',
             stdin: Stream.fromQueue(prompts).pipe(
                 Stream.map((content) => `${encodePrompt({ type: 'user', message: { role: 'user', content } })}\n`),
                 Stream.encodeText,
             ),
         });
-        const replies = yield* child.stdout.pipe(
-            Stream.decodeText,
-            Stream.splitLines,
-            Stream.filterMap((line) => decodeReply(line)),
-            Stream.toQueue({ capacity: 'unbounded' }),
+        const diagnostics = yield* child.stderr.pipe(Stream.decodeText, Stream.mkString, Effect.forkScoped);
+        const replies = yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.filterMap(decodeReply), Stream.toQueue({ capacity: 'unbounded' }));
+        const end = Queue.end(prompts);
+        const ended = end.pipe(
+            Effect.andThen(Effect.all([child.exitStatus, Fiber.join(diagnostics)])),
+            Effect.flatMap(([status, message]) => Effect.die(new Error(`claude ${status._tag} ${'code' in status ? status.code : status.signal}\n${message}`.trimEnd()))),
         );
-        const ended = child.stderr.pipe(
-            Stream.decodeText,
-            Stream.mkString,
-            Effect.flatMap((text) => Effect.die(new Error(`claude ended: ${text}`))),
+        const reply = Queue.take(replies).pipe(
+            Effect.flatMap(({ subtype, is_error, result, errors = [] }) => (is_error || result === undefined ? Effect.die(new Error([subtype, ...errors, result].join('\n').trimEnd())) : Effect.succeed(result))),
+            Pull.catchDone(() => ended),
         );
         return {
             folder,
             pid: child.pid,
             prompt: (text: string) =>
                 Queue.offer(prompts, text).pipe(
-                    Effect.andThen(Queue.take(replies)),
-                    Effect.map(({ result }) => result),
-                    Effect.catchTag('Done', () => ended),
+                    Effect.flatMap((sent) => (sent ? reply : ended)),
                     Semaphore.withPermit(turn),
                 ),
-            end: Queue.end(prompts),
+            end,
             exitStatus: child.exitStatus,
         };
     }),
@@ -51,8 +47,8 @@ class HeadlessSession extends Context.Service<HeadlessSession>()('@rasm/testing-
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodePrompt = Schema.encodeSync(Prompt);
-const decodeReply = Schema.decodeResult(Reply);
+const encodePrompt = Schema.encodeSync(Schema.fromJsonString(Schema.Struct({ type: Schema.tag('user'), message: Schema.Struct({ role: Schema.tag('user'), content: Schema.String }) })));
+const decodeReply = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({ type: Schema.Literal('result'), subtype: Schema.String, is_error: Schema.Boolean, result: Schema.optionalKey(Schema.String), errors: Schema.optionalKey(Schema.Array(Schema.String)) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

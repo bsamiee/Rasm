@@ -20,6 +20,17 @@ extension NativeChoice {
 
     public func write(to encoder: any Encoder) throws(any Error) { try stated.encode(to: encoder) }
 
+    public var codingKey: any CodingKey { StringCodingKey(stringValue: name ?? "\(rawValue)") }
+
+    public init?(codingKey key: some CodingKey) {
+        func plain(_ name: String) -> String { name.filter { letter in letter != "_" }.lowercased() }
+        let number = Self.cases.first { choice in plain(choice.name) == plain(key.stringValue) }?.value
+        switch number.flatMap({ number in RawValue(exactly: number) }).flatMap({ raw in Self(rawValue: raw) }) {
+        case let choice?: self = choice
+        case nil: return nil
+        }
+    }
+
     internal var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
 
     internal init(stated: JSONValue) throws(RenderingError) {

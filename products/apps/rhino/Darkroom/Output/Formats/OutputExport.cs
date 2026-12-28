@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Linq.Expressions;
@@ -98,6 +99,15 @@ internal closed record OutputExport {
     }
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
 
+    [Description("What the name of its file ends on")]
+    internal NamePart Part
+        => this switch {
+            Lut => NamePart.Create("look"),
+            StMap => NamePart.Create("lens"),
+            Reference => NamePart.Create("light"),
+            Legend => NamePart.Create("legend"),
+        };
+
     public Option<FileExtension> Extension
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
@@ -112,7 +122,7 @@ internal closed record OutputExport {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Lut or StMap or Reference =>
                 from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
-                from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
+                from document in IO.lift(() => doc.SavedFile).OnMainThread
                 from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
                     new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
@@ -166,7 +176,7 @@ internal closed record OutputExport {
         => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
 
     internal static IO<CameraView> MapCamera(RhinoDoc doc)
-        => from extent in RenderFraming.Extent.Read(doc)
+        => from extent in RenderSize.Rendering.Read(doc)
            from view in RenderView.Rendering(doc)
            from sized in IO.lift(view.Sized(extent))
            select sized;
@@ -177,7 +187,7 @@ internal closed record OutputExport {
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
         => from projection in IO.lift(view.Imaging.Bind(static camera =>
-               camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(Projection.Rectilinear)))))
+               camera.Rectilinear.ToFin(Fault.Of(FinishingReason.Missing, nameof(LensProjection.Rectilinear)))))
            let lenses = Lenses(stack)
            from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix.Value is 1f), RhinoReason.Unsupported, nameof(LensProfile)))
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
@@ -191,7 +201,7 @@ internal closed record OutputExport {
            let left = int.Min(grid.Width - output.Width, (int)double.Round(region.Left * across, MidpointRounding.ToEven))
            let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down, MidpointRounding.ToEven))
            let cropped = new Rectangle(left, top, output.Width, output.Height)
-           let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
+           let lensView = new LensProjection.Rectilinear(grid, projection.Window, projection.Distortion)
            let warp = new Warp(lenses.Rev().Map<WarpMap>(lens => lens.State.Map(lensView))) { Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp) }
            let pass = (Picture)new Picture.Generated(grid, new ProceduralField.STMap(warp, grid))
            let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
@@ -207,7 +217,7 @@ internal closed record OutputExport {
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
            select printed;
 
-    private static IO<PixelExtent> Framed(RhinoDoc doc) => RenderFraming.Extent.Read(doc).Bind(static size => IO.lift(PixelExtent.Validated(size.Width, size.Height)));
+    private static IO<PixelExtent> Framed(RhinoDoc doc) => RenderSize.Rendering.Read(doc).Bind(static size => IO.lift(PixelExtent.Validated(size.Width, size.Height)));
 
     // --- [COMMANDS]
 

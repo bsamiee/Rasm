@@ -27,8 +27,8 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
     make: Effect.gen(function* () {
         const [engine, store, table, path, random] = yield* Effect.all([Engine, Store, ProcessTable, Path.Path, SecureRandom.SecureRandom]);
         const loadId = yield* random.uuidV7();
-        const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>();
-        const provide = Effect.provideContext(Context.merge(context, DetachedProcess.executable(['node', path.join(engine.plugin.root, PluginLayout.supervisor)])));
+        const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>();
+        const provide = Effect.provideContext(Context.add(context, DetachedProcess.Executable, ['node', path.join(engine.plugin.root, PluginLayout.supervisor)]));
 
         // --- [OWNERSHIP]
 
@@ -63,7 +63,9 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
         const forget = Effect.fnUntraced(function* (expected: typeof Stored.Type) {
             const key = keyOf(expected);
             const { value, version } = yield* engine.store.get(key, { isVersioned: true });
-            return yield* value !== undefined && same(yield* decode(value), expected) ? Effect.asVoid(engine.store.delete(key, { ifVersion: version })) : Effect.void;
+            const current = value === undefined ? undefined : yield* decode(value);
+            const matches = current !== undefined && ('pid' in current || 'pid' in expected ? same(current, expected) : sameLaunch(current, expected));
+            return yield* matches ? Effect.asVoid(engine.store.delete(key, { ifVersion: version })) : Effect.void;
         });
 
         // --- [PUBLICATION]
@@ -77,7 +79,7 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
         };
         const recover = Effect.fnUntraced(function* (pending: typeof Starting.Type) {
             const { cleanup, folder } = pending;
-            const absent = cleanup === undefined ? !(yield* provide(DetachedProcess.pending(folder))) : yield* provide(DetachedProcess.cancel(folder));
+            const absent = cleanup === undefined ? !(yield* provide(DetachedProcess.pending(pending))) : yield* provide(DetachedProcess.cancel(pending));
             return yield* absent
                 ? Effect.andThen(forget(pending), Effect.succeedNone)
                 : provide(DetachedProcess.read(folder)).pipe(
@@ -91,15 +93,15 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
 
         // --- [CLEANUP]
 
-        const finish = Effect.fnUntraced(function* (record: typeof Stored.Type, request: typeof Cleanup.Type = STOP, run?: typeof engine.process.run, matches: typeof same = 'pid' in record ? same : sameLaunch) {
+        const finish = Effect.fnUntraced(function* (record: typeof Stored.Type, request: typeof Cleanup.Type = STOP, run?: typeof engine.process.run) {
+            const matches = 'pid' in record ? same : sameLaunch;
             const mark = Option.flatMap((current: typeof Stored.Type) => {
                 const cleanup = current.cleanup ?? request;
                 const next = 'pid' in current ? Child.make({ ...current, cleanup }) : Cleanup.match(cleanup, { Stop: (stop) => Starting.make({ ...current, cleanup: stop }), Release: Function.constUndefined });
                 return matches(record, current) && current.cleanup?._tag !== 'Release' ? Option.fromUndefinedOr(next) : Option.none();
             });
             const held = yield* record.cleanup === undefined ? update(keyOf(record), mark) : Effect.succeed(record);
-            const dispose = (process: Child) =>
-                provide(Cleanup.match(held.cleanup ?? request, { Stop: (options) => (run === undefined ? process.stop(options) : process.stop({ ...options, run })), Release: () => (run === undefined ? process.release() : process.release({ run })) })).pipe(Effect.andThen(forget(process)));
+            const dispose = (process: Child) => provide(Cleanup.match(held.cleanup ?? request, { Stop: (options) => process.stop(options, run), Release: () => process.release(run) })).pipe(Effect.andThen(forget(process)));
             return yield* Effect.tap(resolve(held), Option.match({ onNone: () => Effect.void, onSome: dispose }));
         });
         const end = (session: string, matches: (key: string) => boolean, run?: typeof engine.process.run) =>
@@ -127,33 +129,33 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
             loadId,
             list: Effect.flatMap(sessionKey(), (prefix) => each(prefix, visible)),
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
-                const [session, data, id, owner] = yield* Effect.all([engine.session.id(), Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), parent]);
-                const folder = path.join(data, DIRECTORY, id);
-                const pending = Starting.make({ key, name, session, owner, loadId, folder });
+                const [session, data, owner] = yield* Effect.all([engine.session.id(), Config.String('CLAUDE_PLUGIN_DATA'), parent]);
+                const reserve = Effect.map(provide(DetachedProcess.reserve(path.join(data, DIRECTORY))), ({ folder }) => Starting.make({ key, name, session, owner, loadId, folder }));
                 const closed = Effect.map(Ref.get(ending), Option.contains(session));
                 const open = Effect.flatMap(closed, (ended) => (ended ? Effect.interrupt : Effect.void));
-                const launch = Effect.gen(function* () {
+                const launch = Effect.fnUntraced(function* (pending: typeof Starting.Type) {
                     yield* write(pending, Option.isNone);
                     yield* open;
-                    const process = yield* Effect.uninterruptible(provide(DetachedProcess.start(command, { reserved: folder })));
+                    const process = yield* provide(DetachedProcess.start(command, pending));
                     yield* open;
                     return yield* Effect.tap(promote(pending, process), open);
                 });
-                const abandon = Effect.fnUntraced(function* (interrupted: boolean) {
-                    const cancelled = yield* provide(DetachedProcess.cancel(folder));
-                    yield* cancelled ? forget(pending) : Effect.void;
+                const abandon = Effect.fnUntraced(function* (pending: typeof Starting.Type, interrupted: boolean) {
+                    const cancelled = yield* provide(DetachedProcess.cancel(pending));
                     const ended = yield* closed;
-                    yield* ended || (!cancelled && !interrupted) ? finish(pending, STOP, engine.process.run, ended ? sameLaunch : same).pipe(Effect.catchReason('ModError', 'Conflict', () => Effect.void)) : Effect.void;
+                    const resume = visit((current) => (sameLaunch(pending, current) && (ended || current.cleanup !== undefined || (!interrupted && !('pid' in current))) ? finish(current, STOP, engine.process.run) : Effect.succeedNone));
+                    yield* cancelled
+                        ? forget(pending)
+                        : resume(keyOf(pending)).pipe(
+                              Effect.asVoid,
+                              Effect.catchReason('ModError', 'Conflict', () => Effect.void),
+                          );
                 });
-                return yield* Effect.acquireUseRelease(
-                    provide(DetachedProcess.reserve(folder)),
-                    () => launch,
-                    (_, exit) => (Exit.isFailure(exit) ? abandon(Exit.hasInterrupts(exit)) : Effect.void),
-                );
+                return yield* Effect.acquireUseRelease(reserve, launch, (pending, exit) => (Exit.isFailure(exit) ? abandon(pending, Exit.hasInterrupts(exit)) : Effect.void));
             }),
             find: (key: string) => Effect.flatMap(sessionKey(key), visible),
             claim: (child: Child) => Effect.flatMap(parent, (owner) => write(Child.make({ ...child, owner, loadId }), owns(child))),
-            wait: (child: Child) => provide(child.wait()),
+            wait: (child: Child, quiet?: Duration.Duration) => provide(child.wait(quiet)),
             kill: (child: Child, signal: ChildProcess.Signal) =>
                 get(keyOf(child)).pipe(
                     Effect.filterOrFail(owns(child), () => conflict(keyOf(child))),

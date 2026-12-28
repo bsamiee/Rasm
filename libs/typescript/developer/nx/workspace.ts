@@ -146,11 +146,11 @@ const NxWorkspace = {
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     availableCpus,
-    parallel: (): number =>
+    parallel: (capacity = availableCpus): number =>
         Option.fromUndefinedOr(process.env['NX_PARALLEL']).pipe(
             Option.flatMap((raw) => Option.fromNullishOr(PERCENT.exec(raw.trim())?.groups?.['value'])),
-            Option.map((value) => Number.max(1, Math.floor((availableCpus() * globalThis.Number(value)) / 100))),
-            Option.getOrElse(() => readParallelFromArgsAndEnv({}) ?? availableCpus()),
+            Option.map((value) => Number.max(1, Math.floor((capacity() * globalThis.Number(value)) / 100))),
+            Option.getOrElse(() => readParallelFromArgsAndEnv({}) ?? capacity()),
         ),
     projectSelector: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),

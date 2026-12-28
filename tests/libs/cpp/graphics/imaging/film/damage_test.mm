@@ -13,8 +13,8 @@ extern "C" {
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
-#include "graphics/imaging/film/presets.h"
 #include "graphics/imaging/film/stocks.h"
+#include "graphics/imaging/presets.h"
 }
 
 namespace imaging {

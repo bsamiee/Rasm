@@ -12,7 +12,7 @@
 #include "graphics/shading/random/hash.h"
 #include "paints.h"
 #include "paths.h"
-#include "strokes.h"
+#include "strokes.hpp"
 
 namespace {
 
@@ -488,13 +488,14 @@ struct Clip_cover {
         const auto filled = [&] {
             const vector_contour contour = rows.contour_of(piece.curve);
             const Cubic_curve curve = cubic_curve(curves[piece.curve]);
-            fill_outline(curve, outline.projection, outline.region, flatness, sink);
-            piece.curve + 1U == contour.first_curve + contour.curve_count ? emit_line(outline.projection.point(curve.end), outline.projection.point(float2(curves[contour.first_curve].start)), sink)
-                                                                          : void();
+            const Outline_tracer tracer{outline.projection, flatness, sink};
+            tracer.fill(curve, outline.region);
+            piece.curve + 1U == contour.first_curve + contour.curve_count ? tracer.side(curve.end, float2(curves[contour.first_curve].start)) : void();
         };
         const auto stroked = [&] {
             const device vector_width* const widths = rows.drawing.rows<vector_width>(rows.drawing.header().widths);
-            stroke_outline(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, shape.seed, outline.projection, outline.region, flatness, sink);
+            const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, outline.projection);
+            Outline_tracer{held.frame.shown(), flatness, sink}.stroke(held, shape.seed, outline.region);
         };
         item.stroke != vector_none ? stroked() : filled();
     };
@@ -532,7 +533,8 @@ struct Clip_cover {
         const auto stroked = [&] {
             const device vector_width* const widths = rows.drawing.rows<vector_width>(rows.drawing.header().widths);
             const float flatness = metal::max(window.flatness, 1.0F / float(vector_pixel_steps));
-            stroke_middle(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, flatness, sink);
+            const Placed_stroke held = Placed_stroke::of(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, true);
+            Outline_tracer{held.frame.shown(), flatness, sink}.middle(held);
         };
         seen&& item.stroke != vector_none ? stroked() : void();
     };
@@ -639,7 +641,7 @@ struct Clip_cover {
     const uint low = metal::max(shape.tiles.first.x, base) - base;
     const uint high = metal::min(shape.tiles.first.x + shape.tiles.extent.x, base + vector_strip_tiles) - base;
     const auto partitioned = [](const uint segments) { return uint(segments > vector_dense_segments); };
-    const auto dense = [](const uint segments) { return uint(segments > vector_tile_segments && segments <= vector_dense_segments); };
+    const auto dense = [](const uint segments) { return uint(segments > vector_pixel_segments && segments <= vector_dense_segments); };
     const Counts counts = fold(Steps<vector_strip_tiles>(count), Counts{}, [&](const uint tile, const Counts sum) {
         const uint segments = tiles[strip.first_tile + tile].count;
         return Counts{metal::addsat(sum.segments, segments), metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments), sum.words + area_words(segments)};
@@ -655,7 +657,7 @@ struct Clip_cover {
         const uint row = strip.first_tile + tile;
         const uint column = metal::ctz(at.left);
         const vector_tile own = tiles[row];
-        const bool listed = own.count > vector_tile_segments;
+        const bool listed = own.count > vector_pixel_segments;
         const bool late = own.count > vector_dense_segments;
         const uint place = late ? window.room.crowded - 1U - at.partitioned : at.dense;
         tiles[row] = {at.winding, at.slot + own.count, own.count, listed ? at.words : uint(vector_none)};
@@ -718,28 +720,24 @@ struct Clip_cover {
     const vector_tile held = tiles[own.tile];
     const vector_fill_rule rule = Drawing_block{drawing}.items()[placed[own.placed].item].fill_rule;
     device uint* const destination = areas + Tile_outlines::stored(held, pixel);
-    const auto regular = [&] { *destination = as_type<uint>(outlines.exact_area<vector_dense_window>(held, rule, pixel)); };
-    const auto sampled = [&] {
-        const uint first = request.chunk * vector_dense_segments;
-        const auto computed = [&] {
-            const bool last = held.count - first <= vector_dense_segments;
-            const Pixel_winding before = first == 0U ? Pixel_winding::initial(held.backdrop) : Pixel_winding::read(destination);
-            const Pixel_winding sum = outlines.winding<vector_dense_segments>(held, float2(pixel), before, first);
-            const int least = int(metal::floor(sum.mean));
-            const size_t texel = size_t(position.y) * vector_tile_pixels + position.x;
-            const uint2 samples = fold(Steps<vector_sample_rows>(), uint2(0U), [&](const uint row, const uint2 prior) {
-                device int* const changes = partitioned ? checkpoints + (texel * vector_sample_rows + row) * vector_sample_columns : checkpoints;
-                const uint2 seen = outlines.sample_chunk(held, rule, float2(pixel), row, first, least, changes);
-                last ? void(destination[row + 1U] = seen.x) : void();
-                return prior + uint2(metal::popcount(seen.x), seen.y);
-            });
-            const bool exact = rule == vector_fill_rule_nonoverlapping || sum.divided_once() || samples.y == 0U;
-            const float area = exact ? sum.area(rule) : float(samples.x) / float(vector_sample_rows * vector_sample_columns);
-            last ? void(*destination = as_type<uint>(area)) : sum.write(destination);
-        };
-        first < held.count ? computed() : void();
+    const uint first = request.chunk * vector_dense_segments;
+    const auto computed = [&] {
+        const bool last = held.count - first <= vector_dense_segments;
+        const Pixel_winding before = first == 0U ? Pixel_winding::initial(held.backdrop) : Pixel_winding::read(destination);
+        const Pixel_winding sum = outlines.winding<vector_dense_segments>(held, float2(pixel), before, first);
+        const int least = int(metal::floor(sum.mean));
+        const size_t texel = size_t(position.y) * vector_tile_pixels + position.x;
+        const uint2 samples = fold(Steps<vector_sample_rows>(), uint2(0U), [&](const uint row, const uint2 prior) {
+            device int* const changes = partitioned ? checkpoints + (texel * vector_sample_rows + row) * vector_sample_columns : checkpoints;
+            const uint2 seen = outlines.sample_chunk(held, rule, float2(pixel), row, first, least, changes);
+            last ? void(destination[row + 1U] = seen.x) : void();
+            return prior + uint2(metal::popcount(seen.x), seen.y);
+        });
+        const bool exact = rule == vector_fill_rule_nonoverlapping || sum.divided_once() || samples.y == 0U;
+        const float area = exact ? sum.area(rule) : float(samples.x) / float(vector_sample_rows * vector_sample_columns);
+        last ? void(*destination = as_type<uint>(area)) : sum.write(destination);
     };
-    held.count > vector_dense_window ? sampled() : regular();
+    first < held.count ? computed() : void();
 }
 
 // --- [LISTS]
@@ -820,21 +818,13 @@ struct Clip_cover {
     const uint first = reserved(counter(totals.listed), most);
     const bool fits = first + most <= window.room.references;
 
+    const Tile_region region{levels, placed, strips, nullptr, block, {window, nullptr, nullptr, nullptr}, {}, tile};
     const auto clip_cover = [&](const uint level) {
-        struct Walk {
-            uint level;
-            Clip_cover held;
+        const Clip_cover open{level, 0U, level != vector_none ? levels[level].depth : 0U, true, true};
+        const auto passed = [](const Shape_tile clip, const uint, const Clip_cover held) {
+            return Clip_cover{held.level, held.passed + 1U, held.depth, held.shown && clip.met(), held.whole && clip.covered};
         };
-
-        const auto passed = [&](const uint, const Walk at) {
-            const device vector_level& own = levels[at.level];
-            const bool clipped = (own.flags & vector_level_flags_clipped) != 0;
-            const Shape_tile clip = clipped ? shape_tile(placed, strips, own.clip, tile) : Shape_tile{vector_none, true};
-            return Walk{own.parent, {level, at.held.passed + 1U, at.held.depth, at.held.shown && clip.met(), at.held.whole && clip.covered}};
-        };
-        return fold(Steps<vector_nesting_limit>(), Walk{level, {level, 0U, level != vector_none ? levels[level].depth : 0U, true, true}}, passed, [](const Walk at) {
-            return at.level != vector_none && at.held.shown;
-        }).held;
+        return region.over_levels(level, open, passed, [](const Clip_cover held) { return held.shown; });
     };
     const auto listed = [&](const uint index, const Listing before) {
         const uint shape = shapes[row.first + index];

@@ -13,20 +13,18 @@ namespace Rasm.Skia.Rendering;
 
 internal sealed record SubtreePictureKey(LayoutNode Root, float Headroom, SKMatrix Device);
 
-internal sealed record SceneAssets(
-    Seq<LayoutNode> Roots,
-    HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> Art,
-    Seq<(LayoutNode Layout, View.Image Image)> Images);
+internal sealed record SceneAssets(Seq<LayoutNode> Roots, HashMap<(LayoutNode Layout, Icon.Art Source), ArtKey> Art, Seq<(LayoutNode Layout, View.Image Image)> Images);
 
-internal sealed record PaintAssets(
-    HashMap<(LayoutNode Layout, Icon.Art Source), (ArtKey Key, LoadedArtwork Media)> Art,
-    HashMap<LayoutNode, Decoded> Encoded,
+internal sealed record PaintAssets(SceneAssets Scene, HashMap<ArtKey, LoadedArtwork> Art, HashMap<LayoutNode, DecodedKey> Requests, HashMap<DecodedKey, Decoded> Encoded,
     HashMap<ImageSource.Backed, SKImage> Backed) {
     internal Option<SKImage> Frame(ResourceLease resources, LayoutNode layout, View.Image image, NodaTime.Duration now)
         => image.Source switch {
             ImageSource.Still { Image: var still } => Some(still),
             ImageSource.Backed backed => Backed.Find(backed),
-            ImageSource.Encoded => Encoded.Find(layout).Bind(frames => frames.At(resources, now)),
+            ImageSource.Encoded => from key in Requests.Find(layout)
+                                   from frames in Encoded.Find(key)
+                                   from frame in frames.At(resources, now)
+                                   select frame,
         };
 }
 
@@ -53,11 +51,11 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [SCALE_INDEPENDENT_SLOTS]
 
-    internal ResourceCache<TextLayout, Outline.Traced> Letters { get; } = new(Release, pool);
+    internal ResourceCache<TextLayout, Outline> Letters { get; } = new(Release, pool);
     internal ResourceCache<OutlineKey, Outline> Outlines { get; } = new(Release, pool);
-    internal ResourceCache<(MarkKey Mark, bool Interior), Outline.Traced> Traces { get; } = new(Release, pool);
+    internal ResourceCache<(MarkKey Mark, bool Interior), Outline> Traces { get; } = new(Release, pool);
     internal ResourceCache<(Outline Shape, StrokeLine Line), SKPath> Dashes { get; } = new(Release, pool);
-    internal ResourceCache<MarkKey, Seq<(int Step, Outline.Traced Cells)>> Levels { get; } = new(
+    internal ResourceCache<MarkKey, Seq<(int Step, Outline Cells)>> Levels { get; } = new(
         static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool);
     private ResourceCache<(FontCollection Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
     private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool);
@@ -80,20 +78,13 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
     private ResourceCache<(FontCollection Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
-    private ResourceCache<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release, pool);
-    private ResourceCache<(float Alpha, Option<FillKey> Filter, Option<SKBlender> Blend), SKPaint> LayerPaints { get; } = new(Release, pool);
-    private ResourceCache<SKColorF, SKPaint> Tints { get; } = new(Release, pool);
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend, float Blur, Option<StrokeLine> Line), SKPaint> Solids { get; } = new(Release, pool);
     private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
-    internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
 
     // --- [LAYERS]
 
-    internal static bool Finite(SKRect rect)
-        => float.IsFinite(rect.Left) && float.IsFinite(rect.Top) && float.IsFinite(rect.Right) && float.IsFinite(rect.Bottom);
-
     internal void Enter(SKCanvas canvas, SKRect hint, SKPaint? paint, bool filtered) {
-        bool bounded = Finite(hint) && ImageRules.FinitePositive(hint.Size);
+        bool bounded = SpatialIndex.Finite(hint) && ImageRules.FinitePositive(hint.Size);
         if (Precision is SKCanvasSaveLayerRecFlags.None) {
             _ = bounded ? canvas.SaveLayer(hint, paint) : canvas.SaveLayer(paint);
             return;
@@ -101,7 +92,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
         if (bounded && !filtered && canvas.TotalMatrix is { Persp0: 0f, Persp1: 0f, Persp2: 1f } device) {
             SKRect mapped = device.MapRect(hint);
-            if (Finite(mapped)) {
+            if (SpatialIndex.Finite(mapped)) {
                 SKMatrix44 matrix = canvas.TotalMatrix44;
                 canvas.ResetMatrix();
                 canvas.ClipRect(SKRect.Inflate(mapped, 1f, 1f));
@@ -114,41 +105,26 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         GC.KeepAlive(paint);
     }
 
-    internal void Group(ResourceLease resources, SKCanvas canvas, SKRect hint, float alpha = 1f, Option<(FillKey Key, SKImageFilter Filter)> filter = default,
-        Option<SKBlender> blend = default, bool isolate = false) {
-        Option<SKPaint> paint = alpha < 1f || filter.IsSome || blend.IsSome
-            ? Some(LayerPaints.GetOrAdd(resources, (alpha, filter.Map(static held => held.Key), blend), () => SkiaColors.Tagged(
-                new SKPaint { ImageFilter = filter.Map(static held => held.Filter).ValueUnsafe(), Blender = blend.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha))))
-            : None;
-        if (isolate || paint.IsSome)
-            Enter(canvas, hint, paint.ValueUnsafe(), filter.IsSome);
+    internal void Group(SKCanvas canvas, SKRect hint, float alpha = 1f, Option<SKImageFilter> filter = default, Option<SKBlender> blend = default, bool isolate = false) {
+        using SKPaint? paint = alpha < 1f || filter.IsSome || blend.IsSome
+            ? SkiaColors.Tagged(new SKPaint { ImageFilter = filter.ValueUnsafe(), Blender = blend.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha)) : null;
+        if (isolate || paint is not null)
+            Enter(canvas, hint, paint, filter.IsSome);
     }
 
     internal Option<SKPaint> Cast(ResourceLease resources, Seq<(Shadow Shadow, SKColorF Color)> stack)
-        => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd(resources, stack, () => {
-            (Seq<(Shadow Shadow, SKColorF Color)> inside, Seq<(Shadow Shadow, SKColorF Color)> outside) = stack.Partition(static held => held.Shadow.Inside);
-            Seq<SKImageFilter> graph = outside.Map(held => held.Shadow.Filtered(held.Color)).Strict().Add(s_source)
-                + inside.Map(held => held.Shadow.Filtered(held.Color)).Strict();
+        => stack.Head.Map(_ => Casts.GetOrAdd(resources, stack, () => {
+            Seq<(bool Inside, SKImageFilter Filter)> cast = stack.Map(static held => (held.Shadow.Inside, held.Shadow.Filtered(held.Color))).Strict();
             try {
-                using SKImageFilter merged = SKImageFilter.CreateMerge([.. graph]);
+                using SKImageFilter merged = SKImageFilter.CreateMerge([.. cast.Filter(static held => !held.Inside).Map(static held => held.Filter), s_source,
+                    .. cast.Filter(static held => held.Inside).Map(static held => held.Filter)]);
                 return new SKPaint { ImageFilter = merged };
             } finally {
-                Disposables.DisposeAll(graph.Filter(static filter => !ReferenceEquals(filter, s_source)).Map<Action>(static filter => filter.Dispose));
+                Disposables.DisposeAll(cast.Map<Action>(static held => held.Filter.Dispose));
             }
         }));
 
     // --- [PAINTS]
-
-    internal SKPaint FadeMask(ResourceLease resources, (SKPoint From, SKPoint To, float Start, float End) fade)
-        => Fades.GetOrAdd(resources, fade, () => SKShader.CreateLinearGradient(
-            fade.From, fade.To,
-            [fade.Start > 0f ? SKColors.Transparent : SKColors.Black, SKColors.Black, SKColors.Black, fade.End > 0f ? SKColors.Transparent : SKColors.Black],
-            [0f, fade.Start, 1f - fade.End, 1f], SKShaderTileMode.Clamp).Using(static shader => new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn }));
-
-    internal Option<SKPaint> Tint(ResourceLease resources, Icon.Art source, Func<Option<SKColorF>> color)
-        => source.Tinted
-            ? color().Map(tint => Tints.GetOrAdd(resources, tint, () => tint.Tinting().Using(static filter => new SKPaint { ColorFilter = filter })))
-            : None;
 
     internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend = default, float blur = 0f, Option<StrokeLine> line = default)
         => Solids.GetOrAdd(resources, (color, blend, blur, line), () => {
@@ -163,8 +139,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
             (TextLayout set, Inking ink) = Composed(written);
             return (set, ink, selection.Text.Length is 0 && written.Placeholder.IsSome ? Composed(written with { Placeholder = None }).Laid : set);
 
-            (TextLayout Laid, Inking Inking) Composed(View.Text text)
-                => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
+            (TextLayout Laid, Inking Inking) Composed(View.Text text) => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
         });
 
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
@@ -211,27 +186,21 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         return surface?.Snapshot();
     }
 
-    internal static float Tier(float density)
-        => density is > 0f and < float.PositiveInfinity ? MathF.ScaleB(1f, MathF.ILogB(density * (1f - Slack)) + 1) : 0f;
+    internal static float Tier(float density) => density is > 0f and < float.PositiveInfinity ? MathF.ScaleB(1f, MathF.ILogB(density * (1f - Slack)) + 1) : 0f;
 
     internal static (float Minimum, float Maximum) Scales(SKMatrix map, SKRect rect) {
         if (map is { Persp0: 0f, Persp1: 0f, Persp2: 1f })
             return ScaleOf(map.ScaleX, map.SkewY, map.SkewX, map.ScaleY);
 
-        ReadOnlySpan<SKPoint> samples = [rect.Location, new(rect.Right, rect.Top), new(rect.Left, rect.Bottom), new(rect.Right, rect.Bottom), new(rect.MidX, rect.MidY)];
-        (double near, double far) = (double.PositiveInfinity, double.NegativeInfinity);
-        (float minimum, float maximum) = (float.PositiveInfinity, 0f);
-        foreach (SKPoint at in samples) {
-            double w = (double)map.Persp0 * at.X + (double)map.Persp1 * at.Y + map.Persp2;
-            double x = ((double)map.ScaleX * at.X + (double)map.SkewX * at.Y + map.TransX) / w;
-            double y = ((double)map.SkewY * at.X + (double)map.ScaleY * at.Y + map.TransY) / w;
-            (float low, float high) = ScaleOf((map.ScaleX - x * map.Persp0) / w, (map.SkewY - y * map.Persp0) / w,
-                (map.SkewX - x * map.Persp1) / w, (map.ScaleY - y * map.Persp1) / w);
-            (near, far) = (double.Min(near, w), double.Max(far, w));
-            (minimum, maximum) = (float.Min(minimum, low), float.Max(maximum, high));
-        }
-
-        return near <= 0d && far >= 0d ? (0f, float.MaxValue) : (minimum, maximum);
+        Seq<(double W, (float Minimum, float Maximum) Scale)> samples = Seq(rect.Location, new SKPoint(rect.Right, rect.Top), new SKPoint(rect.Left, rect.Bottom),
+            new SKPoint(rect.Right, rect.Bottom), new SKPoint(rect.MidX, rect.MidY)).Map(at => {
+                double w = (double)map.Persp0 * at.X + (double)map.Persp1 * at.Y + map.Persp2;
+                double x = ((double)map.ScaleX * at.X + (double)map.SkewX * at.Y + map.TransX) / w;
+                double y = ((double)map.SkewY * at.X + (double)map.ScaleY * at.Y + map.TransY) / w;
+                return (w, ScaleOf((map.ScaleX - x * map.Persp0) / w, (map.SkewY - y * map.Persp0) / w, (map.SkewX - x * map.Persp1) / w, (map.ScaleY - y * map.Persp1) / w));
+            }).Strict();
+        return samples.ForAll(static held => held.W > 0d) || samples.ForAll(static held => held.W < 0d)
+            ? (samples.Map(static held => held.Scale.Minimum).Min(float.PositiveInfinity), samples.Map(static held => held.Scale.Maximum).Max(0f)) : (0f, float.MaxValue);
 
         static (float Minimum, float Maximum) ScaleOf(double xx, double xy, double yx, double yy) {
             double largest = (double.Hypot(xx + yy, xy - yx) + double.Hypot(xx - yy, xy + yx)) * 0.5d;
@@ -272,7 +241,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     // --- [RETENTION]
 
     internal async Task PrefetchAsync(Painting painting, float scale, Action? invalidate, CancellationToken cancellation) {
-        using ResourceLease lease = painting.Retain();
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _stopping);
         SKMatrix scaled = SKMatrix.CreateScale(scale, scale);
         await Parallel.ForEachAsync(
@@ -311,14 +279,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
                     .Traverse(source => Pictures.GetOrAdd(resources, source, static backed => backed.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, backed.Info)),
                         lease => lease.Open(_device).Bind(image => Detached ? image.Using(CopyRaster) : image)).Map(image => (source, image))).As(),
                 PinStillImages(resources, scene.Images))
-            .Apply((arts, decoded, opened, _) => {
-                HashMap<ArtKey, LoadedArtwork> loaded = toHashMap(arts);
-                HashMap<DecodedKey, Decoded> frames = toHashMap(decoded);
-                return new PaintAssets(
-                    toHashMap(scene.Art.AsIterable().ToSeq().Choose(pair => loaded.Find(pair.Value).Map(art => (pair.Key, (pair.Value, art))))),
-                    toHashMap(requests.AsIterable().ToSeq().Choose(pair => frames.Find(pair.Value).Map(image => (pair.Key, image)))),
-                    toHashMap(opened));
-            }).As();
+            .Apply((arts, decoded, opened, _) => new PaintAssets(scene, toHashMap(arts), requests, toHashMap(decoded), toHashMap(opened))).As();
     }
 
     private static Option<DecodedKey> Requested(Painting painting, LayoutNode layout, View.Image image, SKMatrix device) {
@@ -344,11 +305,8 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static Fin<Unit> PinStillImages(ResourceLease resources, Seq<(LayoutNode Layout, View.Image Image)> images)
-        => images.Choose(static held => held.Image.Source is ImageSource.Still still ? Some(still) : None).Distinct().FoldM(unit, (_, still) => still.Retain()
-            .ToFin(Fault.Of(SkiaReason.Unreadable, still.Info)).Map(held => {
-                resources.Pin(held);
-                return unit;
-            })).As();
+        => images.Choose(static held => held.Image.Source is ImageSource.Still still ? Some(still) : None).Distinct()
+            .Traverse(still => still.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, still.Info)).Map(held => fun(() => resources.Pin(held))())).As().Map(static _ => unit);
 
     private static SceneAssets Scene(Seq<LayoutNode> roots) {
         Seq<LayoutNode> drawn = roots.Bind(static root => root.Preorder).Strict();

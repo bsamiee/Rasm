@@ -43,19 +43,20 @@ constexpr auto narrowest_variance = 3.1;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Weighing {
-    float steadiness;
-    float highlights;
-};
-
 struct Pictures {
     Resource scene;
     Resource share;
     Resource layer;
     scheduling_resource between;
     scheduling_resource finished;
-    imaging_blur_pass pass;
-    Weighing weighing;
+    Blur_pass pass;
+
+    auto before() const -> Blur_pass {
+        auto unweighed = pass;
+        unweighed.steadiness = 0.0F;
+        unweighed.highlights = 0.0F;
+        return unweighed;
+    }
 };
 
 struct Moving {
@@ -65,7 +66,7 @@ struct Moving {
 };
 
 struct Ending {
-    imaging_blur_pass pass;
+    Blur_pass pass;
     scheduling_resource output;
     Resource layer;
 };
@@ -76,42 +77,31 @@ struct Ending {
 
 auto repeats(imaging_blur_edge edge) -> bool { return edge == imaging_blur_edge_periodic || edge == imaging_blur_edge_mirror; }
 
-auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_frame& frame, imaging_blur_edge edge, Weighing weighing) -> Pictures {
+auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_frame& frame, imaging_blur_edge edge, float steadiness, float highlights) -> Pictures {
     const auto any = plan.picture(scheduling_format_any);
     const auto between = plan.picture(frame.exact != 0U ? scheduling_format_rgba32_float : scheduling_format_rgba16_float);
     const auto scene = plan.supplied(imaging_blur_role_scene, any);
-    const imaging_blur_pass pass{
+    const Blur_pass pass{
         .extent = {frame.pixel * static_cast<float>(request.width), frame.pixel * static_cast<float>(request.height)},
         .reads = std::clamp<std::uint32_t>(frame.reads, 1U, imaging_blur_most_reads),
         .edge = edge,
-        .steadiness = 0.0F,
-        .highlights = 0.0F,
+        .steadiness = steadiness,
+        .highlights = highlights,
         .primaries = frame.primaries,
         .reserved = 0U
     };
-    const auto weighed = [&] {
-        auto entering = pass;
-        entering.steadiness = weighing.steadiness;
-        entering.highlights = weighing.highlights;
-        return plan.run({.function = "imaging_blur_source"}, between, {.resources = {scene}, .records = {Record{entering}}, .reach = {Reach{}}});
-    };
+    const auto weighed = [&] { return plan.run({.function = "imaging_blur_source"}, between, {.resources = {scene}, .records = {Record{pass}}, .reach = {Reach{}}}); };
     return {
-        .scene = weighing.steadiness > 0.0F || weighing.highlights > 0.0F ? weighed() : scene,
+        .scene = steadiness > 0.0F || highlights > 0.0F ? weighed() : scene,
         .share = plan.supplied(imaging_blur_role_share, any),
         .layer = edge == imaging_blur_edge_layer ? scene : Resource::none,
         .between = between,
         .finished = as_role(imaging_blur_role_picture, any),
-        .pass = pass,
-        .weighing = weighing
+        .pass = pass
     };
 }
 
-auto last(const Pictures& held) -> Ending {
-    auto pass = held.pass;
-    pass.steadiness = held.weighing.steadiness;
-    pass.highlights = held.weighing.highlights;
-    return {.pass = pass, .output = held.finished, .layer = held.layer};
-}
+auto last(const Pictures& held) -> Ending { return {.pass = held.pass, .output = held.finished, .layer = held.layer}; }
 
 auto carried(const imaging_blur_frame& frame, float softness, scheduling::Control_name control, double reach) -> std::expected<void, scheduling_refusal> {
     return every(within("frame.pixel", frame.pixel, least_normal, greatest_finite), within("blur.softness", softness, least_normal, greatest_finite)).and_then([&] {
@@ -143,7 +133,7 @@ auto along(Plan& plan, const Pictures& held, const imaging_path_blur& path, cons
         tent.shutter = {.seconds = path.shutter.seconds, .opening = 1.0F, .closing = 1.0F, .phase = 0.0F, .readout = {}};
         tent.softness = 16.0F;
         tent.dispersion = 0.0F;
-        auto pass = held.pass;
+        auto pass = held.before();
         pass.reads = imaging_blur_most_reads;
         const auto gap = static_cast<float>(wider) / length;
         const auto across = 2.0F * static_cast<float>(tents);
@@ -165,7 +155,8 @@ auto along(Plan& plan, const Pictures& held, const imaging_path_blur& path, cons
 auto in_lines(Plan& plan, const Pictures& held, const imaging_blur& blur, float pixel) -> void {
     const bool crossed = imaging_blur_lines(blur) > 1U;
     const auto line = [&](std::uint32_t index, Resource picture, const Ending& ending) { return along(plan, held, imaging_blur_line(blur, index), {}, picture, ending, pixel); };
-    line(crossed ? 1U : 0U, crossed ? line(0U, held.scene, {.pass = held.pass, .output = held.between, .layer = Resource::none}) : held.scene, last(held));
+    const auto first = crossed ? line(0U, held.scene, {.pass = held.before(), .output = held.between, .layer = Resource::none}) : held.scene;
+    plan.deliver(imaging_blur_role_picture, line(crossed ? 1U : 0U, first, last(held)));
 }
 
 // --- [AREAS]
@@ -223,7 +214,7 @@ auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pi
     const auto reduced = [&] {
         const auto levels = std::views::indices(most_levels(held.between)) | std::views::drop(1U);
         const auto level = std::ranges::find_if(levels, affords);
-        auto pass = held.pass;
+        auto pass = held.before();
         pass.reads = imaging_blur_most_reads;
         const auto output = level_of(held.between, level != levels.end() ? *level : most_levels(held.between) - 1U);
         const auto smaller = gathered(Resource::none, {.pass = pass, .output = output, .layer = Resource::none});
@@ -233,7 +224,7 @@ auto opened(Plan& plan, const Pictures& held, const imaging_blur& blur, float pi
         const auto down = widened_texels * double{pass.extent.y} / output.extent[1];
         softened(plan, smaller, 0.0F, Resource::none, widened, spread_of(across, down, 0.0), std::min(across, down) / widened_texels);
     };
-    const auto whole = [&] { gathered(held.share, last(held)); };
+    const auto whole = [&] { plan.deliver(imaging_blur_role_picture, gathered(held.share, last(held))); };
     held.share != Resource::none || affords(0U) ? whole() : reduced();
 }
 
@@ -246,7 +237,7 @@ auto planned(const imaging_blur_work& work, const scheduling_request& request) -
     const auto narrow = std::abs(double{blur.radius.y});
     return carried(frame, blur.softness, "blur.radius", std::hypot(wide, narrow)).transform([&] {
         const bool even = blur.opening == imaging_blur_opening_even;
-        const auto held = pictures(plan, request, frame, blur.edge, {.steadiness = blur.steadiness, .highlights = even ? 0.0F : blur.highlights});
+        const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, even ? 0.0F : blur.highlights);
         const auto share = deviation(blur.softness);
         const auto longest = share * std::max(wide, narrow) / double{frame.pixel};
         const auto shortest = share * std::min(wide, narrow) / double{frame.pixel};
@@ -270,19 +261,17 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
     const auto diagonal = frame.pixel * std::hypot(static_cast<float>(request.width), static_cast<float>(request.height));
     const auto farthest = follows ? std::min(blur.reach, diagonal) : 0.0F;
     return carried(frame, blur.softness, "blur.travel", double{imaging_path_blur_length(blur, farthest)}).transform([&] {
-        const auto held = pictures(plan, request, frame, blur.edge, {.steadiness = blur.steadiness, .highlights = 0.0F});
+        const auto held = pictures(plan, request, frame, blur.edge, blur.steadiness, 0.0F);
         auto path = blur;
         path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;
         path.reach = farthest;
         const Moving moving{.picture = follows ? plan.supplied(imaging_blur_role_motion, held.finished) : Resource::none, .field = motion, .farthest = farthest};
-        along(plan, held, path, moving, held.scene, last(held), frame.pixel);
+        plan.deliver(imaging_blur_role_picture, along(plan, held, path, moving, held.scene, last(held), frame.pixel));
         return std::move(plan);
     });
 }
 
 }
-
-extern "C" auto imaging_blur_deviation(float softness) noexcept -> float { return static_cast<float>(deviation(softness)); }
 
 extern "C" auto imaging_blur_plan(const imaging_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);

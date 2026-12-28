@@ -185,23 +185,17 @@ static_assert(__builtin_offsetof(effect_level, lengths) == 44U && __builtin_offs
 
 // --- [LEGIBILITY]
 
-static inline float effect_scrim_luminance(const packed_float3 light) { return rec709_gamut.to_xyz.c0.y * light.x + rec709_gamut.to_xyz.c1.y * light.y + rec709_gamut.to_xyz.c2.y * light.z; }
-
-static inline float effect_scrim_encoded(const float light) { return light <= 0.0031308F ? 12.92F * light : 1.055F * __builtin_powf(light, 1.0F / 2.4F) - 0.055F; }
-
-static inline float effect_scrim_decoded(const float level) { return level <= 0.04045F ? level / 12.92F : __builtin_powf((level + 0.055F) / 1.055F, 2.4F); }
-
 MEANING("Luminance to hold the content under for light text that is partly clear, from the last such luminance found") static inline float effect_scrim_under(
     const float ink, const float opacity, const float ratio, const float behind) {
     const float flare = 0.05F;
-    const float blended = effect_scrim_decoded(opacity * effect_scrim_encoded(ink) + (1.0F - opacity) * effect_scrim_encoded(behind));
+    const float blended = shading_srgb_decoded(opacity * shading_srgb_encoded(ink) + (1.0F - opacity) * shading_srgb_encoded(behind));
     return __builtin_fmaxf((blended + flare) / ratio - flare, 0.001F);
 }
 
 MEANING("Black or white, whichever stands farther from text of this color") static inline packed_float3 effect_scrim_pole(const simd_float4 text) {
     const float flare = 0.05F;
     const packed_float3 color = {text.x, text.y, text.z};
-    const float lit = effect_scrim_luminance(color) + flare;
+    const float lit = shading_luminance(color) + flare;
     const float pole = lit * lit >= flare * (1.0F + flare) ? 0.0F : 1.0F;
     const packed_float3 found = {pole, pole, pole};
     return found;
@@ -215,8 +209,8 @@ effect_scrim_legible(const effect_scrim style, const simd_float4 text, const flo
     const float palest_bound = 0.999F;
     const float wanted = __builtin_fmaxf(ratio, 1.0F);
     const packed_float3 color = {text.x, text.y, text.z};
-    const float ink = __builtin_fmaxf(effect_scrim_luminance(color), 0.0F);
-    const float drawn = effect_scrim_luminance(style.tint);
+    const float ink = __builtin_fmaxf(shading_luminance(color), 0.0F);
+    const float drawn = shading_luminance(style.tint);
     const float first = effect_scrim_under(ink, text.w, wanted, effect_scrim_under(ink, text.w, wanted, 0.0F));
     const float under = effect_scrim_under(ink, text.w, wanted, effect_scrim_under(ink, text.w, wanted, first));
     const float seen = 1.0F - wanted * (1.0F - text.w);

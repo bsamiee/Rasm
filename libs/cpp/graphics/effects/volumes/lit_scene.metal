@@ -15,17 +15,16 @@
 
 namespace {
 
-template <typename Body, typename Drawn, typename Cells>
 struct Volume_lighting {
-    Body volumes;
+    Volumes volumes;
     constant Volume_frame& frame;
     constant metal_light* lamps;
     constant effect_volume_shade* shades;
     const device light_mask* masks;
     const device Volume_emitter* emitters;
-    const thread Drawn& drawn_depths;
-    const thread Cells& flames;
-    const thread Cells& depths;
+    const thread metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades>& drawn_depths;
+    const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& flames;
+    const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& depths;
     metal::texture2d<float, metal::access::read> surfaces;
     uint2 position;
     Ray sight;
@@ -154,11 +153,6 @@ struct Volume_lighting {
     }
 };
 
-template <typename Body, typename Drawn, typename Cells, typename... Rest>
-Volume_lighting(
-    Body, constant Volume_frame&, constant metal_light*, constant effect_volume_shade*, const device light_mask*, const device Volume_emitter*, const thread Drawn&, const thread Cells&, Rest...)
-    -> Volume_lighting<Body, Drawn, Cells>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Through>
@@ -276,19 +270,19 @@ template <typename Through>
     metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(2)]],
     const device Volume_matter* matter [[buffer(0)]],
     constant Volume_frame& frame [[buffer(1)]],
-    constant Volume_cells& part [[buffer(2)]]) {
+    constant uint& volume [[buffer(2)]]) {
     constexpr uint across = 3U;
     const uint3 cell = grid_index();
     const float3 cells = float3(volume_extent(output));
-    const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
-    const device Volume_box& box = matter[part.volume].box;
+    const Volumes volumes{matter, volume + 1U, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
+    const device Volume_box& box = matter[volume].box;
     const float3 way = box.edge(2U) / cells.z;
     const float width = metal::length(way) / float(across);
     const float3 mean = fold(Steps<across * across * across>(), float3(0.0F), [&](const uint tap, const float3 held) {
         const float3 place((float(tap % across) + 0.5F) / float(across), (float(tap / across % across) + 0.5F) / float(across), 0.0F);
         const Ray sight{box.point((float3(cell) + place) / cells), safe_normalize(way)};
         const float first = width * float(tap / (across * across));
-        return held + volumes.between(part.volume, sight, first, width, first + 0.5F * width).emission;
+        return held + volumes.between(volume, sight, first, width, first + 0.5F * width).emission;
     }) / float(across * across * across);
     output.write(float4(mean, 1.0F), cell);
 }
@@ -346,13 +340,13 @@ template <typename Through>
     const device Volume_matter* matter [[buffer(0)]],
     const device Volume_emitter* emitters [[buffer(1)]],
     constant Volume_frame& frame [[buffer(2)]],
-    constant Volume_cells& part [[buffer(3)]]) {
+    constant uint& volume [[buffer(3)]]) {
     constexpr uint fewest = 8U;
     constexpr float middle = 0.5F;
     constexpr float distant = 16.0F;
     const uint3 cell = grid_index();
     const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
-    const float3 point = matter[part.volume].box.middle(float3(cell), float3(part.cells[0], part.cells[1], part.cells[2]));
+    const float3 point = matter[volume].box.middle(float3(cell), float3(metal::max(volume_extent(flames), volume_extent(depths))));
     const auto depth = [&](const float3 toward) { return shading::channel_mean(volumes.depth(point, toward, INFINITY, frame.view.shadow_samples, frame.view.shadow_growth, middle)); };
     const float3 up(frame.view.up);
     const float3 sun(frame.sun);

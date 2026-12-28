@@ -24,17 +24,6 @@ extension metal_working_gamut {
     }
 }
 
-extension shading_color_encoding {
-    public var gamut: metal_working_gamut {
-        switch primaries {
-        case .rec709: rec709_gamut
-        case .display_p3: display_p3_gamut
-        case .rec2020: rec2020_gamut
-        case .acescg: acescg_gamut
-        }
-    }
-}
-
 // --- [GRADING] -------------------------------------------------------------------------
 
 extension Affine_parameters {
@@ -83,8 +72,6 @@ extension Photoreceptor_parameters {
 // --- [TRANSFERS] -----------------------------------------------------------------------
 
 extension Log_curve_parameters {
-    public static let acescct = Self(log2Slope: 1 / 17.52, logSideOffset: 9.72 / 17.52, below: 0.0078125)
-
     public init(log2Slope: Float, logSideOffset: Float, linearSideSlope: Float = 1, linearSideOffset: Float = 0, below knee: Float? = nil) {
         let slope = knee.map { (knee: Float) -> Float in
             let light: Float = linearSideSlope * knee + linearSideOffset
@@ -102,7 +89,6 @@ extension Dynamic_range_parameters { public static let standard = Self(white: 20
 extension shading_transfer {
     public static let linear = Self()
     public static let sRGB = power(2.4, offset: 0.055)
-    public static let acescct = logarithmic(.acescct)
 
     public static func power(_ exponent: Float, offset: Float = 0, below: shading_transfer_below = .mirrored) -> Self {
         var curve = Self()

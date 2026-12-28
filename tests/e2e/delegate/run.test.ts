@@ -71,12 +71,12 @@ it.layer(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: t
                 { GIT_DISCOVERY_ACROSS_FILESYSTEM: '1' },
             );
             yield* session.start(
-                { command: './answers --model=red out.json > log' },
-                { command: './breaks -m blue' },
+                { command: '> log ./answers --model=red out.json' },
+                { command: './breaks -m blue --model=red' },
                 { command: "./codex -c key=value exec --sandbox read-only -m gold 'look at it'" },
-                { command: './stalls', quiet: '2 seconds' },
+                { command: './stalls -- -m ignored', quiet: '2 seconds' },
                 { command: 'git commit -m fix' },
-                { command: './waits', timeout: '3 seconds' },
+                { command: './waits -mblue --model --verbose', timeout: '3 seconds' },
             );
 
             assert.deepStrictEqual(yield* session.reports(6), [

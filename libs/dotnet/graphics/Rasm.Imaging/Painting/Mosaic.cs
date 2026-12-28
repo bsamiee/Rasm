@@ -124,7 +124,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
         => regions switch {
             Picture.Generated { Field: VectorView { Reading: VectorReading.Shape, Drawing: var drawing } }
                 => drawing.Shapes().Map(static (shape, index) => shape.Number.IfNone((uint)index + 1u)).Max(0u),
-            Picture.Image { Source: ImageSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
+            Picture.Image { Source: PixelSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, UInt32Samples: var samples } } }
                 => samples.Map(static held => Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))))
                     .ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples))),
             _ => Fault.Of(ImagingReason.Unsupported, regions.Content),
@@ -133,7 +133,7 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
 
 public sealed partial record GlyphPage : IEffect<GlyphPage> {
     public static Seq<EffectLook<GlyphPage>> Looks => [
-        .. Presets.Map(static preset => new EffectLook<GlyphPage>(preset.Key, preset.Value) { Caption = preset.Title }),
+        .. Presets.Map<EffectLook<GlyphPage>>(static preset => preset),
         new("Binary", Default with { Characters = " 01" }),
         new("Numbers", Default with { Characters = " 0123456789" }),
         new("Arithmetic", Default with { Characters = " +-*/=<>^%" }),

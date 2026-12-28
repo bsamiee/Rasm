@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 public import Interface
 internal import MemberwiseInit
@@ -141,7 +141,10 @@ internal import simd
             .varying(\.gas_color, following: Following(gas, lane: .y))
         ]
         let dimmed: [FieldMember<effect_star_field>] = [.varying(\.dust, following: gathered(dark, over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))]
-        return placement(in: frame.bounds.size).members(at: \.stars) + (clusters?.scatter.members(at: \.clusters) ?? []) + (field.gas > 0 && cover > 0 ? shining : []) + (field.dust > 0 ? dimmed : [])
+        let placed: [FieldMember<effect_star_field>] = placement(in: frame.bounds.size).members(at: \.stars)
+        let clustered: [FieldMember<effect_star_field>] = clusters?.scatter.members(at: \.clusters) ?? []
+        let parts: [[FieldMember<effect_star_field>]] = [placed, clustered, field.gas > 0 && cover > 0 ? shining : [], field.dust > 0 ? dimmed : []]
+        return Array(parts.joined())
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
@@ -180,11 +183,6 @@ extension Scatter {
         let levels = (stops * (range.upperBound - range.lowerBound) / rise).rounded(.up)
         return Self(spacing: 1, size: 0.0007, brightness: Varying(stops * (reference - range.upperBound)), levels: Int(min(Double(metal_scatter_levels), max(1, levels))), rise: rise)
     }
-}
-
-extension metal_cluster_parameters {
-    public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
-    public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
 
 extension SurfaceEffect where Self == Starfield {

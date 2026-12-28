@@ -31,7 +31,7 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
     [Description("Forms a design on the object. Omit for the maps the object was saved with")]
     public Option<ObjectForming> Forming { get; init; }
 
-    public IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Read(RhinoDoc doc, SurfaceTarget target, params Seq<material_property> properties)
+    public IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Read(RhinoDoc doc, SurfaceTarget target, params Seq<MaterialProperty> properties)
         => (from found in Calls.Of(() => doc.Objects.FindId(target.Object)).OnMainThread
             from material in target.Material(doc, Face)
             let own = Conversions.Present(Face is BakeSide.Front, material)
@@ -48,13 +48,13 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
 
     // --- [READING]
 
-    private IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Formed(RhinoDoc doc, ReachedSurface surface, RenderMaterial material, ObjectForming forming, Seq<material_property> properties)
+    private IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Formed(RhinoDoc doc, ReachedSurface surface, RenderMaterial material, ObjectForming forming, Seq<MaterialProperty> properties)
         => (from finish in IO.lift(() => MaterialFinish.Of(material).Bind(held => held.ToFin(Fault.Of(RhinoReason.Missing, material.Id)))).OnMainThread
             from read in forming.Maps(doc, surface, finish, Side, properties)
             from measured in use(() => read.Surface)
             select (read.Maps, Some<MaterialShape>(new MaterialShape.Mesh(Body(measured.Mesh, Quantities.From(1d, doc.ModelUnits).Meters.ToDouble()))))).Bracket();
 
-    private static IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Saved(RhinoDoc doc, RhinoObject found, FormedMaterial material, Seq<material_property> properties)
+    private static IO<(MaterialMaps Maps, Option<MaterialShape> Shape)> Saved(RhinoDoc doc, RhinoObject found, FormedMaterial material, Seq<MaterialProperty> properties)
         => from bake in IO.lift(() => material.Shown.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialBake)))).OnMainThread
            from stated in IO.lift(() => from finish in material.Finish from surface in material.Binding.Read() select (finish.Scale, surface.Texel)).OnMainThread
            from maps in bake.Maps(properties)
@@ -63,7 +63,7 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
            from shape in Shape(doc, found, placed.Find(row => material.MappingChannel == Some(row.Channel)))
            select (laid, shape);
 
-    private IO<MaterialMaps> Pictured(RhinoDoc doc, RhinoObject found, RenderMaterial material, Seq<material_property> properties)
+    private IO<MaterialMaps> Pictured(RhinoDoc doc, RhinoObject found, RenderMaterial material, Seq<MaterialProperty> properties)
         => from held in Slots(doc, material)
            let bake = new TextureBake(new BakeSurface(found) { Material = Some(material) }, new Size(Side, Side), Face) { AllowCancel = true }
            from maps in MaterialSampling.Restored(held.Slots, slot => slot.Textured ? Baked(bake, slot.Role).Map(static picture => Some(picture)) : IO.pure(Option<PixelFrame>.None), held.Spans, properties)

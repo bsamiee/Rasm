@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Render;
 using UnitsNet;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
@@ -81,10 +80,9 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) {
         double reach = light.Distance * target.Radius;
-        double meters = reach * metersPerUnit;
         double Span(Angle angle) => 2d * reach * double.Tan(angle.Radians.ToDouble() / 2d);
         double side = Span(light.Size);
-        double gain = light.Falloff * new Vector3d(1d, meters, meters * meters);
+        double gain = Faded(light.Falloff, reach * metersPerUnit);
         Transform facing = placing
             * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
             * Transform.Rotation(-light.Elevation.Radians.ToDouble(), Vector3d.XAxis, Point3d.Origin);
@@ -102,6 +100,8 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         return new(Some(light.Name), Enabled: true, emitted.Shape, light.Color, Level * double.Exp2(light.Stops) * emitted.Scale, light.Power, light.ShadowIntensity, light.Falloff);
     }
 
+    private static double Faded(Vector3d falloff, double meters) => falloff * new Vector3d(1d, meters, meters * meters);
+
     [Description("Lights that shine in a model, each as a rig states it around a subject. One the camera holds stays out")]
     public static IO<Seq<RigLight>> Standing(RhinoDoc doc, RigTarget target, RigBasis basis)
         => from located in Located(doc, target, basis)
@@ -111,20 +111,18 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private static Option<RigLight> Standing(LightSpec light, RigTarget.Fixed target, Plane basis, double metersPerUnit) {
         return light.Shape switch {
-            LightShape.PointLight { Space: LightSpace.World } point => Seen(point.Location, 2d * point.Radius, static _ => new RigEmitter.PointLight()),
-            LightShape.SpotLight { Space: LightSpace.World } spot => Seen(spot.Location, 2d * spot.Radius, _ => new RigEmitter.SpotLight(spot.Angle, spot.HotSpot)),
-            LightShape.RectangularLight face => Seen(face.Location + (face.Length + face.Width) / 2d, face.Length.Length, _ => new RigEmitter.RectangularLight(face.Length.Length / face.Width.Length)),
-            LightShape.LinearLight line => Seen(line.Location + line.Length / 2d, line.Length.Length, reach => new RigEmitter.LinearLight(Covered(line.Width.Length, reach))),
+            LightShape.PointLight point => Seen(2d * point.Radius, static _ => new RigEmitter.PointLight()),
+            LightShape.SpotLight spot => Seen(2d * spot.Radius, _ => new RigEmitter.SpotLight(spot.Angle, spot.HotSpot)),
+            LightShape.RectangularLight face => Seen(face.Length.Length, _ => new RigEmitter.RectangularLight(face.Length.Length / face.Width.Length)),
+            LightShape.LinearLight line => Seen(line.Length.Length, reach => new RigEmitter.LinearLight(Covered(line.Width.Length, reach))),
             LightShape.DirectionalLight { Space: LightSpace.World } sun => Placed(new RigEmitter.DirectionalLight(), -sun.Direction, (sun.Location - target.Focus).Length, 0d, 1d),
             LightShape.AmbientLight => Placed(new RigEmitter.AmbientLight(), basis.ZAxis, 0d, 0d, 1d),
-            LightShape.PointLight or LightShape.SpotLight or LightShape.DirectionalLight => None,
+            LightShape.DirectionalLight => None,
         };
 
-        Option<RigLight> Seen(Point3d at, double side, Func<double, RigEmitter> emitter) {
-            Vector3d away = at - target.Focus;
-            double meters = away.Length * metersPerUnit;
-            return Placed(emitter(away.Length), away, away.Length, side, light.AttenuationVector * new Vector3d(1d, meters, meters * meters));
-        }
+        Option<RigLight> Seen(double side, Func<double, RigEmitter> emitter)
+            => light.Shape.Center.Map(at => at - target.Focus).Bind(away =>
+                Placed(emitter(away.Length), away, away.Length, side, Faded(light.AttenuationVector, away.Length * metersPerUnit)));
 
         Option<RigLight> Placed(RigEmitter emitter, Vector3d away, double reach, double side, double gain)
             => Conversions.Present(away.Unitize() && gain > 0d, away).Map(way => new RigLight(light.Name.IfNone(""), light.Name.IfNone(""), emitter,
@@ -147,28 +145,13 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         => Commits.Write(doc,
             from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
             from grouped in when(result.Members.Count > 1 && (!result.Changes.Created.IsEmpty || !result.Changes.Removed.IsEmpty || !SameGroup(doc, result.Members)),
-                SyncGroup(doc, result.Members)).As()
+                Groups.Created(doc, result.Members).Map(unit)).As()
             select result.Changes);
 
     private static bool SameGroup(RhinoDoc doc, Seq<Guid> members) {
-        Seq<HashSet<int>> groups = members.Choose(id => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
-            .Bind(index => Optional(doc.Lights.FindIndex(index)))
-            .Map(static light => toHashSet(Conversions.Rows(light.Attributes.GetGroupList())))).Strict();
-        return groups.Count == members.Count
-            && !groups.IsEmpty
-            && groups.Tail.Fold(groups[0], static (shared, next) => shared.Intersect(next)).Count > 0;
+        Seq<HashSet<int>> groups = members.Map(id => toHashSet(Objects.Lights.Found(doc, id).ToSeq().Bind(static light => Conversions.Rows(light.Attributes.GetGroupList())))).Strict();
+        return groups.Tail.Fold(groups[0], static (shared, next) => shared.Intersect(next)).Count > 0;
     }
-
-    private static IO<Unit> SyncGroup(RhinoDoc doc, Seq<Guid> members)
-        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-            from lights in use(static () => new LightArray())
-            from resolved in IO.lift(() => Calls.Each(members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
-                .Bind(at => Optional(doc.Lights.FindIndex(at)))
-                .Map(static light => light.LightGeometry)
-                .ToFin(Fault.Of(RhinoReason.Missing, id, index))))
-            from appended in IO.lift(() => resolved.Iter(lights.Append))
-            from joined in IO.lift(() => client.GroupLights(lights))
-            select unit).Bracket();
 
     // --- [FOLLOWING]
 

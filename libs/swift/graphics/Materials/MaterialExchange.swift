@@ -2,7 +2,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import Foundation
 internal import Imaging
-public import MaterialsLayout
+internal import MaterialsLayout
 internal import Meshes
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
@@ -40,7 +40,7 @@ struct PictureFile: Sendable {
         return (0..<count * lanes).map { place in
             let (texel, lane) = place.quotientAndRemainder(dividingBy: lanes)
             let share = min(1, max(0, shares[texel][lane]))
-            return UInt16(((isColor && lane < 3 ? share.encodedSRGB : share) * full).rounded())
+            return UInt16(((isColor && lane < 3 ? shading_srgb_encoded(share) : share) * full).rounded())
         }
     }
 }
@@ -187,7 +187,6 @@ extension MaterialBake {
     }
 }
 
-extension Float { var encodedSRGB: Float { self <= 0.003_130_8 ? 12.92 * self : 1.055 * powf(self, 1 / 2.4) - 0.055 } }
 
 // --- [GEOMETRY] ------------------------------------------------------------------------
 

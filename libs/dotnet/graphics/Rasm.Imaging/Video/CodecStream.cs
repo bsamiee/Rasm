@@ -54,6 +54,9 @@ public closed record StreamFrame(Picture Picture) : ProceduralField {
     [Description("Whether it goes on from another picture at all")]
     public bool Runs { get; init; } = true;
 
+    [Description("Size it is drawn at on the way to a later picture. None for the size of that picture, which one that shows what was on screen before needs")]
+    public Option<PixelExtent> Passing { get; init; }
+
     [Description("Names of the pictures of a stream, whose times in the shot are given by number. Each names all before it and the pictures its clips show")]
     internal static Fin<Seq<UInt128>> Keys(EffectContext context, Seq<Clip> clips, int count, Func<int, NodaTime.Duration> times)
         => clips.Traverse(clip => context.Clip(clip).Map(held => (Clip: clip, Held: held))).As().Map(played => toSeq(Range(0, count)).Map(times)

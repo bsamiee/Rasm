@@ -279,9 +279,7 @@ struct Layer_grading {
     float4 contrast;
     float4 coherence;
 
-    static auto of(
-        const material_variation first = {0.0F, 0.0F}, const material_variation second = {0.0F, 0.0F}, const material_variation third = {0.0F, 0.0F}, const material_variation fourth = {0.0F, 0.0F})
-        -> Layer_grading {
+    static auto of(const material_variation first = {}, const material_variation second = {}, const material_variation third = {}, const material_variation fourth = {}) -> Layer_grading {
         return {float4(first.contrast, second.contrast, third.contrast, fourth.contrast), float4(first.coherence, second.coherence, third.coherence, fourth.coherence)};
     }
 };

@@ -3,14 +3,14 @@
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 import shlex
-import subprocess
 from typing import Annotated, Final
 
 from cyclopts import Group, Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
-from expression import Error, Ok
+from expression import option
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.prints import printed
@@ -93,11 +93,8 @@ class Sources:
     def snapshot(self) -> Generator[Outcome[Shaders]]:
         """Lends the native library as it stands now or as its revision has it, or says why there is none."""
         with ExitStack() as scope:
-            match self.source:
-                case None:
-                    yield Error(Fault.of(Reason.UNMET, "a design", member="--source, which forms it"))
-                case source:
-                    yield _lent(scope, source, self.revision)
+            named = option.of_optional(self.source).to_result_with(partial(Fault.of, Reason.UNMET, "a design", member="--source, which forms it"))
+            yield named.bind(lambda source: shaders(scope, source.expanduser(), self.revision))
 
 
 @Parameter(name="*", group=DRAWING)
@@ -120,10 +117,3 @@ class Machines:
 def formed(source: Shaders, design: Design, subject: str, /) -> Outcome[Drawing]:
     """Resolves a design by the native library, a print or stages laid over each other."""
     return (printed if design.document.printed else designed)(design, source, subject)
-
-
-def _lent(scope: ExitStack, source: Path, revision: str, /) -> Outcome[Shaders]:
-    try:
-        return Ok(scope.enter_context(shaders(source.expanduser(), revision)))
-    except (OSError, subprocess.SubprocessError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, f"the native library of --source {source}{f' at --revision {revision}' if revision else ''}", error))

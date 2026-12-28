@@ -3,7 +3,7 @@ internal import ColorUI
 internal import Encoding
 public import Interface
 internal import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -47,7 +47,7 @@ extension EffectColor {
 
     public func sRGB(in context: EffectContext) -> SIMD4<Float> { shown(in: .sRGB, by: context) }
 
-    internal static func light(_ light: packed_float3, opacity: Float = 1) -> Self { .light(SIMD4(light.x, light.y, light.z, opacity)) }
+    public static func light(_ light: packed_float3, opacity: Float = 1) -> Self { .light(SIMD4(light.x, light.y, light.z, opacity)) }
 
     internal var stated: [Color] {
         switch self {

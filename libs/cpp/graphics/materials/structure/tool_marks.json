@@ -1,10 +1,10 @@
 {
     "material_abrasive": {
         "first_grind": {
-            "source": "24 grit first and 80 before the grout by the NTMA guide to terrazzo, 1.6 mm by class B of the Concrete Polishing Council. Scratches a tenth of the grit deep are assumed",
+            "source": "24 grit first and 80 before the grout by the NTMA guide to terrazzo, 1.6 mm by class B of the Concrete Polishing Council. Scratches a tenth of the grit deep are assumed, and so is the way a grain cuts before it lifts, shorter the finer it is",
             "tool": {
                 "grit": {
-                    "grooves": { "length": 0.12, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 1.0, "density": 1.2, "curvature": 8.3333, "curvature_spread": 2.0833, "orientation_spread": 3.1416, "taper": 0.5, "displaced": 0.15, "effaced": 0.8 },
+                    "grooves": { "length": 0.07, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 1.0, "density": 1.2, "curvature": 8.3333, "curvature_spread": 2.0833, "orientation_spread": 3.1416, "taper": 0.5, "displaced": 0.15, "effaced": 0.8 },
                     "mesh": 24.0,
                     "bite": [0.63246, 0.1],
                     "hardness": 1.0,
@@ -21,20 +21,20 @@
             "roughness": 0.5,
             "whitening": 2.5e-5
         },
-        "second_grind": { "base": "first_grind", "tool": { "grit": { "grooves": { "density": 0.8 }, "mesh": 80.0 }, "removal": 0.0004 }, "tearing": 0.12 },
-        "honed": { "base": "first_grind", "tool": { "grit": { "grooves": { "density": 0.3 }, "mesh": 220.0, "bite": [0.52915, 0.07] }, "removal": 0.0001 }, "tearing": 0.04 },
+        "second_grind": { "base": "first_grind", "tool": { "grit": { "grooves": { "length": 0.03, "density": 0.8 }, "mesh": 80.0 }, "removal": 0.0004 }, "tearing": 0.12 },
+        "honed": { "base": "first_grind", "tool": { "grit": { "grooves": { "length": 0.02, "density": 0.3 }, "mesh": 220.0, "bite": [0.52915, 0.07] }, "removal": 0.0001 }, "tearing": 0.04 },
         "fine_honed": { "base": "honed", "tool": { "grit": { "grooves": { "density": 0.12 }, "mesh": 400.0, "bite": [0.44721, 0.05] }, "removal": 3e-5 }, "tearing": 0.0 },
         "polished": {
             "base": "fine_honed",
             "source": "Haze fitted to gloss at 60 degrees, 85 at 3000 grit and 45 at 800, read off vendor ranges",
-            "tool": { "grit": { "grooves": { "density": 0.02 }, "mesh": 3000.0, "bite": [0.63246, 0.1], "hardness": 0.9, "unevenness": 0.3, "pad": 0.15 }, "removal": 2e-5, "bridging": 0.05 }
+            "tool": { "grit": { "grooves": { "length": 0.015, "density": 0.02 }, "mesh": 3000.0, "bite": [0.63246, 0.1], "hardness": 0.9, "unevenness": 0.3, "pad": 0.15 }, "removal": 2e-5, "bridging": 0.05 }
         },
         "hand_stone": {
             "base": "first_grind",
-            "tool": { "grit": { "grooves": { "density": 1.5, "length": 0.15, "curvature": 1.6667, "curvature_spread": 0.41667, "orientation_spread": 0.5 }, "mesh": 36.0, "hardness": 0.95, "unevenness": 0.35, "pad": 0.1, "lap": 1.0 }, "removal": 0.0008, "bridging": 0.08 },
+            "tool": { "grit": { "grooves": { "density": 1.5, "length": 0.14, "curvature": 1.6667, "curvature_spread": 0.41667, "orientation_spread": 0.5 }, "mesh": 36.0, "hardness": 0.95, "unevenness": 0.35, "pad": 0.1, "lap": 1.0 }, "removal": 0.0008, "bridging": 0.08 },
             "tearing": 0.1
         },
-        "brushed": { "base": "honed", "tool": { "grit": { "grooves": { "density": 0.3, "length": 0.04 }, "mesh": 120.0, "bite": [0.44721, 0.05], "hardness": 0.95, "unevenness": 0.35, "pad": 0.012 }, "removal": 0.0005, "reference": 0.3, "bridging": 0.001 }, "tearing": 0.0 },
+        "brushed": { "base": "honed", "tool": { "grit": { "grooves": { "density": 0.3, "length": 0.035 }, "mesh": 120.0, "bite": [0.44721, 0.05], "hardness": 0.95, "unevenness": 0.35, "pad": 0.012 }, "removal": 0.0005, "reference": 0.3, "bridging": 0.001 }, "tearing": 0.0 },
         "sandblast": { "base": "first_grind", "tool": { "grit": { "grooves": { "density": 0.0 }, "mesh": 80.0, "hardness": 0.9, "pad": 0.1 }, "removal": 0.0008, "reference": 0.3, "bridging": 0.0 }, "tearing": 0.0 },
         "water_jet": { "tool": { "grit": { "unevenness": 0.25, "pad": 0.05 }, "share": 1.0, "removal": 0.0004, "reference": 0.3, "selectivity": 1.7 }, "roughness": 0.5 },
         "acid": { "source": "Assumed: lime dissolves, quartz stays", "tool": { "grit": { "unevenness": 0.2, "pad": 0.4 }, "share": 1.0, "removal": 0.0003, "reference": 0.3, "selectivity": 4.0 }, "roughness": 0.55 },
@@ -72,7 +72,7 @@
             "filling": 0.55
         },
         "wiping": {
-            "strokes": { "length": 0.05, "length_spread": 1.5, "width": 1.2e-5, "width_spread": 1.0, "depth": -6e-7, "depth_spread": 1.0, "curvature_spread": 1.0, "orientation_spread": 0.12, "density": 0.12, "density_spread": 2.0, "taper": 1.0, "displaced": 0.2, "seed": 2 },
+            "strokes": { "length": 0.04, "length_spread": 1.5, "width": 1.2e-5, "width_spread": 1.0, "depth": -6e-7, "depth_spread": 1.0, "curvature_spread": 1.0, "orientation_spread": 0.12, "density": 0.12, "density_spread": 2.0, "taper": 1.0, "displaced": 0.2, "seed": 2 },
             "lay": { "direction": -2.7416, "sweep": 0.3 },
             "splinters": [0.9, 0.9, 0.9],
             "filling": 0.15

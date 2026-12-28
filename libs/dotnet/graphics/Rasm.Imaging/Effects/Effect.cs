@@ -34,7 +34,7 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
         get {
             Seq<(string Name, object? Value)> stated = toSeq(typeof(TSelf).GetProperties(BindingFlags.Public | BindingFlags.Static)).Map(static property => (property.Name, property.GetValue(null))).Strict();
             return stated.Choose(static row => row.Value is Seq<Preset<TSelf>> presets ? Some(presets) : None).Head.Match(
-                Some: static presets => presets.Map(static preset => new EffectLook<TSelf>(preset.Key, preset.Value) { Caption = preset.Title }),
+                Some: static presets => presets.Map<EffectLook<TSelf>>(static preset => preset),
                 None: () => stated.Choose(static row => row.Value switch {
                     EffectLook<TSelf> look => Some(look),
                     TSelf state when state != TSelf.Default => new EffectLook<TSelf>(row.Name, state),
@@ -75,6 +75,8 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
     public Coverage Where { get; init; } = Coverage.Whole;
     public Varying<float> Mix { get; init; } = 1f;
     public Seq<Motion> Motions { get; init; }
+
+    public static implicit operator EffectLook<T>(Preset<T> preset) => new(preset.Key, preset.Value) { Caption = preset.Title };
 }
 
 public closed record EffectResult {
@@ -282,6 +284,9 @@ public abstract record Effect(Guid Id) {
 
     public abstract EffectKind Kind { get; }
 
+    [Description("Names what the effect draws at all times, whatever share of it is mixed in and where")]
+    internal UInt128 Named => EffectChainJson.Digest(this with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole });
+
     public abstract EffectNeeds Needs { get; }
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
@@ -357,6 +362,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => held with {
             Stream = Of.Stream,
             Key = key,
+            Alone = (() => Named, time => Motions.FoldM(State, (state, motion) => motion.Moved(state, held with { Time = Some(time) })).As().Map(IEffect (moved) => moved)),
             Ahead = (frame, size) =>
                 from found in ahead(frame, size)
                 from moved in Motions.FoldM(State, (state, motion) => motion.Moved(state, found.Context)).As()

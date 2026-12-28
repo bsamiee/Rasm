@@ -138,12 +138,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float stopped = metal::min(returned / (1.0F + returned) * thin.value, densest);
         const float returning = stopped / (1.0F - stopped);
         const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
-        const auto seen_through = [&] {
-            const material_constituent host = material_constituent::of(held.surface);
-            const float back = returning / held.surface.thickness;
-            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * back * kubelka_munk_ratio(color), float3(back / shading::two_stream_scattering), 0.0F);
-            return with<&material_constituent::ior>(rimed, matter.ior).filling(iced, held.surface.thickness);
-        };
+        const auto seen_through = [&] { return clouded(iced, Clear_matter::of(iced), float3(returning / shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color)); };
         const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface))); };
         const auto solid = [&] { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
@@ -172,10 +167,10 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         };
 
         const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
-        const auto broken = [&](const Scaled held, const Boolean_element<2> scale) {
+        const auto broken = [&](const Scaled before, const Boolean_element<2> scale) {
             const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
-            const auto lifted = [&]() -> Scaled { return {held.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(held.struck, shape_coverage(-inside).value)}; };
-            return scale.draw.z < open ? lifted() : held;
+            const auto lifted = [&]() -> Scaled { return {before.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(before.struck, shape_coverage(-inside).value)}; };
+            return scale.draw.z < open ? lifted() : before;
         };
         const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
             held.stock,

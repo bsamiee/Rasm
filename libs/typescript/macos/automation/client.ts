@@ -1,4 +1,4 @@
-import { inheritProcess } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inherit';
 import { ChildProcessTransport } from '@rasm/rpc/transport/child-process';
 import { Array, Cause, Channel, Chunk, Context, Deferred, Effect, Fiber, Function, HashMap, Layer, LogLevel, Match, Number, Option, Predicate, PubSub, Record, Result, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcess } from 'effect/process';

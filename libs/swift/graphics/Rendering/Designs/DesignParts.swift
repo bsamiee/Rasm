@@ -1,5 +1,4 @@
 internal import CoreGraphics
-internal import CoreGraphics
 package import Encoding
 package import Foundation
 internal import ShadingLayout
@@ -28,7 +27,7 @@ package final class DesignParts: Sendable {
     private let isShared: Bool
     private let shared: Mutex<Shared>
 
-    init(knowing catalog: DesignCatalog, relativeTo directory: URL?, within content: JSONValue, holding held: [String: FieldPicture]) {
+    package init(knowing catalog: DesignCatalog = .fields, relativeTo directory: URL?, within content: JSONValue, holding held: [String: FieldPicture]) {
         (self.content, self.directory, isShared) = (content, directory, true)
         shared = Mutex(Shared(catalog: catalog + .fields, sections: [Field.section: Section()], held: held))
         (content[Field.section]?.entries ?? [:]).keys.sorted().forEach { name in _ = Result { () throws(RenderingError) in try field(.string(name)) } }
@@ -41,8 +40,8 @@ package final class DesignParts: Sendable {
 
     package static func of(_ info: [CodingUserInfoKey: Any]) -> DesignParts { key.flatMap { key in info[key] as? DesignParts } ?? DesignParts() }
 
-    var added: [String: [String: JSONValue]] { shared.withLock { shared in shared.sections.mapValues(\.added) } }
-    var held: [String: FieldPicture] { shared.withLock { shared in shared.held } }
+    package var added: [String: [String: JSONValue]] { shared.withLock { shared in shared.sections.mapValues(\.added) } }
+    package var held: [String: FieldPicture] { shared.withLock { shared in shared.held } }
 
     private var info: [CodingUserInfoKey: any Sendable] {
         switch Self.key {

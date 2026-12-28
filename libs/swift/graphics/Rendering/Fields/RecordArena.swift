@@ -6,8 +6,11 @@ package import Foundation
     package static let alignment = 16
 
     private var held = unsafe [UnsafeMutableRawBufferPointer]()
+    private var objects: [AnyObject] = []
 
     package init() {}
+
+    package func keep(_ object: AnyObject) { objects.append(object) }
 
     package static func aligned(_ count: Int) -> Int { (count + alignment - 1) / alignment * alignment }
 

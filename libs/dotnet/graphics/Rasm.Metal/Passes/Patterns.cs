@@ -57,21 +57,22 @@ internal static class Patterns {
     }
 
     internal static Work Encode(ProceduralField.DensityLayer layer, PixelExtent extent) {
-        VortexField vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
+        NoiseTexture look = layer.Settings;
+        VortexField vortex = look.VortexShape.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
+        (double sine, double cosine) = double.SinCos(look.Lighting.Radians);
         imaging_density_picture picture = new() {
             paint = new imaging_density_transfer {
-                extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
-                lit = layer.Lit, risen = layer.Risen, level = layer.Level, forward = layer.Backlight.Map(static sun => sun.Light).IfNone(0f), lean = layer.Backlight.Map(static sun => sun.Gathering).IfNone(0f),
+                extinction = new Vector3(look.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3((float)cosine * look.Noise.ScaleX, (float)sine * look.Noise.ScaleY, 0f), shadow = look.Shadow,
+                lit = look.Lit, risen = look.Risen, level = look.Level, forward = look.Sun.Map(static sun => sun.Light).IfNone(0f), lean = look.Sun.Map(static sun => sun.Gathering).IfNone(0f),
             },
             cover = 1f,
             matter = new imaging_noise_density {
-                noise = layer.Source.At(layer.Time, layer.Seed), bend = layer.Bend.At(layer.Time, layer.Seed), bend_reach = layer.Warp, lean = new Vector2(layer.Lean, 0f),
+                noise = look.Noise.At(layer.Time, layer.Seed), bend = look.Bend.At(layer.Time, layer.Seed), bend_reach = look.Warp, lean = new Vector2(look.Lean, 0f),
                 vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
-                vortex_arms = (uint)vortex.Arms,
-                envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
-                contrast = layer.Contrast, bank = layer.Bank,
+                vortex_arms = (uint)vortex.Arms, contrast = look.Contrast, bank = look.SourceHeight.Share,
+                envelope = look.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
             },
-            frame = layer.Frame, sun = layer.Backlight.Map(static sun => sun.Sun).IfNone(Vector3.Zero),
+            frame = layer.Frame, sun = layer.Sun.Bind(place => look.Sun.Map(sun => new Vector3(place, sun.Distance))).IfNone(Vector3.Zero),
         };
         return Work.Draw((
             Picture: picture, Colors: ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer),

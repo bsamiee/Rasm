@@ -2,14 +2,14 @@ internal import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct OceanSurface: ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct OceanSurface: ComputeEffect, Simulated {
     @DefaultedCodable @MemberwiseInit(.public) public struct Ripples: Hashable, Sendable {
         @Init(label: "_") public var heights: Field
         public var corner: SIMD2<Float>
@@ -24,7 +24,7 @@ public import SimulationLayout
     public var ripples: Ripples? = nil
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var lamps: [metal_light] = []
-    public var sunlight: (any MTLTexture)? = nil
+    public var sunlight: FieldPicture? = nil
     public var level: Float = 0
     public var resolution: Int = 128
     public var foamResolution: Int = 512
@@ -39,10 +39,11 @@ public import SimulationLayout
         try textures.lit(in: linear, of: frame, label: "Effects.Ocean", into: &graph) { light, target, graph throws(RenderingError) in
             let bands = withUnsafePointer(to: sea) { sea in unsafe simulation_ocean_bands(sea, UInt32(clamping: resolution)) }
             let views = try scene.views(of: target)
+            let seen = try scene.pictures(over: textures, in: frame, into: &graph)
             let foam = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
             let fields: [effect_water_role: (any MTLTexture)?] = [
-                .scene: light, .depth: scene.depth, .whole: try textures.leveled(scene.whole?.light, into: &graph), .whole_depth: scene.whole?.depth,
-                .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age, .sunlight: sunlight, .surroundings: scene.surroundings?.radiance
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(at: frame.context.time, into: &graph), .foam: foam?.age,
+                .sunlight: try graph.texture(laying: sunlight?.holding(.data), over: textures, in: frame), .surroundings: seen.surroundings
             ]
             let laid = try laid(of: textures, in: frame, into: &graph)
             let given = fields.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }.merging(laid) { _, laid in laid }
@@ -66,8 +67,8 @@ public import SimulationLayout
 
     // --- [WAVES]
 
-    private func raised(over bands: effect_water_bands, at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
-        let frame = simulation_ocean_frame(sea: sea, bands: bands, side: UInt32(clamping: resolution), time: time)
+    private func raised(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let frame = simulation_ocean_frame(sea: sea, side: UInt32(clamping: resolution), time: time)
         let plan = Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves], library: .bundle(EffectLibrary.bundle))
         switch try graph.encode(plan)[simulation_ocean_role.waves]?.texture {
         case let waves?: return waves
@@ -97,14 +98,15 @@ public import SimulationLayout
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         var clock = clock
-        clock.mostLag = max(clock.mostLag, Double(effect_water_foam_gone + 1) / Double(effect_water_foam_half_life) * Double(foam.half_life))
+        let past = try plan(of: clock.step(at: 1), after: window(at: 0), on: Pass.Plan.Stream()).past
+        clock.mostLag = max(clock.mostLag, Double(past.pictures ?? 0) / clock.stepsPerSecond)
         let run = try session.evolve(
             Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph, making: { _ in StepNote<effect_water_window>() },
             opening: { _, stream in plan(of: .first, after: window(at: 0), on: stream) },
             plan: { step, notes, stream, graph throws(RenderingError) in
                 let before = notes.before.value(at: step.index - 1) ?? window(at: step.time - step.seconds)
                 notes.after.keep(window(at: step.time), at: step.index)
-                return plan(of: step, after: before, on: stream, under: try raised(over: bands, at: step.time, into: &graph))
+                return plan(of: step, after: before, on: stream, under: try raised(at: step.time, into: &graph))
             })
         let (ages, last) = (try run.states(of: simulation_foam_role.age), run.last)
         return run.share > 0

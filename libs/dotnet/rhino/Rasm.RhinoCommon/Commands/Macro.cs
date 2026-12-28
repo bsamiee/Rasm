@@ -163,7 +163,8 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
         => Fault.Unless(
             rules.Choice == FileChoice.Folder || rules.Kinds.IsEmpty || (Path.GetExtension(path).TrimStart('.') is { Length: > 0 } extension
                 && rules.Kinds.Bind(static kind => kind.Extensions).Exists(allowed => StringComparer.OrdinalIgnoreCase.Equals(allowed.TrimStart('.'), extension))),
-            RhinoReason.Invalid, (option, path));
+            RhinoReason.Invalid, (option, path))
+            .MapFail(fault => Error.New(LocalText.Of("“{0}” must end in {1}", Path.GetFileName(path), string.Join(", ", rules.Kinds.Bind(static kind => kind.Extensions))).Local, fault));
 }
 
 public sealed record MacroStep {

@@ -128,12 +128,7 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     const float3 coord = stroke_coord(sample);
     const float at = uniforms.turns * (uniforms.gradient == vector_paint_kind_radial ? metal::length(coord) : coord.x);
     const float reach = 0.5F * metal::fwidth(at);
-    const auto graded = [&] {
-        vector_paint ramp{};
-        ramp.count = uniforms.stop_count;
-        ramp.across = uniforms.across;
-        return ramp_average(Paint_blend{{}, vector_interpolation_encoded}, ramp, stops, float2(at - reach, at + reach), 0.0F);
-    };
+    const auto graded = [&] { return Paint_ramp{{{}, vector_interpolation_encoded}, stops, uniforms.stop_count, uniforms.across}.average(float2(at - reach, at + reach)); };
     return source_over(uniforms.halo * coverage.y, coverage.x > 0.0F ? coverage.x * (uniforms.stop_count > 0U ? graded() : uniforms.color) : float4(0.0F));
 }
 

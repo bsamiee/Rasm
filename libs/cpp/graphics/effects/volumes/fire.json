@@ -113,6 +113,7 @@
         "campfire": {
             "base": "torch",
             "synonyms": ["hearth"],
+            "source": "Fuel burned for that height by Heskestad's law, 0.235 kW^0.4 - 1.02 width, and by NIST's propane fire, which stands 1.27 times higher. The rest is estimated",
             "width": 0.5,
             "height": 0.9,
             "root": 0.16,
@@ -124,10 +125,10 @@
             "sheet": 0.16,
             "soot": 0.0012,
             "clear": 0.03,
-            "burning": 0.04,
+            "burning": 0.083,
             "temperature": 1550.0,
             "cooling": 0.3
         },
-        "bonfire": { "base": "campfire", "width": 2.4, "height": 4.0, "fold": 0.55, "octaves": { "detail": 4.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 }, "turbulence": 1.2, "sheet": 0.14, "soot": 0.0009, "burning": 0.015, "temperature": 1500.0 }
+        "bonfire": { "base": "campfire", "width": 2.4, "height": 4.0, "fold": 0.55, "octaves": { "detail": 4.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 }, "turbulence": 1.2, "sheet": 0.14, "soot": 0.0009, "burning": 0.041, "temperature": 1500.0 }
     }
 }
