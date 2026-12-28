@@ -158,25 +158,25 @@
             {
                 "stage": "material_concrete",
                 "base": "pried_boards",
-                "matrix": { "body": { "color": [0.383, 0.297, 0.226] }, "skin": { "tint": [0.84, 0.86, 0.88], "thickness": 0.0003 } },
+                "matrix": { "body": { "color": [0.383, 0.297, 0.226] }, "skin": { "tint": [0.906, 0.906, 0.883], "thickness": 0.0003 }, "mottle": 0.068, "pitch": 0.0071, "relief": 0.00061, "speckle": 0.132 },
                 "form": {
                     "tears": {
                         "share": {
                             "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" },
                             "knots": [
-                                [0, 0.015],
-                                [0.5, 0.04],
-                                [0.79, 0.21],
-                                [1, 0.64]
+                                [0, 0.008],
+                                [0.56, 0.014],
+                                [0.773, 0.082],
+                                [1, 0.72]
                             ]
                         },
-                        "sizes": { "most": 0.24, "least": 0.007, "exponent": 1.23, "reach": 0.6 },
-                        "border": 0.027
+                        "sizes": { "most": 0.294, "least": 0.013, "exponent": 0.78, "reach": 0.6 },
+                        "border": 0.044
                     },
-                    "variety": 0.27,
-                    "depth": 0.0056,
+                    "variety": 0.16,
+                    "depth": 0.0045,
                     "fibers": 0,
-                    "prying": 0.48,
+                    "prying": 0.49,
                     "leak": 0.1,
                     "opened": 0.38
                 }
@@ -189,8 +189,20 @@
         "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
         "width": 2.5,
         "formed": [
-            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.37, 0, 0], "unit": "meter" } } },
-            { "stage": "material_concrete", "base": "grooved_form" }
+            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.492, 0, 0], "unit": "meter" } } },
+            {
+                "stage": "material_concrete",
+                "base": "grooved_form",
+                "form": { "opened": 1, "leak": 0.26, "washout": 0.0025, "tears": { "share": 0.011, "stretch": 1.63, "sizes": { "least": 0.006, "most": 0.13, "reach": 0.33, "contrast": 0.6 } }, "depth": 0.004, "variety": 0.56, "prying": 2.6, "leakage": 0.015, "joint": { "recess": 0.0081 } },
+                "air": { "volume": 0.014 },
+                "batches": [
+                    { "name": "warm", "share": 0.49, "tint": [0.927, 0.863, 0.812] },
+                    { "name": "cool", "share": 0.51, "tint": [0.916, 0.897, 0.871] }
+                ],
+                "lifts": { "height": 0 },
+                "ties": { "radius": 0 },
+                "matrix": { "mottle": 0.043, "pitch": 0.023, "speckle": 0.123, "relief": 0.00068 }
+            }
         ]
     },
     {

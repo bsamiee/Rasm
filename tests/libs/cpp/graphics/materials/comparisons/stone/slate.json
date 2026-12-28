@@ -73,7 +73,7 @@
                 "slabs": { "turn": 0 },
                 "mottle": { "size": 0.055, "stretch": 7 },
                 "layering": { "laminae": { "thickness": 0.0015 }, "attitude": { "strike": 1.04, "lean": 1.42 }, "folds": { "minor": { "wavelength": 0.94, "amplitude": 0.014, "hinge": 1.36, "persistence": 0.51 }, "major": { "amplitude": 0.0018, "wavelength": 0.092 } } },
-                "splitting": { "walls": { "amplitude": 0.00284, "wavelength": 0.73, "stretch": 3.2, "direction": 1.03, "finest": 0.033 }, "riser": 0.62, "raggedness": 0.063 },
+                "splitting": { "walls": { "amplitude": 0.0024, "wavelength": 0.73, "stretch": 3.2, "direction": 1.03, "finest": 0.033 }, "riser": 0.62, "raggedness": 0.063 },
                 "veins": { "healed": { "spacing": 0.9, "width": 0.0046, "fractures": { "filling": { "body": { "base": "clouded_calcite", "color": [0.49, 0.319, 0.18] } } } } },
                 "veils": { "size": 0.011, "stretch": 5, "contrast": 0.76, "hurst": 0.52 },
                 "minerals": { "mica": { "body": { "color": [0.082, 0.072, 0.069] } }, "graphite": { "body": { "color": [0.031, 0.028, 0.035] } }, "iron": { "body": { "color": [0.42, 0.162, 0.038] }, "laminae": { "contrast": 2.35 }, "gathering": 1 }, "quartz": { "body": { "color": [0.199, 0.199, 0.213] } } },
@@ -82,9 +82,10 @@
             {
                 "stage": "material_fractures",
                 "base": "joints",
-                "network": { "spacing": 1.13, "length": 2.74, "depth": 0.021, "aperture": 0.0064, "finest": 1.02, "division": 0, "attitude": { "strike": 1.46 }, "turn": 0.18, "spread": 0.57, "maturity": 0.66, "bend": 0.32 },
-                "motion": { "rise": 0.0036, "tilt": 0.0063 },
-                "chips": { "share": 0 }
+                "network": { "spacing": 1.17, "length": 3.71, "depth": 0.032, "aperture": 0.0084, "finest": 1.075, "division": 0, "attitude": { "strike": 1.46 }, "turn": 0.17, "spread": 0.56, "maturity": 0.66, "bend": 0.32, "walls": { "amplitude": 0.007, "wavelength": 0.287, "hurst": 0.68, "finest": 0.055 } },
+                "motion": { "rise": 0.0064, "tilt": 0.0083 },
+                "chips": { "share": 0 },
+                "filling": { "margin_width": 0.0038, "margin_spread": 1.24, "margin": { "color": [0.216, 0.118, 0.047] }, "alteration": [1.33, 1.09, 0.79], "alteration_reach": 0.022, "margin_rise": 0.00067 }
             }
         ]
     },

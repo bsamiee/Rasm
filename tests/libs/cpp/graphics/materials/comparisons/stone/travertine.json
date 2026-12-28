@@ -5,29 +5,22 @@
         "reference": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.425, 0.835], "joint": [0.001, 0.001], "depth": 0.0009, "bond": "stack", "cut": [1.6, 1.6, 1.6], "turns": 1 },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.425, 0.835], "joint": [0.001, 0.001], "depth": 0.0009, "bond": "stack", "cut": [1.6, 1.6, 1.6], "turns": 1, "edge": { "width": 0.0006, "depth": 0.00032, "corner": 0.0003 } },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
                 "slabs": { "turn": 0 },
-                "minerals": { "calcite": { "body": { "color": [0.52, 0.405, 0.29] } }, "ochre": { "body": { "color": [0.28, 0.195, 0.125] } }, "clay": { "body": { "color": [0.32, 0.265, 0.2] } }, "spar": { "body": { "color": [0.63, 0.53, 0.41] } } },
-                "inclusions": {
-                    "fenestrae": {
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.012, "passing": 1 },
-                                    { "opening": 0.000748, "passing": 0 }
-                                ]
-                            },
-                            "clustering": { "reach": [0.14, 0.14, 0.14] },
-                            "volume": 0.039
-                        }
-                    }
+                "minerals": { "calcite": { "body": { "color": [0.52, 0.405, 0.29] } }, "ochre": { "body": { "color": [0.215, 0.152, 0.101] } }, "clay": { "body": { "color": [0.32, 0.265, 0.2] } }, "spar": { "body": { "color": [0.63, 0.53, 0.41] } } },
+                "inclusions": { "fenestrae": { "bodies": { "grading": { "sieves": [{ "opening": 0.0098, "passing": 1 }, { "opening": 0.0042, "passing": 0.59 }, { "opening": 0.0008 }] }, "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 2.2 }, "volume": 0.102 }, "openness": 0.46, "concentration": 0.84 } },
+                "veils": { "size": 0.018, "stretch": 1.4, "contrast": 1.9, "hurst": 0.38 },
+                "mottle": { "size": 0.08, "stretch": 1.6, "contrast": 1.34, "hurst": 0.48 },
+                "layering": {
+                    "folds": { "terrace": { "amplitude": 0.025, "roughness": 0.56 }, "ripple": { "amplitude": 0.009, "wavelength": 0.053, "persistence": 0.022 } },
+                    "beds": { "thickness": 0.012, "variation": 1.39, "gradation": 0.146, "pinching": 2.15, "fading": 0.68 },
+                    "laminae": { "thickness": 0.0024 },
+                    "attitude": { "strike": 0 }
                 },
-                "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
-                "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
-                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.013 }, "laminae": { "thickness": 0.0024 }, "attitude": { "strike": 0 } }
+                "partings": { "slit": { "openness": 0.02, "seam": { "occupancy": 0.051 } } }
             },
             { "stage": "material_abrasion", "base": "honed" },
             { "stage": "material_shade_variation", "base": "slight" }

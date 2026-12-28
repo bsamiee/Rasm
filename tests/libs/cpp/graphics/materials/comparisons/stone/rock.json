@@ -9,27 +9,27 @@
                 "stage": "material_rock",
                 "base": "sandstone_cliff",
                 "slabs": { "turn": -0.035 },
-                "splitting": { "walls": { "amplitude": 0.072, "wavelength": 5.82, "hurst": 0.89, "stretch": 5.1, "direction": 1.49, "skew": -1.76, "finest": 0.72, "ductility": 0.73 }, "riser": 0.48, "raggedness": 0.006, "contact": "bed" },
+                "splitting": { "walls": { "amplitude": 0.065, "wavelength": 5.82, "hurst": 0.97, "stretch": 6.22, "direction": 1.49, "skew": -2.1, "finest": 1.84, "ductility": 0.87 }, "riser": 0.48, "raggedness": 0.006, "contact": "bed" },
                 "recession": 0.041,
-                "veils": { "size": 0.2236, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
+                "veils": { "size": 0.2236, "stretch": 1.55, "contrast": 0.55, "hurst": 0.4 },
                 "mottle": { "size": 1.183, "stretch": 1.56, "contrast": 0.42, "hurst": 0.56 },
-                "minerals": { "quartz": { "body": { "color": [0.364, 0.289, 0.213] } }, "iron": { "body": { "color": [0.089, 0.047, 0.018] } } },
-                "layering": { "attitude": { "lean": 1.55, "strike": 0.05 }, "beds": { "thickness": 0.82, "variation": 0.62 } },
+                "minerals": { "quartz": { "body": { "color": [0.364, 0.289, 0.213] } }, "iron": { "body": { "color": [0.142, 0.098, 0.071] } } },
+                "layering": { "attitude": { "lean": 1.55, "strike": 0.05 }, "beds": { "thickness": 0.82, "variation": 0.62, "pinching": 1.7 } },
                 "inclusions": [
                     {
                         "name": "hollows",
                         "mineral": "iron",
                         "bodies": {
-                            "grading": { "sieves": [{ "opening": 1.27, "passing": 1 }, { "opening": 0.64, "passing": 0.56 }, { "opening": 0.16 }] },
-                            "volume": 0.023,
+                            "grading": { "sieves": [{ "opening": 1.275, "passing": 1 }, { "opening": 0.57, "passing": 0.54 }, { "opening": 0.288, "passing": 0.27 }, { "opening": 0.13 }] },
+                            "volume": 0.038,
                             "alignment": 0.69,
-                            "shape": { "flatness": 0.63, "elongation": 0.87, "roundness": 0.62, "raggedness": 0.24, "fraying": 0.44 },
-                            "clustering": { "reach": [3.8, 2.6, 3.7], "contrast": 3.27 }
+                            "shape": { "flatness": 0.49, "elongation": 0.69, "roundness": 0.56, "raggedness": 0.162, "fraying": 0.31 },
+                            "clustering": { "reach": [3.8, 3.4, 3.5], "contrast": 2.45 }
                         },
-                        "openness": 0.44,
-                        "concentration": 0.59,
-                        "roughness": 0.92,
-                        "lining": 0.012
+                        "openness": 0.219,
+                        "concentration": 0.65,
+                        "roughness": 0.66,
+                        "lining": 0.013
                     }
                 ]
             },
