@@ -36,4 +36,11 @@
         <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session.h"
             MethodClassName="ModelingNative" Using="Rasm.RhinoCommon.Bindings" />
     </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBoolean" />
+        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBooleanResult" />
+        <Publicize Include="RhinoCommon:Rhino.Geometry.BrepBooleanResults" />
+        <Publicize Include="RhinoCommon:UnsafeNativeMethods.RHC_RhinoUnWeldMeshVertexes" />
+    </ItemGroup>
 </Project>
