@@ -10,12 +10,12 @@
 typedef enum Light_leak_limit : uint32_t { light_leak_limit_leaks = 16U, light_leak_limit_openings = 255U } Light_leak_limit;
 
 typedef struct Light_leak {
-    Film_frame frame;
+    Film_frame frame SUPPLIED("Film the light falls on, and where the frame lies on it");
     film_place_code place MEANING("Whether the gaps stay with the camera, or the strip took the light before it ran");
     Film_span span MEANING("Frames the light falls on");
-    packed_float3 color MEANING("Color of the light outside, linear, 1 in each lane for white");
+    packed_float3 color TINT("Color of the light outside, linear, 1 in each lane for white");
     float exposure PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Exposure right at a gap, 1 for the metered middle gray") USUAL(0.0F, 128.0F);
-    uint32_t back MEANING("1 for light through the base, which red takes first, then green, then blue. 0 for light on the emulsion, which takes the other way");
+    uint32_t back PARAMETER(parameter_unit_one, 0, 1, "Whether the light comes through the base, which red takes first, then green, then blue. Light on the emulsion goes the other way");
     float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light each layer passes to the next");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Side the gaps lie on, 0 for the left one. On the strip a quarter turn is the end of a roll");
     float along PARAMETER(parameter_unit_micrometer, -1.0e+6F, 1.0e+6F, "Middle of the gaps along that side, from the middle of the frame");
@@ -29,7 +29,7 @@ typedef struct Light_leak {
     float flicker PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Deviation of the light from frame to frame") USUAL(0.0F, 1.0F);
     float interval PARAMETER(parameter_unit_one, 0.0F, 1.0e+5F, "Frames in one turn of the roll, after which fog on the strip comes back. 0 for fog that falls once") USUAL(0.0F, 48.0F);
     uint32_t openings PARAMETER(parameter_unit_one, 0, light_leak_limit_openings, "Gaps") USUAL(1, 8);
-    uint32_t seed MEANING("Draw of these gaps alone");
+    uint32_t seed SEED("Draw of these gaps alone");
 
 #ifdef __METAL_VERSION__
     auto operator()(float2 point) const -> float4;
