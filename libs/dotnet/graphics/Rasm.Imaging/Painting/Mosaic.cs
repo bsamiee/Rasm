@@ -60,8 +60,8 @@ public closed record Tiling : PictureGenerator {
         public PagePlane Plane { get; init; }
         [Description("The page this one is a part of, whose cells, characters and inks hold here")] public Option<LaidWhole<Typeset>> Whole { get; init; }
 
-        [Description("Whether glyph rows follow the image, stagger, turn or vary in size and therefore need their cell positions calculated")]
-        public bool RequiresCellLayout => Page.Course.Following > 0f || Page.Rows is not { Stagger: 0f, Finest: 1f } || Page.Rows.Turn != UnitsNet.Angle.Zero;
+        [Description("Whether the cells follow a form, vary in size, stop at edges or travel with the picture")]
+        public bool RequiresCellLayout => Page.Course.Following > 0f || Page.Rows.Finest > 1f || Page.Course.Contrast > 0f || Lead.Outlines.IsSome || Lead.Motion.IsSome;
     }
 
     [Description("Characters on one sheet, each in a square tile, all of them in one face before the next")]
