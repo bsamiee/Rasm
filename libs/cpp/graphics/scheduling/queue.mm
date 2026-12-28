@@ -478,13 +478,13 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
             return library_of(device, shaders).and_then(add);
         }).and_then([&] {
               return each(opening.libraries, add);
-          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.kept); });
+          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.limit(device)); });
     });
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};

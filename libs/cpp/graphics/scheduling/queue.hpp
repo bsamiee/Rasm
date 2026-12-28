@@ -277,6 +277,12 @@ struct Opening {
     std::optional<std::uint64_t> kept{};
     scheduling_memory memory{};
 
+    auto limit(id<MTLDevice> device) const -> std::uint64_t {
+        constexpr auto kept_share = 8U;
+        const auto shared = [&] { return (memory.room != nullptr ? memory.room(memory.context, 0U) : std::uint64_t{device.recommendedMaxWorkingSetSize}) / kept_share; };
+        return kept ? *kept : shared();
+    }
+
     static auto of(std::optional<const scheduling_opening&> stated, std::span<const scheduling_shaders> shaders, std::optional<std::uint64_t> layout = {}) -> Opening {
         const auto given = stated.value_or(scheduling_opening{});
         return {
@@ -338,7 +344,7 @@ class Queue {
 public:
     struct State;
 
-    Queue(std::shared_ptr<State> state, std::optional<std::uint64_t> kept);
+    Queue(std::shared_ptr<State> state, std::uint64_t kept);
 
     static auto open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure>;
 
@@ -392,6 +398,7 @@ private:
     class Cache;
     class Lowering;
 
+    auto trim() const -> std::function<void()>;
     auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
     auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
     auto recorded(std::span<const Operation> operations, bool marked, bool lent = false) const -> std::expected<Recording, Failure>;

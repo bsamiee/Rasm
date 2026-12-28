@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -37,6 +38,7 @@ namespace graphics::scheduling {
 struct Memory {
     id<MTLDevice> device;
     scheduling_memory host{};
+    std::function<void()> trim{[] static {}};
 
     auto room(std::uint64_t bytes) const -> std::uint64_t {
         return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
@@ -44,8 +46,12 @@ struct Memory {
 
     template <typename Object>
     auto allocate(std::uint64_t length, std::invocable auto make) const -> std::expected<Object, Failure> {
-        const bool fits = length > 0U && length <= room(length);
-        return required<Object>(fits ? make() : nil, std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
+        const auto fits = [&] { return length <= room(length); };
+        const auto trimmed = [&] {
+            trim();
+            return fits();
+        };
+        return required<Object>(length > 0U && (fits() || trimmed()) ? make() : nil, std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
     }
 };
 

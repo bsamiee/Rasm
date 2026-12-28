@@ -213,12 +213,13 @@ struct Queue::State {
 };
 
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
-    return std::make_shared<Queue>(std::make_shared<State>(opening.memory), opening.kept);
+    const auto state = std::make_shared<State>(opening.memory);
+    return std::make_shared<Queue>(state, opening.limit(state->device));
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
