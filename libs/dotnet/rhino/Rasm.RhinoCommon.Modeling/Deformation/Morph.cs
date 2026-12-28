@@ -417,7 +417,7 @@ public sealed class PreparedMorph {
             select Shapes<T>.Corresponding(copies));
 
     private IO<Seq<T>> Together<T>(Seq<T> subjects, PieceFit fit, Seq<Transform> moves) where T : GeometryBase
-        => (from copies in Scopes.Captured(() => subjects.Map(static subject => subject.Duplicate()).Strict(), static made => made.AsEnumerable())
+        => (from copies in Scopes.Acquired(Scopes.Transfer(subjects.Map(static subject => Calls.Copied<GeometryBase>(subject))))
             from placed in IO.lift(() => fit is PieceFit.Stretched
                 ? unit
                 : Calls.Each(copies, (copy, index) => Fault.Unless(copy.Transform(moves[index]), RhinoReason.Declined, copy.ObjectType, index)).Map(static _ => unit))
