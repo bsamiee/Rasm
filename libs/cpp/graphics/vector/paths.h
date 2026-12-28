@@ -281,14 +281,16 @@ typedef struct vector_hatch {
         USUAL(0.0F, 0.11F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
     float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
+    float joined PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid lines from which the pen goes on into the next, turning back at the edge. 0 lifts it after each, 1 draws one zigzag");
+    float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roundness of those turns, 0 for a sharp one and 1 for a half circle, which passes the edge by half a gap");
     uint32_t seed SEED("Which lines stray, and how");
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 32U && alignof(vector_hatch) == 4U);
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 40U && alignof(vector_hatch) == 4U);
 
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
-                         "row and from area to area. All lines run one way") size_t
+                         "row and from area to area. All lines run one way, but for those a pen draws to and fro as one path") size_t
 vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
