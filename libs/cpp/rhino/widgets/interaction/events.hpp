@@ -24,6 +24,7 @@
 #include "rhino/widgets/hosts/scenes.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 
 namespace rhino::widgets {
 
@@ -78,6 +79,7 @@ struct Authority final {
     std::weak_ptr<List> list;
     std::vector<std::uint32_t> claimed{};
     std::flat_set<std::uint32_t> superseded_columns{};
+    std::vector<Snap_track> snap_tracks{};
     rhino_display_contact contact;
     std::uint32_t document;
     bool revoked{};
@@ -135,7 +137,7 @@ struct Event {
 
 auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> part, std::uint32_t document, Clock::time_point now, rhino_display_pointer origin) -> std::shared_ptr<Authority>;
 
-auto authority_for(const std::shared_ptr<List>& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>>;
+auto authority_for(const List& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>>;
 
 auto bind_getter(const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> boost::scope::scope_exit<Unbind_getter>;
 

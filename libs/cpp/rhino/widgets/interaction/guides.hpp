@@ -257,6 +257,8 @@ auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::e
 
 auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document) -> std::expected<Guide, values::Rhino_error>;
 
+auto snap_tracks_of(const Reader& reader, const ON_Xform& motions) -> std::vector<Snap_track>;
+
 // --- [GETTERS]
 
 auto aid(const Guide& guide [[clang::lifetime_capture_by(getter)]], CRhinoGetPoint& getter) -> std::expected<void, values::Rhino_error>;

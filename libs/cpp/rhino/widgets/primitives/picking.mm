@@ -28,6 +28,7 @@
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
@@ -737,7 +738,8 @@ static_assert(std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_segment)
               && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_infinite), std::to_underlying(CRhinoInferredCurve::csInfinite))
               && std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_ray), std::to_underlying(CRhinoInferredCurve::csRay)));
 
-auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoObject& object, const CRhinoViewport& viewport, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
+auto snap_curve(const Snap_track& held, const CRhinoObject& object, const CRhinoViewport& viewport, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
+    const auto& [row, track, curve, form] = held;
     const auto inference = std::to_underlying(row.inference);
     const bool inferring = row.inference != rhino_inference_flags_none;
     const auto enabled = [&row](rhino_snap_curve_flags flag) { return magic_enum::enum_flags_test(row.flags, flag); };
@@ -784,30 +786,25 @@ auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoO
         return hit.m_snap_mode != CRhinoAppSettings::os_none && (inferring || hit.m_snap_mode == CRhinoAppSettings::os_near)
                && submit(hit, [&](double parameter) { return to_track(parameter, backward); });
     };
-    const auto snap_track = [&](const Track& track) {
-        ON_NurbsCurve curve;
-        const int form = track.curve->GetNurbForm(curve);
-        const auto style = track.closed ? CRhinoInferredCurve::csSegment : static_cast<CRhinoInferredCurve::eCurveStyle>(row.extent);
-        const auto snapped = [&](int span) {
-            CRhinoInferredCurve guide;
-            const int knot = span + curve.Degree();
-            const ON_Interval domain{curve.Knot(knot - 1), curve.Knot(knot)};
-            const auto to_track = [&](double parameter, bool backward = false) {
-                const double mapped = ON_IsValid(parameter) ? domain.ParameterAt(backward ? 1.0 - parameter : parameter) : ON_UNSET_VALUE;
-                double source = mapped;
-                return form == 1 || (ON_IsValid(mapped) && track.curve->GetCurveParameterFromNurbFormParameter(mapped, &source)) ? source : ON_UNSET_VALUE;
-            };
-            const bool converted = curve.ConvertSpanToBezier(span, guide);
-            const bool hit = converted && direct(guide, to_track);
-            const bool first = identical(domain.Min(), curve.Domain().Min());
-            const bool last = identical(domain.Max(), curve.Domain().Max());
-            const bool extends = enabled(rhino_snap_curve_flags_near) && ((first && style == CRhinoInferredCurve::csInfinite) || (last && style != CRhinoInferredCurve::csSegment));
-            const bool guided = converted && (inferring || extends) && inferred(guide, style, to_track, first, last);
-            return hit || guided;
+    const auto style = track.closed ? CRhinoInferredCurve::csSegment : static_cast<CRhinoInferredCurve::eCurveStyle>(row.extent);
+    const auto snapped = [&](int span) {
+        CRhinoInferredCurve guide;
+        const int knot = span + curve.Degree();
+        const ON_Interval domain{curve.Knot(knot - 1), curve.Knot(knot)};
+        const auto to_track = [&](double parameter, bool backward = false) {
+            const double mapped = ON_IsValid(parameter) ? domain.ParameterAt(backward ? 1.0 - parameter : parameter) : ON_UNSET_VALUE;
+            double source = mapped;
+            return form == 1 || (ON_IsValid(mapped) && track.curve->GetCurveParameterFromNurbFormParameter(mapped, &source)) ? source : ON_UNSET_VALUE;
         };
-        return form != 0 && curve.ChangeDimension(3) && curve.Transform(reader.placement().frame.sized) && snap_all(bezier_spans(curve), snapped);
+        const bool converted = curve.ConvertSpanToBezier(span, guide);
+        const bool hit = converted && direct(guide, to_track);
+        const bool first = identical(domain.Min(), curve.Domain().Min());
+        const bool last = identical(domain.Max(), curve.Domain().Max());
+        const bool extends = enabled(rhino_snap_curve_flags_near) && ((first && style == CRhinoInferredCurve::csInfinite) || (last && style != CRhinoInferredCurve::csSegment));
+        const bool guided = converted && (inferring || extends) && inferred(guide, style, to_track, first, last);
+        return hit || guided;
     };
-    return track_of(reader, row.rail).transform(snap_track).value_or(false);
+    return snap_all(bezier_spans(curve), snapped);
 }
 
 }
@@ -833,10 +830,8 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
                     const bool parts = snap_all(selected(*snapshot, evaluation, selection), [&](const Reader& reader) {
                         return snap_all(std::views::indices(reader.placement().copies), [&](std::uint32_t copy) { return snap_copy(reader, object, base, context, event, copy); });
                     });
-                    const auto held = snapshot->interaction.held();
-                    const Rows& rows = *snapshot->rows;
-                    const bool curves = snap_all(drag_slice(rows, held, rows.snap_curves, &rhino_drag::snap_curves),
-                        [&](const rhino_snap_curve& row) { return snap_curve(Reader{*snapshot, evaluation, *held}, row, object, port, context, event); });
+                    const auto held = snapshot->interaction.pressed.and_then([&list](const Press& pressed) { return authority_for(list, pressed.hold); });
+                    const bool curves = held && snap_all((*held)->snap_tracks, [&](const Snap_track& track) { return snap_curve(track, object, port, context, event); });
                     return parts || curves;
                 });
             })

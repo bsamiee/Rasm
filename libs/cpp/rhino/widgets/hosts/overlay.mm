@@ -704,7 +704,7 @@ auto abandon(Overlay& overlay, Clock::time_point now, bool interrupted) -> void 
 }
 
 auto interrupt(const Overlays& overlays, const std::shared_ptr<List>& list, std::uint64_t hold, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
-    return present(authority_for(list, hold), values::Rhino_error::missing).transform([&](const std::shared_ptr<Authority>& authority) {
+    return present(authority_for(*list, hold), values::Rhino_error::missing).transform([&](const std::shared_ptr<Authority>& authority) {
         const auto snapshot = overlays.overlays | std::views::transform(&std::weak_ptr<Overlay>::lock) | std::views::filter([](const std::shared_ptr<Overlay>& current) static {
             return current != nullptr;
         }) | std::ranges::to<std::vector>();
