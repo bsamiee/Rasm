@@ -24,9 +24,11 @@ public sealed class SheetsTests {
             });
 
     [Fact]
-    public void TheShortSideMustLeaveRoomForTheBindingAndTheBorder()
-        => Assert.Equal([UnitsNet.Length.Zero, UnitsNet.Length.FromMillimeters(1)], Seq(30, 31).Map(static side => new Sheet(
-            SheetSize.Validated("Strip", UnitsNet.Length.FromMillimeters(300), UnitsNet.Length.FromMillimeters(side)).ThrowIfFail(), SheetOrientation.Portrait).DrawingSpace.Width));
+    public void TheShortSideMustLeaveRoomForTheBindingAndTheBorder() {
+        _ = Expect.FailedReason(SheetSize.Validated("Strip", UnitsNet.Length.FromMillimeters(300), UnitsNet.Length.FromMillimeters(30), DraftingConvention.Iso), DraftingReason.Range);
+        Assert.Equal((UnitsNet.Length.FromMillimeters(31), UnitsNet.Length.FromMillimeters(300)), SheetSize.Validated("Strip",
+            UnitsNet.Length.FromMillimeters(300), UnitsNet.Length.FromMillimeters(31), DraftingConvention.Iso).ThrowIfFail().Sides);
+    }
 
     [Fact]
     public void APrinterMayTrimEachEdgeWithinToleranceButNoFurther()
