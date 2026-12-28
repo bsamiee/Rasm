@@ -147,7 +147,7 @@ auto repeated(const vector_batch& source, const Projective& view, const Box& pix
         const auto space = Projective::of(batch.transform);
         const auto reached = pixels.grown(static_cast<double>(batch.margin + batch.viewport_margin * std::max(viewport.x, viewport.y)));
         const auto drawing = view.before(reached).shared(Box::of(batch.clip)).grown(static_cast<double>(batch.drawing_margin));
-        return std::abs(space.determinant()) == 0 ? Box{} : batch.drawing_margin > 0.0F ? space.before(drawing) : (view * space).before(reached).shared(space.before(drawing));
+        return std::is_eq(space.determinant() <=> 0.0) ? Box{} : batch.drawing_margin > 0.0F ? space.before(drawing) : (view * space).before(reached).shared(space.before(drawing));
     };
     const auto counted = [&](const Box& seen) {
         const auto one = Box::of(batch.bounds);
