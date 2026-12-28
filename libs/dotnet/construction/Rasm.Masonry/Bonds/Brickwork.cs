@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 
 namespace Rasm.Masonry.Bonds;
@@ -77,8 +78,8 @@ public sealed record Brickwork(Bond Bond, (double Length, double Height) Brick) 
     // --- [LAYING]
 
     public Seq<MasonryUnit> Over(ArcPolygon region, double tolerance) {
-        (Complex low, Complex high) = region.Bounds;
-        Box sought = new(new(low.Real - Datum.Real, high.Real - Datum.Real), new(low.Imaginary - Datum.Imaginary, high.Imaginary - Datum.Imaginary), new(0d, double.Max(Thickness, tolerance)));
+        Bounds extent = region.Bounds;
+        Box sought = new(new(extent.Min.X - Datum.Real, extent.Max.X - Datum.Real), new(extent.Min.Y - Datum.Imaginary, extent.Max.Y - Datum.Imaginary), new(0d, double.Max(Thickness, tolerance)));
         Box wall = new(Ends(Left, Right, Datum.Real, Gap(CourseAxis.Along) / 2d), Ends(Foot, Head, Datum.Imaginary, Gap(CourseAxis.Up) / 2d),
             Thickness > 0d ? new Reach(0d, Thickness) : Reach.Endless with { Low = 0d });
         return Laid(Bond.Wall, 0, wall, default, new(0, 0)).Bind(unit => unit.Within(region, tolerance)).Strict();

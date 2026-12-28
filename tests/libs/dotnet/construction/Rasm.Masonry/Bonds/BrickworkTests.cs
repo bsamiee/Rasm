@@ -59,7 +59,7 @@ public sealed class BrickworkTests {
         Assert.All(headers, header => {
             Assert.Equal(0.01, header.Kind.Projection);
             Expect.Close(new Complex(0.1025, 0.065), new Complex(header.Size.Length, header.Size.Height), 1e-9);
-            MasonryUnit below = Assert.Single(units, unit => unit.Outline.Contains(header.Middle - new Complex(0d, 0.075)));
+            MasonryUnit below = Assert.Single(units, unit => unit.Face.Contains(header.Middle - new Complex(0d, 0.075)));
             Assert.Equal("stretcher", below.Kind.Name);
             Assert.Equal(header.Middle.Real, below.Middle.Real, 1e-9);
         });
@@ -75,7 +75,7 @@ public sealed class BrickworkTests {
         Assert.All(Enumerable.Range(0, 4), course => {
             Seq<MasonryUnit> row = toSeq(units.Filter(unit => unit.Address.Course == course).OrderBy(static unit => unit.Middle.Real));
             Assert.Equal(int.IsEvenInteger(course) ? "stretcher stretcher" : "header closer", string.Join(' ', row.Take(2).Map(static unit => unit.Kind.Name)));
-            Assert.Equal((0.89 - (row.Count - 1) * 0.01) * 0.065, row.Sum(static unit => unit.Outline.Area), 1e-9);
+            Assert.Equal((0.89 - (row.Count - 1) * 0.01) * 0.065, row.Sum(static unit => unit.Face.Area), 1e-9);
         });
     }
 
@@ -91,12 +91,12 @@ public sealed class BrickworkTests {
         RingSection ring = new(ArchShape.First(ArchType.Persian), new ArchRing(0.215, 0.215) { Count = 21, Joint = 0.004, Keystone = true });
         ArcPolygon opening = ring.Opening(0.01, floor: -0.5);
         Seq<MasonryUnit> bricks = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Less(opening, Tolerance)).Strict();
-        Seq<MasonryUnit> cut = bricks.Filter(static unit => unit.Outline.Vertices.Exists(static corner => corner.IsCut)).Strict();
+        Seq<MasonryUnit> cut = bricks.Filter(static unit => unit.Face.Shell.Exists(static corner => corner.IsCut)).Strict();
         Assert.NotEmpty(cut);
-        Assert.All(ring.Units(-0.4), stone => Assert.DoesNotContain(bricks, brick => brick.Outline.Contains(stone.Middle)));
-        Assert.All(cut, brick => Assert.False(brick.Outline.Vertices.Exists(corner => opening.Grown(-1e-4).Contains(corner.Place))));
-        double face = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Sum(static unit => unit.Outline.Area);
-        double removed = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Within(opening, Tolerance)).Sum(static unit => unit.Outline.Area);
-        Assert.Equal(face, bricks.Sum(static unit => unit.Outline.Area) + removed, 1e-6);
+        Assert.All(ring.Units(-0.4), stone => Assert.DoesNotContain(bricks, brick => brick.Face.Contains(stone.Middle)));
+        Assert.All(cut, brick => Assert.False(brick.Face.Shell.Exists(corner => opening.Inflated(-1e-4).Contains(corner.Position))));
+        double face = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Sum(static unit => unit.Face.Area);
+        double removed = Laid(Flemish).Over(ArcPolygon.Rectangle(-1.2, -0.4, 1.2, 1d), Tolerance).Bind(unit => unit.Within(opening, Tolerance)).Sum(static unit => unit.Face.Area);
+        Assert.Equal(face, bricks.Sum(static unit => unit.Face.Area) + removed, 1e-6);
     }
 }
