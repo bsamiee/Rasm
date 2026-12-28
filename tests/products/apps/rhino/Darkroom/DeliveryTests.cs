@@ -179,7 +179,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from moved in IO.lift(() => viewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from journal in atomIO(Seq<(int Done, int Total)>())
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("List both views", _ => queue))
-            from graded in StackEffect.Of<GradeEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => grade))
+            from graded in EffectList.Source<GradeEffect, EffectChain>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => grade))
             from index in KeptFrames.ReadIndex([chosen.Id, other.Id])
             from planned in DeliveryPlan.Of(room with {
                 Stack = grade,

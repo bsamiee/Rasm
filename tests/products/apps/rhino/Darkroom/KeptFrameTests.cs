@@ -94,7 +94,7 @@ public sealed class KeptFrameTests(Studio studio, Fixtures fixtures) {
         EffectChain chain = EffectChain.Validated([EffectKind.Of<SecondFrame>("second-frame", EffectStage.SceneLight, EffectFamily.Film).First]).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         IO<KeptGeneration> Rendered(CameraView camera, int moment, float level)
-            => from source in IO.lift(FrameSource.Of(new PixelFrame(default, extent, extent, FramePlanes.Light(Gamut.StandardRgb),
+            => from source in IO.lift(FrameSource.Of(new PixelFrame(default, extent, extent, FrameImaging.Light(Gamut.StandardRgb),
                    PixelSamples.Fill(extent.Width, extent.Height, new Vector4(new Vector3(level), 1f)))))
                from number in IO.lift(SequenceNumber.From(moment))
                from kept in KeptFrames.Capture(new RenderedView(source, doc, camera) { Time = Some(NodaTime.Duration.FromSeconds(moment / 24d)) }, entry.Id, number, 16, EffectChain.Empty)
@@ -140,7 +140,7 @@ public sealed class KeptFrameTests(Studio studio, Fixtures fixtures) {
             from prior in Studio.Opened(doc, kept[0])
             from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from stamp in DocumentStamp.Of(doc)
-            from tile in IO.lift(FrameSource.Of(Painted(FramePlanes.Light(prior.Working), 4f),
+            from tile in IO.lift(FrameSource.Of(Painted(FrameImaging.Light(prior.Working), 4f),
                 toSeq(RenderGuide.Items).Map((guide, index) => (guide, Painted(new PixelContent.Values(), 32f + index))).Strict()))
             from saved in KeptFrames.Patch(kept[0], prior, tile, region, 32, Some(stamp), Feather)
             from current in Studio.Opened(doc, saved)

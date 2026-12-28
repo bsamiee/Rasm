@@ -128,7 +128,7 @@ internal closed record OutputExport {
         Option<Func<Seq<string>, IO<Unit>>> report = default, Option<Rectangle> window = default)
         => this switch {
             Lut { Table: var table } =>
-                from run in GradeEffect.Definition.Run(Some(doc), stack)
+                from run in GradeEffect.Run(Some(doc), stack)
                 from extent in Framed(doc)
                 from context in run.Context(extent)
                 from graph in stack.Graph(new Picture.Frame(), context, run.Files)
@@ -201,7 +201,7 @@ internal closed record OutputExport {
            select coordinates;
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
-        => from run in GradeEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Run(Some(doc), stack)
            from bands in choice.Bands(stack.Formation, run)
            from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread

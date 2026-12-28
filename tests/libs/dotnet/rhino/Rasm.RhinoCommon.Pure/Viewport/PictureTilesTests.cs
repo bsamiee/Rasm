@@ -64,8 +64,8 @@ public sealed class PictureTilesTests {
             from width in Gen.Int[1, cut.Picture.Width - left]
             from height in Gen.Int[1, cut.Picture.Height - top]
             select (cut.Tiles, cut.Picture, Region: new Rectangle(left, top, width, height))).Sample(static read => {
-                TiledFrame joined = read.Tiles.Of(read.Picture).Bind(tiles =>
-                    TiledFrame.Of(read.Picture, tiles.Map(static tile => (tile, (IRenderedFrame)new Plate(tile.Drawn))))).ThrowIfFail();
+                IRenderedFrame joined = read.Tiles.Of(read.Picture).Bind(tiles =>
+                    IRenderedFrame.Joined(read.Picture, tiles.Map(static tile => (tile, (IRenderedFrame)new Plate(tile.Drawn))))).ThrowIfFail();
 
                 Assert.Equal(Plate.Expected(read.Region).ToArray(),
                     joined.Read(RenderWindow.StandardChannels.RGBA, read.Region).RunSafe().ThrowIfFail().ToArray());
@@ -75,6 +75,6 @@ public sealed class PictureTilesTests {
     public void APictureWithATileMissingIsRefusedBeforeAnythingIsRead() {
         Size picture = new(300, 200);
         Seq<PictureTile> tiles = new PictureTiles(128) { Border = 8 }.Of(picture).ThrowIfFail();
-        Expect.FailedReason(TiledFrame.Of(picture, tiles.Tail.Map(static tile => (tile, (IRenderedFrame)new Plate(tile.Drawn)))), RhinoReason.Mismatched);
+        Expect.FailedReason(IRenderedFrame.Joined(picture, tiles.Tail.Map(static tile => (tile, (IRenderedFrame)new Plate(tile.Drawn)))), RhinoReason.Mismatched);
     }
 }

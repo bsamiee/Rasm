@@ -285,7 +285,7 @@ internal static class TiffFiles {
 
     internal static IO<Unit> Strips(
         Stream stream, Seq<PixelStream> pixels, OutputDepth depth, int channels, FileMetadata metadata,
-        Seq<(TiffTag Tag, object[] Values)> fields, BitMiracle.LibTiff.Classic.Compression compression = ADOBE_DEFLATE) {
+        Seq<(TiffTag Tag, object[] Values)> fields, BitMiracle.LibTiff.Classic.Compression compression = ADOBE_DEFLATE, long beside = 0L) {
         PixelExtent extent = pixels[0].Extent;
         bool plates = pixels.Count > 1;
         int lanes = plates ? 1 : channels;
@@ -311,7 +311,7 @@ internal static class TiffFiles {
         ];
         long line = ((long)extent.Width * lanes * depth.Bits + 7) / 8;
         long stored = line * extent.Height * pixels.Count * 65 / 64
-            + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + (1L << 20);
+            + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + beside + (1L << 20);
         return (from description in IO.lift(metadata.Description)
                 from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
                 from described in IO.lift((directory + Stated(TiffTag.IMAGEDESCRIPTION, description.Map(Latin1)))
