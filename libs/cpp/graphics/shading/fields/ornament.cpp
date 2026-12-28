@@ -95,9 +95,8 @@ struct Lattice {
     auto window(double reach) const -> std::vector<simd_int2> {
         const auto times = [&](std::size_t axis) { return open[axis] ? 0 : static_cast<int>(std::clamp(std::ceil(reach / height(axis)), 1.0, 100.0)); };
         const std::array most{times(0UZ), times(1UZ)};
-        return std::views::cartesian_product(std::views::iota(-most[1], most[1] + 1), std::views::iota(-most[0], most[0] + 1))
-               | std::views::transform([](const auto& pair) static { return simd_make_int2(std::get<1>(pair), std::get<0>(pair)); })
-               | std::ranges::to<std::vector>();
+        const auto row = [&](int up) { return std::views::iota(-most[0], most[0] + 1) | std::views::transform([up](int along) { return simd_make_int2(along, up); }); };
+        return std::views::iota(-most[1], most[1] + 1) | std::views::transform(row) | std::views::join | std::ranges::to<std::vector>();
     }
 };
 
@@ -951,8 +950,9 @@ auto pieced(Net net, const std::vector<Tile>& tiles) -> Net {
     std::ranges::for_each(found | std::views::filter(std::not_fn(encloses)), [&](const Walked& walk) {
         const Curve& edge = walk.ring.front();
         const simd_double2 inside = edge.at(0.5) + 10.0 * seam * beside(edge.heading(0.5));
-        const auto held = std::views::cartesian_product(std::views::indices(closed), steps)
-                          | std::views::transform([](const auto& pair) static { return Around{.piece = std::get<0>(pair), .step = std::get<1>(pair)}; })
+        const auto held = std::views::indices(closed)
+                          | std::views::transform([&](std::size_t piece) { return steps | std::views::transform([piece](simd_int2 step) { return Around{.piece = piece, .step = step}; }); })
+                          | std::views::join
                           | std::views::filter([&](const Around& own) { return holds(net.pieces[own.piece], inside - net.lattice.offset(own.step)); })
                           | std::ranges::to<std::vector>();
         const auto around = std::ranges::min_element(held, {}, [&](const Around& own) { return net.pieces[own.piece].area; });
