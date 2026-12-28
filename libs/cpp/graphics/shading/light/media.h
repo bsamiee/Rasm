@@ -260,18 +260,23 @@ struct Medium {
         return thickness > 0.0F ? metal::min(metal::exp(-turns * thickness) / faintest, 1.0F) : float(turns <= 0.0F);
     }
 
-    MEANING("Light it turns aside, over what it stops, of which its faces keep that share in. A fit to followed light: turned once it leaves where it lies steep enough and meets no more matter, "
-            "turned often it goes by the law of two streams") auto
+    MEANING("Light it turns aside, over what it stops, of which its faces keep that share in. A fit to followed light: turned once it leaves where it lies steep enough and meets no more matter, back "
+            "out from one free path deep at most, turned often it goes by the law of two streams") auto
     cloud(const float asymmetry, const float thickness, const float kept = 0.0F) const -> Sheet {
         constexpr float slant = 1.2F;
+        constexpr float endless = 0x1p64F;
         const float span = metal::min(thickness, FLT_MAX);
         const float turning = 1.0F - asymmetry;
         const float leaving = 1.0F - kept;
-        const metal::vec<float, N> met = extinction() * span;
+        const metal::vec<float, N> met = metal::min(extinction() * span, endless);
         const auto once = [&] {
             const float back = 0.5F * metal::powr(turning, 0.7F * metal::powr(leaving, 0.6F));
-            const metal::vec<float, N> gone = scattering * (metal::powr(leaving, 1.6F * metal::powr(turning, 1.1F)) / (1.0F + 1.5F * met));
-            return Sheet{metal::vec<float, N>(back), metal::vec<float, N>(1.0F - back)} * safe_div(gone, absorption + gone);
+            const float steep = metal::powr(leaving, 1.6F * metal::powr(1.0F - metal::abs(asymmetry), 1.1F));
+            const auto sent = [&](const metal::vec<float, N> way) {
+                const metal::vec<float, N> gone = scattering * (steep / (1.0F + 1.5F * way));
+                return safe_div(gone, absorption + gone);
+            };
+            return Sheet{back * sent(metal::min(met, 1.0F)), (1.0F - back) * sent(met)};
         };
         const auto often = [&] {
             const Sheet whole = reduced(asymmetry).sheet(thickness);
