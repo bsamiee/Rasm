@@ -119,9 +119,14 @@ internal sealed record LaidObject {
         return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
     }
 
-    [Description("Width of one texel in the material, for a picture of this size")]
-    private UnitsNet.Length Texel(PixelExtent extent)
-        => UnitsNet.Length.FromMeters(Quantities.Exact(Measured.Surface.Texel.Meters.ToDouble() * Measured.Surface.Coverage.Extent.Width / (extent.Width * Finish.Scale)));
+    private IO<(MaterialProgram Program, MeshShape Shape, MeshAtlas Atlas, Seq<MeasuredPlane> Known, UnitsNet.Length Pitch)> Prepared(PixelExtent extent, int finer)
+        => from forming in IO.lift(static () => DesignMaterial.Forming)
+           from library in forming.Library(Finish.Design)
+           from program in use(library.Compile(Finish.Design))
+           from shapes in Scopes.Acquired(MeshShape.Prepared([_body]))
+           from atlas in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
+           from known in IO.lift(Given)
+           select (program, shapes[0], atlas, known, Measured.Surface.Texel / (finer * Finish.Scale));
 
     [Description("""
         Maps of the finish on this object among what stands around it, at the sizes Extent gives. The number stands for the design, how it lies, what a person left on the object and what surrounds it.
@@ -144,28 +149,27 @@ internal sealed record LaidObject {
         """)]
     private IO<MaterialMaps> Formed(UInt128 design, PixelExtent extent, Seq<MaterialProperty> properties) {
         PixelExtent measured = Measured.Surface.Coverage.Extent;
-        int finer = extent.Width / measured.Width;
-        return (from whole in IO.lift(Fault.Unless(finer > 0 && (extent.Width, extent.Height) == (finer * measured.Width, finer * measured.Height), RhinoReason.Mismatched, (extent, measured)))
-                from forming in IO.lift(static () => DesignMaterial.Forming)
-                from library in forming.Library(Finish.Design)
+        return (from finer in IO.lift(Refinement(measured, extent))
                 from files in IO.lift(static () => MaterialBake.Files)
-                from program in use(library.Compile(Finish.Design))
-                from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
-                from coarse in Scopes.Acquired(shapes[0].Atlas(new Size(measured.Width, measured.Height), Margin))
-                from fine in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
+                from ready in Prepared(extent, finer)
+                from coarse in finer is 1 ? IO.pure(ready.Atlas) : Scopes.Acquired(ready.Shape.Atlas(new Size(measured.Width, measured.Height), Margin))
                 from read in new MeshPlaces.Texels(coarse).Surface(MeshRows.Charts)
-                from known in IO.lift(Given)
                 from stated in IO.lift(() => Parts(Windows(read.Charts, measured), measured))
                 from parts in stated.MapM(part =>
-                    from around in IO.lift(known.Traverse(plane => plane.Values.Cut(part.Area).Map(values => plane with { Values = values.Rebased() })).As())
+                    from around in IO.lift(ready.Known.Traverse(plane => plane.Values.Cut(part.Area).Map(values => plane with { Values = values.Rebased() })).As())
                     from piece in Identity(coarse, finer, part, around)
-                    let source = ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(library.Digest).Integer(piece.Key).Rows(properties, static (rows, property) => rows.Integer((int)property)))
-                    from maps in Cached(files, source, program, fine, finer, Texel(extent), part, piece.Points, around, properties)
-                    select (Finer(part.Window), maps))
-                from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
+                    let source = ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(ready.Program.Library.Digest).Integer(piece.Key).Rows(properties, static (rows, property) => rows.Integer((int)property)))
+                    from maps in Cached(files, source, ready.Program, ready.Atlas, finer, ready.Pitch, part, piece.Points, around, properties)
+                    select (Scaled(part.Window, finer), maps))
+                from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(ready.Pitch)), parts))
                 select laid).Bracket();
+    }
 
-        Rectangle Finer(Rectangle area) => new(finer * area.X, finer * area.Y, finer * area.Width, finer * area.Height);
+    internal static Rectangle Scaled(Rectangle area, int finer) => new(finer * area.X, finer * area.Y, finer * area.Width, finer * area.Height);
+
+    internal static Fin<int> Refinement(PixelExtent measured, PixelExtent extent) {
+        int finer = extent.Width / measured.Width;
+        return Fault.Unless(finer > 0 && extent.Width == finer * measured.Width && extent.Height == (long)finer * measured.Height, RhinoReason.Mismatched, (extent, measured)).Map(_ => finer);
     }
 
     [Description("A bake of the whole object without what a person left on it, no larger than the side unless it was measured finer. It lasts as long as the scope that asks")]
@@ -174,13 +178,8 @@ internal sealed record LaidObject {
            let measured = Measured.Surface.Coverage.Extent
            let finer = extent.Width / measured.Width
            let whole = new Rectangle(0, 0, measured.Width, measured.Height)
-           from forming in IO.lift(static () => DesignMaterial.Forming)
-           from library in forming.Library(Finish.Design)
-           from program in use(library.Compile(Finish.Design))
-           from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
-           from atlas in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
-           from known in IO.lift(Given)
-           from raster in Raster(program, atlas, finer, new Part(whole, whole, [], [], []), known, Texel(extent))
+           from ready in Prepared(extent, finer)
+           from raster in Raster(ready.Program, ready.Atlas, finer, new Part(whole, whole, [], [], []), ready.Known, ready.Pitch)
            select raster;
 
     [Description("A bake of one part, which lasts as long as the scope that asks")]
@@ -464,7 +463,11 @@ internal sealed record LaidSheet {
     [Description("Lays them in rows of falling height, in the order they are given where heights are equal. All were measured in texels of one width")]
     internal static Fin<LaidSheet> Of(Seq<LaidObject> objects) {
         Seq<(LaidObject Object, PixelExtent Extent)> sized = objects.Map(static laid => (Object: laid, laid.Measured.Surface.Coverage.Extent)).Strict();
-        return sized is [var only] ? new LaidSheet([(only.Object, new Rectangle(0, 0, only.Extent.Width, only.Extent.Height))], only.Extent) : Stacked();
+        return sized switch {
+            [] => Fault.Of(RhinoReason.Missing, nameof(LaidObject)),
+            [var only] => new LaidSheet([(only.Object, new Rectangle(0, 0, only.Extent.Width, only.Extent.Height))], only.Extent),
+            _ => Stacked(),
+        };
 
         Fin<LaidSheet> Stacked() {
             int width = int.Max(sized.Map(static row => row.Extent.Width).Max(1), (int)double.Ceiling(double.Sqrt(sized.Sum(static row => (double)row.Extent.Width * row.Extent.Height))));
@@ -496,9 +499,9 @@ internal sealed record LaidSheet {
             (extent, properties) => Read(rows, extent, properties)));
 
     private IO<MaterialMaps> Read(Seq<(Rectangle Place, FinishMaps Maps)> rows, PixelExtent extent, Seq<MaterialProperty> properties)
-        => from finer in IO.lift(Fault.Unless(extent.Width >= _extent.Width && extent.Width % _extent.Width is 0, RhinoReason.Mismatched, (extent, _extent)).Map(_ => extent.Width / _extent.Width))
+        => from finer in IO.lift(LaidObject.Refinement(_extent, extent))
            from parts in rows.MapM(row => IO.lift(PixelExtent.Validated(finer * row.Place.Width, finer * row.Place.Height)).Bind(part => row.Maps.Read(part, properties))
-               .Map(maps => (Window: new Rectangle(finer * row.Place.X, finer * row.Place.Y, finer * row.Place.Width, finer * row.Place.Height), Part: maps)))
+               .Map(maps => (Window: LaidObject.Scaled(row.Place, finer), Part: maps)))
            from laid in IO.lift(() => MaterialMaps.Laid(extent, parts[0].Part.Placement, parts))
            select laid;
 }
