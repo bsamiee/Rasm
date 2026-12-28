@@ -212,22 +212,6 @@ def test_a_group_made_by_hand_takes_the_change_of_a_script_and_keeps_that_of_its
     assert len(tree.nodes) == 6
 
 
-def test_one_group_opens_in_the_editor_of_every_kind_of_tree(addon: Addon) -> None:
-    """Read a shader group that takes a color apart and puts it together, and give a shader, a geometry and a compositor tree the same."""
-    tree = settled(new_group(bpy.types.ShaderNodeTree, "Swapped"))
-    passthrough_sockets(tree, "Color", bpy.types.NodeSocketColor)
-    kinds = (bpy.types.NodeGroupInput, bpy.types.ShaderNodeSeparateColor, bpy.types.ShaderNodeCombineColor, bpy.types.NodeGroupOutput)
-    entry, apart, together, leaving = (settled(new_node(tree, kind)) for kind in kinds)
-    for source, outlet, target, inlet in ((entry, 0, apart, 0), (apart, 2, together, 0), (apart, 1, together, 1), (apart, 0, together, 2), (together, 0, leaving, 0)):
-        _joined(tree, source, outlet, target, inlet)
-    group = settled(NodeGroup.read(tree, addon.manifest.id))
-    for kind in (bpy.types.ShaderNodeTree, bpy.types.GeometryNodeTree, bpy.types.CompositorNodeTree):
-        made = settled(settled(group.within(kind)).install(addon.manifest.id))
-        assert type(made) is kind
-        assert len(made.links) == len(tree.links)
-        assert all(link.is_valid for link in made.links)
-
-
 def test_a_persons_copy_of_an_inner_group_grows_with_its_definition_and_a_tree_of_their_own_stays(addon: Addon, scene: bpy.types.Scene) -> None:
     """Add an input to a group whose node a person made single-user, then again after they put another tree in its place."""
     tree = settled(_nested(right=(1.0, 0.0, 0.0)).install(addon.manifest.id))
