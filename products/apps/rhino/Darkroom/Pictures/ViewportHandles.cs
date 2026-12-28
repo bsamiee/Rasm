@@ -68,7 +68,7 @@ internal static class ViewportHandles {
             => effect switch {
                 Effect<Vignette> { State: Vignette.Outline outline } => VignetteHandle(effect.Id, outline),
                 Effect<Fog> { State: Fog.Depth } => Handles.Along(State<Fog, Fog.Depth>(effect.Id).Of(static depth => depth.Start),
-                    new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin)),
+                    new Ray3d(Frame.Camera.Frame.Origin, Frame.Camera.Target - Frame.Camera.Frame.Origin)),
                 _ => Widget.Empty,
             };
 
@@ -198,7 +198,7 @@ internal static class ViewportHandles {
                        new WidgetPart(new Primitive.Path(sheet.PointAt((float)edge, 0d), sheet.PointAt((float)edge, 1d))) { Role = WidgetRole.Guide, Style = style })
                    + cell.Footprints.Map(area => new WidgetPart(sheet.Cropped(area).Outline()) {
                        Role = WidgetRole.Guide,
-                       Style = style with { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 1d, 0.14d)) },
+                       Style = style with { Fill = Some<WidgetPaint>(WidgetPaint.Of(0d, 0d, 1d, 0.14d)) },
                    }))).IfNone(Widget.Empty)
                 + PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.ScopeColumn)), Wording.Write(LocalText.Culture, "Levels.Waveform"),
                     static (held, at) => held.View.Scope != ScopeKind.Waveform ? held : held with {
@@ -217,7 +217,7 @@ internal static class ViewportHandles {
                 from print in state.Picture.Prints.Find(entry.Id)
                 from stack in entry.Stack(state.Looks, state.Stack).ToOption()
                 let camera = print.Camera
-                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Pose.Frame.Origin) < 0d)
+                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
                     PictureCache.Of(state.Document).Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
@@ -336,8 +336,7 @@ internal static class ViewportHandles {
             WidgetStyle color = new() { Stroke = Some(ink), Ink = Some(ink) };
             WidgetPart locate = new(new Primitive.Label(Wording.Write(LocalText.Culture, "Check.Locate"), new ScalarPoint(44d, 20d, 0d))) {
                 Frame = frame, Role = WidgetRole.Tile,
-                Input = new PartInput.Press(new StateEdit((_, _) => new CameraFit.Extents(box)
-                    .Apply(doc, ViewportTarget.Active, new Redraw.AllViews()).Map(static _ => unit))),
+                Input = new PartInput.Press(new StateEdit((_, _) => CameraView.Fit(doc, ViewportTarget.Active, new CameraFit.Extents(box), new Redraw.AllViews()).Map(static _ => unit))),
             };
             return new Widget([
                 new WidgetPart(new Primitive.Object(id)) { Role = WidgetRole.Modified, Style = color, Tooltip = label },

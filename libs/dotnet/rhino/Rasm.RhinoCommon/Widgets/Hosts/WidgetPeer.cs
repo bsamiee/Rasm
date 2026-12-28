@@ -305,14 +305,7 @@ internal sealed unsafe class WidgetPeer<TState>(
            from placed in _paintings.Mounted(held.Widget, held.State.Theme, source.Session, available)
            let widget = placed.Widget
            from shadows in environment.Rasters(widget.Styles(presence.StyleSheet), Density(widget))
-           let images = toHashSet(widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
-               Primitive.Image { Of: var raster } => Some(raster),
-               Primitive.Inset.Pixels { Picture: var raster } => Some<DisplayImage>(raster),
-               Primitive.Inset.Model { Annotations: var annotations } => annotations.Map<DisplayImage>(static raster => raster),
-               Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Shape
-                   or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset.Texture or Primitive.Painting or Primitive.Object
-                   or Primitive.Grip or CameraPicture => None,
-           })) + shadows.Map(static shadow => shadow.Image))
+           let images = toHashSet(widget.Parts.Bind(static part => part.Primitives.Bind(static primitive => primitive.Images)) + shadows.Map(static shadow => shadow.Image))
            from handles in toSeq(images).Traverse(image => _images.Value.Find(image)
                    .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added).Scoped(Some(scope)))
                    .Map(handle => (Image: image, Handle: handle)))

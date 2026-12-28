@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Metal;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -17,45 +18,6 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record InsetLayer(Seq<Guid> Objects) {
-    public Seq<GeometryBase> PreviewGeometry { get; init; }
-    public Option<Guid> Mode { get; init; }
-    public Option<ColorBinding> Ink { get; init; }
-}
-
-public sealed record Sweep(Interval Horizontal, Interval Vertical) {
-    public int Latitudes { get; init; } = 5;
-    public int Longitudes { get; init; } = 5;
-    public Option<int> LatitudeHighlight { get; init; }
-    public Option<int> LongitudeHighlight { get; init; }
-}
-
-public closed record WidgetShape {
-    public sealed record Box : WidgetShape;
-
-    public sealed record Plane : WidgetShape {
-        public bool Forward { get; init; }
-        public bool Backward { get; init; }
-    }
-
-    public sealed record Ellipsoid : WidgetShape;
-
-    public sealed record Cylinder : WidgetShape {
-        public bool Capped { get; init; }
-    }
-
-    internal rhino_shape Lowered
-        => this switch {
-            Box => new rhino_shape { kind = rhino_shape_kind.box },
-            Plane { Forward: var forward, Backward: var backward } => new rhino_shape {
-                kind = rhino_shape_kind.plane,
-                flags = (forward ? rhino_shape_flags.normal_forward : rhino_shape_flags.none) | (backward ? rhino_shape_flags.normal_backward : rhino_shape_flags.none),
-            },
-            Ellipsoid => new rhino_shape { kind = rhino_shape_kind.ellipsoid },
-            Cylinder { Capped: var capped } => new rhino_shape { kind = rhino_shape_kind.cylinder, flags = capped ? rhino_shape_flags.capped : rhino_shape_flags.none },
-        };
-}
-
 [SmartEnum]
 public sealed partial class RulerSide {
     public static readonly RulerSide Left = new(rhino_ruler_flags.left);
@@ -65,24 +27,26 @@ public sealed partial class RulerSide {
     internal rhino_ruler_flags Flags { get; }
 }
 
-public closed record RulerFacing {
-    public sealed record View : RulerFacing;
+[Description("Where the ticks of a ruler lie")]
+public sealed record RulerFacing {
+    private RulerFacing(rhino_ruler_flags flags, Plane plane) => (Flags, Plane) = (flags, plane);
 
-    public sealed record Normal : RulerFacing;
+    [Description("Across the track as the eye sees it")]
+    public static RulerFacing View { get; } = new(rhino_ruler_flags.none, Plane.WorldXY);
 
-    public sealed record In(Plane Plane) : RulerFacing {
-        public Option<(Interval Across, double MinorWidth, double MajorReach, double MinorReach)> Grid { get; init; }
-    }
+    [Description("Across the track, in the plane it bends in")]
+    public static RulerFacing Normal { get; } = new(rhino_ruler_flags.faces_normal, Plane.WorldXY);
+
+    public static RulerFacing In(Plane plane) => new(rhino_ruler_flags.faces_plane, plane);
+
+    internal rhino_ruler_flags Flags { get; }
+    internal Plane Plane { get; }
+
+    [Description("Lines over a strip of a stated plane in place of ticks. The strip is measured from the track, the width of the lines in points, and they show within a reach of the pointer in points")]
+    public Option<(Interval Across, double MinorWidth, double MajorReach, double MinorReach)> Grid { get; init; }
 }
 
-public sealed record DirectionMark(Vector3d Along) {
-    public Option<float> Length { get; init; }
-    public Option<GripUserInterfaceObjectShape> Arrow { get; init; }
-    public Option<float> ArrowRadius { get; init; }
-    public bool OneWay { get; init; }
-    public bool PointShown { get; init; } = true;
-}
-
+[Description("One place a label may take, in points from where it belongs, y up. Of the places that are free, the one with the least cost is taken")]
 public sealed record LabelPlace(Vector2d Offset) {
     private static readonly Seq<double> s_rings = [11d, 20d, 32d, 48d, 68d, 92d, 122d, 156d, 196d];
 
@@ -112,24 +76,21 @@ public sealed record WidgetMaterial(bool Lit) {
     public Fraction Gloss { get; init; }
 }
 
-public closed record InsetCamera {
-    public sealed record Live : InsetCamera;
+[Description("Where a magnifier over the model looks from")]
+public sealed record InsetCamera {
+    private InsetCamera() { }
 
-    public sealed record Fitted(ScalarPoint Edge, Scalar Minimum) : InsetCamera;
+    [Description("With the camera of its viewport")]
+    public static InsetCamera Live { get; } = new();
 
-    public sealed record Planar(Plane Plane) : InsetCamera;
+    [Description("With the camera of its viewport, zoomed out until the edge is in sight. Below the least zoom nothing is drawn")]
+    public static InsetCamera Fitted(ScalarPoint edge, Scalar minimum) => new() { Fit = Some((edge, minimum)) };
 
-    internal Option<Plane> Oriented
-        => this switch {
-            Planar { Plane: var plane } => Some(plane),
-            Live or Fitted => None,
-        };
+    [Description("Straight at the plane, where the zoom is points to a unit of the model")]
+    public static InsetCamera Planar(Plane plane) => new() { Oriented = Some(plane) };
 
-    internal Option<(ScalarPoint Edge, Scalar Minimum)> Fit
-        => this switch {
-            Fitted { Edge: var edge, Minimum: var minimum } => Some((edge, minimum)),
-            Live or Planar => None,
-        };
+    internal Option<Plane> Oriented { get; init; }
+    internal Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
 }
 
 public closed record Primitive {
@@ -170,7 +131,7 @@ public closed record Primitive {
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
 
-        public Seq<Curve> Boundaries(ScalarScope scope, double tolerance = RhinoMath.ZeroTolerance) {
+        internal Seq<Curve> Boundaries(ScalarScope scope, double tolerance = RhinoMath.ZeroTolerance) {
             (Arc outer, Arc inner, bool stroke) = SweptArcs(scope);
             return (outer.IsValid, stroke, outer.IsCircle) switch {
                 (false, _, _) => [],
@@ -231,7 +192,24 @@ public closed record Primitive {
             };
         }
 
-        public Curve? CurveAt(ScalarScope scope) => CurveThrough(Through.Map(point => point.Value(scope)).Strict());
+        internal Option<(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along)> Sampled { get; init; }
+
+        internal Seq<Point3d> PointsAt(ScalarScope scope)
+            => Sampled.Map(held => {
+                (double left, double bottom) = (held.Across.From.Value(scope), held.Along.From.Value(scope));
+                (double width, double height) = (held.Across.To.Value(scope) - left, held.Along.To.Value(scope) - bottom);
+                return held.Values.Map((value, index) => new Point3d(left + width * index / (held.Values.Count - 1d), bottom + height * value, 0d));
+            }).IfNone(() => Through.Map(point => point.Value(scope))).Strict();
+
+        internal Curve? CurveAt(ScalarScope scope) => CurveThrough(PointsAt(scope));
+
+        [Description("A line through evenly spaced values, as a small chart draws them. The value 0 lies at the start of the second span and 1 at its end")]
+        public static Path Of(Seq<double> values, (Scalar From, Scalar To) across, (Scalar From, Scalar To) along)
+            => values switch {
+                [] => new(),
+                [var value] => new(new ScalarPoint(across.From, along.From + (along.To - along.From) * value, 0d)),
+                _ => new() { Sampled = Some((values, across, along)) },
+            };
 
         public static Path Between(Seq<(Point3d Start, Point3d End)> stations, Scalar progress)
             => new(stations.Map(pair => ((ScalarPoint)pair.Start).Toward(pair.End, progress)).Strict());
@@ -240,11 +218,7 @@ public closed record Primitive {
             => new(from, new ScalarPoint(to.X, from.Y, from.Z), to, new ScalarPoint(from.X, to.Y, to.Z)) { Closed = true };
     }
 
-    public sealed record Samples(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along) : Primitive;
-
     public sealed record Ruler(Track Track, Seq<Graduation> Graduations) : Primitive {
-        private static readonly RulerFacing s_view = new RulerFacing.View();
-
         public Option<Gradient> Stroke { get; init; }
         public Option<(Scalar From, Scalar To)> Drawn { get; init; }
         public bool Cells { get; init; }
@@ -261,20 +235,50 @@ public closed record Primitive {
         public double Major { get; init; } = 8d;
         public double Medium { get; init; } = 6d;
         public double Minor { get; init; } = 4d;
-        public RulerFacing Facing { get; init; } = s_view;
+        public RulerFacing Facing { get; init; } = RulerFacing.View;
         public RulerSide Side { get; init; } = RulerSide.Left;
     }
 
-    public sealed record Shape(WidgetShape Form, Transform Unit) : Primitive {
-        public Option<Sweep> Sweep { get; init; }
+    [Description("A box, plane, ellipsoid or cylinder that reaches from -1 to 1 along each axis before its transform")]
+    public sealed record Shape : Primitive {
+        private Shape(rhino_shape_kind kind, Transform unit, rhino_shape_flags flags = rhino_shape_flags.none) => (Kind, Unit, Flags) = (kind, unit, flags);
+
+        internal rhino_shape_kind Kind { get; }
+        internal Transform Unit { get; }
+        internal rhino_shape_flags Flags { get; }
+
+        public static Shape Box(Transform unit) => new(rhino_shape_kind.box, unit);
+
+        [Description("A plane, with an arrow along its normal, against it or both")]
+        public static Shape Plane(Transform unit, bool forward = false, bool backward = false)
+            => new(rhino_shape_kind.plane, unit, (forward ? rhino_shape_flags.normal_forward : rhino_shape_flags.none) | (backward ? rhino_shape_flags.normal_backward : rhino_shape_flags.none));
+
+        public static Shape Ellipsoid(Transform unit) => new(rhino_shape_kind.ellipsoid, unit);
+
+        public static Shape Cylinder(Transform unit, bool capped = false) => new(rhino_shape_kind.cylinder, unit, capped ? rhino_shape_flags.capped : rhino_shape_flags.none);
+
+        public bool IsSolid => Kind is not rhino_shape_kind.plane;
+        public bool IsCurved => Kind is rhino_shape_kind.ellipsoid or rhino_shape_kind.cylinder;
+
+        [Description("Part of an ellipsoid or cylinder that is drawn, in radians around its axis and up from its middle")]
+        public Option<(Interval Around, Interval Up)> Sweep { get; init; }
+        public (int Latitudes, int Longitudes) Lines { get; init; } = (5, 5);
+
+        [Description("Draws one of every so many lines of a sweep stronger, and none at 0")]
+        public (int Latitudes, int Longitudes) Stronger { get; init; }
     }
 
+    [Description("Text at a place of the model. Where labels would cover each other, the one with the higher priority and then the nearer one stays, and the other takes its next place or goes")]
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
         public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
+        [Description("Curve the letters bend along")]
         public Option<Track> Track { get; init; }
+        [Description("Direction the text turns with")]
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
+        [Description("Cost past which the label is left out, that of its place and of the lines it would cover together")]
         public double Most { get; init; } = double.PositiveInfinity;
+        [Description("Draws a line to where the label belongs")]
         public bool Leads { get; init; }
     }
 
@@ -286,15 +290,14 @@ public closed record Primitive {
 
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
-            private static readonly InsetCamera s_live = new InsetCamera.Live();
-
             public Option<Guid> Viewport { get; init; }
-            public InsetCamera Camera { get; init; } = s_live;
+            public InsetCamera Camera { get; init; } = InsetCamera.Live;
             public Option<Guid> Mode { get; init; }
             public Seq<Guid> Objects { get; init; }
             public Seq<GeometryBase> PreviewGeometry { get; init; }
             public bool Selection { get; init; }
-            public Seq<InsetLayer> Layers { get; init; }
+            [Description("Further objects and geometry in a display mode or a color of their own")]
+            public Seq<(Seq<Guid> Objects, Seq<GeometryBase> PreviewGeometry, Option<Guid> Mode, Option<ColorBinding> Ink)> Layers { get; init; }
             public Seq<Plane> Sections { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
         }
@@ -326,7 +329,6 @@ public closed record Primitive {
         public double Rotation { get; init; }
         public Option<float> Radius { get; init; }
         public Option<float> Stroke { get; init; }
-        public Option<DirectionMark> Direction { get; init; }
         public Option<string> Dot { get; init; }
 
         internal Option<PointStyle> Point
@@ -338,11 +340,18 @@ public closed record Primitive {
             });
     }
 
+    internal Seq<DisplayImage> Images
+        => this switch {
+            Image { Of: var image } => [image],
+            Inset.Pixels { Picture: var image } => [image],
+            Inset.Model { Annotations: var image } => image.Map<DisplayImage>(static drawn => drawn).ToSeq(),
+            Geometry or Built or Sector or Path or Ruler or Shape or Label or Field or Burst or Inset.Texture or Painting or Object or Grip or CameraPicture => [],
+        };
+
     internal T WithOutline<T>(ScalarScope scope, double tolerance, Func<Seq<Curve>, T> use, T absent) {
-        using Curve? line = this is Path path ? path.CurveAt(scope) : null;
-        Seq<Curve> loops = this is Sector sector ? sector.Boundaries(scope, tolerance) : [];
+        Seq<Curve> loops = this is Path path ? Optional(path.CurveAt(scope)).ToSeq() : this is Sector sector ? sector.Boundaries(scope, tolerance) : [];
         try {
-            return line is not null ? use([line]) : loops.IsEmpty ? absent : use(loops);
+            return loops.IsEmpty ? absent : use(loops);
         } finally {
             loops.Iter(static curve => curve.Dispose());
         }
@@ -372,12 +381,12 @@ public closed record Primitive {
                 TrackShape.Circular { Arc: var arc } => Swept(arc),
                 TrackShape.Stationed { Stations: var stations } => stations.Map(static station => station.Point),
             },
-            Built or Samples or Shape or Object or CameraPicture => [],
+            Built or Shape or Object or CameraPicture => [],
         };
 
     private static Seq<Point3d> PathPositions(Path path, ScalarScope scope) {
-        Seq<Point3d> points = path.Through.Map(place => place.Value(scope));
-        using Curve? curve = path.Degree > 1 ? path.CurveThrough(points.Strict()) : null;
+        Seq<Point3d> points = path.PointsAt(scope);
+        using Curve? curve = path.Degree > 1 ? path.CurveThrough(points) : null;
         return curve is null ? points : Bounded(curve, points.Head, accurate: true);
     }
 

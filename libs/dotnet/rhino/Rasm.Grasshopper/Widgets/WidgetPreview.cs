@@ -173,7 +173,7 @@ internal sealed record WidgetPreview(
             Primitive.Sector sector => Draw(Meshes ? sector : sector with { Fill = None, Hatch = None },
                 sector.Inner != sector.Outer && (filled || sector.Fill.IsSome || sector.Hatch.IsSome)),
             Primitive.Shape => Draw(primitive, face: true),
-            Primitive.Built or Primitive.Samples or Primitive.Ruler or Primitive.Label or Primitive.Burst or Primitive.Inset
+            Primitive.Built or Primitive.Ruler or Primitive.Label or Primitive.Burst or Primitive.Inset
                 or Primitive.Painting or Primitive.Image or Primitive.Grip => Draw(primitive, face: false),
         };
 
@@ -189,7 +189,7 @@ internal sealed record WidgetPreview(
     }
 
     private static bool IsPoint(Primitive primitive)
-        => primitive is Primitive.Grip or Primitive.Path { Through: [_] } or Primitive.Samples { Values: [_] }
+        => primitive is Primitive.Grip or Primitive.Path { Through: [_] }
             or Primitive.Geometry { Value: Rhino.Geometry.Point or PointCloud };
 
     private static Option<CurveKind> EdgeKind(Primitive primitive) => primitive switch {
@@ -198,10 +198,10 @@ internal sealed record WidgetPreview(
             EdgeAdjacency.Interior => Trimmed(edge) ? CurveKind.InnerTrim : CurveKind.InnerEdge,
             _ => CurveKind.NonManifold,
         },
-        Primitive.Shape { Form: WidgetShape.Box or WidgetShape.Cylinder or WidgetShape.Ellipsoid } => CurveKind.InnerEdge,
-        Primitive.Path { Through.Count: > 1 } or Primitive.Samples { Values.Count: > 1 } or Primitive.Sector or Primitive.Shape
+        Primitive.Shape { IsSolid: true } => CurveKind.InnerEdge,
+        Primitive.Path { Through: not [_] } or Primitive.Sector or Primitive.Shape
             or Primitive.Geometry { Value: not (Rhino.Geometry.Point or PointCloud) } => CurveKind.Curve,
-        CameraPicture or Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Label
+        CameraPicture or Primitive.Geometry or Primitive.Built or Primitive.Path or Primitive.Ruler or Primitive.Label
             or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip => None,
     };
 
@@ -218,8 +218,8 @@ internal sealed record WidgetPreview(
                     && deviation <= 0.001d ? flat : curved),
             Primitive.Geometry { Value: Brep { Faces.Count: 1 } brep } => faces.Find(SurfaceKind(brep.Faces[0])),
             Primitive.Geometry { Value: Surface surface } => faces.Find(SurfaceKind(surface)),
-            Primitive.Geometry or Primitive.Shape { Form: WidgetShape.Ellipsoid or WidgetShape.Cylinder } => curved,
-            CameraPicture or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Shape
+            Primitive.Geometry or Primitive.Shape { IsCurved: true } => curved,
+            CameraPicture or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Ruler or Primitive.Shape
                 or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or Primitive.Grip => flat,
         };
     }

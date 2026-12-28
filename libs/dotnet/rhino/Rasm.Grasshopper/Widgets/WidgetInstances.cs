@@ -344,7 +344,7 @@ internal sealed class WidgetInstances<TState>(
         })
             || part.Step.Map(static held => held.Key) || part.Scroll.Map(static held => held.Key)
             || (part.Readout.ToSeq() + part.Primitives.Choose(static held => held is Primitive.Label label ? Some(label.Readout) : None))
-                .Bind(static readout => readout.Runs.Choose(static run => run is ReadoutRun.Field field ? Some(field.Of.Key) : None)).Head
+                .Bind(static readout => readout.Fields).Head.Map(static field => field.Key)
             || part.Group.Bind(LinkOf);
 
     // --- [ANIMATION]

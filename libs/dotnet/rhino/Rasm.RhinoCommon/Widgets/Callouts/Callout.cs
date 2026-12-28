@@ -49,7 +49,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         internal static Recall Still { get; } = new(static _ => None, static (_, site, _, _) => site);
     }
 
-    private sealed record Arrangement(RhinoViewport Viewport, CalloutViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
+    private sealed record Arrangement(RhinoViewport Viewport, CalloutViewport Screen, SolvedTheme Theme, WidgetPresence Presence,
         QuantityFormat Format, Lazy<Fin<DocumentUnits>> Units, Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>> Palette);
 
     private static readonly WidgetStyle s_frame = new() { Reveal = WidgetReveal.Always, HaloWidth = 1d, OccludedOpacity = 1d };
@@ -77,42 +77,40 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
 
     private Option<Curve> Mask => Clip || Model.Bind(static model => model.Clip);
 
-    public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => Place(viewport, theme, scope).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
+    public Fin<Widget> In(RhinoViewport? viewport, SolvedTheme theme)
+        => Place(viewport, theme).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
 
-    public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport, ScalarScope? scope = null) where TState : notnull
-        => Place(widget, viewport, scope).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
+    public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
+        => Place(widget, viewport).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
 
-    public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => Place([this], viewport, theme, scope).Map(static placed => placed.Head.Flatten());
+    public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme)
+        => Place([this], viewport, theme).Map(static placed => placed.Head.Flatten());
 
-    public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport, ScalarScope? scope = null) where TState : notnull
-        => Place([this], widget, viewport, scope).Map(static placed => placed.Head.Flatten());
+    public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
+        => Place([this], widget, viewport).Map(static placed => placed.Head.Flatten());
 
-    public static Fin<Seq<Option<CalloutPlacement>>> Place(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => Arrange(callouts, viewport, theme, scope).Bind(static rows => rows.TraverseM(static row => row).As());
+    public static Fin<Seq<Option<CalloutPlacement>>> Place(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme)
+        => Arrange(callouts, viewport, theme).Bind(static rows => rows.TraverseM(static row => row).As());
 
-    public static Fin<Seq<Option<CalloutPlacement>>> Place<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
-        ScalarScope? scope = null) where TState : notnull
-        => Arrange(callouts, widget, viewport, scope).Bind(static rows => rows.TraverseM(static row => row).As());
+    public static Fin<Seq<Option<CalloutPlacement>>> Place<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
+        => Arrange(callouts, widget, viewport).Bind(static rows => rows.TraverseM(static row => row).As());
 
-    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => viewport is { } view ? Arrange(callouts, view, CalloutViewport.Of(view), None, theme, WidgetPresence.Shown, scope ?? ScalarScope.Still, Recall.Still, [])
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme)
+        => viewport is { } view ? Arrange(callouts, view, CalloutViewport.Of(view), None, theme, WidgetPresence.Shown, Recall.Still, [])
             : Absent(callouts);
 
-    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
-        ScalarScope? scope = null) where TState : notnull
-        => viewport is { } view ? Arrange(callouts, widget, view, CalloutViewport.Of(view), [], scope) : Absent(callouts);
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport) where TState : notnull
+        => viewport is { } view ? Arrange(callouts, widget, view, CalloutViewport.Of(view), []) : Absent(callouts);
 
     public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
-        CalloutViewport screen, Seq<SKRect> occupied = default, ScalarScope? scope = null) where TState : notnull
-        => Arrange(callouts, widget, viewport, Some(screen), occupied, scope);
+        CalloutViewport screen, Seq<SKRect> occupied = default) where TState : notnull
+        => Arrange(callouts, widget, viewport, Some(screen), occupied);
 
     private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
-        Option<CalloutViewport> screen, Seq<SKRect> occupied, ScalarScope? scope) where TState : notnull
+        Option<CalloutViewport> screen, Seq<SKRect> occupied) where TState : notnull
         => callouts.IsEmpty || !widget.Presence.Visible ? Absent(callouts)
             : widget.Theme.ToFin(Fault.Of(RhinoReason.Missing, typeof(SolvedTheme)))
-            .Bind(theme => Arrange(callouts, viewport, screen, Some(widget.Document), theme, widget.Presence, scope ?? ScalarScope.Still,
+            .Bind(theme => Arrange(callouts, viewport, screen, Some(widget.Document), theme, widget.Presence,
                 new Recall(key => widget.Destination<CalloutSite>(key).Map(static site => site.Offset),
                     (key, site, timing, admits) => widget.Sample(key, new CalloutSite(site), timing, accepts: sample => admits(sample.Offset)).Value.Offset), occupied));
 
@@ -120,13 +118,13 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         => callouts.Map(static _ => Fin.Succ(Option<CalloutPlacement>.None));
 
     private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport viewport, Option<CalloutViewport> observed,
-        Option<Rhino.RhinoDoc> document, SolvedTheme theme, WidgetPresence presence, ScalarScope scope, Recall recall, Seq<SKRect> occupied)
+        Option<Rhino.RhinoDoc> document, SolvedTheme theme, WidgetPresence presence, Recall recall, Seq<SKRect> occupied)
         => callouts.IsEmpty ? Seq<Fin<Option<CalloutPlacement>>>() :
            from doc in (document || Optional(viewport.ParentView?.Document)).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            from screen in observed.Filter(screen => screen.Id == viewport.Id).Map(screen => screen.Scaled(presence.EffectiveScale))
                .ToFin(Fault.Of(RhinoReason.Unavailable, viewport.Id))
            let space = Viewports.SpaceIn(viewport)
-           let layout = new Arrangement(viewport, screen, theme, presence, scope, RhinoQuantities.Of(doc, space, coordinates: true),
+           let layout = new Arrangement(viewport, screen, theme, presence, RhinoQuantities.Of(doc, space, coordinates: true),
                new Lazy<Fin<DocumentUnits>>(() => DocumentUnits.Read(doc, space).RunSafe()), new Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>>(Colors))
            let repeated = toHashSet(callouts.CountBy(static callout => callout.Slot).Where(static row => row.Value > 1).Select(static row => row.Key))
            select callouts.Fold((Callouts: Seq<Fin<Option<CalloutPlacement>>>(), Reserved: occupied, Leaders: Seq<(Point2d From, Point2d To)>()), (held, callout) => {
@@ -192,7 +190,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, CalloutFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
-        => new CalloutSheet(Radius, footprint.Outline, layout.Theme, TextStyle, TextPaint, paint, layout.Format, layout.Scope)
+        => new CalloutSheet(Radius, footprint.Outline, layout.Theme, TextStyle, TextPaint, paint, layout.Format)
             .Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, layout.Screen.Dpi, Dimensions)), Model.IsNone)
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
@@ -210,7 +208,7 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
     private static WidgetStyle LeaderStyle(WidgetStyle style) => new WidgetStyle { Reveal = WidgetReveal.Always }.Combine(style);
 
     private double LeaderRadius(Arrangement layout, Func<ColorBinding, Fin<Unicolour>> paint)
-        => Leader.Bind(style => ResolvedStyle(layout, WidgetRole.Trace, LeaderStyle(style)).Painted(layout.Scope, paint, layout.Screen.Dpi).Pen)
+        => Leader.Bind(style => ResolvedStyle(layout, WidgetRole.Trace, LeaderStyle(style)).Painted(ScalarScope.Still, paint, layout.Screen.Dpi).Pen)
             .Map(pen => (pen.Thickness / 2d + pen.HaloThickness) / layout.Screen.Dpi)
             .Filter(double.IsFinite)
             .IfNone(0d);
@@ -232,8 +230,8 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
                 Places = LabelPlace.On,
                 Annotations = Some(pixels),
                 Clip = Mask,
-                Zoom = model.Camera is InsetCamera.Planar ? model.Zoom : model.Zoom * scale,
-                Camera = model.Camera is InsetCamera.Fitted fit ? fit with { Minimum = fit.Minimum * scale } : model.Camera,
+                Zoom = model.Camera.Oriented.IsSome ? model.Zoom : model.Zoom * scale,
+                Camera = model.Camera with { Fit = model.Camera.Fit.Map(fit => (fit.Edge, fit.Minimum * scale)) },
             },
             None: () => new Primitive.Inset.Pixels(at, 1d, Radius, pixels, UnitPoint.Center) { Places = LabelPlace.On, Clip = Clip })) {
             HoverInstance = Some(Slot), Style = s_frame.Combine(Style),
@@ -255,12 +253,12 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         }.Combine(CaptionStyle);
         WidgetStyle measuredStyle = ResolvedStyle(layout, WidgetRole.Measure, letters);
         double dpi = layout.Screen.Dpi;
-        WidgetAppearance appearance = measuredStyle.Painted(layout.Scope, paint, dpi);
+        WidgetAppearance appearance = measuredStyle.Painted(ScalarScope.Still, paint, dpi);
         double clearance = 2d * theme.Points(Siting.Clearance);
         double room = layout.Screen.Port.Width / dpi - clearance;
         double vertical = layout.Screen.Port.Height / dpi - clearance - body.Y.Length - theme.Points(CaptionGap);
         Box2d title = Measured(Title);
-        double tick = double.Min(gap, measuredStyle.FontSize.Map(font => font.Value(layout.Scope)).IfNone(size) / 2d);
+        double tick = double.Min(gap, measuredStyle.FontSize.Map(font => font.Value(ScalarScope.Still)).IfNone(size) / 2d);
         Option<(Readout Text, Box2d Ink, double Width, double Length)> ruler =
             from scale in division
             where scale.Length is > 0d and < double.PositiveInfinity
@@ -306,14 +304,14 @@ public sealed record Callout(Point3d Source, double Radius, Readout Title, param
         WidgetPart Label(Readout text, Box2d ink, double x, double y)
             => new(new Primitive.Label(text, new Point3d(x - ink.X.Mid, y - ink.Y.Mid, 0d)) { Priority = int.MaxValue }) { Role = WidgetRole.Measure, Style = letters };
 
-        Box2d Measured(Readout readout) => readout.Place(theme.Host.Fonts, Some(theme), appearance, layout.Format, Point2d.Origin, LabelPlace.On[0])
+        Box2d Measured(Readout readout) => readout.Placer(theme.Host.Fonts, Some(theme), appearance, layout.Format, Point2d.Origin)(LabelPlace.On[0])
             .Map(placed => new Box2d(new Interval(placed.Raster.Left / dpi, placed.Raster.Right / dpi),
                 new Interval(-placed.Raster.Bottom / dpi, -placed.Raster.Top / dpi))).IfNone(default(Box2d));
     }
 }
 
 internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextStyle TextStyle, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
-    QuantityFormat Format, ScalarScope Scope) {
+    QuantityFormat Format) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
             Vector2d delta = other.Center - Center;
@@ -400,7 +398,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
     // --- [LETTERING]
 
     private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(CalloutMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
-        string text = mark.Text.Written(Format, Scope);
+        string text = mark.Text.Written(Format);
         SolvedType type = Theme.Typed(TypeRole.Note);
         TextStyle authored = TextStyle.Tabular.Combine(TextStyle).Combine(mark.TextStyle);
         TextStyle textStyle = type.TextStyle.Combine(authored);

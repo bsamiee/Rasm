@@ -227,13 +227,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
             from published in _cameras.Unserved(painted.Pictures)
-            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
-                Primitive.Image { Of: var image } => Some(image),
-                Primitive.Inset.Pixels { Picture: var image } => Some<DisplayImage>(image),
-                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler
-                    or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset.Model
-                    or Primitive.Inset.Texture or Primitive.Painting or Primitive.Object or Primitive.Grip or CameraPicture => None,
-            })))
+            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Bind(static primitive => primitive.Images)))
             from retired in IO.lift(() => toSeq(_bitmaps.Keys).Filter(asset => asset.Asset.Source is { } image && !images.Contains(image))
                 .Strict().Iter(asset => ignore(_bitmaps.TryRemove(asset))))
             from reconciled in Reconciled
