@@ -427,8 +427,10 @@ static inline auto level_waves(const float2 lengths, const float across, const f
 struct Mark_pictures {
     Site at;
 
-    auto coverage(const shader_coverage guide, const float2 uv) const -> float {
-        return covered(guide, with<&Site::position>(at, at.bounds.xy + uv * at.extent()), [color = at.color] { return color; });
+    auto guided(const float2 light, const float2 uv) const -> float {
+        const auto lit = [&] { return (srgb_encoded(float3(luminance(at.linear(at.color)))).x - light.x) / (light.y - light.x); };
+        const auto pictured = [&] { return at.image.held() ? at.image.sample(uv).r : 0.0F; };
+        return metal::saturate(light.x != light.y ? lit() : pictured());
     }
 };
 
