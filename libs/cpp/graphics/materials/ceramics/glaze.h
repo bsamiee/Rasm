@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../coatings/films.h"
-#include "../layouts/joints.h"
-#include "../layouts/units.h"
-#include "../stage.h"
 #include "brick.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/layouts/joints.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "../aggregates/packing.h"
+#include "graphics/materials/aggregates/packing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

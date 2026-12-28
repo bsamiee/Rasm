@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,7 +61,7 @@ static_assert(sizeof(material_preference) == 48U && sizeof(material_sites) == 24
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/fractures.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/gradient_noise.h"
 
 struct Front {

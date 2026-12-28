@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -26,9 +26,9 @@ typedef struct ROLE(wear, 0.3F) material_impact {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/relief.h"
-#include "../structure/strands.h"
-#include "../weathering/handling.h"
+#include "graphics/materials/structure/relief.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/weathering/handling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

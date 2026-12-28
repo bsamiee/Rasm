@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../environment/clouds.h"
-#include "../environment/sky.h"
-#include "../environment/volumes.h"
+#include "graphics/effects/environment/clouds.h"
+#include "graphics/effects/environment/sky.h"
+#include "graphics/effects/environment/volumes.h"
 #include "graphics/shading/medium.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

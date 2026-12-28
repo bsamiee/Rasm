@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../coatings/paint.h"
-#include "../stage.h"
-#include "../weathering/fronts.h"
-#include "../weathering/leaks.h"
 #include "alloys.h"
 #include "corrosion.h"
+#include "graphics/materials/coatings/paint.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/weathering/fronts.h"
+#include "graphics/materials/weathering/leaks.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 
 #ifdef __METAL_VERSION__
 
-#include "../composition.h"
+#include "graphics/materials/composition.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -2,8 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include "geometry.h"
+#include "graphics/shading/numerics/rational.h"
 #include "hash.h"
-#include "numerics/rational.h"
 #include "optics.h"
 
 namespace shading {

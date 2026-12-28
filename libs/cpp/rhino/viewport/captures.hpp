@@ -10,10 +10,10 @@
 #include <span>
 #include <vector>
 
+#include "frames.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/viewport/frames.h"
 
 namespace rhino::viewport {
 

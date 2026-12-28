@@ -1,4 +1,4 @@
-#include "graphics/materials/ground/granular.h"
+#include "granular.h"
 #include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

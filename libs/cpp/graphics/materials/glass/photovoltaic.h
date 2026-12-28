@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../layouts/units.h"
-#include "../stage.h"
-#include "../structure/solids.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../weathering/liquids.h"
+#include "graphics/materials/weathering/liquids.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

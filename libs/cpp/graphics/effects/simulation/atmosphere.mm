@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/atmosphere.h"
+#include "atmosphere.h"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/effects/simulation/simulation.hpp"
+#include "simulation.hpp"
 
 namespace {
 

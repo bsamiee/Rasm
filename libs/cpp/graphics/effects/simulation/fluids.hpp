@@ -12,14 +12,14 @@
 #include <optional>
 #include <vector>
 
-#include "graphics/effects/simulation/combustion.h"
-#include "graphics/effects/simulation/domain.h"
-#include "graphics/effects/simulation/fluids.h"
-#include "graphics/effects/simulation/pressure.hpp"
-#include "graphics/effects/simulation/simulation.h"
+#include "combustion.h"
+#include "domain.h"
+#include "fluids.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "pressure.hpp"
+#include "simulation.h"
 
 #pragma clang assume_nonnull begin
 

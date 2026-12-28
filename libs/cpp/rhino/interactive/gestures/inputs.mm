@@ -1,4 +1,4 @@
-#include "rhino/interactive/gestures/inputs.h"
+#include "inputs.h"
 
 #import <AppKit/NSEvent.h>
 #include <magic_enum/magic_enum.hpp>
@@ -20,8 +20,7 @@
 #include <utility>
 #include <variant>
 
-#include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
+#include "constraints.hpp"
 #include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/values/arguments.hpp"
@@ -33,6 +32,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "transforms.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

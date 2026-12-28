@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../coatings/strokes.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/coatings/strokes.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ typedef struct ROLE(substance, 1.0F) material_plaster {
 
 #ifdef __METAL_VERSION__
 
-#include "../aggregates/packing.h"
+#include "graphics/materials/aggregates/packing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

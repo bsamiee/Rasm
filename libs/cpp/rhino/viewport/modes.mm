@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "pipelines.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -27,7 +28,6 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
-#include "rhino/viewport/pipelines.h"
 
 namespace rhino::viewport {
 

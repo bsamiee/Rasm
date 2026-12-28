@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/strands.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -79,7 +79,7 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/relief.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/microflake.h"
 

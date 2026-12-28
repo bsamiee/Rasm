@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/passes.hpp"
+#include "passes.hpp"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -20,15 +20,15 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

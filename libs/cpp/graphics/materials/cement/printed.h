@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "concrete.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -28,8 +28,8 @@ typedef struct ROLE(substance, 1.0F) material_printed_concrete {
 
 #ifdef __METAL_VERSION__
 
-#include "../aggregates/packing.h"
-#include "../structure/relief.h"
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/structure/relief.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

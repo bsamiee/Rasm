@@ -1,10 +1,10 @@
+#include "exposure.h"
+#include "frost.h"
 #include "graphics/materials/program.h"
-#include "graphics/materials/weathering/exposure.h"
-#include "graphics/materials/weathering/frost.h"
-#include "graphics/materials/weathering/growth.h"
-#include "graphics/materials/weathering/handling.h"
-#include "graphics/materials/weathering/leaks.h"
-#include "graphics/materials/weathering/liquids.h"
+#include "growth.h"
+#include "handling.h"
+#include "leaks.h"
+#include "liquids.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

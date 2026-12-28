@@ -1,12 +1,12 @@
 #pragma once
 
-#include "../layouts/units.h"
-#include "../metals/alloys.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/strands.h"
-#include "../weathering/fronts.h"
 #include "films.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/metals/alloys.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/spectra.h"
 #include "strokes.h"

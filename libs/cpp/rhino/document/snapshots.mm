@@ -1,4 +1,4 @@
-#include "rhino/document/snapshots.h"
+#include "snapshots.h"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/documents.hpp"
+#include "documents.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

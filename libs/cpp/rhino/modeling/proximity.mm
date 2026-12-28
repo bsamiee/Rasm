@@ -1,4 +1,4 @@
-#include "rhino/modeling/proximity.h"
+#include "proximity.h"
 
 #include <algorithm>
 #include <bit>

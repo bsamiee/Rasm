@@ -18,11 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include "attachments.hpp"
+#include "interactions.hpp"
+#include "overlay.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/hosts/interactions.hpp"
-#include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"

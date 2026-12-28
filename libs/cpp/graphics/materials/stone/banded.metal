@@ -1,7 +1,7 @@
+#include "banded.h"
+#include "finish.h"
 #include "graphics/materials/program.h"
-#include "graphics/materials/stone/banded.h"
-#include "graphics/materials/stone/finish.h"
-#include "graphics/materials/stone/rubble.h"
+#include "rubble.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

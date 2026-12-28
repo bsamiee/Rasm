@@ -1,4 +1,4 @@
-#include "graphics/vector/pictures/picture.h"
+#include "picture.h"
 
 #import <objc/runtime.h>
 #include <simd/simd.h>

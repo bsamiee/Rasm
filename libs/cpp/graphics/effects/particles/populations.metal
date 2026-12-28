@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/scatter.h"
+#include "populations.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

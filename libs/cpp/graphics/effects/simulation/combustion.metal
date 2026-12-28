@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/combustion.h"
+#include "combustion.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

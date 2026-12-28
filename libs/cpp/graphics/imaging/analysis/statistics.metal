@@ -1,4 +1,3 @@
-#include "graphics/imaging/analysis/statistics.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
@@ -7,6 +6,7 @@
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
+#include "statistics.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

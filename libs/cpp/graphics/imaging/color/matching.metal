@@ -1,6 +1,6 @@
-#include "graphics/imaging/color/matching.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "matching.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

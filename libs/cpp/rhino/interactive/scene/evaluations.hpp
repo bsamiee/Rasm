@@ -22,8 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "lettering.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"

@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/errors.hpp"
+#include "errors.hpp"
 
 namespace rhino::values {
 

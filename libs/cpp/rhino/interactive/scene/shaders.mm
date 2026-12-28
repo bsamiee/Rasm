@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/shaders.hpp"
+#include "shaders.hpp"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -25,10 +25,10 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/interactive/scene/effects.hpp"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
+#include "effects.hpp"
+#include "evaluations.hpp"
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"

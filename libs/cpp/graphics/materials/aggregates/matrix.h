@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -54,7 +54,7 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/relief.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/pigment.h"
 #include "graphics/shading/strewing.h"
