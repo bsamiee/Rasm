@@ -68,9 +68,6 @@ public:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Widest opening two neighboring cracks can leave between them, over that of even ones") static inline float field_star_crack_opening(const field_star_crack* _Nonnull star) {
     return 1.25F + 0.75F * (star->unevenness + star->straying * (1.0F - star->unevenness));
 }
@@ -78,13 +75,11 @@ MEANING("Widest opening two neighboring cracks can leave between them, over that
 MEANING("Pieces the shards fall into out to a distance from the blow, counting those that never came") static inline uint32_t field_star_crack_pieces(
     const field_star_crack* _Nonnull star, const float extent) {
     const uint32_t radials = star->radials > 0U ? star->radials : 1U;
-    const float widest = 3.1415927F * __builtin_fminf(field_star_crack_opening(star) / (float)radials, 0.45F);
+    const float widest = 3.1415927F * __builtin_fminf(field_star_crack_opening(star) / STATIC_CAST(float, radials), 0.45F);
     const float bands = __builtin_logf(__builtin_fmaxf(extent / (__builtin_cosf(widest) * star->first), 1.0F)) / __builtin_logf(star->growth);
-    const uint32_t paths = star->forking > 0.0F ? (uint32_t)(__builtin_powf(3.0F, (float)star->forks) + 0.5F) : 1U;
-    return 3U * radials * paths * ((uint32_t)bands + 1U);
+    const uint32_t paths = star->forking > 0.0F ? STATIC_CAST(uint32_t, __builtin_powf(3.0F, STATIC_CAST(float, star->forks)) + 0.5F) : 1U;
+    return 3U * radials * paths * (STATIC_CAST(uint32_t, bands) + 1U);
 }
-
-#pragma clang diagnostic pop
 
 #else
 

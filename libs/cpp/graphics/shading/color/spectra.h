@@ -521,8 +521,6 @@ PRESET lamp_emitter lamp_sodium_low_pressure SOURCE("NIST, the pair of sodium li
 
 // --- [POWER]
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 #endif
@@ -548,8 +546,8 @@ MEANING("The same for a phase of daylight with a luminance of 1 cd/m2") static i
     const float y = x * (2.870F - 3.000F * x) - 0.275F;
     const packed_float3 shares = {0.0241F + 0.2562F * x - 0.7341F * y, -1.3515F - 1.7703F * x + 5.9114F * y, 0.0300F - 31.4424F * x + 30.0717F * y};
     const float place = shading_table_place(wavelength, 0.3F, 0.01F, 48.0F);
-    const int32_t row = place < 47.0F ? (int32_t)place : 47;
-    const packed_float3 parts = shading_between(daylight_components[row], daylight_components[row + 1], place - (float)row);
+    const int32_t row = place < 47.0F ? STATIC_CAST(int32_t, place) : 47;
+    const packed_float3 parts = shading_between(daylight_components[row], daylight_components[row + 1], place - STATIC_CAST(float, row));
     const float luminance = luminous_efficacy * (10.67666F * shares.x + 0.1930196F * shares.y + 0.07642117F * shares.z);
     return (shares.x * parts.x + shares.y * parts.y + shares.z * parts.z) / luminance;
 }
@@ -572,10 +570,10 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
         return shading_daylight_power(lamp.temperature, wavelength);
     case lamp_spectrum_sampled: {
         const float place = shading_table_place(wavelength, lamp.sampled.shortest, lamp.sampled.interval, 15.0F);
-        const int32_t row = place < 14.0F ? (int32_t)place : 14;
+        const int32_t row = place < 14.0F ? STATIC_CAST(int32_t, place) : 14;
         const bool within = lamp.sampled.interval > 0.0F && wavelength >= lamp.sampled.shortest && wavelength <= lamp.sampled.shortest + 15.0F * lamp.sampled.interval;
-        const float power =
-            shading_curve_between(lamp.sampled.values[row > 0 ? row - 1 : 0], lamp.sampled.values[row], lamp.sampled.values[row + 1], lamp.sampled.values[row < 14 ? row + 2 : 15], place - (float)row);
+        const float power = shading_curve_between(
+            lamp.sampled.values[row > 0 ? row - 1 : 0], lamp.sampled.values[row], lamp.sampled.values[row + 1], lamp.sampled.values[row < 14 ? row + 2 : 15], place - STATIC_CAST(float, row));
         return within ? power : 0.0F;
     }
     }
@@ -584,7 +582,6 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage end
 #endif
-#pragma clang diagnostic pop
 
 // --- [RENDERING]
 

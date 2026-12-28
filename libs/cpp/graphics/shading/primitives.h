@@ -18,6 +18,12 @@ constexpr constant float math_golden_angle = 2.39996323F;
 #define PRECISE(function) __builtin_##function##f
 #endif
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+#define STATIC_CAST(type, value) static_cast<type>(value)
+#else
+#define STATIC_CAST(type, value) ((type)(value))
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
