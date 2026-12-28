@@ -225,22 +225,15 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "Highs.Native": "[1.16.1, )",
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
-        }
-      },
-      "rasm.geometry.meshes": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
@@ -284,16 +277,18 @@
       "rasm.materials": {
         "type": "Project",
         "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "K4os.Compression.LZ4": "[1.3.10, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Metal": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SharpGLTF.Core": "[1.0.7, )",
@@ -304,6 +299,30 @@
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
+        }
+      },
+      "rasm.metal": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
+          "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Storage": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Riok.Mapperly": "[5.0.0-next.15, )",
+          "System.IO.Hashing": "[11.0.1, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "TinyEXR.NET": "[1.3.0, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
         }
       },
       "rasm.storage": {
@@ -388,6 +407,12 @@
         "dependencies": {
           "Egami": "[1.7.0]"
         }
+      },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
       },
       "HyperJet": {
         "type": "CentralTransitive",
@@ -630,6 +655,12 @@
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
       },
+      "Riok.Mapperly": {
+        "type": "CentralTransitive",
+        "requested": "[5.0.0-next.15, )",
+        "resolved": "5.0.0-next.15",
+        "contentHash": "ekzmlWHhbiU/ZDB5mboBOGVlntZIrUC0Dt4mdR9rKDV2Z8LGGWRtAE3X5sMXnMaEatM32zjUzICqzrlDmjewSA=="
+      },
       "Sep": {
         "type": "CentralTransitive",
         "requested": "[0.19.0, )",
@@ -852,6 +883,12 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
         "requested": "[4.159.0, )",
@@ -896,6 +933,12 @@
         "type": "Transitive",
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
       },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
@@ -942,6 +985,12 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
         "requested": "[4.159.0, )",
@@ -987,6 +1036,12 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
         "requested": "[4.159.0, )",
@@ -1031,6 +1086,12 @@
         "type": "Transitive",
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
       },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "CentralTransitive",
