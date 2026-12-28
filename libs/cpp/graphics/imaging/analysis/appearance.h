@@ -318,7 +318,7 @@ static inline float appearance_persistence(const float* _Nonnull const fine, con
     return spread > 0.0F ? (products - ones * others / count) / __builtin_sqrtf(spread) : 0.0F;
 }
 
-static inline float* _Nonnull appearance_transformed(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
+static inline void appearance_transform(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
     float* source = waves;
     float* target = spare;
     for (int32_t axis = 0; axis < 2; axis++) {
@@ -353,7 +353,6 @@ static inline float* _Nonnull appearance_transformed(float* _Nonnull const waves
         source = target;
         target = upright;
     }
-    return source;
 }
 
 static inline float appearance_regularity(const float* _Nonnull const band, const int32_t columns, const int32_t rows, float* _Nonnull const waves) {
@@ -373,19 +372,19 @@ static inline float appearance_regularity(const float* _Nonnull const band, cons
         waves[2 * at + 1] = 0.0F;
     }
     float* const spare = waves + 2 * side * side;
-    float* const power = appearance_transformed(waves, spare, side);
+    appearance_transform(waves, spare, side);
     for (int32_t at = 0; at < side * side; at++) {
-        power[2 * at] = power[2 * at] * power[2 * at] + power[2 * at + 1] * power[2 * at + 1];
-        power[2 * at + 1] = 0.0F;
+        waves[2 * at] = waves[2 * at] * waves[2 * at] + waves[2 * at + 1] * waves[2 * at + 1];
+        waves[2 * at + 1] = 0.0F;
     }
-    const float* const echoes = appearance_transformed(power, power == waves ? spare : waves, side);
+    appearance_transform(waves, spare, side);
     float loudest = 0.0F;
     for (int32_t at = 0; at < side * side; at++) {
         const int32_t right = at % side < side / 2 ? at % side : side - at % side;
         const int32_t down = at / side < side / 2 ? at / side : side - at / side;
-        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, echoes[2 * at]) : loudest;
+        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, waves[2 * at]) : loudest;
     }
-    return echoes[0] > 0.0F ? loudest / echoes[0] : 0.0F;
+    return waves[0] > 0.0F ? loudest / waves[0] : 0.0F;
 }
 
 // --- [MEASUREMENT]
