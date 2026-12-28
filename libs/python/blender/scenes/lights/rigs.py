@@ -12,7 +12,6 @@ from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.lighting_design.references.images import ReferenceImage
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -34,6 +33,8 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.image_data.images import read_image
+from rasm.lighting_design.references.presets import REFERENCES
+from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lights.groups import light_group
@@ -72,7 +73,7 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
     """Rig and reference image stored on the rig's empty."""
 
     rig: Rig | Matched = Rig()
-    recipe: ReferenceImage = ReferenceImage()
+    recipe: ReferenceLighting = REFERENCES["Softbox"][1]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

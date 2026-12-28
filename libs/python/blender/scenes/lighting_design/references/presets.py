@@ -1,18 +1,19 @@
-"""Named gels, reference pictures and distributions, stated once beside the native scene they fill."""
+"""Gels, setups and distributions by name, and setups a person saved."""
 
 from collections.abc import Mapping
 from enum import auto, StrEnum
-from importlib.resources import files
-from itertools import starmap
+from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
+from expression.extra.result import catch
 import msgspec
 
-from rasm.lighting_design.references.distributions import Distribution
-from rasm.lighting_design.references.images import ReferenceImage
-from rasm.rasters.color.colorimetry import Rgb
-from rasm.records.names import label
+from rasm.lighting_design.references.distributions import ReferenceDistribution
+from rasm.lighting_design.references.document import LOOKS, named_looks, read_look, record
+from rasm.lighting_design.references.setups import Gel, ReferenceLighting
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.files import atomic_write, read_bytes
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -27,48 +28,36 @@ class ReferenceFamily(StrEnum):
     ENVIRONMENT = auto()
 
 
-class _Document(msgspec.Struct, frozen=True, kw_only=True):
-    gels: Mapping[str, Rgb]
-    scenes: Mapping[str, Mapping[str, object]] = msgspec.field(name="Reference_scene")
-    distributions: Mapping[str, Mapping[str, object]]
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _stated(gels: Mapping[str, Rgb], row: Mapping[str, object], /) -> dict[str, object]:
-    """Returns a row with each gel as its light and each number that sizes a rim, blinds or dapples as that part."""
+def read_setup(path: Path, /) -> Outcome[tuple[str, ReferenceLighting]]:
+    """Reads a saved setup with its name, from a file that holds the setup alone and is named for it, or one that holds `Name` beside the setup in `Value`."""
 
-    def field(key: str, value: object) -> tuple[str, object]:
-        match key, value:
-            case (("tint" | "color"), str(gel)):
-                return key, gels[gel]
-            case (("tints" | "colors"), [*lights]):
-                return key, [field("color", light)[1] for light in lights]
-            case (("highlights" | "areas"), [*rows]):
-                return key, [_stated(gels, held) for held in rows]
-            case "rim", int() | float():
-                return key, {"amount": value}
-            case "blinds", int() | float():
-                return key, {"cycles": value}
-            case "dapples", int():
-                return "dapple", {"count": value}
+    def named(saved: object) -> Outcome[tuple[str, ReferenceLighting]]:
+        match saved:
+            case {"Name": str(name), "Value": look}:
+                return read_look(ReferenceLighting, look).map(lambda lighting: (name, lighting))
             case _:
-                return key, value
+                return read_look(ReferenceLighting, saved).map(lambda lighting: (path.stem, lighting))
 
-    return dict(starmap(field, row.items()))
+    return read_bytes(path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(lambda error: Fault.of(Reason.UNREADABLE, path, error))).bind(named)
+
+
+def write_setup(path: Path, lighting: ReferenceLighting, /) -> Outcome[Path]:
+    """Writes a setup every host opens, under the name of its file."""
+    return atomic_write(path, msgspec.json.format(msgspec.json.encode(lighting), indent=4))
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_DOCUMENT: Final = msgspec.json.decode(files().joinpath("lighting.json").read_bytes(), type=_Document)
-
-GELS: Final[Mapping[str, Rgb]] = MappingProxyType({label(name): color for name, color in _DOCUMENT.gels.items()})
-REFERENCES: Final[Mapping[str, tuple[ReferenceFamily, ReferenceImage]]] = MappingProxyType({
-    str(row.get("title", label(name))): (msgspec.convert(row["family"], ReferenceFamily), msgspec.convert(_stated(_DOCUMENT.gels, row), ReferenceImage)) for name, row in _DOCUMENT.scenes.items()
+GELS: Final[Mapping[str, Gel]] = MappingProxyType(named_looks(Gel))
+REFERENCES: Final[Mapping[str, tuple[ReferenceFamily, ReferenceLighting]]] = MappingProxyType({
+    title: (msgspec.convert(look["family"], ReferenceFamily), lighting)
+    for (title, lighting), look in zip(named_looks(ReferenceLighting).items(), LOOKS[record(ReferenceLighting)].values(), strict=True)
 })
-DISTRIBUTIONS: Final[Mapping[str, Distribution]] = MappingProxyType({label(name): msgspec.convert(_stated(_DOCUMENT.gels, row), Distribution) for name, row in _DOCUMENT.distributions.items()})
+DISTRIBUTIONS: Final[Mapping[str, ReferenceDistribution]] = MappingProxyType(named_looks(ReferenceDistribution))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DISTRIBUTIONS", "GELS", "REFERENCES", "ReferenceFamily"]
+__all__ = ["DISTRIBUTIONS", "GELS", "REFERENCES", "ReferenceFamily", "read_setup", "write_setup"]

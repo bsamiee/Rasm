@@ -12,7 +12,6 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.lighting_design.references.images import ReferenceImage
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
@@ -36,6 +35,7 @@ from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
+from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.presets import RIGS
 from rasm.lights.rig_placement import RigSetup
 from rasm.lights.rigs import (
@@ -166,7 +166,7 @@ def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.ty
     )
 
 
-def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.types.Object, setup: RigSetup, state: RigState, addon: Addon) -> Outcome[RigState]:
+def referenced_image(recipe: Callable[[RigState], ReferenceLighting], holder: bpy.types.Object, setup: RigSetup, state: RigState, addon: Addon) -> Outcome[RigState]:
     """Renders the recipe into the rig's owned scene-linear reference image, removing unused reference images, returning the state holding the recipe."""
     chosen_recipe = recipe(state)
     config = PyOpenColorIO.GetCurrentConfig()
@@ -254,7 +254,7 @@ def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Finished]:
 @Operator.of(ReferenceDraw, invoke=Popup.properties())
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Finished]:
     """Draws a seeded reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: ReferenceImage.from_seed(DISTRIBUTIONS[call.properties.distribution], call.properties.seed), addon=call.addon))
+    return restated(call, partial(referenced_image, lambda _: DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed), addon=call.addon))
 
 
 @Operator.of(GelPick, invoke=Popup.search(), primary="name")
