@@ -17,7 +17,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_o
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR, Window
-from rasm.textures.materials.programs import Program, Raster, Tile
+from rasm.textures.materials.programs import Program, Raster, Supply, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
 
@@ -107,9 +107,12 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surface:
     """Forms a surface at any place and pitch, so an area of it holds the texels the whole would."""
     (x, y), (columns, rows), first = window.origin, window.texels, window.frames[0]
+    angle = math.radians(first.slope or 0.0)
+    up = 0.0, math.sin(angle), math.cos(angle)
+    given = () if first.slope is None else (Supply(numpy.array([[up]], numpy.float32), ("facing",), basis="object"),)
 
     def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
-        return unwrap(former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp"), origin=(x + right, y + down)))
+        return unwrap(former.raster(Tile(shape, pitch=pitch, across="clamp", down="clamp", given=given), origin=(x + right, y + down)))
 
     def coarse() -> MaterialMaps:
         """Takes texels as wide as the narrower side of a cell, the middle of the first on the first vertex."""

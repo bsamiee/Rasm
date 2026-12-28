@@ -32,7 +32,8 @@ def located(window: Window, folder: Path, /) -> Window:
 
 def lit(scene: bpy.types.Scene, frame: Frame, /) -> None:
     """Lights a scene as a picture was taken, in place of the last light, so that a white card lying in the plane reads what the picture states."""
-    _stood(scene, frame.rig, frame.slope, 0.5 * math.hypot(*frame.extent), numpy.divide(frame.white, _carded(frame.rig, frame.slope)))
+    slope = frame.slope or 0.0
+    _stood(scene, frame.rig, slope, 0.5 * math.hypot(*frame.extent), numpy.divide(frame.white, _carded(frame.rig, slope)))
 
 
 @cache

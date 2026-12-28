@@ -180,7 +180,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
     place: int = 0
     crop: int = 0
     rig: Rig = Light.OVERCAST.rig
-    slope: float = 0.0
+    slope: float | None = None
     form: Form = Form.PANEL
     width: float = 1.0
     elevation: float = 90.0
@@ -323,7 +323,7 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
             Factor.WIDTH: (self.pitch, other.pitch) != (None, None) or near(0.02, *zip(self.extent, other.extent, strict=True)),
             Factor.FORM: self.form is other.form,
             Factor.EXPOSURE: near(0.07, *zip(self.white, other.white, strict=True)),
-            Factor.LAMPS: self.rig.same_angles(other.rig) and math.isclose(self.slope, other.slope, abs_tol=5.0),
+            Factor.LAMPS: self.rig.same_angles(other.rig) and math.isclose(self.slope or 0.0, other.slope or 0.0, abs_tol=5.0),
             Factor.ELEVATION: math.isclose(self.elevation, other.elevation, abs_tol=2.0),
             Factor.DISTANCE: near(0.25, (self.distance, other.distance)),
             Factor.THICKNESS: near(0.05, (self.thickness, other.thickness)),
