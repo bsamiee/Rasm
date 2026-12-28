@@ -9,8 +9,8 @@
                 "base": "blue_pearl",
                 "phases": {
                     "larvikite": { "mineral": { "body": { "color": [0.008, 0.011, 0.022] }, "core": [0.019, 0.024, 0.047], "glance": 0.12, "spread": 0.48 } },
-                    "small_larvikite": { "mineral": { "body": { "color": [0.008, 0.011, 0.022] }, "core": [0.019, 0.024, 0.047], "glance": 0.08, "spread": 0.48 } },
-                    "fine_larvikite": { "mineral": { "body": { "color": [0.008, 0.011, 0.022] }, "core": [0.019, 0.024, 0.047], "glance": 0.04, "spread": 0.48 } }
+                    "small_larvikite": { "mineral": { "body": { "color": [0.008, 0.011, 0.022] }, "core": [0.026, 0.018, 0.014], "glance": 0.08, "spread": 0.48, "zoning": 0.38 } },
+                    "fine_larvikite": { "mineral": { "body": { "color": [0.008, 0.011, 0.022] }, "core": [0.048, 0.021, 0.011], "glance": 0.04, "spread": 0.48, "zoning": 0.59 } }
                 }
             },
             { "stage": "material_abrasion", "base": "polished" }
@@ -25,11 +25,11 @@
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
-                "growth": { "domain": 0.009, "clustering": 1.45, "merging": 0.00007, "seed": 23 },
+                "growth": { "domain": 0.009, "clustering": 1.09, "merging": 0.00043, "seed": 23 },
                 "phases": {
-                    "mica": { "mineral": { "body": { "color": [0.009, 0.009, 0.008] }, "core": [0.009, 0.009, 0.008], "spread": 0.45 }, "growth": { "habit": { "size": 0.0024 }, "population": { "share": 0.133 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.827, 0.81, 0.795] }, "core": [0.827, 0.81, 0.795], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.386 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.736, 0.679, 0.664] }, "core": [0.736, 0.679, 0.664], "spread": 0.45 }, "growth": { "habit": { "size": 0.005 }, "population": { "share": 0.221 } } },
+                    "mica": { "mineral": { "body": { "color": [0.013, 0.012, 0.011] }, "core": [0.013, 0.012, 0.011], "spread": 0.31, "grain": { "mottle": 0.6, "pitch": 0.0007, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0018 }, "population": { "share": 0.133 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.61, 0.566, 0.5] }, "core": [0.61, 0.566, 0.5], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0012, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0033 }, "population": { "share": 0.386 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.53, 0.438, 0.375] }, "core": [0.53, 0.438, 0.375], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0016, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0039 }, "population": { "share": 0.221 } } },
                     "quartz": { "mineral": { "body": { "color": [0.19, 0.18, 0.177] }, "core": [0.19, 0.18, 0.177], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.26 } } }
                 }
             },
@@ -44,11 +44,11 @@
             {
                 "stage": "material_granite",
                 "base": "black_galaxy",
-                "growth": { "domain": 0.077, "clustering": 1.56, "confluent": 1, "seed": 31 },
+                "growth": { "domain": 0.047, "clustering": 1.05, "confluent": 1, "seed": 31, "merging": 0.0014 },
                 "phases": {
-                    "plagioclase": { "mineral": { "body": { "color": [0.042, 0.043, 0.056] }, "core": [0.106, 0.107, 0.118], "spread": 0.45 }, "growth": { "habit": { "size": 0.036 }, "population": { "share": 0.235 } } },
-                    "pyroxene": { "mineral": { "body": { "color": [0.005, 0.006, 0.009] }, "core": [0.005, 0.006, 0.009], "spread": 0.45 }, "growth": { "habit": { "size": 0.002 }, "population": { "share": 0.67 } } },
-                    "bronzite": { "mineral": { "body": { "color": [0.092, 0.087, 0.107] }, "core": [0.092, 0.087, 0.107], "spread": 0.45 }, "growth": { "habit": { "size": 0.012 }, "population": { "share": 0.025 } } }
+                    "plagioclase": { "mineral": { "body": { "color": [0.042, 0.043, 0.056] }, "core": [0.068, 0.069, 0.077], "spread": 0.45, "grain": { "pitch": 0.007, "mottle": 0.85, "hurst": 0.57 } }, "growth": { "habit": { "size": 0.036 }, "population": { "share": 0.235 } } },
+                    "pyroxene": { "mineral": { "body": { "color": [0.009, 0.009, 0.012] }, "core": [0.009, 0.009, 0.012], "spread": 0.31, "grain": { "mottle": 0.57, "pitch": 0.0018, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.003 }, "population": { "share": 0.73 } } },
+                    "bronzite": { "mineral": { "body": { "color": [0.092, 0.087, 0.107] }, "core": [0.092, 0.087, 0.107], "spread": 0.45, "glance": 0 }, "growth": { "habit": { "size": 0.012 }, "population": { "share": 0 } } }
                 }
             },
             { "stage": "material_abrasion", "base": "polished" }
@@ -64,20 +64,33 @@
                 "base": "charcoal_gneiss",
                 "layering": {
                     "base": "gneiss",
-                    "attitude": { "strike": 0.33, "lean": 0.48 },
+                    "attitude": { "strike": 0.52, "lean": 0.48 },
                     "laminae": { "thickness": 0.0038, "doublings": 3, "extent": 13, "gradation": 0.39 },
-                    "folds": { "minor": { "amplitude": 0.043 }, "major": { "amplitude": 0.012, "wavelength": 0.17, "hinge": 0.36, "roughness": 0.44 } },
-                    "beds": { "thickness": 0.008, "variation": 0.65, "extent": 4, "gradation": 0.55, "doublings": 2, "correlation": 0.17, "pinching": 2.3 }
+                    "folds": { "minor": { "amplitude": 0.023 }, "major": { "amplitude": 0.006, "wavelength": 0.17, "hinge": 0.36, "roughness": 0.44 } },
+                    "beds": { "thickness": 0.008, "variation": 0.65, "extent": 2.3, "gradation": 0.55, "doublings": 2, "correlation": 0.17, "pinching": 2.3 }
                 },
-                "banding": 0.74,
-                "foliation": { "contrast": 0.89, "coherence": 0.36 },
+                "banding": 0.39,
+                "foliation": { "contrast": 0.6, "coherence": 0.36 },
                 "phases": {
-                    "mica": { "mineral": { "body": { "color": [0.012, 0.012, 0.011], "roughness": 0.142 }, "core": [0.012, 0.012, 0.011], "spread": 0.49, "glance": 0.025 }, "growth": { "habit": { "size": 0.00073, "alignment": 0.81 }, "population": { "share": 0.49 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.116, 0.112, 0.105], "roughness": 0.142 }, "core": [0.116, 0.112, 0.105], "spread": 0.21 }, "growth": { "habit": { "size": 0.00097, "alignment": 0.81 }, "population": { "share": 0.119 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.078, 0.078, 0.075], "roughness": 0.142 }, "core": [0.078, 0.078, 0.075], "spread": 0.21 }, "growth": { "habit": { "size": 0.00122, "alignment": 0.81 }, "population": { "share": 0.24 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.046, 0.047, 0.046], "roughness": 0.142 }, "core": [0.046, 0.047, 0.046], "spread": 0.21 }, "growth": { "habit": { "size": 0.00073, "alignment": 0.81 }, "population": { "share": 0.121 } } }
+                    "mica": {
+                        "mineral": { "body": { "color": [0.022, 0.021, 0.021], "roughness": 0.142 }, "core": [0.022, 0.021, 0.021], "spread": 0.31, "glance": 0.025, "grain": { "mottle": 0.48, "pitch": 0.00068, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0016, "alignment": 0.81 }, "population": { "share": 0.49 } }
+                    },
+                    "orthoclase": {
+                        "mineral": { "body": { "color": [0.187, 0.173, 0.16], "roughness": 0.142 }, "core": [0.187, 0.173, 0.16], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0008, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0023, "alignment": 0.81 }, "population": { "share": 0.119 } }
+                    },
+                    "plagioclase": {
+                        "mineral": { "body": { "color": [0.126, 0.124, 0.12], "roughness": 0.142 }, "core": [0.126, 0.124, 0.12], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00094, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0026, "alignment": 0.81 }, "population": { "share": 0.24 } }
+                    },
+                    "quartz": {
+                        "mineral": { "body": { "color": [0.062, 0.066, 0.07], "roughness": 0.142 }, "core": [0.062, 0.066, 0.07], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.00086, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0017, "alignment": 0.81 }, "population": { "share": 0.121 } }
+                    },
+                    "garnet": { "mineral": { "body": { "color": [0.096, 0.023, 0.018] }, "core": [0.096, 0.023, 0.018], "grain": { "mottle": 0.53, "pitch": 0.0008, "hurst": 0.56 }, "spread": 0.31 }, "growth": { "habit": { "size": 0.0033 }, "population": { "share": 0.02 } } }
                 },
-                "growth": { "domain": 0.014, "clustering": 0.54 }
+                "growth": { "domain": 0.014, "clustering": 1.1, "merging": 0.00033 }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -118,11 +131,11 @@
             {
                 "stage": "material_granite",
                 "base": "bianco_sardo",
-                "growth": { "domain": 0.011, "clustering": 1.47, "seed": 41 },
+                "growth": { "domain": 0.011, "clustering": 0.95, "seed": 41, "merging": 0.00052 },
                 "phases": {
-                    "mica": { "mineral": { "body": { "color": [0.019, 0.018, 0.017] }, "core": [0.019, 0.018, 0.017], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.36 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.338, 0.34, 0.36] }, "core": [0.338, 0.34, 0.36], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.19 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.467, 0.44, 0.42] }, "core": [0.467, 0.44, 0.42], "spread": 0.45 }, "growth": { "habit": { "size": 0.006 }, "population": { "share": 0.14 } } },
+                    "mica": { "mineral": { "body": { "color": [0.022, 0.024, 0.028] }, "core": [0.022, 0.024, 0.028], "spread": 0.31, "grain": { "mottle": 0.52, "pitch": 0.001, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0026 }, "population": { "share": 0.24 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.254, 0.261, 0.28] }, "core": [0.254, 0.261, 0.28], "spread": 0.31, "grain": { "mottle": 0.38, "pitch": 0.001, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.31 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.288, 0.277, 0.27] }, "core": [0.288, 0.277, 0.27], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0013, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0045 }, "population": { "share": 0.14 } } },
                     "quartz": { "mineral": { "body": { "color": [0.165, 0.176, 0.193] }, "core": [0.165, 0.176, 0.193], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.31 } } }
                 }
             },
@@ -138,22 +151,37 @@
                 "stage": "material_granite",
                 "base": "charcoal_gneiss",
                 "phases": {
-                    "mica": { "mineral": { "body": { "color": [0.046, 0.035, 0.029], "roughness": 0.142 }, "core": [0.046, 0.035, 0.029], "spread": 0.23, "glance": 0.025 }, "growth": { "habit": { "size": 0.0011, "alignment": 0.81 }, "population": { "share": 0.146 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.421, 0.323, 0.273], "roughness": 0.142 }, "core": [0.421, 0.323, 0.273], "spread": 0.23 }, "growth": { "habit": { "size": 0.0011, "alignment": 0.81 }, "population": { "share": 0.32 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.54, 0.461, 0.393], "roughness": 0.142 }, "core": [0.54, 0.461, 0.393], "spread": 0.23 }, "growth": { "habit": { "size": 0.0011, "alignment": 0.81 }, "population": { "share": 0.28 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.267, 0.244, 0.224], "roughness": 0.142 }, "core": [0.267, 0.244, 0.224], "spread": 0.23 }, "growth": { "habit": { "size": 0.0011, "alignment": 0.81 }, "population": { "share": 0.224 } } },
-                    "garnet": { "growth": { "habit": { "size": 0.006, "spread": 0.48 }, "population": { "share": 0.035, "affinity": 0.7 } }, "mineral": { "body": { "color": [0.033, 0.03, 0.025] } } }
+                    "mica": {
+                        "mineral": { "body": { "color": [0.047, 0.045, 0.049], "roughness": 0.142 }, "core": [0.047, 0.045, 0.049], "spread": 0.31, "glance": 0.025, "grain": { "mottle": 0.48, "pitch": 0.001, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0021, "alignment": 0.81 }, "population": { "share": 0.146 } }
+                    },
+                    "orthoclase": {
+                        "mineral": { "body": { "color": [0.493, 0.369, 0.305], "roughness": 0.142 }, "core": [0.493, 0.369, 0.305], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0036, "alignment": 0.81 }, "population": { "share": 0.32 } }
+                    },
+                    "plagioclase": {
+                        "mineral": { "body": { "color": [0.612, 0.548, 0.49], "roughness": 0.142 }, "core": [0.612, 0.548, 0.49], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0014, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0033, "alignment": 0.81 }, "population": { "share": 0.28 } }
+                    },
+                    "quartz": {
+                        "mineral": { "body": { "color": [0.247, 0.239, 0.233], "roughness": 0.142 }, "core": [0.247, 0.239, 0.233], "spread": 0.31, "grain": { "mottle": 0.48, "pitch": 0.0015, "hurst": 0.56 } },
+                        "growth": { "habit": { "size": 0.0029, "alignment": 0.81 }, "population": { "share": 0.224 } }
+                    },
+                    "garnet": {
+                        "growth": { "habit": { "size": 0.0032, "spread": 0.48 }, "population": { "share": 0.018, "affinity": 0.7 } },
+                        "mineral": { "body": { "color": [0.075, 0.033, 0.031] }, "core": [0.075, 0.033, 0.031], "grain": { "mottle": 0.45, "pitch": 0.0013, "hurst": 0.56 }, "spread": 0.31 }
+                    }
                 },
                 "layering": {
                     "base": "gneiss",
                     "attitude": { "strike": 0.035, "lean": 0.48 },
                     "laminae": { "thickness": 0.0038, "doublings": 3, "extent": 13, "gradation": 0.39 },
-                    "folds": { "minor": { "amplitude": 0.087, "wavelength": 0.91 }, "major": { "amplitude": 0.017, "wavelength": 0.17, "hinge": 0.36, "roughness": 0.44 } },
-                    "beds": { "thickness": 0.012, "variation": 1.24, "extent": 9, "gradation": 0.23, "doublings": 2, "correlation": 0.17, "pinching": 2.4 }
+                    "folds": { "minor": { "amplitude": 0.047, "wavelength": 0.91 }, "major": { "amplitude": 0.011, "wavelength": 0.17, "hinge": 0.36, "roughness": 0.44 } },
+                    "beds": { "thickness": 0.025, "variation": 1.24, "extent": 4, "gradation": 0.56, "doublings": 2, "correlation": 0.17, "pinching": 2.4 }
                 },
-                "banding": 1.28,
-                "foliation": { "contrast": 1.09, "coherence": 0.16 },
-                "growth": { "domain": 0.029, "clustering": 0.7 }
+                "banding": 0.43,
+                "foliation": { "contrast": 0.63, "coherence": 0.16 },
+                "growth": { "domain": 0.019, "clustering": 1.24, "merging": 0.00048 }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -166,13 +194,13 @@
             {
                 "stage": "material_granite",
                 "base": "rosa_porrino",
-                "growth": { "domain": 0.021, "clustering": 1.23, "seed": 43 },
+                "growth": { "domain": 0.026, "clustering": 1.8, "seed": 43, "merging": 0.001 },
                 "phases": {
                     "mica": { "mineral": { "body": { "color": [0.016, 0.014, 0.014] }, "core": [0.016, 0.014, 0.014], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.189 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.42, 0.185, 0.148] }, "core": [0.42, 0.185, 0.148], "spread": 0.45 }, "growth": { "habit": { "size": 0.011 }, "population": { "share": 0.273 } } },
-                    "small_orthoclase": { "mineral": { "body": { "color": [0.34, 0.154, 0.124] }, "core": [0.34, 0.154, 0.124], "spread": 0.45 }, "growth": { "habit": { "size": 0.006 }, "population": { "share": 0.09 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.47, 0.436, 0.419] }, "core": [0.47, 0.436, 0.419], "spread": 0.45 }, "growth": { "habit": { "size": 0.005 }, "population": { "share": 0.16 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.091, 0.089, 0.083] }, "core": [0.091, 0.089, 0.083], "spread": 0.45 }, "growth": { "habit": { "size": 0.006 }, "population": { "share": 0.238 } } }
+                    "orthoclase": { "mineral": { "body": { "color": [0.41, 0.269, 0.204] }, "core": [0.41, 0.269, 0.204], "spread": 0.31, "grain": { "mottle": 0.83, "pitch": 0.004, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.014 }, "population": { "share": 0.273 } } },
+                    "small_orthoclase": { "mineral": { "body": { "color": [0.294, 0.149, 0.111] }, "core": [0.294, 0.149, 0.111], "spread": 0.31, "grain": { "mottle": 0.71, "pitch": 0.002, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.09 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.43, 0.392, 0.338] }, "core": [0.43, 0.392, 0.338], "spread": 0.31, "grain": { "mottle": 0.55, "pitch": 0.002, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.16 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.109, 0.109, 0.114] }, "core": [0.109, 0.109, 0.114], "spread": 0.31, "grain": { "mottle": 0.77, "pitch": 0.003, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.008 }, "population": { "share": 0.238 } } }
                 }
             },
             { "stage": "material_abrasion", "base": "polished" }
@@ -238,20 +266,21 @@
         "reference": "Granite Tile_Poly Haven",
         "width": 2.3,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "bond": "stack", "size": [0.457, 0.457], "joint": [0.003, 0.003], "depth": 0.008, "turns": 4 },
+            { "stage": "material_units", "base": "wall_tile", "bond": "stack", "size": [0.457, 0.457], "joint": [0.005, 0.005], "depth": 0.008, "turns": 4 },
             {
                 "stage": "material_granite",
                 "base": "charcoal_gneiss",
                 "phases": {
-                    "mica": { "mineral": { "body": { "color": [0.012, 0.012, 0.011] }, "core": [0.012, 0.012, 0.011], "spread": 0.45 }, "growth": { "habit": { "size": 0.003 }, "population": { "share": 0.49 } } },
-                    "orthoclase": { "mineral": { "body": { "color": [0.116, 0.112, 0.105] }, "core": [0.116, 0.112, 0.105], "spread": 0.45 }, "growth": { "habit": { "size": 0.004 }, "population": { "share": 0.119 } } },
-                    "plagioclase": { "mineral": { "body": { "color": [0.078, 0.078, 0.075] }, "core": [0.078, 0.078, 0.075], "spread": 0.45 }, "growth": { "habit": { "size": 0.005 }, "population": { "share": 0.24 } } },
-                    "quartz": { "mineral": { "body": { "color": [0.046, 0.047, 0.046] }, "core": [0.046, 0.047, 0.046], "spread": 0.45 }, "growth": { "habit": { "size": 0.003 }, "population": { "share": 0.121 } } }
+                    "mica": { "mineral": { "body": { "color": [0.026, 0.027, 0.03] }, "core": [0.026, 0.027, 0.03], "spread": 0.31, "grain": { "mottle": 0.28, "pitch": 0.00065, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0014 }, "population": { "share": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.085, 0.078, 0.071] }, "core": [0.085, 0.078, 0.071], "spread": 0.31, "grain": { "mottle": 0.25, "pitch": 0.0008, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0016 }, "population": { "share": 0.119 } } },
+                    "plagioclase": { "mineral": { "body": { "color": [0.067, 0.069, 0.074] }, "core": [0.067, 0.069, 0.074], "spread": 0.31, "grain": { "mottle": 0.21, "pitch": 0.0007, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0017 }, "population": { "share": 0.24 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.048, 0.05, 0.053] }, "core": [0.048, 0.05, 0.053], "spread": 0.31, "grain": { "mottle": 0.2, "pitch": 0.00062, "hurst": 0.56 } }, "growth": { "habit": { "size": 0.0013 }, "population": { "share": 0.121 } } }
                 },
-                "banding": 0.58
+                "banding": 0.5,
+                "growth": { "merging": 0.00078, "domain": 0.023, "clustering": 0.6 }
             },
-            { "stage": "material_abrasion", "base": "polished" },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.099, 0.088, 0.083] } } }, "joint": { "recess": 0.0015 } }
+            { "stage": "material_abrasion", "base": "honed" },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.094, 0.073, 0.054] } } }, "joint": { "recess": 0.0015 } }
         ]
     }
 ]
