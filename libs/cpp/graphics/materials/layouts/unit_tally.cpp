@@ -14,6 +14,7 @@
 #include <tuple>
 #include <vector>
 
+#include "graphics/materials/unit_lists.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
 
