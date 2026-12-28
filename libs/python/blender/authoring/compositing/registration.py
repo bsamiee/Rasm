@@ -20,8 +20,8 @@ from rasm.compositing.panels.effects import EntryEditor
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.previews import EffectTiles
-from rasm.compositing.stacks.layers import LayerStack, PINNED
-from rasm.compositing.stacks.looks import Look
+from rasm.compositing.stacks.layers import PINNED
+from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.compositing.strips import StripCommands
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
@@ -42,7 +42,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     phases: tuple[Phase, ...]
     closing: CompositorEffect | None = None
-    looks: Mapping[str, Look[LayerStack]] = MappingProxyType({})
+    looks: Mapping[str, Look[SceneLook]] = MappingProxyType({})
     view: Callable[[Addon, bpy.types.Scene], Outcome[Option[DisplayView]]] = lambda _addon, _scene: Ok(NOTHING)
 
     @property

@@ -454,7 +454,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
     # --- [RECIPES]
 
     def write(self, recipe: Mapping[Name, Entry], /, *, locks: Mapping[Name, frozenset[str]] = MappingProxyType({}), scope: ExitStack | None = None) -> Outcome[bool]:
-        """Gives the effects of these names the entries of a recipe in its order, and adds those the scene lacks.
+        """Gives the effects of these names the entries of a recipe in its order, and adds those the scene lacks at their place in the processing order.
 
         `locks` names what stays as it is: an input by its key, a flag by its path, a whole effect by an empty one. Effects the recipe leaves out stay.
 
@@ -476,7 +476,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
             )
             with keeping_active(self.scene), ExitStack() as rollback:
                 brought = names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items()))
-                return commit(brought.bind(lambda _: self._arranged(desired, rollback)).bind(lambda _: self.settle(scope=rollback)), rollback, scope).map(lambda _: True)
+                return commit(brought.bind(lambda _: self._arranged(requested, rollback)).bind(lambda _: self.settle(scope=rollback)), rollback, scope).map(lambda _: True)
 
         return self.read().bind(offered)
 
@@ -493,6 +493,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
         return self.catalog.find(type(entry.record)).bind(brought)
 
     def _arranged(self, desired: Iterable[Name], rollback: ExitStack, /) -> Outcome[None]:
+        """Puts the effects of these names in this order into the places they hold together, every other staying where it is."""
         effects = self.scene.compositor_effects
         before = tuple(effect.name for effect in effects)
         ordered = iter(desired)

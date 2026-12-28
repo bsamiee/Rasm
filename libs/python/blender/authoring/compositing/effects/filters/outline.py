@@ -19,7 +19,7 @@ from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
-from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, positive, separate_matrix, set_alpha, vector_math
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, separate_matrix, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp
 from rasm.records.faults import accumulated, Outcome, present
@@ -260,9 +260,8 @@ def identity_changes(identities: Expr) -> Expr:
 
 
 def tone_contours(image: Expr, step: Input[float], grid: PixelGrid, greater: Expr) -> Expr:
-    """Masks pixels where cube-root lightness changes by a step, 1 being the change from black to white."""
-    lightness = Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", positive(image)), ("Gamma", 1.0 / 3.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    return differences(lightness, grid, greater)[0] / sqrt(3.0) > step
+    """Masks pixels where the display color changes by a step, 1 being the change from black to white. Its values are as far apart as the tones look."""
+    return differences(image, grid, greater)[0] / sqrt(3.0) > step
 
 
 # --- [NEIGHBORHOODS]

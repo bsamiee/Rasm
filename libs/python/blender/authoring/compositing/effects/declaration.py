@@ -191,6 +191,11 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
         """Controls of the effect."""
         return self._record
 
+    def mixed(self, share: float, /) -> Self:
+        """Returns the effect at a share of its opacity."""
+        blend = Blend() if self.blend is None else self.blend
+        return msgspec.structs.replace(self, blend=msgspec.structs.replace(blend, opacity=min(float(stated(blend.opacity)) * share, 1.0)))
+
 
 # --- [DECLARATIONS]
 

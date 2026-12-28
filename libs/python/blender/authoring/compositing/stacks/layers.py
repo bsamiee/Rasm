@@ -10,7 +10,7 @@ import numpy
 
 from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.declaration import CompositorRecord, Entry, stated
+from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import Pinned
 from rasm.compositing.operations.blending import Blend, BlendMask, keyed
 from rasm.compositing.operations.coordinates import Placement
@@ -196,12 +196,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
     def mixed(self, share: float, /) -> Self:
         """Returns the stack with every effect mixed at a share of its opacity, as a look at half strength."""
-
-        def scaled(entry: Entry[R]) -> Entry[R]:
-            blend = Blend() if entry.blend is None else entry.blend
-            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(float(stated(blend.opacity)) * share, 1.0)))
-
-        return msgspec.structs.replace(self, _layers=tuple(msgspec.structs.replace(layer, _effects=tuple(map(scaled, layer.effects))) for layer in self.layers))
+        return msgspec.structs.replace(self, _layers=tuple(msgspec.structs.replace(layer, _effects=tuple(entry.mixed(share) for entry in layer.effects)) for layer in self.layers))
 
     # --- [PLACES]
 

@@ -33,8 +33,8 @@ from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.panels.effects import draw_inputs
 from rasm.compositing.panels.layer_commands import Edit, LayerCommands, selected_layer
 from rasm.compositing.stacks import documents
-from rasm.compositing.stacks.layers import duplicated, LayerStack, OWNERSHIP, StackLayer, StackPlace, TITLE
-from rasm.compositing.stacks.looks import Look
+from rasm.compositing.stacks.layers import duplicated, LayerStack, OWNERSHIP, StackLayer, StackPlace
+from rasm.compositing.stacks.looks import Look, SceneLook
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import EnumItem
@@ -48,7 +48,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.documents import Document
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import Enabled
@@ -60,26 +60,27 @@ UNPICKED: Final = "NONE"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Listings = tuple[PresetList[Look[LayerStack]], PresetList[Look[StackLayer]], PresetList[Look[Entry]]]
+type Listings = tuple[PresetList[Look[SceneLook]], PresetList[Look[StackLayer]], PresetList[Look[Entry]]]
 
 
 class StackLook(bpy.types.PropertyGroup):
-    """Look the layer stack of a scene takes, its effects mixed by Strength."""
+    """Look a scene takes, its effects mixed by Strength."""
 
-    look: Annotated[str, bpy.props.EnumProperty(name="Look", description="Look the layer stack takes", items=())]
+    look: Annotated[str, bpy.props.EnumProperty(name="Look", description="Look the scene takes, as layers and as effects on the finished picture", items=())]
     strength: Annotated[int, bpy.props.IntProperty(name="Strength", description="Share of its opacity each effect of the look gets, in percent", subtype="PERCENTAGE", min=0, max=200, default=100)]
 
 
 class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Controls of the layer stack that runs in a scene: its layers, their effects and masks, presets, looks and layered documents.
 
-    A layer takes the effects that rank ahead of the one that forms the picture. `view` is the view the stack is shown through, and `tile` the picture of a look.
+    A layer takes the effects that rank ahead of the one that forms the picture, and a look holds those behind it beside its layers.
+    `view` is the view the stack is shown through, and `tile` the picture of a look.
     """
 
     commands: EffectCommands
-    looks: Mapping[str, Look[LayerStack]] = MappingProxyType({})
+    looks: Mapping[str, Look[SceneLook]] = MappingProxyType({})
     view: Callable[[Addon, bpy.types.Scene], Outcome[Option[DisplayView]]] = lambda _addon, _scene: Ok(NOTHING)
-    tile: Callable[[Addon, bpy.types.Scene, str, Look[LayerStack]], Option[int]] | None = None
+    tile: Callable[[Addon, bpy.types.Scene, str, Look[SceneLook]], Option[int]] | None = None
 
     @cached_property
     def layers(self) -> LayerCommands:
@@ -98,17 +99,35 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [PRESETS]
 
-    def _preset[T: LayerStack | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
+    def _finish(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
+        return context_member(context, bpy.types.Scene).bind(lambda scene: SceneLook.read(self.commands.on(addon, scene)))
+
+    def kept(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
+        """Reads the look of the context scene: its layers, the effects its last look brought, and those on the finished picture, which no layer can hold.
+
+        Returns:
+            The look, or a fault for a scene with none of these.
+        """
+        catalog = self.commands.catalog
+
+        def held(finish: SceneLook) -> SceneLook:
+            effects = {name: entry for name, entry in finish.effects.items() if name in finish.brought or catalog.reads_display(item_key(type(entry.record)))}
+            return msgspec.structs.replace(finish, effects=effects, brought=())
+
+        looked = self._finish(addon, context).map(held)
+        return looked.filter_with(lambda look: look.stack is not None or bool(look.effects), lambda _: Fault.of(Reason.ABSENT, context.scene, member="a layer or an effect on the finished picture"))
+
+    def _preset[T: SceneLook | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
         return Preset(key=key, decoder=Look.decoder(self.commands.catalog, content), stock=stock)
 
     @cached_property
-    def preset(self) -> Preset[Look[LayerStack]]:
+    def preset(self) -> Preset[Look[SceneLook]]:
         """Looks a person saved, over the ones that come with the extension."""
-        return self._preset(OWNERSHIP.key, LayerStack, self.looks)
+        return self._preset(OWNERSHIP.key, SceneLook, self.looks)
 
     @cached_property
     def listings(self) -> Listings:
-        """Presets of the stack, of the selected layer, and of the last effect in it, one that is applied going on top of the others."""
+        """Presets of the look, of the selected layer, and of the last effect in it, one that is applied going on top of the others."""
 
         def layered(stack: PlacedStack, content: StackLayer) -> Outcome[bool]:
             return selected_layer(stack).bind(lambda layer: stack.change(lambda held: Ok(held.replaced(StackPlace(layer.key), msgspec.structs.replace(duplicated(content), key=layer.key)))))
@@ -122,23 +141,41 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def last_of(stack: PlacedStack) -> Outcome[Entry]:
             return selected_layer(stack).bind(lambda layer: stack.effect(layer.effects[-1].key if layer.effects else "")).bind(PlacedEffect.read)
 
-        def listed[T: LayerStack | StackLayer | Entry](
-            preset: Preset[Look[T]], read: Callable[[PlacedStack], Outcome[T]], apply: Callable[[Addon, bpy.types.Context, T], Outcome[bool]]
+        def listed[T: SceneLook | StackLayer | Entry](
+            preset: Preset[Look[T]],
+            read: Callable[[Addon, bpy.types.Context], Outcome[T]],
+            apply: Callable[[Addon, bpy.types.Context, T], Outcome[bool]],
+            matches: Callable[[Addon, bpy.types.Context, tuple[Look[T], ...]], Outcome[tuple[bool, ...]]] | None = None,
         ) -> PresetList[Look[T]]:
             def matching(addon: Addon, context: bpy.types.Context, looks: tuple[Look[T], ...]) -> Outcome[tuple[bool, ...]]:
-                return self.running(addon, context).bind(read).bind(lambda held: accumulated(look.matches(held) for look in looks))
+                return read(addon, context).bind(lambda held: accumulated(look.matches(held) for look in looks))
 
             def applied(addon: Addon, context: bpy.types.Context, look: Look[T]) -> Outcome[OperatorResult]:
                 with ExitStack() as rollback:
                     wrote = commit(look.opened(scope=rollback).bind(partial(apply, addon, context)), rollback)
                 return wrote.map(lambda changed: Finished() if changed else Cancelled(reason="Stack matches preset"))
 
-            return PresetList(preset=preset, current=lambda addon, context: self.running(addon, context).bind(read).map(Look.of).bind(Look.packed), apply=applied, matches=matching)
+            return PresetList(preset=preset, current=lambda addon, context: read(addon, context).map(Look.of).bind(Look.packed), apply=applied, matches=matching if matches is None else matches)
+
+        def looking(addon: Addon, context: bpy.types.Context, looks: tuple[Look[SceneLook], ...]) -> Outcome[tuple[bool, ...]]:
+            def compared(scene: bpy.types.Scene, held: SceneLook) -> Outcome[tuple[bool, ...]]:
+                effects = self.commands.on(addon, scene)
+                return accumulated(look.matches(held.within(look.content.seated(effects))) for look in looks)
+
+            return combined(context_member(context, bpy.types.Scene), self._finish(addon, context)).bind(compared)
 
         return (
-            listed(self.preset, PlacedStack.read, lambda addon, context, held: context_member(context, bpy.types.Scene).bind(lambda scene: self.stacks(addon, scene).write(held))),
-            listed(self._preset(f"{OWNERSHIP.key}_layer", StackLayer), layer_of, lambda addon, context, held: self.running(addon, context).bind(lambda stack: layered(stack, held))),
-            listed(self._preset(f"{OWNERSHIP.key}_entry", Entry), last_of, lambda addon, context, held: self.running(addon, context).bind(lambda stack: effected(stack, held))),
+            listed(self.preset, self.kept, lambda addon, context, held: context_member(context, bpy.types.Scene).bind(lambda scene: held.take(self.commands.on(addon, scene))), looking),
+            listed(
+                self._preset(f"{OWNERSHIP.key}_layer", StackLayer),
+                lambda addon, context: self.running(addon, context).bind(layer_of),
+                lambda addon, context, held: self.running(addon, context).bind(lambda stack: layered(stack, held)),
+            ),
+            listed(
+                self._preset(f"{OWNERSHIP.key}_entry", Entry),
+                lambda addon, context: self.running(addon, context).bind(last_of),
+                lambda addon, context, held: self.running(addon, context).bind(lambda stack: effected(stack, held)),
+            ),
         )
 
     # --- [LOOKS]
@@ -162,15 +199,15 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | EnumItem[int], ...]:
         scene = owning_id(owner, bpy.types.Scene).to_optional()
 
-        def icon(stem: str, read: Outcome[Look[LayerStack]]) -> int:
+        def icon(stem: str, read: Outcome[Look[SceneLook]]) -> int:
             tile = self.tile
             return 0 if tile is None or scene is None else read.to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
 
-        unpicked = (UNPICKED, "None", "Layer stack as it stands, with no look over it", "X", 0)
+        unpicked = (UNPICKED, "None", "Layers and effects as they stand, with no look over them", "X", 0)
         return (unpicked, *((stem, name, description, icon(stem, read), number) for (stem, name, description, _, number), read, _ in self.preset.entries(addon)))
 
     def pick(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
-        """Shows which look the stack of a scene came from, without applying it."""
+        """Shows which look a scene took, without applying it."""
 
         def picked(held: StackLook) -> Outcome[bool]:
             with ExitStack() as scope:
@@ -189,7 +226,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Ok(False)
         with ExitStack() as rollback:
             opened = self.preset.loaded(addon, key).bind(lambda look: look.opened(scope=rollback))
-            return commit(opened.bind(lambda content: self.stacks(addon, scene).write(content.mixed(strength / 100))), rollback)
+            return commit(opened.bind(lambda content: content.mixed(strength / 100).take(self.commands.on(addon, scene), scope=rollback)), rollback)
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[UpdateCallback]:
@@ -297,10 +334,10 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def presets(self) -> Panel:
-        """Presets of the stack, the selected layer and its last effect, those a scene has nothing for left out."""
+        """Presets of the look, the selected layer and its last effect, those a scene has nothing for left out."""
 
         def drawn(addon: Addon) -> Outcome[tuple[Content, ...]]:
-            def held(listing: PresetList[Look[LayerStack]] | PresetList[Look[StackLayer]] | PresetList[Look[Entry]], draw: Draw[BpyStruct]) -> Content:
+            def held(listing: PresetList[Look[SceneLook]] | PresetList[Look[StackLayer]] | PresetList[Look[Entry]], draw: Draw[BpyStruct]) -> Content:
                 def shown(layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
                     if listing is self.listings[0] or listing.current(addon, context).is_ok():
                         draw(layout, context, holder, addon)
@@ -309,7 +346,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return accumulated(listing.drawn(addon) for listing in self.listings).map(lambda draws: tuple(map(held, self.listings, draws)))
 
-        description = f"Apply, add, or import {TITLE.lower()}, layer, and effect presets"
+        description = "Apply, add, or import look, layer, and effect presets"
         return Panel(key=f"{OWNERSHIP.key}_presets", description=description, items=(Layout(build=drawn, prerequisites=(self,)),), default_closed=True)
 
     # --- [DRAWING]
