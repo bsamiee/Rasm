@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
-using Rasm.Materials.Designs;
 
 namespace Rasm.Materials.Metal;
 
@@ -269,7 +268,7 @@ internal static unsafe class LayoutReading {
             using PinnedMemory pins = new();
             material_instance* instance = request.Instance.Parameters(held, pins);
             return Units(request, (asked, list) => held.Library.Called((_, error) =>
-                (held.Library.Table->design_units_read(held.Native, instance, asked, list, error), unit), nameof(LayoutRequest)), room);
+                (MaterialLibrary.Table->design_units_read(held.Native, instance, asked, list, error), unit), nameof(LayoutRequest)), room);
         }));
 
     internal static Fin<Seq<LayoutStart>> Starts(MaterialDesign design, LayoutRequest request)
@@ -277,7 +276,7 @@ internal static unsafe class LayoutReading {
             using PinnedMemory pins = new();
             material_instance* instance = request.Instance.Parameters(held, pins);
             return Starts(request, (asked, starts, capacity, count) => held.Library.Called((_, error) =>
-                (held.Library.Table->design_starts_read(held.Native, instance, asked, starts, capacity, count, error), unit), nameof(LayoutRequest)));
+                (MaterialLibrary.Table->design_starts_read(held.Native, instance, asked, starts, capacity, count, error), unit), nameof(LayoutRequest)));
         }));
 
     // --- [READING]
