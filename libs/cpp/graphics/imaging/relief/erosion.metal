@@ -175,9 +175,9 @@ struct Level {
 
 // --- [CHARTS]
 
-[[kernel]] void imaging_erosion_pasts(device uint* found [[buffer(0)]], const device imaging_continuation* passed [[buffer(1)]], constant uint& width [[buffer(2)]]) {
+[[kernel]] void imaging_erosion_pasts(metal::texture2d<uint, metal::access::read> charts [[texture(0)]], device uint* found [[buffer(5)]]) {
     const uint index = grid_position().x;
-    found[passed[index].at.y * width + passed[index].at.x] = 1U + index;
+    found[rows[index].at.y * charts.get_width() + rows[index].at.x] = 1U + index;
 }
 
 [[kernel]] void imaging_erosion_crossed(metal::array<metal::texture2d<float, metal::access::read>, held_planes> held [[texture(0)]],
