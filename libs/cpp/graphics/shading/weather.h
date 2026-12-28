@@ -38,7 +38,7 @@ typedef struct shading_weather_level {
 
 // --- [PRECIPITATION]
 
-typedef enum shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
+typedef enum __attribute__((enum_extensibility(closed))) shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
 
 typedef struct shading_weather_precipitation {
     float rate PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 500.0F, "Depth of water level ground receives in an hour") USUAL(0.5F, 50.0F);

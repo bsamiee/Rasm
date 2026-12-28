@@ -12,11 +12,11 @@ extern "C" {
 
 // --- [IMAGE_DENOISING]
 
-typedef enum metal_pixel_format : uint32_t { metal_pixel_format_float4 = 0U, metal_pixel_format_half4 = 1U } metal_pixel_format;
+typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_format : uint32_t { metal_pixel_format_float4 = 0U, metal_pixel_format_half4 = 1U } metal_pixel_format;
 
-typedef enum metal_denoise_kind : uint32_t { metal_denoise_kind_beauty, metal_denoise_kind_lightmap, metal_denoise_kind_albedo, metal_denoise_kind_normal } metal_denoise_kind;
+typedef enum __attribute__((enum_extensibility(closed))) metal_denoise_kind : uint32_t { metal_denoise_kind_beauty, metal_denoise_kind_lightmap, metal_denoise_kind_albedo, metal_denoise_kind_normal } metal_denoise_kind;
 
-typedef enum metal_denoise_quality : uint32_t { metal_denoise_quality_fast, metal_denoise_quality_balanced, metal_denoise_quality_high } metal_denoise_quality;
+typedef enum __attribute__((enum_extensibility(closed))) metal_denoise_quality : uint32_t { metal_denoise_quality_fast, metal_denoise_quality_balanced, metal_denoise_quality_high } metal_denoise_quality;
 
 typedef enum __attribute__((flag_enum)) metal_denoise_flags : uint32_t {
     metal_denoise_flags_none = 0U,
@@ -84,7 +84,7 @@ static_assert(alignof(metal_illumination_request) == 8U);
 
 // --- [INTERFACE]
 
-typedef enum metal_status : uint32_t { metal_status_done, metal_status_failed, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory, metal_status_endless } metal_status;
+typedef enum __attribute__((enum_extensibility(closed))) metal_status : uint32_t { metal_status_done, metal_status_failed, metal_status_invalid, metal_status_unsupported, metal_status_out_of_memory, metal_status_endless } metal_status;
 
 typedef struct metal_error metal_error;
 

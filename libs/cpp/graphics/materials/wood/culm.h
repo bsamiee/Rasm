@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_stalk : uint32_t { material_stalk_internode, material_stalk_node } material_stalk;
+typedef enum __attribute__((enum_extensibility(closed))) material_stalk : uint32_t { material_stalk_internode, material_stalk_node } material_stalk;
 
 typedef struct ROLE(finish, 0.3F) material_poles {
     float radius PARAMETER(parameter_unit_meter, 0.001F, 5.0F, "Radius of a pole, that of the stalk or log cut into it") USUAL(0.005F, 0.15F);

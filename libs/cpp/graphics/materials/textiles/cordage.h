@@ -11,7 +11,7 @@ enum { material_cord_strands = 96, material_course_points = 24 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_cord_lay : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_cord_lay : uint32_t {
     material_cord_lay_twisted MEANING("Strands wind round each other, as in rope, twine and wire rope"),
     material_cord_lay_braided MEANING("Half the strands wind one way round the cord and half the other, as in a sheath"),
     material_cord_lay_plaited MEANING("Each strand travels across a flat band and back")

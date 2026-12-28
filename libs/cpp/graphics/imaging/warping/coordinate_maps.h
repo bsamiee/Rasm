@@ -20,7 +20,7 @@ enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33, warp_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Coordinate_map_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Coordinate_map_code : uint32_t {
     coordinate_map_code_composed,
     coordinate_map_code_planar,
     coordinate_map_code_reprojection,

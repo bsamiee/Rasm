@@ -40,7 +40,12 @@ typedef struct metal_phase_parameters {
 
 // --- [MEDIUM_PARAMETERS]
 
-typedef enum metal_medium_code : uint32_t { metal_medium_code_coefficients, metal_medium_code_tint, metal_medium_code_free_path, metal_medium_code_droplets } metal_medium_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_medium_code : uint32_t {
+    metal_medium_code_coefficients,
+    metal_medium_code_tint,
+    metal_medium_code_free_path,
+    metal_medium_code_droplets
+} metal_medium_code;
 
 typedef struct metal_medium_coefficients {
     packed_float3 absorption PARAMETER("1/m", 0.0F, INFINITY, "Light turned to heat along each meter");

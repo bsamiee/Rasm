@@ -13,7 +13,11 @@ enum : uint32_t { vector_shape_limit = 1U << 17U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_fill_rule : uint16_t { vector_fill_rule_non_zero = 0U, vector_fill_rule_even_odd = 1U, vector_fill_rule_disjoint = 2U } vector_fill_rule;
+typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
+    vector_fill_rule_non_zero = 0U,
+    vector_fill_rule_even_odd = 1U,
+    vector_fill_rule_disjoint = 2U
+} vector_fill_rule;
 
 typedef struct vector_shape {
     metal_packed_float3x2 transform;

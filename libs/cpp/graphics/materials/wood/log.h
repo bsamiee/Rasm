@@ -26,7 +26,7 @@ constexpr constant float2 wood_hardness(0.08F, 0.35F);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_wood : uint32_t { material_wood_grain, material_wood_knot, material_wood_joint, material_wood_rind } material_wood;
+typedef enum __attribute__((enum_extensibility(closed))) material_wood : uint32_t { material_wood_grain, material_wood_knot, material_wood_joint, material_wood_rind } material_wood;
 
 // --- [ANATOMY]
 

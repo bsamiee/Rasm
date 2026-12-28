@@ -2,13 +2,13 @@
 
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "spaces.h"
 #include "graphics/shading/random/sequences.h"
+#include "spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Blending_mode_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Blending_mode_code : uint32_t {
     blending_mode_code_normal,
     blending_mode_code_multiply,
     blending_mode_code_screen,
@@ -38,9 +38,14 @@ typedef enum Blending_mode_code : uint32_t {
     blending_mode_code_hard_mix
 } Blending_mode_code;
 
-typedef enum Blending_space_code : uint32_t { blending_space_code_scene_linear, blending_space_code_logarithmic, blending_space_code_display, blending_space_code_signal } Blending_space_code;
+typedef enum __attribute__((enum_extensibility(closed))) Blending_space_code : uint32_t {
+    blending_space_code_scene_linear,
+    blending_space_code_logarithmic,
+    blending_space_code_display,
+    blending_space_code_signal
+} Blending_space_code;
 
-typedef enum Pixel_alpha_composition_mode_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Pixel_alpha_composition_mode_code : uint32_t {
     pixel_alpha_composition_mode_code_src_over,
     pixel_alpha_composition_mode_code_src,
     pixel_alpha_composition_mode_code_src_atop,

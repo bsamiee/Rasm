@@ -31,7 +31,7 @@ typedef struct Sheet_stiffness {
     float crossing PARAMETER(parameter_unit_meter, 1.0e-5F, 0.1F, "Distance from a fold within which a later one lies pressed flat and both lose their face") USUAL(0.001F, 0.01F);
 } Sheet_stiffness;
 
-typedef enum Sheet_crossing : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Sheet_crossing : uint32_t {
     sheet_crossing_apart MEANING("Drawn on the flat sheet and held to its own side"),
     sheet_crossing_turning MEANING("Pressed through the layers folded before it, a mountain turning to a valley at each, as on a map"),
     sheet_crossing_zigzag MEANING("Pressed through the layers and held to its own side, as the zigzags of a Miura fold")

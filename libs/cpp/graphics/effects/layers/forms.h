@@ -45,7 +45,7 @@ typedef struct effect_layer_brushing {
     uint32_t seed;
 } effect_layer_brushing;
 
-typedef enum effect_layer_relief_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_relief_source : uint32_t {
     effect_layer_relief_source_none,
     effect_layer_relief_source_alpha,
     effect_layer_relief_source_light,
@@ -72,7 +72,7 @@ static_assert(sizeof(effect_layer_face) == 156U && alignof(effect_layer_face) ==
 
 // --- [OUTLINES]
 
-typedef enum effect_layer_outline_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_outline_source : uint32_t {
     effect_layer_outline_source_bounds,
     effect_layer_outline_source_regions,
     effect_layer_outline_source_alpha,

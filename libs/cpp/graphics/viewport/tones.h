@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum viewport_tone : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_tone : uint32_t {
     viewport_tone_right MEANING("Cosine between the normal and the right of the picture"),
     viewport_tone_up MEANING("Cosine between the normal and the top of the picture"),
     viewport_tone_light MEANING("Cosine between the normal and the light"),

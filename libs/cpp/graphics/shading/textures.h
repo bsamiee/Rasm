@@ -15,13 +15,23 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_wrap_mode_code : uint32_t { metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_periodic, metal_wrap_mode_code_mirror } metal_wrap_mode_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_wrap_mode_code : uint32_t {
+    metal_wrap_mode_code_black,
+    metal_wrap_mode_code_clamp,
+    metal_wrap_mode_code_periodic,
+    metal_wrap_mode_code_mirror
+} metal_wrap_mode_code;
 
-typedef enum metal_sampling_code : uint32_t { metal_sampling_code_nearest, metal_sampling_code_linear, metal_sampling_code_cubic, metal_sampling_code_lanczos } metal_sampling_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_code : uint32_t {
+    metal_sampling_code_nearest,
+    metal_sampling_code_linear,
+    metal_sampling_code_cubic,
+    metal_sampling_code_lanczos
+} metal_sampling_code;
 
-typedef enum metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
+typedef enum __attribute__((enum_extensibility(closed))) metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
 
-typedef enum picture_fit : uint32_t { picture_fit_stretched, picture_fit_contained, picture_fit_covering } picture_fit;
+typedef enum __attribute__((enum_extensibility(closed))) picture_fit : uint32_t { picture_fit_stretched, picture_fit_contained, picture_fit_covering } picture_fit;
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

@@ -19,9 +19,14 @@ constexpr metal::sampler grid_linear(metal::coord::normalized, metal::address::r
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_side : uint32_t { simulation_side_closed, simulation_side_open, simulation_side_periodic } simulation_side;
 
-typedef enum simulation_shape_kind : uint32_t { simulation_shape_kind_solid, simulation_shape_kind_distance, simulation_shape_kind_coverage, simulation_shape_kind_picture } simulation_shape_kind;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_kind : uint32_t {
+    simulation_shape_kind_solid,
+    simulation_shape_kind_distance,
+    simulation_shape_kind_coverage,
+    simulation_shape_kind_picture
+} simulation_shape_kind;
 
 typedef struct simulation_shape {
     metal_table_texture_3d field MEANING("Signed meters to a surface, coverage from 0 to 1, or a picture over the box of this shape. A picture holds coverage in its fourth value and scales each "

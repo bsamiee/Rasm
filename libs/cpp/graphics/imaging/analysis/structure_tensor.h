@@ -9,7 +9,7 @@ enum { structure_constant_source };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Structure_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Structure_source : uint32_t {
     structure_source_picture MEANING("Directions along which a picture or a normal map changes least"),
     structure_source_positions MEANING("Directions along which a surface bends least, from its positions with coverage in alpha"),
     structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")

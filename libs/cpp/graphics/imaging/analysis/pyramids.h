@@ -22,9 +22,14 @@ enum {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Pyramid_reduction : uint32_t { pyramid_reduction_mean, pyramid_reduction_least, pyramid_reduction_greatest, pyramid_reduction_range } Pyramid_reduction;
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reduction : uint32_t {
+    pyramid_reduction_mean,
+    pyramid_reduction_least,
+    pyramid_reduction_greatest,
+    pyramid_reduction_range
+} Pyramid_reduction;
 
-typedef enum Pyramid_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reading : uint32_t {
     pyramid_reading_picture,
     pyramid_reading_stops MEANING("Base-2 logarithm of light, premultiplied by its coverage"),
     pyramid_reading_range MEANING("Least and greatest in red and green, as a level of an earlier range holds them")

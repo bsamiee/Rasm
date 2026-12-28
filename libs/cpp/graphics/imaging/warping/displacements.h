@@ -20,7 +20,7 @@ constexpr constant float relief_slope_gain = 8.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Displacement_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Displacement_code : uint32_t {
     displacement_code_twirl,
     displacement_code_bulge,
     displacement_code_wave,

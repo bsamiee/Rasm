@@ -15,7 +15,7 @@
 
 enum { fire_spectrum_temperatures = 512, fire_line_count = 4, fire_most_shadow_samples = 256, fire_most_block_samples = 32, fire_most_emitters = 8192, fire_most_light_block = 32 };
 
-typedef enum fire_row : uint32_t { fire_row_soot, fire_row_reaction, fire_row_blackbody, fire_rows } fire_row;
+typedef enum __attribute__((enum_extensibility(closed))) fire_row : uint32_t { fire_row_soot, fire_row_reaction, fire_row_blackbody, fire_rows } fire_row;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

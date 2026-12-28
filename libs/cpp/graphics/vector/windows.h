@@ -50,7 +50,7 @@ typedef struct vector_storage {
     uint32_t spans MEANING("Spans measured in this view for strokes whose lengths are pixels");
 } vector_storage;
 
-typedef enum vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
+typedef enum __attribute__((enum_extensibility(closed))) vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
 
 typedef struct vector_resolve_request {
     uint32_t first MEANING("Layers of each tile that earlier passes have drawn");

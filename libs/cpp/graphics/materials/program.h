@@ -28,11 +28,11 @@ enum { material_field_lane_each = 4, material_field_lane_luminance = 5 };
 
 #define MATERIAL_SCALAR(name, type) material_scalar_##name ANNOTATED("scalar", #type),
 
-typedef enum material_scalar : uint32_t { MATERIAL_SCALARS(MATERIAL_SCALAR) } material_scalar;
+typedef enum __attribute__((enum_extensibility(closed))) material_scalar : uint32_t { MATERIAL_SCALARS(MATERIAL_SCALAR) } material_scalar;
 
 #undef MATERIAL_SCALAR
 
-typedef enum material_field_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_field_kind : uint32_t {
     material_field_kind_image,
     material_field_kind_noise,
     material_field_kind_property,
@@ -41,7 +41,12 @@ typedef enum material_field_kind : uint32_t {
     material_field_kind_identity
 } material_field_kind;
 
-typedef enum material_field_space : uint32_t { material_field_space_automatic, material_field_space_site, material_field_space_stock, material_field_space_raster } material_field_space;
+typedef enum __attribute__((enum_extensibility(closed))) material_field_space : uint32_t {
+    material_field_space_automatic,
+    material_field_space_site,
+    material_field_space_stock,
+    material_field_space_raster
+} material_field_space;
 
 typedef struct material_field {
 #ifdef __METAL_VERSION__

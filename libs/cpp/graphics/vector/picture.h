@@ -22,7 +22,7 @@ enum : uint32_t { vector_color_limit = 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_status : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_status : uint32_t {
     vector_status_done,
     vector_status_failed,
     vector_status_invalid,

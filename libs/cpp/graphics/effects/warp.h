@@ -8,9 +8,9 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ enum { shader_ripple_most_waves = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
+typedef enum __attribute__((enum_extensibility(closed))) shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
 
 enum : uint32_t { shader_pixel_sort_view_run = 1024U };
 

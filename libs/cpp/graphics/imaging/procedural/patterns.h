@@ -18,9 +18,14 @@ constexpr constant uint color_field_points = 1U << 13U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Gradient_kind_code : uint32_t { gradient_kind_code_linear, gradient_kind_code_radial, gradient_kind_code_angular, gradient_kind_code_box } Gradient_kind_code;
+typedef enum __attribute__((enum_extensibility(closed))) Gradient_kind_code : uint32_t {
+    gradient_kind_code_linear,
+    gradient_kind_code_radial,
+    gradient_kind_code_angular,
+    gradient_kind_code_box
+} Gradient_kind_code;
 
-typedef enum Grid_pattern_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Grid_pattern_code : uint32_t {
     grid_pattern_code_lines,
     grid_pattern_code_checker,
     grid_pattern_code_brick,

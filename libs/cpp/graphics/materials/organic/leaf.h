@@ -20,9 +20,13 @@ enum { material_leaf_lobes = 9, material_leaf_meshes = 4, material_leaf_colonies
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_leaf_constituent : uint32_t { material_leaf_constituent_blade, material_leaf_constituent_vein, material_leaf_constituent_growth } material_leaf_constituent;
+typedef enum __attribute__((enum_extensibility(closed))) material_leaf_constituent : uint32_t {
+    material_leaf_constituent_blade,
+    material_leaf_constituent_vein,
+    material_leaf_constituent_growth
+} material_leaf_constituent;
 
-typedef enum material_vein_course : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_vein_course : uint32_t {
     material_vein_course_side MEANING("Side veins leave a main vein, as in oak and maple"),
     material_vein_course_parallel MEANING("Veins run beside each other from the foot to the tip, as in hosta and grass"),
     material_vein_course_forked MEANING("Veins fan out from the foot and fork in two, as in ginkgo")

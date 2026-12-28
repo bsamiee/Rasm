@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_spot_function_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) metal_spot_function_code : uint32_t {
     metal_spot_function_code_round,
     metal_spot_function_code_ellipse,
     metal_spot_function_code_diamond,

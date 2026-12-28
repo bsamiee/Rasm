@@ -27,7 +27,7 @@ typedef struct metal_layered_texture {
 #define DEVICE_POINTER(type) uint64_t
 #endif
 
-typedef enum material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
+typedef enum __attribute__((enum_extensibility(closed))) material_form : uint32_t { material_form_plane, material_form_sphere, material_form_cube, material_form_positions } material_form;
 
 typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_ended = 0U,
@@ -37,7 +37,7 @@ typedef enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_dispersed = 1U << 3U
 } material_path_state;
 
-typedef enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
+typedef enum __attribute__((enum_extensibility(closed))) material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds } material_ray;
 
 typedef struct material_relief {
     material_form form;
