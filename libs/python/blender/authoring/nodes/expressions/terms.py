@@ -41,7 +41,7 @@ type Scalar = Expr | End | float
 type Term = Expr | End | Value
 
 if TYPE_CHECKING:
-    type Input[T] = T | Expr | End
+    type Input[T] = T | Expr
 else:
     type Input[T] = Annotated[T, "Value that codecs and panels hold, or the expression a graph reads in its place"]
 

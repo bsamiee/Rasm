@@ -303,7 +303,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         steps = chain((partial(separated, entry, owner, group) for entry, owner, group in personal if keeper[group.session_uid] != entry), (partial(placed_pinned, *row) for row in absent))
         return reduce(lambda state, step: state.bind(lambda changed: step().map(lambda wrote: changed | wrote)), steps, Ok(False)).bind(
             lambda changed: (
-                holds
+                scene_settings
                 .holding(addon, scene)
                 .bind(lambda pair: accumulated(self.release(addon, scene, row) for row in self.rows if row.kind in pair[1].default_value({}) if next(row.entries(addon, scene), None) is None))
                 .map(lambda _: changed)
