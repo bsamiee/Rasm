@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CustomDump
 internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
