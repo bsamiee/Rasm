@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -15,8 +16,8 @@ struct Stage_inputs {
     std::size_t before{};
     std::size_t second{};
     Material_loss loss{};
-    bool meets{};
-    std::size_t span{};
+    bool meets{true};
+    float spanned{};
     std::vector<std::size_t> named{};
 };
 
@@ -29,11 +30,12 @@ struct Forming_step {
     std::size_t second{};
     std::size_t found{};
     std::size_t level{};
+    std::size_t second_level{};
+    std::size_t replaced{};
     std::size_t after{};
     std::vector<std::size_t> named{};
-    std::size_t span{};
+    float spanned{};
     std::size_t place{};
-    std::size_t stands{};
     std::size_t moved{};
     std::size_t top{};
     std::size_t kept{};
@@ -46,6 +48,8 @@ struct Forming_step {
     auto operator==(const Forming_step&) const -> bool = default;
 
     auto met() const -> std::size_t { return found != 0U ? found : before; }
+
+    auto held() const -> std::array<std::size_t, 6U> { return {before, second, found, level, second_level, replaced}; }
 };
 
 struct Forming_plan {
@@ -64,7 +68,7 @@ struct Forming_plan {
 
     auto live_at(std::size_t step) const -> std::vector<std::size_t>;
 
-    auto copies(const Forming_step& step) const -> bool { return step.work == Forming_work::stage && slots[step.before] != slots[step.after]; }
+    auto copies(const Forming_step& step) const -> std::size_t;
 
     auto nodes() const -> std::vector<std::size_t>;
 

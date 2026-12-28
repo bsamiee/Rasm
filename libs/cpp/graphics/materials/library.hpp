@@ -58,7 +58,9 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto loss_of(std::string_view stage) const -> Material_loss;
 
-    auto remembers(std::string_view stage) const -> bool;
+    auto spanned_by(const Node& node) const -> float;
+
+    auto remembers(const Node& node) const -> bool;
 
 private:
     auto measured_loss(const std::string& stage) const -> Material_loss;
@@ -110,6 +112,7 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
 inline constexpr std::string_view film_record = "material_film";
+inline constexpr std::string_view contribution_record = "material_contribution";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 

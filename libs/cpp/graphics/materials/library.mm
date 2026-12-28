@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "coatings/paint.h"
+#include "composition.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "fields/types.hpp"
@@ -63,12 +65,31 @@ auto Library::loss_of(std::string_view stage) const -> Material_loss {
     return found != losses.end() ? found->second : material_loss_none;
 }
 
-auto Library::remembers(std::string_view stage) const -> bool {
-    const auto flows = [](this const auto& self, const Definition& held) -> bool {
-        return held.name == film_record || std::ranges::any_of(held.parts, [&](const Definition* _Nullable part) { return part != nullptr && self(*part); });
+auto Library::spanned_by(const Node& node) const -> float {
+    const auto widest = [](this const auto& self, const Definition& of, std::span<const std::byte> record) -> float {
+        const auto film = [&] {
+            const auto stated = got<material_film>(record);
+            return stated.thickness > 0.0F ? std::max(stated.leveling, stated.filling) : 0.0F;
+        };
+        const auto inside = [&] {
+            return std::ranges::fold_left(std::views::zip(of.parameters, of.parts), 0.0F, [&](float held, const auto& row) {
+                const auto& [parameter, part] = row;
+                const auto own = record.subspan(parameter.offset);
+                const bool listed = parameter.kind == material_parameter_kind_rows;
+                const auto list = listed ? got<field_knot_rows>(own) : field_knot_rows{};
+                const void* const first = list.first;
+                const auto count = part == nullptr ? 0UZ : listed ? std::size_t{list.count} : parameter.kind == material_parameter_kind_part ? std::size_t{std::max(1U, parameter.count)} : 0UZ;
+                const auto rows = listed && count > 0U ? viewed(static_cast<const std::byte*>(first), count * part->size) : own;
+                return std::ranges::fold_left(
+                    std::views::indices(count), held, [&](float wide, std::size_t index) { return std::max(wide, self(*part, rows.subspan(index * part->size, part->size))); });
+            });
+        };
+        return of.name == film_record ? film() : of.name == contribution_record ? got<material_contribution>(record).detail : inside();
     };
-    return loss_of(stage) != material_loss_none || catalog->record(stage).transform(flows).value_or(false);
+    return catalog->record(node.stage).transform([&](const Definition& stage) { return widest(stage, node.made.record); }).value_or(0.0F);
 }
+
+auto Library::remembers(const Node& node) const -> bool { return loss_of(node.stage) != material_loss_none || spanned_by(node) > 0.0F; }
 
 auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
     return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
@@ -107,7 +128,7 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
-    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node.stage); });
+    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node); });
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
     const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();

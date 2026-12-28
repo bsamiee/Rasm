@@ -232,11 +232,15 @@ template <typename Stage, bool Loses = false, auto... Part>
         const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
-            if constexpr (Stage::surfaces == 2U) {
+            if constexpr (Loses) {
+                return finished(whole, held, past());
+            } else if constexpr (Stage::surfaces == 2U) {
                 const float hidden = material_is_varied ? Stage_controls<Stage>{record, following, index}.hidden_share() : 0.0F;
-                return formed_after<Loses>(whole, held, past, second[index], with<&Dual<2>::variance>(Dual<2>(whole.share), hidden));
+                const bool spans = material_has_losses ? history.second_level != nullptr : false;
+                const auto evened = [&]() __attribute__((always_inline)) { return broadened(whole, held, second[index], history.level[index], history.second_level[index], 0); };
+                return whole(held, spans ? evened() : second[index], with<&Dual<2>::variance>(Dual<2>(whole.share), hidden));
             } else {
-                return formed_after<Loses>(whole, held, past);
+                return whole(held);
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
@@ -308,7 +312,7 @@ template <typename Record>
 #if __has_include(<metal_kernels>)
 template <typename Stage>
 [[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
-    kind = metal::is_same_v<decltype(metal::declval<Stage>().lost(metal::declval<Surface_state>())), Surface_loss> ? material_loss_broken : material_loss_worn;
+    kind = displaces<Stage> ? material_loss_broken : material_loss_worn;
 }
 
 #define MATERIAL_LOSS_KIND(stage) \
