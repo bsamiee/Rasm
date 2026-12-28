@@ -59,6 +59,7 @@ def test_a_draft_keeps_the_size_of_an_object_and_its_thinnest_charts() -> None:
     draft = atlas.reduced(4)
     assert (draft.shape, draft.padding) == ((8, 11), 2)
     assert (atlas.texel, draft.texel) == pytest.approx((2e-3, 8e-3))
+    assert draft.charts is not None
     assert set(numpy.unique(draft.charts)) == set(numpy.unique(charts))
     held = numpy.rint(draft.positions[draft.covered][:, :2] / 2e-3).astype(int)
     numpy.testing.assert_array_equal(charts[held[:, 1], held[:, 0]], draft.charts[draft.covered])

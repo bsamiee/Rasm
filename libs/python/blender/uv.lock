@@ -2162,6 +2162,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
+    { name = "rasm-bindings" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "scipy" },
@@ -2170,9 +2171,7 @@ dependencies = [
 
 [package.optional-dependencies]
 bake = [
-    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "rasm-bindings", extra = ["metal"] },
 ]
 materialx = [
     { name = "materialx" },
@@ -2180,8 +2179,7 @@ materialx = [
 metal = [
     { name = "materialx" },
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "rasm-bindings", extra = ["metal"] },
 ]
 
 [package.dev-dependencies]
@@ -2201,6 +2199,7 @@ dependencies = [
     { name = "numpy" },
     { name = "openimageio" },
     { name = "pytest" },
+    { name = "rasm-bindings" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-testing" },

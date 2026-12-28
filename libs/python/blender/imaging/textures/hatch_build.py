@@ -20,8 +20,20 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build."""
+        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build.
+
+        An editable install gets the listing in its environment, at the place a wheel holds it, and a warning where the declarations cannot be listed.
+
+        Raises:
+            FileNotFoundError: A source distribution made on another platform lacks the library of this one.
+        """
+        target = Path("materials/shaders/materials.metallib")
+        root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
+        self._scratch = TemporaryDirectory()
+        listing = Path(self._scratch.name, "materials.json")
         if version != "standard":
+            if root is not None:
+                self._listed_for_editing(root / "libs/cpp", listing, build_data, f"rasm/textures/{target.with_suffix('.json').as_posix()}")
             return
         native = self.config["platform"] == os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}")
         if native and self.target_name == "wheel":
@@ -30,19 +42,16 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
         def files(shaders: Path, /) -> tuple[Path, ...]:
             return shaders.with_suffix(".json"), *((shaders, shaders.with_name(f"lib{shaders.stem}.dylib")) if native else ())
 
-        target = Path("materials/shaders/materials.metallib")
         destinations = (*files(target), *((target.with_name("libmeshes.dylib"),) if native else ()))
-        missing = tuple(str(file) for file in destinations if not Path(self.root, file).is_file())
-        if not missing:
+        if root is None:
+            missing = tuple(str(file) for file in destinations if not Path(self.root, file).is_file())
+            if missing:
+                raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
             build_data["artifacts"] = [str(file) for file in destinations]
             return
-
-        root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
-        if root is None:
-            raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
         project, meshes = self.config["projects"]
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
-        sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp"),)
+        sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp", listing),)
         self.build_config.build_force_include.update(zip(map(str, sources), map(str, destinations), strict=True))
 
     @staticmethod
@@ -54,10 +63,15 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
             case _:
                 return None
 
-    def _listed(self, include: Path, /) -> Path:
-        """Lists the stages from their declarations, compiling no shader, into a folder that lasts until the build ends."""
-        self._scratch = TemporaryDirectory()
-        listing = Path(self._scratch.name, "materials.json")
+    def _listed_for_editing(self, include: Path, listing: Path, build_data: dict[str, object], place: str, /) -> None:
+        try:
+            build_data["force_include_editable"] = {str(self._listed(include, listing)): place}
+        except (OSError, subprocess.CalledProcessError) as error:
+            self.app.display_warning(f"This install holds no material listing, so designs and texture sets are refused. {error}")
+
+    @staticmethod
+    def _listed(include: Path, listing: Path, /) -> Path:
+        """Lists the stages from their declarations, compiling no shader."""
         subprocess.run((include / "graphics/shading/listing/listing.sh", listing, include, "graphics/materials", "graphics/shading"), check=True)
         return listing
 

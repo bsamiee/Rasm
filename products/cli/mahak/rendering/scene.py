@@ -194,7 +194,7 @@ class Evaluator(msgspec.Struct, frozen=True):
         library = ctypes.CDLL(str(folder / "plate.so"))
         library.texels_formed.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_float, ctypes.c_void_p)
         library.texels_formed.restype = None
-        return cls(library, msgspec.json.decode((folder / "channels.json").read_bytes(), type=Listing), ctypes.c_uint.in_dll(library, "sample_lanes").value)
+        return cls(library, required(Listing.read((folder / "channels.json",))), ctypes.c_uint.in_dll(library, "sample_lanes").value)
 
     def raster(self, tile: Tile, /, *, origin: tuple[float, float]) -> Outcome[Raster]:
         """Lays the design over a tile, `origin` the point in meters under its first corner."""
