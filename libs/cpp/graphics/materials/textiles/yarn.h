@@ -631,28 +631,19 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
                 metal::float2x2(0.0F),
                 path.lift.variance + (2.0F / 3.0F - M_PI_F * M_PI_F / 16.0F) * half_thickness * half_thickness,
                 path.lift.slope_covariance + Dual<2>::outer(path.lift.slope, path.lift.slope));
-            return with<&Yarn_section::height,
-                &Yarn_section::cover,
-                &Yarn_section::heading,
-                &Yarn_section::facing,
-                &Yarn_section::crest,
-                &Yarn_section::worn,
-                &Yarn_section::shade,
-                &Yarn_section::radius,
-                &Yarn_section::fiber,
-                &Yarn_section::key,
-                &Yarn_section::exposed>(Yarn_section{},
-                standing,
-                breadth / strip,
-                path.heading,
-                0.25F * M_PI_F,
-                path.crest.value,
-                (2.0F / 3.0F) * metal::min(yarn.abrasion * path.crest.value, half_thickness),
-                changes.value.z,
-                radius.value,
-                half_thickness,
-                path.key,
-                0.5F * breadth / radius.value);
+            return {
+                .height = standing,
+                .cover = breadth / strip,
+                .heading = path.heading,
+                .facing = M_PI_4_F,
+                .crest = path.crest.value,
+                .worn = (2.0F / 3.0F) * metal::min(yarn.abrasion * path.crest.value, half_thickness),
+                .shade = changes.value.z,
+                .radius = radius.value,
+                .fiber = half_thickness,
+                .key = path.key,
+                .exposed = 0.5F * breadth / radius.value
+            };
         };
         return radius.value <= 0.0F ? Yarn_section{} : strip > 0.0F ? averaged() : reached.value < radius.value + fringe.value ? spun() : Yarn_section{};
     });

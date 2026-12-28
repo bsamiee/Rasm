@@ -618,10 +618,9 @@ inline auto material_cord::strand_at(const Cord_form form, const float2 place) c
         };
         const Strand_place place{path.key, number, path.along, path.across.value * pressed / radius, 2.0F * radius * pressed, concerned(number), crown};
         const Yarn_section section = work.state(strand.breaking, cut, place, path.heading, point, pixel).section(yarn, own, place.thickness, footprint);
-        const float depth = metal::max(path.lift.value + form.rise - section.height.value + section.flank.sunk, 0.0F);
-        const float aperture = path.pitch - metal::min(form.breadth, 0.5F * path.pitch) - metal::abs(path.across.value);
-        const float shadow = path.pitch > 0.0F ? fiber_horizon(depth, metal::max(aperture, 0.5F * pixel)) : 0.0F;
-        return section.cover > 0.0F ? shade_yarn_section(yarn, section, dyed_at(yarn, float3(yarn.color), path.heading), footprint).sheltered(shadow) * section.area() : Cloth_sample{};
+        const float depth = metal::fdim(path.lift.value + form.rise, section.height.value - section.flank.sunk);
+        const float shadow = path.pitch > 0.0F ? fiber_horizon(depth, metal::max(path.pitch - metal::abs(path.across.value), form.breadth)) : 0.0F;
+        return section.cover > 0.0F ? shade_yarn_section(yarn, section, dyed_at(yarn, float3(yarn.color), path.heading), footprint, shadow) * section.area() : Cloth_sample{};
     };
 
     const auto crossed = [&] {

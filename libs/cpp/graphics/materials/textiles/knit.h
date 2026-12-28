@@ -519,7 +519,7 @@ struct Knit_lattice {
                     const float3 color = afar && !loose ? mean.rgb : dyed_yarn(dyes, loose ? floating_dye(course) : course[metal::floor(wale)].dye, spun(course, wale));
                     const float crown = yarn.diameter * (loop.depth + 0.5F * (ribbing + metal::sqrt(flatness)));
                     const float depth = metal::fdim(crown + metal::max(place.lift.value, 0.0F), section.height.value);
-                    return shade_yarn_section(yarn, section, color, footprint).sheltered(fiber_horizon(depth, 0.5F * metal::min(gauge.x, gauge.y)));
+                    return shade_yarn_section(yarn, section, color, footprint, fiber_horizon(depth, 0.5F * metal::min(gauge.x, gauge.y)));
                 },
                 footprint);
         };
