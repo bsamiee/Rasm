@@ -165,7 +165,7 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHa
         OwnershipTag
         .read(namespace, live)
         .to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace))
-        .bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
+        .bind(lambda mark: msgspec.structs.replace(mark, content=content.to_optional()).write(namespace, live))
     )
 
 
