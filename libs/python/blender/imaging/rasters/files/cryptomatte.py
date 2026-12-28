@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import find_objects
 
-from rasm.rasters.files.buffers import by_rows
+from rasm.rasters.files.buffers import map_row_bands
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.structs import ArrayRecord
@@ -53,7 +53,7 @@ class Ranks(ArrayRecord, frozen=True, kw_only=True, eq=False):
             objects[rows][..., first : first + 2] = numpy.where(known[nearest] == codes, nearest, -1) if len(known) else -1
             weights[rows][..., first : first + 2] = plane[rows][..., 1::2]
 
-        matched = (plane.map(lambda held, first=first: by_rows(partial(match, first, held), shape[0], 4 * shape[1])) for first, plane in zip(itertools.count(step=2), planes))
+        matched = (plane.map(lambda held, first=first: map_row_bands(partial(match, first, held), shape[0], 4 * shape[1])) for first, plane in zip(itertools.count(step=2), planes))
         return completed(matched).map(lambda _: cls(names=tuple(order), objects=objects, weights=weights))
 
     def coverage(self, names: Collection[str]) -> NDArray[numpy.float32]:

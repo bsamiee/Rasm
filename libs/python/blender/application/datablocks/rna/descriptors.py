@@ -21,7 +21,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import element, item, joined, prefixes, split
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member, defined, definition_at, disabled, effective, is_collection, property_at, rna_definition, RnaOwner, struct_at, target_type
-from rasm.datablocks.rna.values import Assignable, DTYPES, float_bounds, is_stored, portable, scalar_value, storable, Value
+from rasm.datablocks.rna.values import Assignable, DTYPES, float_bounds, is_stored, scalar_value, snapshot_value, storable, Value
 from rasm.records.faults import combined, converted_value, Outcome, present, typed
 from rasm.records.transactions import unwrap
 
@@ -209,7 +209,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     def read(self, owner: RnaOwner) -> Value:
         """Returns scalar, flat array, element, enum identifiers, `IdName`, struct identifier, or None."""
-        return portable(self.live(owner))
+        return snapshot_value(self.live(owner))
 
     def live(self, owner: RnaOwner) -> Value | BpyStruct:
         """Returns the member's value as `read` holds it, a pointer's struct itself in place of its `IdName` or identifier, and a collection by its length, empty slots left out."""

@@ -15,7 +15,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
-from rasm.nodes.trees.declarations import recalled, remembered
+from rasm.nodes.trees.declarations import read_declaration, write_declaration
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.links import links_of, nested
 from rasm.records.faults import accumulated, Outcome
@@ -99,7 +99,7 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
         if not connected:
             return Ok((None, ()))
         outputs = inputs if live.format.file_format == "OPEN_EXR_MULTILAYER" else connected
-        notes = recalled(live, namespace, _Notes, slot=FileItems.slot) or _Notes()
+        notes = read_declaration(live, namespace, _Notes, slot=FileItems.slot) or _Notes()
 
         def named(native: NodeItems) -> tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]:
             passes = {binding.identifier: label for binding in native.stored or () if binding.address is not None and (label := notes.passes.get(binding.address)) is not None}
@@ -109,11 +109,11 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return super().holds(live, namespace).map(lambda held: held and recalled(live, namespace, _Notes, slot=self.slot) == self._notes)
+        return super().holds(live, namespace).map(lambda held: held and read_declaration(live, namespace, _Notes, slot=self.slot) == self._notes)
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
-        return super().apply(live, namespace, scope, rollback).bind(lambda _: remembered(live, namespace, self._notes, rollback, slot=self.slot)).map(lambda _: None)
+        return super().apply(live, namespace, scope, rollback).bind(lambda _: write_declaration(live, namespace, self._notes, rollback, slot=self.slot)).map(lambda _: None)
 
 
 type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]

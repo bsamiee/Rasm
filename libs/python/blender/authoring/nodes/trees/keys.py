@@ -22,7 +22,7 @@ from rasm.nodes.interfaces.items import is_zone, ItemCollection, MenuItem, MenuI
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
 from rasm.nodes.settings.curves import EDITORS
-from rasm.nodes.trees.declarations import DeclaredTree, recalled, Side, writable_members
+from rasm.nodes.trees.declarations import DeclaredTree, read_declaration, Side, writable_members
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import endpoints, interface_of, interface_sockets, links_of, rerouted, socket_index, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, present, Reason
@@ -129,7 +129,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def declared(self) -> DeclaredTree:
         """What the last edit declared of the tree."""
-        return self.given or recalled(self.tree, self.namespace, DeclaredTree) or DeclaredTree()
+        return self.given or read_declaration(self.tree, self.namespace, DeclaredTree) or DeclaredTree()
 
     @property
     def standing(self) -> dict[tuple[Side, str], InterfaceItem]:

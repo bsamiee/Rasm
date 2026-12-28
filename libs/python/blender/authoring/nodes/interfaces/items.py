@@ -22,7 +22,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.socket_types import base_socket, carriers, DATA_TYPES, StructureType
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
-from rasm.nodes.trees.declarations import matched_items, recalled, remembered, writable_members
+from rasm.nodes.trees.declarations import matched_items, read_declaration, writable_members, write_declaration
 from rasm.nodes.trees.links import socket_at
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, typed
 from rasm.records.fields import Identifier
@@ -117,7 +117,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def stored(self) -> tuple[Binding, ...] | None:
         """Bindings of the last write, absent on a node no write has reached."""
-        return recalled(self.node, self.namespace, tuple[Binding, ...], slot=self.slot)
+        return read_declaration(self.node, self.namespace, tuple[Binding, ...], slot=self.slot)
 
     def bound(self, wanted: tuple[Item, ...], /) -> tuple[Binding, ...]:
         """Bindings the leading native items form with the declared ones."""
@@ -152,7 +152,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
                 *((held, given.get((held, item.name), item.name), item.members(self.definition)) for held, item in zip(placed, wanted, strict=True)),
                 *((held, names[held], {}) for held in obsolete),
             )
-            return self._arrange(rows).bind(lambda _: remembered(self.node, self.namespace, (*self.bound(wanted), *map(Binding, obsolete)), rollback, slot=self.slot))
+            return self._arrange(rows).bind(lambda _: write_declaration(self.node, self.namespace, (*self.bound(wanted), *map(Binding, obsolete)), rollback, slot=self.slot))
         except (LookupError, RuntimeError, TypeError, ValueError) as error:
             return Error(Fault.of(BlenderReason.REFUSED, self.node, error, member=self.definition.identifier))
 
@@ -160,7 +160,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""
         stored = self.stored or ()
         self._remove(binding.identifier for binding in stored if binding.address is None)
-        unwrap(remembered(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot))
+        unwrap(write_declaration(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot))
 
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)

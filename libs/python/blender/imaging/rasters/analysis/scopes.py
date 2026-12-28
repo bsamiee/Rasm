@@ -14,7 +14,7 @@ from rasm.rasters.color.colorimetry import coordinates
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, chromaticities, GRAY, processor, WorkingSpace, xyz
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import applied, by_rows
+from rasm.rasters.files.buffers import applied, map_row_bands
 from rasm.records.faults import combined, Outcome
 from rasm.records.structs import ArrayRecord
 
@@ -155,7 +155,7 @@ class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 valid = xy[numpy.isfinite(xy).all(axis=-1)]
                 return numpy.hypot(cb, cr), numpy.histogram(numpy.arctan2(cr, cb), bins=hue_edges)[0], numpy.append(valid.sum(axis=0), len(valid))
 
-            chroma, counts, sums = zip(*by_rows(measured, plane.shape[0], 2 * math.prod(plane.shape[1:])), strict=True)
+            chroma, counts, sums = zip(*map_row_bands(measured, plane.shape[0], 2 * math.prod(plane.shape[1:])), strict=True)
             total, spread = numpy.sum(sums, axis=0), numpy.concatenate(chroma)
             return cls(
                 hue_edges=hue_edges,
@@ -247,7 +247,7 @@ class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 shown = plane[rows][(plane[rows][..., 3:] > 0.0).all(axis=-1)]
                 return numpy.histogramdd(coordinates(applied(cpu, shown)[..., :3]), bins=cells, range=frame)[0]
 
-            return cls(trace=reduce(numpy.add, by_rows(counts, plane.shape[0], 2 * math.prod(plane.shape[1:]))), working=working_xy, display=display)
+            return cls(trace=reduce(numpy.add, map_row_bands(counts, plane.shape[0], 2 * math.prod(plane.shape[1:]))), working=working_xy, display=display)
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
         return combined(xyz(config, working).bind(partial(processor, config)), chromaticities(config, working), shown).map(built)

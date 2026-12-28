@@ -15,7 +15,7 @@ from scipy.ndimage import distance_transform_edt, median
 from scipy.sparse import coo_array
 from scipy.sparse.linalg import splu, SuperLU
 
-from rasm.rasters.files.buffers import by_rows
+from rasm.rasters.files.buffers import map_row_bands
 from rasm.records.faults import Outcome
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
@@ -55,7 +55,7 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
             found, first, count = numpy.unique(_key(rows, columns, grid, extent, owners[rows, columns]), return_index=True, return_counts=True)
             return numpy.stack((found, count, rows[first], columns[first]))
 
-        parts, counts, rows, columns = numpy.concatenate(by_rows(parted, owners.shape[0], owners.shape[1]), axis=1)
+        parts, counts, rows, columns = numpy.concatenate(map_row_bands(parted, owners.shape[0], owners.shape[1]), axis=1)
         keys, first, member = numpy.unique(parts, return_index=True, return_inverse=True)
         return cls(extent, grid, keys, summed(member, counts, len(keys)), rows[first], columns[first])
 
@@ -317,7 +317,7 @@ def read_patches(
             here, placement = numpy.flatnonzero(patches == patch), plan.placements[patch]
             values[here], usable[here] = scans[placement.source].read(placement, rows[here], columns[here], plan.pitch, plan.period, order=order)
 
-    by_rows(show, len(numbers), values.size // max(1, len(numbers)))
+    map_row_bands(show, len(numbers), values.size // max(1, len(numbers)))
     return values, usable
 
 
@@ -334,7 +334,7 @@ def seams(plan: PatchPlan, /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp],
             found.append(numpy.stack((rows + band.start, below, columns, right, first[rows, columns], second[rows, columns])))
         return numpy.concatenate(found, axis=1)
 
-    rows, columns, patches = numpy.split(numpy.concatenate(by_rows(met, plan.owners.shape[0], width), axis=1), 3)
+    rows, columns, patches = numpy.split(numpy.concatenate(map_row_bands(met, plan.owners.shape[0], width), axis=1), 3)
     return rows, columns, patches.astype(numpy.int32)
 
 

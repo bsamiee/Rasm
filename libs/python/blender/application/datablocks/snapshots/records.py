@@ -15,7 +15,7 @@ from rasm.datablocks.rna.contents import contents
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
-from rasm.datablocks.rna.values import portable, Value
+from rasm.datablocks.rna.values import snapshot_value, Value
 from rasm.datablocks.rna.writes import differing, scoped, WriteReport
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
@@ -41,7 +41,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
 
         def captured() -> Self:
             values = contents(owner, selection, owned=owned, inactive=inactive)
-            return cls(struct=rna_definition(owner).identifier, values={path: portable(value) for path, value in values.items()})
+            return cls(struct=rna_definition(owner).identifier, values={path: snapshot_value(value) for path, value in values.items()})
 
         return bpy_call(owner, captured)
 

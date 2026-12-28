@@ -17,7 +17,7 @@ from scipy.ndimage import uniform_filter
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from rasm.rasters.color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
-from rasm.rasters.files.buffers import applied, by_rows, checked, pixels
+from rasm.rasters.files.buffers import applied, checked, map_row_bands, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.structs import ArrayRecord
@@ -92,7 +92,7 @@ class DifferencePlate(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 covered = (first[..., 3:] > 0.0).all(axis=-1) & (second[..., 3:] > 0.0).all(axis=-1)
                 difference[rows] = numpy.where(covered & numpy.isfinite(largest), largest, numpy.nan)
 
-            by_rows(measure, height, 2 * width * channels)
+            map_row_bands(measure, height, 2 * width * channels)
             values = difference[~numpy.isnan(difference)]
             magnitude = float(numpy.quantile(values, quantile, overwrite_input=True)) if values.size else 0.0
             strength = gain if gain is not None else min(ceiling, 0.5 / magnitude) if magnitude > 0.0 else 1.0
@@ -101,7 +101,7 @@ class DifferencePlate(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 plate[rows][..., :3] = numpy.clip(0.5 + strength * (after[rows][..., :3] - before[rows][..., :3]), 0.0, 1.0)
                 plate[rows][..., 3:] = numpy.maximum(before[rows][..., 3:], after[rows][..., 3:])
 
-            by_rows(draw, height, 2 * width * channels)
+            map_row_bands(draw, height, 2 * width * channels)
             row, column = divmod(int(numpy.nanargmax(difference)), width) if values.size else (height // 2, width // 2)
             peak = float(difference[row, column]) if values.size else 0.0
             return cls(plane=plate, gain=strength, magnitude=magnitude, peak=peak, hotspot=((column + 0.5) / width, 1.0 - (row + 0.5) / height))
@@ -231,7 +231,7 @@ def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *,
         held = (((2.0 * product + c1) * (2.0 * covariance + c2)) / ((square_x + square_y + c1) * (variance + c2)))[rows.start - first : rows.stop - first]
         ssim[rows], sums[rows] = held, held[:, margin : held.shape[1] - margin].reshape(len(held), -1).sum(axis=1)
 
-    by_rows(measure, height, 8 * math.prod(reference.shape[1:]))
+    map_row_bands(measure, height, 8 * math.prod(reference.shape[1:]))
     whole = sums[margin : height - margin]
     return float(whole.sum() / (whole.size * math.prod(reference.shape[2:]) * (reference.shape[1] - 2 * margin))), ssim
 

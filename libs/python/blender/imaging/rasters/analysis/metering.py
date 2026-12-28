@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, xyz_to_oklab
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
-from rasm.rasters.files.buffers import applied, by_rows, unassociated
+from rasm.rasters.files.buffers import applied, map_row_bands, unassociated
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Outcome
 from rasm.records.fields import Percent, Unit
@@ -56,13 +56,13 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
             numpy.matmul(color[rows].astype(numpy.float64), matrix[1], out=luminance[rows])
             luminance[rows][~covered[rows]] = 0.0
 
-        by_rows(weigh, plane.shape[0], math.prod(plane.shape[1:]))
+        map_row_bands(weigh, plane.shape[0], math.prod(plane.shape[1:]))
         return cls(color=color, luminance=luminance, covered=covered, basis=matrix.copy())
 
     @classmethod
     def added[C: numpy.intp | numpy.float64](cls, plane: NDArray[numpy.float32], matrix: NDArray[numpy.float64], count: Callable[[Self], NDArray[C]], /) -> NDArray[C]:
         """Adds up what `count` finds in bands of rows, so a frame of any size is counted beside one band of it."""
-        return reduce(numpy.add, by_rows(lambda rows: count(cls.in_basis(plane[rows], matrix)), plane.shape[0], 2 * math.prod(plane.shape[1:])))
+        return reduce(numpy.add, map_row_bands(lambda rows: count(cls.in_basis(plane[rows], matrix)), plane.shape[0], 2 * math.prod(plane.shape[1:])))
 
     @classmethod
     def stops(cls, values: NDArray[numpy.float64]) -> float:
@@ -88,7 +88,7 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
             opponents = colors[rows][:, [0, 2]].astype(numpy.float64) - colors[rows][:, 1:2]
             chroma[rows] = ((opponents - (opponents @ weights)[:, None]) / (2.0 * (1.0 - weights)))[:, ::-1]
 
-        by_rows(oppose, *colors.shape)
+        map_row_bands(oppose, *colors.shape)
         return chroma
 
     def percentile(self, rank: float) -> Option[float]:
@@ -128,7 +128,7 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
                 samples = Samples.in_basis(frame[rows], matrix)
                 return samples.luminance[samples.finite], inside[rows][samples.finite]
 
-            found, central = map(numpy.concatenate, zip(*by_rows(lit, frame.shape[0], 2 * math.prod(frame.shape[1:])), strict=True))
+            found, central = map(numpy.concatenate, zip(*map_row_bands(lit, frame.shape[0], 2 * math.prod(frame.shape[1:])), strict=True))
             if not found.size:
                 return NOTHING
             kept = self._kept(found)
@@ -137,7 +137,7 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
                 weights = kept(found[part]) * numpy.where(central[part], 1.0, 1.0 - self.center_weight)
                 return numpy.array((weights @ Samples.exposures(found[part]), weights.sum()))
 
-            total, weight = reduce(numpy.add, by_rows(weighed, found.size, 1))
+            total, weight = reduce(numpy.add, map_row_bands(weighed, found.size, 1))
             return Some(-float(total / weight)) if weight > 0.0 else NOTHING
 
         return basis(config, working).map(metered)

@@ -66,8 +66,8 @@ def scalar_value(value: object, /) -> Scalar:
             raise TypeError(other)
 
 
-def portable(value: Value | BpyStruct, /) -> Value:
-    """Returns a value another file can hold: a data-block by its name, another struct by its type."""
+def snapshot_value(value: Value | BpyStruct, /) -> Value:
+    """Replaces a data-block with its `IdName` and any other RNA struct with its type identifier. Other values pass through unchanged."""
     match value:
         case bpy.types.ID() as block:
             return IdName.of(block)
@@ -145,4 +145,4 @@ def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "Assignable", "Scalar", "Value", "is_stored", "length_scale", "parse_length", "portable", "storable"]
+__all__ = ["DTYPES", "Assignable", "Scalar", "Value", "is_stored", "length_scale", "parse_length", "snapshot_value", "storable"]

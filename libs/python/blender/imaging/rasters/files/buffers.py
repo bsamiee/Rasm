@@ -77,9 +77,9 @@ class Coding(Enum):
 
         match self:
             case Coding.ROUNDED:
-                by_rows(store_rounded, plane.shape[0], math.prod(plane.shape[1:]))
+                map_row_bands(store_rounded, plane.shape[0], math.prod(plane.shape[1:]))
             case Coding.BLUE_NOISE:
-                by_rows(store_dithered, plane.shape[0], math.prod(plane.shape[1:]))
+                map_row_bands(store_dithered, plane.shape[0], math.prod(plane.shape[1:]))
             case Coding.DIFFUSED:
                 values = scaled(numpy.s_[0 : plane.shape[0]])
                 color = values[..., selection]
@@ -120,8 +120,14 @@ class Depth(IntEnum):
 # --- [THREADS]
 
 
-def by_rows[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
-    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses, and returns its results in the order of the rows."""
+def map_row_bands[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
+    """Calls `work` with consecutive row slices.
+
+    `width` estimates the samples per row. Multiple bands can run concurrently. A single band runs on the calling thread, including one empty slice for zero rows.
+
+    Returns:
+        One result per band in row order.
+    """
     held = max(1, 2**19 // max(width, 1))
     match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, max(rows, 1), held)):
         case (whole,):
@@ -269,7 +275,7 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
                 means = _area_means(_area_means(light, edges - upper, 0), across - first, 1).astype(numpy.float32)
                 out[band] = numpy.rint(applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), means, alpha_channel=-1).clip(0.0, 1.0) * levels)
 
-    by_rows(average, rows, math.ceil(width * height * plane.shape[2] / rows))
+    map_row_bands(average, rows, math.ceil(width * height * plane.shape[2] / rows))
     return Ok(out)
 
 
@@ -343,7 +349,7 @@ def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_chan
             coverage, color = held[..., alpha : alpha + 1], held[..., selection]
             held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
 
-    by_rows(weigh, values.shape[0], math.prod(values.shape[1:]))
+    map_row_bands(weigh, values.shape[0], math.prod(values.shape[1:]))
     return out
 
 
@@ -410,7 +416,7 @@ def applied(
             held[..., alpha : alpha + 1] = coverage
 
     if native and values.ndim > 1:
-        by_rows(transform, values.shape[0], math.prod(values.shape[1:]))
+        map_row_bands(transform, values.shape[0], math.prod(values.shape[1:]))
     else:
         transform(...)
     return out
@@ -461,10 +467,10 @@ __all__ = [
     "applied",
     "associated",
     "blue_noise_tpdf",
-    "by_rows",
     "checked",
     "fitted",
     "located",
+    "map_row_bands",
     "pack_array",
     "pixels",
     "premultiplied",

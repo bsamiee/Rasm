@@ -17,7 +17,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import snapshot_value, Value
 from rasm.datablocks.rna.writes import differing
 from rasm.records.faults import completed, Outcome
 from rasm.records.hashes import ContentHash
@@ -70,8 +70,8 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 # --- [RECORDS]
 
 
-def recalled[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: type[T], /, *, slot: str = "declared") -> T | None:
-    """Reads the record the last edit under a namespace left on a tree or node, `None` where it left none of this form."""
+def read_declaration[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: type[T], /, *, slot: str = "declared") -> T | None:
+    """Reads the declaration stored under `namespace` and `slot`. Returns `None` if it is missing or cannot be decoded as `form`."""
     return (
         option
         .of_optional(holder.get(property_identifier(namespace, slot)))
@@ -80,8 +80,8 @@ def recalled[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: typ
     )
 
 
-def remembered(holder: bpy.types.ID | bpy.types.Node, namespace: str, record: object, rollback: ExitStack | None, /, *, slot: str = "declared") -> Outcome[bool]:
-    """Stores a changed record on a tree or node, which a rollback puts back or removes."""
+def write_declaration(holder: bpy.types.ID | bpy.types.Node, namespace: str, record: object, rollback: ExitStack | None, /, *, slot: str = "declared") -> Outcome[bool]:
+    """Writes a declaration and reports whether it changed. A rollback restores the previous declaration or removes a new one."""
     name, encoded = property_identifier(namespace, slot), msgspec.msgpack.encode(record, enc_hook=numpy.generic.item)
     prior = holder.get(name)
 
@@ -134,7 +134,7 @@ def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Val
 
 def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
     """Copies every member that can be written back, the name left out and a choice that stands on no item."""
-    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if descriptor.valued() and descriptor.restorable(struct).is_some()}
+    return {descriptor.path: snapshot_value(value) for descriptor in Descriptor.saved(struct) if descriptor.valued() for value in descriptor.restorable(struct).to_list()}
 
 
 def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
@@ -144,4 +144,4 @@ def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["recalled", "remembered"]
+__all__ = ["read_declaration", "write_declaration"]

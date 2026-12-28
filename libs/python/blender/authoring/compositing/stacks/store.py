@@ -24,7 +24,7 @@ from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import bpy_type, struct_at
-from rasm.datablocks.rna.values import portable, Value
+from rasm.datablocks.rna.values import snapshot_value, Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
@@ -562,7 +562,7 @@ def node_settings(source: NodeSource, node: bpy.types.Node, /) -> Outcome[NodeSo
     own = Descriptor.saved(node, lambda prop: prop.identifier not in common and (picture is None or prop.identifier != "image"))
     sockets = {f"{side}[{index}].default_value": socket for side in sides for index, socket in enumerate(getattr(node, side)) if socket.enabled and not socket.is_linked}
     values = {
-        path: portable(value)
+        path: snapshot_value(value)
         for path, socket in sockets.items()
         for held in Descriptor.resolve(socket, "default_value", bpy.types.Property).to_option().to_list()
         for value in held.restorable(socket).to_list()

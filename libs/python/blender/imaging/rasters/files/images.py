@@ -23,7 +23,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.color.processors import interop_space, named_space, space_processor
-from rasm.rasters.files.buffers import applied, by_rows, channel_indices, channel_selection, checked, Depth, pixels, premultiplied, rgba, srgb_curve
+from rasm.rasters.files.buffers import applied, channel_indices, channel_selection, checked, Depth, map_row_bands, pixels, premultiplied, rgba, srgb_curve
 from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
 from rasm.records.faults import combined, completed, Fault, Outcome, present, Reason
 from rasm.records.files import atomic_write, make_folder
@@ -543,7 +543,7 @@ def _profiled(profile: bytes, color: NDArray[numpy.float32]) -> NDArray[numpy.fl
             flags=imagecodecs.CMS.FLAGS.BLACKPOINTCOMPENSATION,
         )
 
-    by_rows(convert, color.shape[0], math.prod(color.shape[1:]))
+    map_row_bands(convert, color.shape[0], math.prod(color.shape[1:]))
     return light
 
 

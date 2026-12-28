@@ -14,7 +14,7 @@ from scipy.special import ndtri
 from scipy.stats import rankdata
 
 from rasm.rasters.arithmetic import ARRAYS, gaussian
-from rasm.rasters.files.buffers import by_rows, native_blue_noise
+from rasm.rasters.files.buffers import map_row_bands, native_blue_noise
 from rasm.rasters.frames import Raster
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.hashes import content_hash, ContentHash
@@ -55,7 +55,7 @@ class Specks(msgspec.Struct, frozen=True, kw_only=True):
             gain = numpy.exp(1j * math.pi * (fall + across)) / numpy.hypot(numpy.hypot(fall, across) * max(size), 1.0 / self.scale)
             spectrum[down[:, 0], : waves.size] = (real + 1j * imaginary).reshape(gain.shape) * gain
 
-        by_rows(draw, 2 * steepest + 1, 8 * waves.size)
+        map_row_bands(draw, 2 * steepest + 1, 8 * waves.size)
         spectrum[0, 0] = 0.0
         smudge = fft.irfft2(spectrum, s=size, norm="forward", workers=-1)
         floor, peak = numpy.quantile(smudge, (1.0 - self.coverage, 1.0 - self.coverage / 1000.0))

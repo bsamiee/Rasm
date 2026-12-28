@@ -25,7 +25,7 @@ from rasm.nodes.groups.graphs import digest, Graph, GroupDefinition, Link, Node
 from rasm.nodes.interfaces.items import DeclaredItems, is_zone
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.settings.contents import NodeContent, NodeSettings
-from rasm.nodes.trees.declarations import applied_changes, DeclaredNode, DeclaredTree, matched_items, native_defaults, recalled, remembered, restated, Wire, withdrawn
+from rasm.nodes.trees.declarations import applied_changes, DeclaredNode, DeclaredTree, matched_items, native_defaults, read_declaration, restated, Wire, withdrawn, write_declaration
 from rasm.nodes.trees.editing import copy_tree, group_tree, new_group, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.interfaces import edited_interface, InterfaceEdit
 from rasm.nodes.trees.keys import KeyedTree
@@ -194,7 +194,7 @@ class Reconciliation:
                 return Ok(False)
             case bpy.types.NodeTree() as held, OwnershipTag(key=group.key, source=source, slot=slot) if isinstance(held, group.graph.kind):
                 if held.library is not None or held.override_library is not None:
-                    outdated = (recalled(held, self.namespace, DeclaredTree) or DeclaredTree()).digest != digest(Graph, group.graph.digest_form, group.interface)
+                    outdated = (read_declaration(held, self.namespace, DeclaredTree) or DeclaredTree()).digest != digest(Graph, group.graph.digest_form, group.interface)
                     return self.make(group, name=f".{group.name}").bind(attach) if outdated and not group.versioned else Ok(False)
                 if source is not None or group.versioned:
                     return Ok(False)
@@ -268,7 +268,7 @@ class TreeEdit:
     def before(self) -> Mapping[Identifier, DeclaredNode]:
         """What the last edit declared of the node each step stands on, nothing for a new or handed over one."""
         fresh = self.made.union(self.adopt.values())
-        return {key: (None if node in fresh else recalled(node, self.edit.namespace, DeclaredNode)) or DeclaredNode() for key, node in self.placed.items()}
+        return {key: (None if node in fresh else read_declaration(node, self.edit.namespace, DeclaredNode)) or DeclaredNode() for key, node in self.placed.items()}
 
     def scope(self, node: bpy.types.Node, /) -> ExitStack | None:
         """Undo steps for writes on a node, none for one a rollback removes."""
@@ -316,7 +316,7 @@ class TreeEdit:
         copies = frozenset(tree.nodes) - self.managed.union(self.placed.values())
         edit.retired.extend(partial(node.__delitem__, edit.namespace) for node in copies if OwnershipTag.read(edit.namespace, node).is_some())
         told = DeclaredTree(digest=self.digest, members=dict(graph.members), items=() if edited is None else edited.items)
-        yield joined.bind(lambda held: remembered(tree, edit.namespace, msgspec.structs.replace(told, links=held[1]), rollback))
+        yield joined.bind(lambda held: write_declaration(tree, edit.namespace, msgspec.structs.replace(told, links=held[1]), rollback))
 
     def _sockets(self, edited: InterfaceEdit | None, /) -> KeyedTree:
         given = None if edited is None else msgspec.structs.replace(self.keys.declared, items=edited.items)
@@ -391,7 +391,7 @@ class TreeEdit:
 
         def told(inputs: tuple[dict[str, Value], bool], outputs: tuple[dict[str, Value], bool]) -> Outcome[bool]:
             record = DeclaredNode(digest=self.graph.steps[key], derived=spec.derived, parent=spec.parent, members=dict(spec.members), inputs=inputs[0], outputs=outputs[0])
-            return remembered(node, self.edit.namespace, record, scope).map(lambda _: inputs[1] or outputs[1])
+            return write_declaration(node, self.edit.namespace, record, scope).map(lambda _: inputs[1] or outputs[1])
 
         return combined(side(spec.inputs, said.inputs, output=False), side(spec.outputs, said.outputs, output=True)).bind(told)
 
@@ -458,7 +458,7 @@ class TreeEdit:
 
         known = {key: key for key in graph.nodes if key in original and kindred(key, key)}
         fresh = tuple(key for key, node in graph.nodes.items() if node.derived and key not in known)
-        idle = tuple(key for key, node in original.items() if key not in known and (recalled(node, namespace, DeclaredNode) or DeclaredNode()).derived)
+        idle = tuple(key for key, node in original.items() if key not in known and (read_declaration(node, namespace, DeclaredNode) or DeclaredNode()).derived)
         sources = {key: (*(link.source.node for link in feeding.get(key, ())), *entries.get(key, ())) for key in graph.nodes}
         return known | (same_steps(fresh, sources, feeds, idle, {key: fed.get(key, ()) for key in original}, known, alike=alike, kindred=kindred) if fresh and idle else {})
 

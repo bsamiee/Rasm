@@ -17,7 +17,7 @@ from scipy.sparse import coo_array
 from scipy.sparse.csgraph import breadth_first_order, maximum_flow
 from scipy.stats import rankdata
 
-from rasm.rasters.files.buffers import by_rows
+from rasm.rasters.files.buffers import map_row_bands
 from rasm.rasters.sampling.noise import rng, Seed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
@@ -127,7 +127,7 @@ class _Target:
             seen = summed(neighbors(shape)[0], self.joints(place, old, old)[0], math.prod(shape)).reshape(shape)
             return (seen + self.aside(place, self.shown[place]) + _BARE * bare[place])[:-1, :-1]
 
-        return numpy.concatenate(by_rows(found, rows, 4 * columns * self.candidates.values.shape[1]))
+        return numpy.concatenate(map_row_bands(found, rows, 4 * columns * self.candidates.values.shape[1]))
 
     def fits(self, place: tuple[NDArray[numpy.intp], ...], shape: tuple[int, int], known: Plane, shared: NDArray[numpy.bool], count: int, /) -> list[tuple[int, int, int]]:
         """Finds places near the best for a window, chosen by chance among those almost as good."""
