@@ -21,11 +21,12 @@
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    return [marked, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const Film_layers layers) {
+    return [marked, middle, half_box, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const Film_layers layers) {
+        const bool listed = total <= film_damage_limit_listed && metal::all(metal::abs(point - middle) <= half_box);
         const auto summed = [&] {
             return fold(Steps<film_damage_limit_listed>(total), float4(0.0F), [&](const uint index, const float4 sum) { return sum + marked.wear(found[index], point, layers); });
         };
-        return total <= film_damage_limit_listed ? summed() : marked.worn(point, layers);
+        return listed ? summed() : marked.worn(point, layers);
     };
 }
 
