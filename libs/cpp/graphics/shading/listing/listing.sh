@@ -21,7 +21,7 @@ mapfile -t packages <"${work}/packages"
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
 find "${packages[@]}" -type f -name '*.h' ! -name presets.h | LC_ALL=C sort -u | sed 's/.*/#include "&"/' >"${work}/headers.h"
-"${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
+"${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json -Xclang -skip-function-bodies "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
     sed -E '/^\.+ /d' "${work}/reached" >&2
     exit 1
 }
