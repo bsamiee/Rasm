@@ -29,7 +29,7 @@ internal static class MaterialBar {
         Control = ControlForm.Momentary,
         Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }),
         Help = "Hold to see the model as it is.",
-        Shown = static state => state.Previewed.IsSome || state.Bench.Original,
+        Shown = static state => !state.Previewed.IsEmpty || state.Bench.Original,
     };
 
     private static readonly Offer<StudioState, Reach> s_reach = Row.Choose<StudioState, Reach>("Reach", Reach.Offered,

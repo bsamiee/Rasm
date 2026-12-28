@@ -92,8 +92,8 @@ internal static class MaterialGallery {
                     Some: finish => Picture(state, finish.Design, Some(entry.Hash)),
                     None: () => new ItemPicture.Live((entry.Id, entry.Hash), size => entry.Content(state.Document).Bind(content => Thumbnail(content, size)).OnMainThread))),
             },
-            Hovered = Some<Func<StudioState, Option<MaterialEntry>, IO<Unit>>>(static (state, choice) => choice
-                .Traverse(entry => entry.Content(state.Document).Map(static content => (MaterialAppearance)content)).As().Bind(state.Try)),
+            Hovered = Some<Func<StudioState, Option<MaterialEntry>, IO<Unit>>>(static (state, choice) =>
+                state.Try(choice.Map<Subject>(static entry => new Subject.Stored(entry.Id)))),
             Activated = Some<Func<StudioState, MaterialEntry, IO<Unit>>>(static (state, entry) => StudioState.Open(state.Document, entry.Id)),
             Renamed = Some<Func<StudioState, MaterialEntry, Edit<string>, IO<Unit>>>(static (state, entry, edit) => when(edit.Phase == EditPhase.Commit,
                 entry.Content(state.Document).Bind(content => IO.lift(edit.From(Some(content.Name))).Bind(name => StudioState.Renamed(content, name)))).As()),
@@ -119,7 +119,8 @@ internal static class MaterialGallery {
             ],
         },
         Hovered = Some<Func<StudioState, Option<Variety>, IO<Unit>>>(static (state, choice) => choice
-            .Traverse(static variety => IO.lift(variety.Read).Map(static finish => (MaterialAppearance)finish)).As().Bind(state.Try)),
+            .Traverse(static variety => IO.lift(variety.Read).Bind(finish => IO.lift(Guid.NewGuid).Map<Subject>(id => new Subject.Draft(id, finish, Some(variety.Name)))))
+            .As().Bind(state.Try)),
         Activated = Some<Func<StudioState, Variety, IO<Unit>>>(static (state, variety) => IO.lift(variety.Read)
             .Bind(finish => StudioState.Draft(state.Document, finish, Some(variety.Name)))),
     });
