@@ -6,7 +6,7 @@ def claimed: ["chains", "deliveries", "file_names", "models", "packed_letters", 
 
 def exported: {functions: ["material_"], records: ["shading_texture_memory"]};
 
-def joined: .notes.role[0].symbol? == "material_role_field";
+def joined: (.notes.role[0].symbol? // "material_role_part") != "material_role_part";
 
 def stated($book; $name): .notes as $notes | ($notes.role // (if any($book.kinds[]; has($name)) then [{symbol: "material_role_field"}, {value: 1}] else null end)) as $stated | if $stated == null then {} else ($stated[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
     role: $role,

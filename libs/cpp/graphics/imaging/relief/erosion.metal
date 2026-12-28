@@ -424,7 +424,7 @@ struct Level {
     constexpr float spare = 0.05F;
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(made[plane_state]);
-    const uint2 size = texture_extent(coarse);
+    const uint2 size = metal::is_null_texture(coarse) ? extent : texture_extent(coarse);
     const float2 at(Chart_borders{charts, extent}.place(pixel).texel);
     const auto before = [&](const float2 place, const uint2 across) {
         const float lying = averaged(given[imaging_erosion_role_loose], place, across, float4(0.0F)).r;
