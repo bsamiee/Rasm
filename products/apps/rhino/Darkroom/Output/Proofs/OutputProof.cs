@@ -55,7 +55,7 @@ internal closed record OutputProof(FilePath Path) {
         internal float Gain { get; init; } = 1f;
 
         internal Seq<Fraction> Divided(int count)
-            => Dividers.Count == count - 1 ? Dividers : toSeq(Range(1, count - 1)).Map(index => Fraction.Create((float)index / count)).Strict();
+            => Dividers.Count == count - 1 ? Dividers : Fraction.Partition(count, periodic: true).Skip(1).Strict();
 
         internal Seq<(ComparedPrint Version, PlannedFile.Print Current, PlannedFile.Print Print)> Shown(DeliveryPlan plan)
             => Prints.Choose(version => toSeq(plan.Files.OfType<PlannedFile.Print>()).Find(print => ComparedPrint.Of(print) == version with { Render = None, Look = None })

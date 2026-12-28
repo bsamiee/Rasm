@@ -190,7 +190,7 @@ internal static class ProofRows {
             Seq<Fin<(string Title, LivePicture Whole, LivePicture Shown)>> pictures = prints.Map(row => row.Version.Grade(workspace, plan, row.Print).Map(grade => {
                 LivePicture whole = Picture(row.Print, grade, None);
                 string title = Titled(row.Version, row.Print);
-                return (Title: prints.Count(other => string.Equals(Titled(other.Version, other.Print), title, StringComparison.Ordinal)) > 1 ? Rendered(row.Print) : title,
+                return (Title: prints.Where(other => string.Equals(Titled(other.Version, other.Print), title, StringComparison.Ordinal)).Skip(1).Any() ? Rendered(row.Print) : title,
                     Whole: whole, Shown: proof.Enlarged
                     ? Picture(row.Print, grade, Some((proof.At, row.Print.Resolution.PerInch is > 0d and var own ? finest / own : 1d)))
                     : whole);

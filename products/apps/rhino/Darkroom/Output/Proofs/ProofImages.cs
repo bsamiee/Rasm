@@ -39,7 +39,7 @@ internal static class ProofImages {
         => new((print.Identity, stack, print.Output, layer, difference, exposure, detail), size => {
             return detail.Match(
                 Some: place => KeptFrames.Reading(doc, print.Source, KeptSize.Print, kept =>
-                    Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(Point.Empty, kept.Camera.Pixels)), place.At, size, place.Scale) })),
+                    Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(default, kept.Camera.Pixels)), place.At, size, place.Scale) })),
                 None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
 
             IO<ImageSource> Shown(RenderedView kept)
