@@ -200,6 +200,7 @@ internal static class MaterialFiles {
     ];
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
+        ViewCheck.Rows,
         BondDrawing.Rows,
         SampleSheet.Rows,
         new Group<StudioState>(

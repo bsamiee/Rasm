@@ -92,9 +92,21 @@ namespace {
 
 constexpr rhino_depth_scene::Rows unbounded{.low = -std::numeric_limits<double>::infinity(), .high = std::numeric_limits<double>::infinity()};
 
+struct Pixels {
+    std::span<double> depths;
+    std::span<std::uint32_t> ids;
+    std::span<std::uint32_t> triangles;
+
+    auto part(std::size_t start, std::size_t count) const -> Pixels {
+        const auto taken = [=](auto grid) { return grid.empty() ? grid : grid.subspan(start, count); };
+        return {.depths = taken(depths), .ids = taken(ids), .triangles = taken(triangles)};
+    }
+};
+
 struct Band {
     std::uint32_t lower{};
     std::uint32_t upper{};
+    bool indexed{};
     rhino_cancellation cancellation{};
     ON_DepthImageDefaultShaderContext shader{};
     unsigned checkpoint{};
@@ -107,18 +119,20 @@ struct Band {
         return cancelled;
     }
 
-    auto publish(const ON_DepthImage& image, std::uint32_t left, std::uint32_t width, std::span<double> depths, std::span<std::uint32_t> ids) const -> void {
+    auto publish(const ON_DepthImage& image, std::uint32_t left, std::uint32_t width, const Pixels& output) const -> void {
         const double erased = image.ErasedDepthValue();
         std::ranges::for_each(std::views::indices(upper - lower + 1U), [&](unsigned row) {
             const auto start = std::size_t{row} * width;
             std::ranges::for_each(std::views::indices(width), [&](unsigned column) {
                 const auto pixel = start + column;
-                const auto output = borrowed(ids.empty() ? nullptr : &ids[pixel]);
+                const auto at = [pixel](std::span<std::uint32_t> grid) { return borrowed(grid.empty() ? nullptr : &grid[pixel]); };
                 ON__UINT_PTR id{};
                 double depth = erased;
-                const bool hit = image.GetPixel(left + column, upper - row, output ? &id : nullptr, &depth) && depth > -ON_DBL_MAX && depth < ON_DBL_MAX && ON_CompareDouble(depth, erased) != 0;
-                depths[pixel] = hit ? depth : std::numeric_limits<double>::infinity();
-                std::ranges::fill(output, hit ? static_cast<std::uint32_t>(id) : 0U);
+                const bool hit =
+                    image.GetPixel(left + column, upper - row, shader.m_bWriteId ? &id : nullptr, &depth) && depth > -ON_DBL_MAX && depth < ON_DBL_MAX && ON_CompareDouble(depth, erased) != 0;
+                output.depths[pixel] = hit ? depth : std::numeric_limits<double>::infinity();
+                std::ranges::fill(at(output.ids), hit ? static_cast<std::uint32_t>(id) : 0U);
+                std::ranges::fill(at(output.triangles), hit ? static_cast<std::uint32_t>(id >> 32U) : 0U);
             });
         });
     }
@@ -308,8 +322,8 @@ auto triangle_mask(rhino_depth_facing facing) noexcept -> unsigned int {
 }
 
 auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::Object> objects) -> bool {
-    const bool custom =
-        band.cancellation.requested != nullptr || !band.shader.m_bWriteId || band.shader.m_test_triangle_status != 0U || band.shader.m_depth_test != ON_DepthImage::DEPTH_TEST::less_passes;
+    const bool custom = band.indexed || band.cancellation.requested != nullptr || !band.shader.m_bWriteId || band.shader.m_test_triangle_status != 0U
+                        || band.shader.m_depth_test != ON_DepthImage::DEPTH_TEST::less_passes;
     ON_DepthImagePointShader point_shader;
     point_shader.m_context = &band;
     point_shader.m_shade_pixel_function = [](void* context, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
@@ -324,7 +338,7 @@ auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::O
     };
     shader.m_shade_pixel_function = [](void* context, const ON_DepthImageTriangle* triangle, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
         auto& work = *static_cast<Band*>(context);
-        return !work.interrupted() && ON_DepthImageTriangleShader::DefaultShadePixel(&work.shader, triangle, id, depth, pixel);
+        return !work.interrupted() && ON_DepthImageTriangleShader::DefaultShadePixel(&work.shader, triangle, id | (ON__UINT_PTR{triangle->m_triangle_index} << 32U), depth, pixel);
     };
     return std::ranges::all_of(objects, [&](const rhino_depth_scene::Object& object) {
         return !band.interrupted()
@@ -341,26 +355,25 @@ auto draw(ON_DepthImage& image, Band& band, std::span<const rhino_depth_scene::O
     });
 }
 
-auto render_band(const rhino_depth_scene& scene, const rhino_depth_request& request, rhino_region area, std::span<double> depths, std::span<std::uint32_t> ids)
-    -> std::expected<void, values::Rhino_error> {
+auto render_band(const rhino_depth_scene& scene, const rhino_depth_request& request, rhino_region area, const Pixels& output) -> std::expected<void, values::Rhino_error> {
     const auto top = static_cast<unsigned>(area.y);
     const auto rows = static_cast<unsigned>(area.height);
     const bool farthest = request.comparison == rhino_depth_comparison_farther || request.comparison == rhino_depth_comparison_farther_or_equal;
     ON_DepthImage image;
-    Band band{.lower = scene.height - top - rows, .upper = scene.height - 1U - top, .cancellation = request.cancellation};
+    Band band{.lower = scene.height - top - rows, .upper = scene.height - 1U - top, .indexed = !output.triangles.empty(), .cancellation = request.cancellation};
     band.shader.m_depth_test = depth_test(request.comparison);
     band.shader.m_test_triangle_status = triangle_mask(request.facing);
-    band.shader.m_bWriteId = !ids.empty();
+    band.shader.m_bWriteId = band.indexed || !output.ids.empty();
     return values::require(!band.interrupted(true), values::Rhino_error::declined).and_then([&] { return scene.aim(image, band.lower, rows); }).and_then([&] {
         image.EraseImageDepth(farthest ? -ON_DBL_MAX : ON_DBL_MAX);
         image.EraseImageId(0U);
         return values::require(draw(image, band, scene.objects) && !band.interrupted(true), values::Rhino_error::declined).transform([&] {
-            band.publish(image, static_cast<unsigned>(area.x), static_cast<unsigned>(area.width), depths, ids);
+            band.publish(image, static_cast<unsigned>(area.x), static_cast<unsigned>(area.width), output);
         });
     });
 }
 
-auto render_bands(const rhino_depth_scene& scene, const rhino_depth_request& request, std::span<double> depths, std::span<std::uint32_t> ids) -> std::expected<void, values::Rhino_error> {
+auto render_bands(const rhino_depth_scene& scene, const rhino_depth_request& request, const Pixels& output) -> std::expected<void, values::Rhino_error> {
     const auto area = request.area;
     const auto width = static_cast<std::size_t>(area.width);
     const auto height = static_cast<std::size_t>(area.height);
@@ -372,7 +385,7 @@ auto render_bands(const rhino_depth_scene& scene, const rhino_depth_request& req
         const auto top = height * band / count;
         const auto rows = height * (band + 1UZ) / count - top;
         const rhino_region strip{.x = area.x, .y = area.y + static_cast<int>(top), .width = area.width, .height = static_cast<int>(rows)};
-        return render_band(scene, request, strip, depths.subspan(top * width, rows * width), ids.empty() ? ids : ids.subspan(top * width, rows * width));
+        return render_band(scene, request, strip, output.part(top * width, rows * width));
     };
     const auto drain = [&] {
         std::ranges::for_each(std::views::indices(count), [&](std::size_t) {
@@ -396,11 +409,14 @@ auto sample_scene(const rhino_depth_scene& scene, const rhino_depth_request& req
         values::Rhino_error::invalid)
         .and_then([&] {
             return values::build_from(
-                [&](std::span<double> depths, std::span<std::uint32_t> ids) {
-                    return values::require(values::disjoint(depths, ids), values::Rhino_error::invalid).and_then([&] { return render_bands(scene, request, depths, ids); });
+                [&](std::span<double> depths, std::span<std::uint32_t> ids, std::span<std::uint32_t> triangles) {
+                    return values::require(values::disjoint(depths, ids) && values::disjoint(depths, triangles) && values::disjoint(ids, triangles), values::Rhino_error::invalid).and_then([&] {
+                        return render_bands(scene, request, {.depths = depths, .ids = ids, .triangles = triangles});
+                    });
                 },
                 values::elements_of(request.depths, request.count),
-                values::elements_of(request.ids, request.ids == nullptr ? 0U : request.count));
+                values::elements_of(request.ids, request.ids == nullptr ? 0U : request.count),
+                values::elements_of(request.triangles, request.triangles == nullptr ? 0U : request.count));
         });
 }
 
