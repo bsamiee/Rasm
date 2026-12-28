@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "displays.h"
-#include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "signals.h"

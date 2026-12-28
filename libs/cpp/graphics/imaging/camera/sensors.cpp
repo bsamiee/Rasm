@@ -7,6 +7,7 @@
 #include <expected>
 #include <vector>
 
+#include "graphics/imaging/filters/resizing.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -79,7 +80,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
             const auto scene = plan.supplied(imaging_sensor_role_scene);
             const auto meant = [&] {
                 const auto columns = standing_whole(plane(scheduling_format_rgba32_float, request.width, 1U));
-                return plan.run({.function = "imaging_area_mean", .weight = static_cast<float>(request.height)}, as_role(imaging_sensor_role_columns, columns), {.resources = {scene}});
+                return resized(plan, scene, plan.picture(scheduling_format_any), as_role(imaging_sensor_role_columns, columns));
             };
             const bool smears = capture.sensor.smear > 0.0F || plan.wants(imaging_sensor_role_columns);
             const auto smear = plan.holds(imaging_sensor_role_columns) ? plan.supplied(imaging_sensor_role_columns, standing_whole(plane(scheduling_format_any, 0U, 0U)))

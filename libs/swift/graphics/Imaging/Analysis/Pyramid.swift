@@ -65,14 +65,13 @@ public enum ImagePyramid: Sendable {
     package static let slots = Int(pyramid_level_slots)
 
     public static func passes(
-        of source: any MTLTexture, region: MTLRegion? = nil, into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: Pyramid_reading = .pyramid_reading_picture, restraint: Float = 0
+        of source: any MTLTexture, region: Sample_region = .init(), into levels: [(any MTLTexture)?], reduction: PyramidReduction, reading: Pyramid_reading = .pyramid_reading_picture,
+        restraint: Float = 0
     ) throws(RenderingError) -> [Pass] {
-        let (origin, size) = region.map { ($0.origin, $0.size) } ?? (MTLOrigin(), MTLSize())
-        try RenderingError.require(levels.count <= slots && [origin.x, origin.y, size.width, size.height].allSatisfy { $0 >= 0 }, .parameters)
+        try RenderingError.require(levels.count <= slots, .capacity(levels.count, limit: slots))
         let holdsHalves = levels.contains { [.r16Float, .rg16Float, .rgba16Float].contains($0?.pixelFormat) }
         let record = Imaging_pyramid(
-            reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0,
-            origin: .init(x: UInt32(origin.x), y: UInt32(origin.y)), extent: .init(x: UInt32(size.width), y: UInt32(size.height)))
+            reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0, region: region)
         let writing: [(imaging_pyramid_role, Pass.Plan.Resource)] = levels.enumerated().compactMap { level, texture in
             imaging_pyramid_role(rawValue: imaging_pyramid_role.level.rawValue + UInt32(level)).flatMap { role in texture.map { (role, .texture($0)) } }
         }

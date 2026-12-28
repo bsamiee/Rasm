@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,9 +11,7 @@
 #include <span>
 #include <vector>
 
-#include "metal/image.hpp"
 #include "metal/operation.hpp"
-#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/pyramids.h"
@@ -31,8 +28,7 @@ using test::metal::Supplied;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto reduced(const Operation_stage& stage, const Imaging_pyramid& settings, id<MTLTexture> source, std::uint32_t levels) -> std::vector<std::vector<std::array<float, 4>>> {
-    const auto width = settings.extent.x != 0U ? settings.extent.x : stage.size.width;
-    const auto height = settings.extent.y != 0U ? settings.extent.y : stage.size.height;
+    const auto [width, height] = stage.size;
     const auto targets = std::views::indices(levels + 1U) | std::views::transform([&](std::uint32_t level) {
         return Supplied{.role = imaging_pyramid_role_level + level, .object = stage.plane({.width = pyramid_level_side(width, level), .height = pyramid_level_side(height, level)})};
     }) | std::ranges::to<std::vector>();
@@ -68,26 +64,6 @@ TEST_CASE("Every level of a picture keeps the light of a single texel, and every
             CHECK(std::ranges::max(level | std::views::transform([](const auto& texel) static { return texel[1]; })) == 0.875F);
         });
     }
-}
-
-TEST_CASE("An area mean weighs each texel by the share it covers, of a row as wide as a texture too, and drops transparent texels", "[gpu][analysis]") {
-    const auto [width, cells] = GENERATE(table<std::uint32_t, std::uint32_t>({{5U, 2U}, {16'384U, 1U}}));
-    CAPTURE(width, cells);
-    const auto texel = [width](NSUInteger x) { return std::array{static_cast<float>(x % 7U), 0.25F, 0.0F, x + 1U == width ? 0.0F : 1.0F}; };
-    with_image(cells, 1, [&](const Image& image) {
-        const auto actual = image.pass("imaging_area_mean", {image.plane(width, 1, [&](NSUInteger x, NSUInteger) { return texel(x); })});
-        image.each_pixel(actual, [&](NSUInteger cell, NSUInteger, const auto& mean) {
-            CAPTURE(cell);
-            const auto span = static_cast<double>(width) / cells;
-            const auto first = span * static_cast<double>(cell);
-            const auto expected = std::ranges::fold_left(std::views::indices(width - 1U), std::array<double, 4>{}, [&](std::array<double, 4> held, std::uint32_t x) {
-                const auto share = std::clamp(std::min(x + 1.0, first + span) - std::max(static_cast<double>(x), first), 0.0, 1.0) / span;
-                std::ranges::transform(held, texel(x), held.begin(), [share](double sum, float lane) { return sum + share * double{lane}; });
-                return held;
-            });
-            CHECK_THAT(mean, Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6, .relative = 1e-5}));
-        });
-    });
 }
 
 }
