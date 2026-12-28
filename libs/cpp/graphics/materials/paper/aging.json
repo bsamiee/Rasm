@@ -21,18 +21,7 @@
             "seed": 1
         },
         "mold": { "base": "iron", "halo": [0.82, 0.66, 0.4], "rusting": 0.0, "browning": 1.1, "spacing": 0.022, "size": 0.009, "seed": 2 },
-        "specks": {
-            "source": "25 in one blot and ten times fewer around it, map of 1894, loc.gov 2004627744 (public domain). Depth estimated",
-            "base": "iron",
-            "rusting": 0.15,
-            "spacing": 0.003,
-            "size": 0.0008,
-            "least": 0.5,
-            "middle": 0.5,
-            "clustering": { "reach": [0.02, 0.02, 0.0], "contrast": 2.3 },
-            "seed": 4,
-            "browning": 0.0
-        },
+        "specks": { "source": "25 to a blot and a tenth of that around it, loc.gov 2004627744 (public domain). Depth estimated", "base": "iron", "rusting": 0.15, "spacing": 0.003, "size": 0.0008, "least": 0.5, "middle": 0.5, "clustering": { "reach": [0.02, 0.02, 0.0], "contrast": 2.3 }, "seed": 4, "browning": 0.0 },
         "blots": { "source": "That blot, level over 8 mm and gone at 14, the color of the sheet assumed. Spacing estimated", "base": "specks", "halo": [0.73, 0.53, 0.35], "rusting": 0.0, "browning": 1.0, "spacing": 0.03, "size": 0.014, "least": 0.4 }
     },
     "material_cockling": {
