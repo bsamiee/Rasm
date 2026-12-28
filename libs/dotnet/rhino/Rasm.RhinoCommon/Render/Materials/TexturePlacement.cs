@@ -40,6 +40,14 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
             .Bind(_ => Calls.Accepted(() => rhinoObject.SetTextureMapping(Channel, Mapping, Moved) is not 0)).OnMainThread;
 
+    public static IO<TextureMapping> WorldBox(double repeat = 1d)
+        => Scopes.Acquired(Calls.Of(static () => TextureMapping.CreateBoxMapping(Plane.WorldXY, new Interval(-1d, 1d), new Interval(-1d, 1d), new Interval(-1d, 1d), capped: true)))
+            .Bind(mapping => IO.lift(() => {
+                mapping.Projection = Projection.ClosestPoint;
+                mapping.UvwTransform = Transform.Diagonal(1d / repeat, 1d / repeat, 1d) * Transform.Translation(-1d, -1d, 0d) * Transform.Diagonal(2d, 2d, 1d);
+                return mapping;
+            }));
+
     public static IO<Unit> Framed(RhinoObject owner, Plane frame)
         => Scopes.Acquired(Calls.Of(() => TextureMapping.CreateOcsMapping(frame)))
             .Bind(mapping => new TexturePlacement(ObjectAttributes.OCSMappingChannelId, mapping).Assign(owner)).Bracket().OnMainThread;

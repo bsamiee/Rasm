@@ -13,6 +13,7 @@ using Rasm.Materials;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -41,6 +42,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         = new ConcurrentLruBuilder<UInt128, MaterialBake>().WithCapacity(256).WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     public UInt128 Identity { get; init; }
+    public UInt128 Design { get; init; }
     public double Width { get; init; }
     public float Gamma { get; init; } = 1f;
     public double Emission { get; init; } = 1d;
@@ -60,6 +62,8 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         .Id(typeof(MaterialBake).Assembly.ManifestModule.ModuleVersionId)
         .Id(typeof(MaterialMaps).Assembly.ManifestModule.ModuleVersionId);
 
+    internal static UInt128 Stated(MaterialFinish finish) => new XxHash128().Text(finish.Design.To()).Number(finish.Formed.Meters.ToDouble()).GetCurrentHashAsUInt128();
+
     internal static UInt128 Key(FinishMaps maps, int texels) => Digest().Digest(maps.Identity).Integer(texels).GetCurrentHashAsUInt128();
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
@@ -71,7 +75,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
            select bake;
 
     internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, int texels, float gamma)
-        => Kept(new MaterialBake([], 0d) { Identity = Key(maps, texels), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma },
+        => Kept(new MaterialBake([], 0d) { Identity = Key(maps, texels), Design = Stated(finish), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma },
             maps.Read(texels, MaterialSampling.Properties));
 
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
@@ -101,7 +105,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     // --- [STORAGE]
 
-    private static Fin<string> Store() => HostLifecycle.SettingsDirectory().Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
+    internal static Fin<string> Store() => HostLifecycle.SettingsDirectory().Map(static root => Path.Join(root.To(), nameof(DesignMaterial)));
 
     internal static Fin<MaterialBake> Read(string text)
         => from bake in DictionaryCodec.Decoded(nameof(MaterialBake), () => JsonSerializer.Deserialize<MaterialBake>(text))
@@ -251,12 +255,16 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
         => (from relief in IO.lift(toSeq(Slots).Find(static slot => slot is { Role: TextureType.PBR_Displacement, Textured: true })
                 .ToFin(Fault.Of(RhinoReason.Missing, TextureType.PBR_Displacement)))
             from file in IO.lift(FilePath.From(Path.Join(Folder, relief.Picture)))
-            let image = MaterialTexture.Image(TextureType.PBR_Displacement, file) with { Projection = Some(finish.Projected(Meters(Width))) }
+            from owners in objects.MapM(id => Calls.Of(() => doc.Objects.FindId(id)))
+            let channel = finish.IsMapped ? finish.MappingChannel : TexturePlacement.AvailableChannel(owners)
+            let image = MaterialTexture.Image(TextureType.PBR_Displacement, file) with { Projection = Some<TextureProjection>(finish.Projected(Meters(Width)).OnChannel(channel)) }
             from texture in Contents.Pending(image.Texture(doc, Some(finish.Title)))
             let held = toSeq(doc.RenderTextures).Find(row => row.TypeId == texture.TypeId && row.RenderHash == texture.RenderHash
                 && string.Equals(row.Filename, texture.Filename, StringComparison.Ordinal)).IfNone(texture)
             let half = Meters(Relief * finish.Scale) / 2d
-            from assigned in new TextureDisplacement(texture.GetMappingChannel(), -half, half).Assign(doc, held, objects)
+            from laid in finish.IsMapped ? IO.pure(Option<TexturePlacement>.None)
+                : TexturePlacement.WorldBox(Quantities.As(finish.Width, doc.ModelUnits)).Map(mapping => Some(new TexturePlacement(channel, mapping)))
+            from assigned in Commits.Commit(doc, texture.Name, laid.ToSeq().IterM(placed => owners.IterM(placed.Assign)) >> new TextureDisplacement(channel, -half, half).Assign(doc, held, objects))
             select unit).Bracket().OnMainThread;
 
     public Unit Written(Material target, RhinoDoc? doc, MaterialFinish finish, bool pictures = true) {
