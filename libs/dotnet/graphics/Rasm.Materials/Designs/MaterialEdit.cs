@@ -276,6 +276,8 @@ public sealed class MaterialEdit {
 
     // --- [VALUES]
 
+    public static MaterialEdit Seed(uint value) => Json("seed", () => JsonValue.Create(value));
+
     public static MaterialEdit Set(string place, params Seq<double> lanes) => Of(new Change.Lanes(place, lanes.Strict()));
 
     public static MaterialEdit Set(string place, string name) => Json(place, () => JsonValue.Create(name));

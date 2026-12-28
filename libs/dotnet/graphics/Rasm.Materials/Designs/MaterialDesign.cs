@@ -64,6 +64,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         internal MaterialLibrary Library { get; }
         internal material_design* Native { get; }
         internal material_graph* Graph { get; }
+        internal uint Seed { get; }
         internal Seq<MaterialStep> Fields { get; }
         internal Seq<MaterialStep> Steps { get; }
         internal Seq<MaterialImage> Images { get; }
@@ -81,6 +82,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             });
             _document = new(() => Optional(JsonNode.Parse(Text)));
             Graph = library.Table->design_graph_read(Native);
+            Seed = Graph->seed;
             Fields = Laid(Graph->fields, (int)Graph->field_count);
             Steps = Laid(Graph->nodes, (int)Graph->count);
             _index = new(() => {
@@ -128,6 +130,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public Fin<MaterialLibrary> Library => Bound.Map(static held => held.Library);
 
     public Option<string> Origin { get; private init; }
+
+    public uint Seed => Bound.Map(static held => held.Seed).IfFail(0u);
 
     public Seq<MaterialStep> Steps => Bound.Map(static held => held.Steps).IfFail([]);
 

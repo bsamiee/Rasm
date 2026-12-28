@@ -56,6 +56,10 @@ Keep the source with each optical value. The [optical records](../../libs/cpp/gr
 
 ## [03]-[FORMATION]
 
+A [material design](../../libs/cpp/graphics/materials/design.h) may state `seed` beside `formed`, `given` and `weathered`. It is an unsigned 32-bit number. Omit it or use zero to keep the preset draws. Give each material a stable number to move its patterns together. The library combines it with the seeds of stages, nested parts and fields when it lays out their records. Shared seeds still agree. Editing the size, color or age keeps the draw. The design text keeps the original seeds and the graph reports the design seed.
+
+Use `MaterialEdit.Seed(27)` in C#, `.seed(27)` in Swift, `design.edited({"seed": 27})` in Python or **Seed** on the material design in Blender. Blender displays the upper half of the range as negative numbers.
+
 Surfaces record what formed them. Each stage takes the surface formed so far and returns the next, so features line up the way they do in the world:
 1. Body: constituents, their sizes and orientation (crystals, fibers, aggregate, bedding, grain), in a three-dimensional metric block
 2. Making: what shaped it (cast, fired, extruded, sawn, split, turned, rolled, woven, hammered, polished), leaving tool relief in one direction

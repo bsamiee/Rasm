@@ -158,6 +158,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         slots = tuple(index for index, slot in enumerate(receiver.material_slots) if slot.material == self.material)
 
         def over(shared: DesignTree, tree: DesignTree, /) -> Outcome[MaterialDesign]:
+            tree.seed = shared.seed
             tree.lay(shared)
             return MaterialDesign.place(receiver, tree, like=self.material, slots=slots or None)
 

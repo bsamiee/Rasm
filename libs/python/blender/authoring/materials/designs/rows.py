@@ -171,6 +171,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
         worn, data = design.material, None if context.active_object is None else context.active_object.data
         if tree.is_linked or tree.users > 1 or worn.users - worn.use_fake_user > 1 or (data is not None and data.users > 1):
             press(layout, vary_material_design, "Vary on This Object")
+        layout.prop(tree, "seed")
         shown(tree)
     if design is not None:
         _bake_settings(layout, context, design)

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
+import ctypes
 import dataclasses
 from functools import partial
 from itertools import starmap
@@ -69,6 +70,10 @@ class DesignTree(StagedTree):
     bl_label = "Material Design"
     bl_icon = "MATERIAL"
     bl_use_group_interface = False
+    seed: Annotated[
+        int,
+        bpy.props.IntProperty(name="Seed", description="Draw of the whole design. Zero keeps the stages’ own draws. Negative values hold the upper half of the unsigned range", update=lambda tree, _context: tree.update_tag()),
+    ]
     notes: Annotated[str, bpy.props.StringProperty(description="What the design states beside its stages, fields and chains, as its source and its variants", options={"HIDDEN"}, default="{}")]
 
     @override
@@ -261,7 +266,8 @@ class DesignTree(StagedTree):
             prior = Ok(dict[str, Text]()) if before is None else Text.read(before)
             placed = commit(Text.read(design).bind(lambda texts: prior.bind(lambda held: filled(texts, held, scope))), scope)
         for _ in placed.to_option().to_list():
-            self.notes = msgspec.json.encode({name: part for name, part in design.document.items() if name not in {"formed", "weathered", "fields", "chains"}}).decode()
+            self.seed = ctypes.c_int32(design.seed).value
+            self.notes = msgspec.json.encode({name: part for name, part in design.document.items() if name not in {"seed", "formed", "weathered", "fields", "chains"}}).decode()
         return placed
 
     def _filled(self, design: Design, text: Text, prior: Text | None, trees: Mapping[str, "DesignTree"], pointers: "_Pointers", scope: ExitStack, /) -> Outcome[bool]:
@@ -473,7 +479,7 @@ class _Writer:
     def document(self, tree: DesignTree, /) -> dict[str, object]:
         """States a tree as a design, with a chain for every shared design it lays."""
         rows, formed = self.rows(tree, frozenset())
-        parts = {"formed": rows[:formed], "weathered": rows[formed:], "fields": self.fields(tree, frozenset()), "chains": self.chains}
+        parts = {"seed": ctypes.c_uint32(tree.seed).value, "formed": rows[:formed], "weathered": rows[formed:], "fields": self.fields(tree, frozenset()), "chains": self.chains}
         return {**msgspec.json.decode(tree.notes, type=dict[str, object]), **{name: part for name, part in parts.items() if part or name == "formed"}}
 
     # --- [STEPS]

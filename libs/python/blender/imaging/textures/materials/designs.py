@@ -261,6 +261,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     steps: tuple[Step, ...]
     fields: Mapping[str, Step]
     formation: int
+    seed: int
     images: tuple[Picture, ...]
     planes: Mapping[str, Plane]
     handle: Handle
@@ -315,6 +316,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def edited(self, changes: Mapping[str, object], /) -> Outcome[Self]:
         """Changes the design at places, in order and as one edit.
 
+        `{"seed": 27}` changes the draw of the whole design. Zero restores the stages’ own draws.
         For example, `{"formed[0].pointing.joint.depth": 0.002}` sets a depth in meters. The name of a stage
         or field opens a place too, and `formed[]` adds to a list. A number ends what a control followed. A mapping
         changes the members it states, one with a `stage` replaces what stands there, a plane stands for an
@@ -468,6 +470,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             steps=tuple(map(step, graph.nodes[: graph.count])),
             fields={law.place.removeprefix("fields."): law for law in map(step, laws)},
             formation=graph.formed or graph.count,
+            seed=graph.seed,
             images=tuple(map(image, graph.images[: graph.image_count])),
             planes=MappingProxyType({name: plane for name, plane in planes.items() if name in text}),
             handle=handle,

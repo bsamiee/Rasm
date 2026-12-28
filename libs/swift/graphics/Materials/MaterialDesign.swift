@@ -97,6 +97,7 @@ internal import Synchronization
 
     // --- [STEPS]
 
+    public var seed: UInt32 { reading { $0.seed } }
     public var steps: [Step] { reading { graph in unsafe listed(graph.nodes, graph.count, isField: false) } }
     public var fields: [Step] { reading { graph in unsafe listed(graph.fields, graph.field_count, isField: true) } }
     public var weathered: Range<Int> { reading { graph in unsafe (graph.formed == 0 ? graph.count : graph.formed)..<graph.count } }
@@ -434,6 +435,7 @@ extension MaterialDesign {
 
         // --- [VALUES]
 
+        public static func seed(_ value: UInt32) -> Self { write("seed", value) }
         public static func set(_ place: String, _ numbers: Double...) -> Self { set(place, numbers) }
         public static func set(_ place: String, _ numbers: [Double]) -> Self { Self(place: place, kind: .lanes, content: .numbers(numbers)) }
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, kind: .text, content: .value(value)) }
