@@ -238,12 +238,6 @@ extension Lens_focus {
     }
 }
 
-extension Defocus_radius {
-    public init(through lens: Lens, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, scale: Float = 1, least: Float = 0, limit: Float) {
-        self.init(scale: .init(coverage: .init(), value: scale, least: least), lens: lens, zone: zone, strength: strength, limit: limit, reserved: 0)
-    }
-}
-
 extension World_position_parameters { public init(camera: shading_camera_pose) { self.init(camera: camera, axes: .identity) } }
 
 // --- [OVERLAYS] ------------------------------------------------------------------------

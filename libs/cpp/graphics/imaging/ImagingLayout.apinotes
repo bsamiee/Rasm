@@ -65,6 +65,7 @@ Enumerators:
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
+    - { Name: imaging_defocus_detail_limit, SwiftName: imaging_defocus.detailLimit }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
     - { Name: film_stock_code_vision3_500t, SwiftName: vision3Tungsten500 }

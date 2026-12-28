@@ -7,7 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/point_spread.h"
+#include "graphics/imaging/camera/diffraction.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 #endif

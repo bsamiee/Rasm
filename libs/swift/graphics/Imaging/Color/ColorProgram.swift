@@ -168,7 +168,6 @@ extension Aces_parameters: ColorRecord { public static let function = "aces" }
 extension Matte_parameters: ColorRecord { public static let function = "matte" }
 extension imaging_edge_source: ColorRecord { public static let function = "imaging_edge_source" }
 extension World_position_parameters: ColorRecord { public static let function = "world_position" }
-extension Defocus_radius: ColorRecord { public static let function = "defocus_radius" }
 
 extension Difference_parameters: ColorRecord {
     public static let function = "difference"

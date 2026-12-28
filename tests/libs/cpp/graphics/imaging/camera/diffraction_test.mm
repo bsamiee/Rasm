@@ -10,11 +10,10 @@
 #include <numbers>
 #include <ranges>
 
-#include "metal/image.hpp"
 #include "metal/operation.hpp"
 
 extern "C" {
-#include "graphics/imaging/camera/point_spread.h"
+#include "graphics/imaging/camera/diffraction.h"
 }
 
 namespace imaging {
@@ -25,23 +24,22 @@ TEST_CASE("Diffraction spreads white light into a star that keeps its energy and
     const auto blades = GENERATE(5, 6);
     const auto obstruction = GENERATE(0.0F, 0.3F);
     CAPTURE(blades, obstruction);
-    constexpr auto side = 129UZ;
-    with_image(side, side, [&](const Image& image) {
-        const Diffraction_spread settings{
-            .block = {.width = std::int32_t{side}, .height = std::int32_t{side}, .left = 0, .top = 0},
-            .iris = {.blades = blades, .rotation = 0.2F, .roundness = 1, .obstruction = obstruction, .squeeze = 1, .circumradius = 1},
-            .radius = 3,
-            .dispersion = 1,
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{129U, 129U};
+        const imaging_diffraction diffraction{
+            .iris = {.blades = blades, .rotation = 0.2F, .roundness = 1.0F, .obstruction = obstruction, .squeeze = 1.0F, .circumradius = 1.0F},
+            .glass = {.closing = 1.0F},
+            .radius = 3.0F,
+            .dispersion = 1.0F,
             .gamut = rec709_gamut
         };
-        const auto spread = image.pass("diffraction_spread", {}, {image.uniform(settings)});
-        const auto total = std::ranges::fold_left(spread, std::array<double, 3>{}, [](std::array<double, 3> sum, const auto& texel) static {
-            return std::array{sum[0] + double{texel[0]}, sum[1] + double{texel[1]}, sum[2] + double{texel[2]}};
-        });
+        const auto total = std::ranges::fold_left(stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture),
+            std::array<double, 3>{},
+            [](std::array<double, 3> sum, const auto& texel) static { return std::array{sum[0] + double{texel[0]}, sum[1] + double{texel[1]}, sum[2] + double{texel[2]}}; });
         CHECK_THAT(total[1], Catch::Matchers::WithinAbs(1.0, 0.03));
         CHECK_THAT(total[0] / total[1], Catch::Matchers::WithinAbs(1.0, 0.03));
         CHECK_THAT(total[2] / total[1], Catch::Matchers::WithinAbs(1.0, 0.03));
-    });
+    }
 }
 
 TEST_CASE("A clear picture hung in the opening leaves the star its blades alone draw", "[gpu][lens]") {

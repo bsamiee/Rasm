@@ -1,4 +1,4 @@
-#include "point_spread.h"
+#include "diffraction.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +9,6 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/color/spectra.h"
 #include "lens.h"
 
 namespace graphics::imaging {
@@ -44,9 +43,9 @@ struct Sampling {
 auto sampled(const imaging_diffraction& diffraction, const scheduling_request& request) -> Sampling {
     constexpr float margin = 1.5F;
     constexpr float least = 256.0F;
-    constexpr float samples_per_wave = 8.0F;
+    constexpr float samples_per_wave = 12.0F;
     constexpr float finest = 8.0F;
-    const auto narrowest = diffraction.radius * (1.0F - diffraction.dispersion * (1.0F - visible_light.shortest / visible_light.longest));
+    const auto narrowest = imaging_diffraction_narrowest(diffraction.radius, diffraction.dispersion);
     const auto turns = airy_zero * diffraction.iris.circumradius / (std::numbers::pi_v<float> * narrowest);
     const auto width = static_cast<float>(request.width) / diffraction.iris.squeeze;
     const auto height = static_cast<float>(request.height);
