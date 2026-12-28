@@ -38,7 +38,7 @@ internal sealed record WidgetPreview(
     internal static WidgetPreview Of(IDocumentObject owner, DocumentDisplay display, DisplayRules rules) {
         bool meshes = display.DrawMeshes && owner.DisplayStyle is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners);
         return new(display.Guises ?? Defaults.UserDefault, rules, display.DrawWires, meshes,
-            (display.DrawWires || meshes) && DocumentVisibility.IsDrawn(owner, display),
+            (display.DrawWires || meshes) && ViewportPreview.IsDrawn(owner, display),
             owner.Selected, owner.Selected && !display.OnlySelected, owner.DisplayStyle) {
             Overrides = owner is Component component ? ColoursOf(component) : [],
         };

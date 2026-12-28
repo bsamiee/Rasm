@@ -4,7 +4,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -109,13 +108,13 @@ public static class StockDialog {
         string title, Option<RhinoDoc> owner = default, Option<Unicolour> initial = default, bool alpha = false, bool buttonColors = false,
         Option<Rhino.UI.NamedColorList> palette = default, Func<Unicolour, IO<Unit>>? preview = null)
         => Asked(Answered(() => {
-            Color4f held = initial.Map(static color => color.ToColor4f()).IfNone(Color4f.White);
-            System.Drawing.Color plain = RhinoTheme.ToColor(held.ToUnicolour());
+            Color4f held = initial.Map(RhinoTheme.ToColor4f).IfNone(Color4f.White);
+            System.Drawing.Color plain = RhinoTheme.ToColor(RhinoTheme.ToUnicolour(held));
             return alpha || preview is not null
                 ? Conversions.Present(ShowColorDialog(Parent(owner), ref held, alpha, palette.ValueUnsafe(),
-                    Optional(preview).Map(write => new OnColorChangedEvent(shown => ignore(Session.Run(write(shown.ToUnicolour()))))).ValueUnsafe()), held)
+                    Optional(preview).Map(write => new OnColorChangedEvent(shown => ignore(Session.Run(write(RhinoTheme.ToUnicolour(shown)))))).ValueUnsafe()), held)
                 : Conversions.Present(ShowColorDialog(ref plain, buttonColors, Local(title), palette.ValueUnsafe()), new Color4f(plain));
-        })).Map(static color => color.ToUnicolour());
+        })).Map(static color => RhinoTheme.ToUnicolour(color));
 
     public static IO<(double Min, double Max)> Range(string title, RhinoDoc doc, Option<(double Min, double Max)> initial = default, bool minimum = true, bool maximum = true)
         => Asked(

@@ -144,24 +144,22 @@ internal sealed partial class ArcadeRail {
             => widths.Map((width, bay) => Seq((width.IfNone(span), true), (piers.At(bay).IfNone(0d), false))).Flatten()
                 .Filter(static step => step.Item1 > 0d).Strict();
 
-        public Fin<Seq<Line>> Bays(double span)
-            => Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
-                .Bind(_ => widths is [_]
-                    ? Fault.Unless(double.Abs(span - _ends.Length) <= span * RhinoMath.SqrtEpsilon, ArchReason.CurveShort, span).Map(_ => Seq(_ends))
-                    : _circle.Match(Some: circle => Laid(circle, Steps(span)), None: () => Walk(curve, Steps(span))));
+        public Fin<Seq<Line>> Bays(double span) {
+            Seq<(double Length, bool Opening)> steps = Steps(span);
+            return from open in Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
+                   from points in widths is [_]
+                       ? Fault.Unless(double.Abs(span - _ends.Length) <= span * RhinoMath.SqrtEpsilon, ArchReason.CurveShort, span).Map(_ => Seq(_ends.From, _ends.To))
+                       : _circle.Match(Some: circle => Turned(circle, steps), None: () => Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon).Map(stations => stations.Map(curve.PointAt)))
+                   from whole in Fault.Unless(points.Count > steps.Count, ArchReason.CurveShort, steps.Count)
+                   select steps.Map(static (step, index) => (step.Opening, Index: index)).Filter(static row => row.Opening)
+                       .Map(row => new Line(points[row.Index], points[row.Index + 1])).Strict();
+        }
 
-        private static Fin<Seq<Line>> Walk(Curve curve, Seq<(double Length, bool Opening)> steps)
-            => from stations in Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon)
-               from whole in Fault.Unless(stations.Count > steps.Count, ArchReason.CurveShort, steps.Count)
-               select steps.Map(static (step, index) => (step.Opening, Index: index)).Filter(static row => row.Opening)
-                   .Map(row => new Line(curve.PointAt(stations[row.Index]), curve.PointAt(stations[row.Index + 1]))).Strict();
-
-        private static Fin<Seq<Line>> Laid(Arc circle, Seq<(double Length, bool Opening)> steps)
+        private static Fin<Seq<Point3d>> Turned(Arc circle, Seq<(double Length, bool Opening)> steps)
             => from turns in steps.Traverse(step => Angle(step.Length, circle)).As()
                let starts = turns.Scan(0d, static (at, turn) => at + turn).Strict()
                from room in Fault.Unless(starts[^1] <= circle.Angle * (1d + RhinoMath.SqrtEpsilon), ArchReason.CurveShort, (starts[^1], circle.Angle))
-               let points = starts.Map(at => circle.PointAt(circle.AngleDomain.T0 + double.Min(circle.Angle, at))).Strict()
-               select steps.Map(static (step, index) => (step.Opening, Index: index)).Filter(static row => row.Opening).Map(row => new Line(points[row.Index], points[row.Index + 1])).Strict();
+               select starts.Map(at => circle.PointAt(circle.AngleDomain.T0 + double.Min(circle.Angle, at))).Strict();
 
         private static Fin<double> Angle(double chord, Arc circle) {
             double ratio = chord / (2d * circle.Radius);

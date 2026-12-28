@@ -61,8 +61,13 @@ public sealed class TemporalHistory : IDisposable {
                     }));
     }
 
-    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way. None repeats another, so a view at rest goes on filling its pixels")]
-    public Vector2 Jitter => NativeMethods.reconstruction_jitter(Volatile.Read(ref _frames));
+    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way. No frame repeats another, so a view at rest goes on filling its pixels")]
+    public Vector2 Jitter {
+        get {
+            lock (_gate)
+                return NativeMethods.reconstruction_jitter(_frames);
+        }
+    }
 
     [Description("States how a frame ended. A failure reaches the frames that went on from it, and none that started afresh since")]
     internal Unit Ended(uint frame, bool completed) {
@@ -120,7 +125,7 @@ internal static unsafe class ReconstructedPicture {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));
         return new() {
             depth = (void*)at(frame.Depth), motion = (void*)at(frame.Motion), exposure = (void*)at(frame.Exposure), reactive = (void*)at(frame.Reactive),
-            view = frame.View, vectors = frame.Vectors.IfNone(default(motion_field)), pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
+            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
             content = new() { x = (uint)filled.X, y = (uint)filled.Y, width = (uint)filled.Width, height = (uint)filled.Height },
         };
     }
@@ -196,7 +201,9 @@ internal static unsafe class AccumulatedPicture {
         => from extent in IO.lift(destination.Dimensions)
            from recorded in scope.Record(nameof(Planners.reconstruction_history_plan), _ => Record(layer), extent, [(history_role.picture, destination)], [
                (history_role.light, source), (history_role.depth, layer.Depth), (history_role.normal, layer.Normal), (history_role.diffuse_albedo, layer.DiffuseAlbedo),
-               (history_role.specular_albedo, layer.SpecularAlbedo), .. Moving(layer.Motion),
+               (history_role.specular_albedo, layer.SpecularAlbedo), (history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
+               (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
+               .. Moving(layer.Motion),
            ], keeps: Some(ReconstructedPicture.Layer(pass)))
            select unit;
 
@@ -212,8 +219,6 @@ internal static unsafe class AccumulatedPicture {
             Picture vectors => [(history_role.motion, vectors)],
             CameraMotion cameras => [
                 (history_role.changes, cameras.Changes), (history_role.identifiers, cameras.Moved.Map(static moved => moved.Identifiers)),
-                (history_role.reflected, cameras.Mirrored.Map(static mirrored => mirrored.Light)), (history_role.reflections, cameras.Mirrored.Bind(static mirrored => mirrored.Distances)),
-                (history_role.roughness, cameras.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                 .. cameras.Moved.Map(static held => held.Objects).Filter(static rows => !rows.IsEmpty).Map(static rows => (history_role.objects, new PlannedSource(Rows(rows)))).ToSeq(),
             ],
         };
@@ -240,8 +245,7 @@ internal static unsafe class AccumulatedPicture {
                     objects = cameras.Moved.Map(static moved => (uint)moved.Objects.Count).IfNone(0u),
                 },
             },
-            motion = new motion_field { across = Vector2.UnitX, down = Vector2.UnitY, span = -1f, confident = 1u },
-            frames = settings.Frames, settled = settings.Settled, rounds = (uint)settings.Rounds, antialiasing = (float)layer.Antialiasing.TotalSeconds,
+            motion = layer.Vectors, frames = settings.Frames, settled = settings.Settled, rounds = (uint)settings.Rounds, antialiasing = (float)layer.Antialiasing.TotalSeconds,
         };
     }
 }

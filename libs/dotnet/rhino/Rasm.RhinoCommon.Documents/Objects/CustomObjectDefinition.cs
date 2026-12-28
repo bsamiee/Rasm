@@ -538,8 +538,8 @@ public sealed class CustomObjectDefinition<T>(
     private HostEvent<Seq<Guid>> CopiedGroups(RhinoDoc doc)
         => HostEvent.Of(_copiedGroups).Choose(change => Conversions.Present(change.Document == doc.RuntimeSerialNumber, change.Roots));
 
-    private void CopyStarted(Ref<CopyTurn> pending, RhinoTransformObjectsEventArgs args) {
-        Seq<RhinoObject> objects = Conversions.Rows(args.Objects);
+    private void CopyStarted(Ref<CopyTurn> pending, TransformedObjects args) {
+        Seq<RhinoObject> objects = args.Objects.Choose(static row => row.Find()).Strict();
         FrozenSet<Guid> selected = objects.Map(static member => member.Id).ToFrozenSet();
         FrozenDictionary<Guid, Guid> complete = objects.Choose(owner => Stored(owner.Geometry).Bind(stored => Multipart(owner, stored)))
             .Filter(assembly => assembly.Members.ForAll(member => selected.Contains(member.Id)))

@@ -43,7 +43,8 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     internal QueuedRender Draft(RenderView view) => QueuedRender.Of(view) with { Size = DocumentSize };
 
-    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
+    internal static HostEvent<uint> Marks { get; } = RenderEvents.SettingsChanged.Marks() + RenderEvents.RhinoSettingsChanged.Marks()
+        + RenderEvents.PostEffectSettingsChanged.Marks() + RenderEvents.TextureMappingsChanged.Marks() + RenderEvents.Finished.Marks()
         + DocumentEvents.UndoRedone.Choose(static change => Conversions.Present(change.Stepped, change.DocumentSerialNumber))
         + s_named.Marks
         + (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler)

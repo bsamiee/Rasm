@@ -16,16 +16,6 @@ namespace Rasm.RhinoCommon.Toolbars;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RuiFileChange {
-    Opened,
-    Closed,
-    MacroAdded,
-    MacroDeleted,
-    MacroModified,
-}
-
-public sealed record RuiFileEvent(Guid File, RuiFileChange Change, Option<Guid> Macro);
-
 [Description("Arrangement of Rhino's panels and toolbars, found by its id or else by its name. Where a stored one and one of Rhino's own share the name, BuiltIn says which")]
 public sealed record WindowLayout(string Name) {
     public Option<Guid> Id { get; init; }
@@ -99,17 +89,6 @@ public static class OpenToolbars {
             }));
             GeneralSettings.MiddleMouseMode = mode;
         })));
-
-    public static WatchedEvent<RuiFileEvent> Changed { get; } = new EventFamily<RuiFileEvent>(
-        nameof(ToolbarFile), static _ => None,
-        Seq<(rhino_event_flags Kind, RuiFileChange Change)>(
-            (rhino_event_flags.ui_file_open, RuiFileChange.Opened),
-            (rhino_event_flags.ui_file_closed, RuiFileChange.Closed),
-            (rhino_event_flags.ui_file_macro_new, RuiFileChange.MacroAdded),
-            (rhino_event_flags.ui_file_macro_delete, RuiFileChange.MacroDeleted),
-            (rhino_event_flags.ui_file_macro_modified, RuiFileChange.MacroModified))
-            .Map<EventRow<RuiFileEvent>>(static row => EventRow.Of<RuiFileEvent, RaisedEvent.OfToolbar, RuiFileEvent>(
-                row.Kind, raised => Some(new RuiFileEvent(raised.File, row.Change, Conversions.Present(raised.Macro)))))).Of<RuiFileEvent>();
 
     [Description("The plug-in's own toolbar file. Rhino opens it with the plug-in, and `open` opens it again where the person closed it")]
     public static IO<ToolbarFile> Own(bool open = false)

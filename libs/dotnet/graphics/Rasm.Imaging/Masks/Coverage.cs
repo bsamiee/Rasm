@@ -166,6 +166,13 @@ public closed record CoverageSource {
 
     public sealed record Subject : CoverageSource;
 
+    [Description("Whether another finds its place the same way, whatever line, range or owners each states. Light counts by the channel it reads")]
+    public bool Alike(CoverageSource other)
+        => (this, other) switch {
+            (Light { Channel: var own }, Light { Channel: var others }) => own == others,
+            _ => GetType() == other.GetType(),
+        };
+
     // --- [LOWERING]
 
     public EffectNeeds Needs
@@ -345,8 +352,12 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
-    public Coverage Edited(Func<CoverageLayer, bool> matches, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
-        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => matches(row.Layer)).At(occurrence).Match(
+    [Description("The layers that find their place as a source does")]
+    public Seq<CoverageLayer> Alike(CoverageSource source) => Layers.Filter(layer => layer.Source.Alike(source)).Strict();
+
+    [Description("Changes one of the layers alike a source, or adds one where there are fewer")]
+    public Coverage Edited(CoverageSource source, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
+        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => row.Layer.Source.Alike(source)).At(occurrence).Match(
             Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
             None: () => new Coverage(Layers + change(None).ToSeq()));
 

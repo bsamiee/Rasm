@@ -80,8 +80,8 @@ public static class PictureHandles {
 
         public Widget Line(Bound<UnitLine> line, Option<Seq<UnitPoint>> snaps = default)
             => sheet.Edited(line,
-                (nameof(UnitLine.From), static held => held.From, static (held, from) => held with { From = from }),
-                (nameof(UnitLine.To), static held => held.To, static (held, to) => held with { To = to }), closed: false, snaps);
+                (nameof(UnitLine.From), static held => held.From, static (held, from) => from == held.To ? held : held with { From = from }),
+                (nameof(UnitLine.To), static held => held.To, static (held, to) => to == held.From ? held : held with { To = to }), closed: false, snaps);
 
         public Widget Area(Bound<UnitRect> area, Option<Seq<UnitPoint>> snaps = default)
             => sheet.Edited(area,

@@ -79,9 +79,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
 
     private IO<T> Styled<T>(Func<DisplayModeDescription?, IO<T>> read)
         => Style.Match(
-            Some: style => style.Owner.Match(
-                Some: owner => DisplayModes.Preview(owner, style.Definition, read),
-                None: () => ModeStore.Preview(Mode, style.Definition, read)),
+            Some: style => DisplayModes.Preview(style.Definition, read, style.Owner),
             None: () => read(null));
 
     private IO<T> Taken<T>(RhinoDoc doc, RhinoViewport viewport, DisplayModeDescription? draft, PictureTile part, Option<IO<Unit>> pause, Func<ViewTile, IO<T>> read)

@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Grasshopper2.Bake;
 using Grasshopper2.Parameters.Special;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents;
@@ -11,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Digests;
@@ -28,10 +30,16 @@ namespace Rasm.Grasshopper.Solutions;
 
 internal enum BakeFate { Kept, Written, LeftAlone, Detached }
 
+internal sealed record BakedTrace(BakeDataState State, BakeKey Key, Guid Id, Func<Guid> Content) {
+    internal Option<BakedTrace> Known => Conversions.Present(State is BakeDataState.Valid or BakeDataState.Expired, this);
+}
+
 internal sealed record BakePiece(ModelPart Part, GeometryBase Geometry, ObjectAttributes Attributes, Guid Shape, Guid Dress, ObjectMode Mode) {
-    public Seq<(ComponentIndex Face, RenderMaterial Material)> Faces { get; init; }
+    public Seq<(ComponentIndex Face, Guid Material)> Faces { get; init; }
     public Seq<MaterialPlacement> Layouts { get; init; }
     public Guid Sheet { get; init; }
+
+    internal BakedContent Held(Guid stored) => new(Shape, Dress, Sheet, stored, Mode);
 }
 
 internal sealed record MaterialLook(PartMaterial Material, Option<int> Channel, Seq<MaterialUse> Uses);
@@ -39,12 +47,21 @@ internal sealed record MaterialLook(PartMaterial Material, Option<int> Channel, 
 internal sealed record BakeRecord {
     internal sealed record Resource(string Name, Guid Id, Guid Wanted, Guid Stored);
 
+    internal sealed record Row(Guid Id, int Twig, int Item, int Part, Seq<int> Path, Option<Guid> PartId, BakedContent Content) {
+        internal static Row Of(Guid id, BakeEntry entry, BakedContent content)
+            => new(id, entry.Key.TwigIndex, entry.Key.ItemIndex, entry.Key.PartIndex, toSeq(entry.Site.Path.ToArray()).Strict(), entry.Piece.Part.Id, content);
+
+        internal BakedObject At(BakeKey process, BakeDataState state)
+            => new(process.WithIndices(Twig, Item, Part), Id, state, Some(new Grasshopper2.Data.Site(new Grasshopper2.Data.Path([.. Path]), Item)), PartId) { Content = Some(Content) };
+    }
+
     private static readonly KeyName s_section = (KeyName)nameof(Bake);
 
     public Option<Guid> Layer { get; init; }
     public Option<Guid> Group { get; init; }
     public Seq<Resource> Materials { get; init; }
     public Seq<Resource> Blocks { get; init; }
+    public Seq<Row> Objects { get; init; }
 
     internal static bool Named(Resource row, string name) => string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase);
 
@@ -55,72 +72,95 @@ internal sealed record BakeRecord {
     internal IO<Unit> Write(BakeTarget target, Option<Guid> source, BakeRecord prior, EditTransaction staging)
         => source.Filter(_ => this != prior).Traverse(id =>
             target.WriteText(id.ToString(), s_section, JsonSerializer.Serialize(this, RhinoJson.Options), staging)).As().Map(static _ => unit);
+
+    // --- [OBJECTS]
+
+    internal Seq<BakedObject> Standing(Seq<BakedTrace> found) {
+        HashMap<Guid, Row> rows = toHashMap(Objects.Map(static row => (row.Id, row)));
+        return found.Map(trace => rows.Find(trace.Id).Match(
+            Some: row => row.At(trace.Key, row.Content.Stored == trace.Content() ? BakeDataState.Valid : BakeDataState.Expired),
+            None: () => new BakedObject(trace.Key, trace.Id, trace.State, None, None))).Strict();
+    }
+
+    internal Seq<BakedObject> Gone(BakeKey process, Seq<BakedObject> standing) {
+        HashSet<Guid> ids = toHashSet(standing.Map(static row => row.Id));
+        return Objects.Filter(row => !ids.Contains(row.Id)).Map(row => row.At(process, BakeDataState.Expired)).Strict();
+    }
 }
 
 internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edited, BakeRecord Prior, EditTransaction Staging) {
+    private static readonly PartMaterial s_unpainted = new("Default", new PhysicalMaterial());
+
     private HashMap<MaterialUse, int> Channels { get; init; }
-    private HashMap<MaterialUse, (RenderMaterial Content, int Index)> Materials { get; init; }
+    private HashMap<MaterialUse, (Guid Id, int Index)> Materials { get; init; }
     private HashMap<EqStringOrdinalIgnoreCase, string, Guid> Blocks { get; init; }
 
-    public BakeRecord Record { get; init; } = Prior with { Materials = [], Blocks = [] };
+    public BakeRecord Record { get; private init; } = Prior with { Materials = [], Blocks = [] };
+    public Seq<Error> Losses { get; private init; }
+
+    private bool IsFile => Target switch { RhinoDoc => false, File3dm => true };
 
     // --- [PIECES]
 
     internal IO<BakeResources> With(Seq<ModelPart> parts, int layer) {
         Seq<PartBlock> blocks = PartBlock.Within(parts);
-        Seq<ModelPart> worn = (parts + blocks.Bind(static block => block.Members)).Strict();
-        BakeResources laid = this with { Channels = ModelPart.Channels(worn) };
-        Seq<MaterialLook> looks = laid.Looks(worn);
-        return blocks.IsEmpty && looks.IsEmpty ? IO.pure(laid) : Target switch {
-            RhinoDoc document =>
-                from named in IO.lift(Conversions.Unique(looks, static look => look.Material.Name, StringComparer.OrdinalIgnoreCase))
-                from dressed in named.FoldM(laid, (state, look) => state.Dressed(document, look))
-                from inherited in Scopes.Acquired(Calls.Of(document.CreateDefaultAttributes))
-                from parented in IO.lift(() => {
-                    inherited.LayerIndex = layer;
-                    inherited.ColorSource = ObjectColorSource.ColorFromParent;
-                    inherited.LinetypeSource = ObjectLinetypeSource.LinetypeFromParent;
-                    inherited.MaterialSource = ObjectMaterialSource.MaterialFromParent;
-                    inherited.PlotColorSource = ObjectPlotColorSource.PlotColorFromParent;
-                    inherited.PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromParent;
-                })
-                from defined in blocks.GroupBy(static block => block.Metadata.Name, StringComparer.OrdinalIgnoreCase)
-                    .FoldM(dressed, (state, variants) => state.Defined(document, variants.Key, toSeq(variants).Strict(), inherited))
-                select defined,
-            File3dm => IO.fail<BakeResources>(Fault.Of(RhinoReason.Unsupported, (typeof(File3dm), Materials: looks.Map(static look => look.Material.Name),
-                Blocks: blocks.Map(static block => block.Metadata.Name)))),
-        };
+        Seq<ModelPart> worn = (parts + blocks.Bind(static block => block.Members)).Map(Fitted).Strict();
+        BakeResources laid = this with { Channels = ModelPart.Channels(worn), Losses = IsFile ? Lost(worn) : [] };
+        return from looks in IO.lift(() => Conversions.Unique(laid.Looks(worn), static look => look.Material.Name, StringComparer.OrdinalIgnoreCase))
+               from dressed in laid.Dressed(looks)
+               from inherited in Scopes.Acquired(IO.lift(() => laid.Target.Attributes))
+               from parented in IO.lift(() => {
+                   inherited.LayerIndex = layer;
+                   inherited.ColorSource = ObjectColorSource.ColorFromParent;
+                   inherited.LinetypeSource = ObjectLinetypeSource.LinetypeFromParent;
+                   inherited.MaterialSource = ObjectMaterialSource.MaterialFromParent;
+                   inherited.PlotColorSource = ObjectPlotColorSource.PlotColorFromParent;
+                   inherited.PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromParent;
+               })
+               from defined in blocks.GroupBy(static block => block.Metadata.Name, StringComparer.OrdinalIgnoreCase)
+                   .FoldM(dressed, (state, variants) => state.Defined(variants.Key, toSeq(variants).Strict(), inherited))
+               select defined;
     }
 
-    internal IO<BakePiece> Staged(ModelPart part, ObjectAttributes initial)
-        => from stands in IO.lift(Fault.Unless(part.Sheet.IsNone || part.Shape is not (BlockPlacement or InstanceReferenceGeometry), RhinoReason.Unsupported,
-               (typeof(InstanceReferenceGeometry), nameof(ModelPart.Placement))))
-           from copy in Scopes.Acquired(Calls.Of(initial.Duplicate))
-           from layered in part.Layer.Bind(Conversions.Present).Traverse(path => Target.LayerNamed(path, Staging)).As().Map(found => found.Iter(index => copy.LayerIndex = index))
-           from worn in IO.lift(() => part.Material.Traverse(material => Worn(part, material)).As().Map(found =>
-               found.Iter(held => (copy.MaterialSource, copy.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, held.Index))))
-           from attributes in Scopes.Retained(copy, EditStage.InPlace<ObjectAttributes>().Apply(copy, part.Attributes))
-           from geometry in part.Shape switch {
-               GeometryBase shape => IO.pure(shape),
-               BlockPlacement { Block: var block, Motion: var motion } => IO.lift(() => Blocks.Find(block.Named(part.Material)).ToFin(Fault.Of(RhinoReason.Missing, block.Metadata.Name)))
-                   .Bind(id => Scopes.Acquired(Calls.Of(() => new InstanceReferenceGeometry(id, motion)))).Map(static GeometryBase (placed) => placed),
-           }
-           from faces in IO.lift(() => part.Faces.Traverse(face => Worn(part, face.Material).Map(held => (face.Face, Material: held.Content))).As())
-           let layouts = Layouts(part)
-           let dress = BakedContent.Of(Target.Manifest, attributes)
-           let shape = ContentKeys.Of(nameof(BakePiece.Shape), hash => hash.Id(BakedContent.Of(geometry))
-               .Rows(faces, static (held, face) => held.Integer((int)face.Face.ComponentIndexType).Integer(face.Face.Index).Id(face.Material.Id))
-               .Rows(layouts, static (held, at) => held.Id(BakedContent.Of(at)))).Id
-           select new BakePiece(part, geometry, attributes, shape,
-               ContentKeys.Of(nameof(BakePiece.Dress), hash => hash.Id(dress).Integer((int)attributes.Mode)).Id, attributes.Mode) { Faces = faces, Layouts = layouts };
+    private ModelPart Fitted(ModelPart part) => IsFile && !part.Faces.IsEmpty ? part with { Material = part.Material || Some(s_unpainted) } : part;
 
-    private Fin<(RenderMaterial Content, int Index)> Worn(ModelPart part, PartMaterial material)
+    private static Seq<Error> Lost(Seq<ModelPart> parts)
+        => Seq((Choice: nameof(ModelPart.Placement), Stated: parts.Exists(static part => part.Sheet.IsSome)),
+                (Choice: nameof(ModelPart.Faces), Stated: parts.Exists(static part => part.Shape is SubD && !part.Faces.IsEmpty)))
+            .Filter(static row => row.Stated).Map<Error>(static row => Fault.Of(RhinoReason.Unsupported, (typeof(File3dm), row.Choice))).Strict();
+
+    internal IO<BakePiece> Staged(ModelPart stated, ObjectAttributes initial) {
+        ModelPart part = Fitted(stated);
+        return from stands in IO.lift(Fault.Unless(part.Sheet.IsNone || part.Shape is not (BlockPlacement or InstanceReferenceGeometry), RhinoReason.Unsupported,
+                   (typeof(InstanceReferenceGeometry), nameof(ModelPart.Placement))))
+               from copy in Scopes.Acquired(Calls.Of(initial.Duplicate))
+               from layered in part.Layer.Bind(Conversions.Present).Traverse(path => Target.LayerNamed(path, Staging)).As().Map(found => found.Iter(index => copy.LayerIndex = index))
+               from worn in IO.lift(() => part.Material.Traverse(material => Worn(part, material)).As().Map(found =>
+                   found.Iter(held => (copy.MaterialSource, copy.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, held.Index))))
+               from attributes in Scopes.Retained(copy, EditStage.InPlace<ObjectAttributes>().Apply(copy, part.Attributes))
+               from geometry in part.Shape switch {
+                   GeometryBase shape => IO.pure(shape),
+                   BlockPlacement { Block: var block, Motion: var motion } => IO.lift(() => Blocks.Find(block.Named(part.Material)).ToFin(Fault.Of(RhinoReason.Missing, block.Metadata.Name)))
+                       .Bind(id => Scopes.Acquired(Calls.Of(() => new InstanceReferenceGeometry(id, motion)))).Map(static GeometryBase (placed) => placed),
+               }
+               from faces in IO.lift(() => part.Faces.Traverse(face => Worn(part, face.Material).Map(held => (face.Face, Material: held.Id))).As())
+               let layouts = Layouts(part)
+               let dress = BakedContent.Of(Target.Manifest, attributes)
+               let shape = ContentKeys.Of(nameof(BakePiece.Shape), hash => hash.Id(BakedContent.Of(geometry))
+                   .Rows(faces, static (held, face) => held.Integer((int)face.Face.ComponentIndexType).Integer(face.Face.Index).Id(face.Material))
+                   .Rows(layouts, static (held, at) => held.Id(BakedContent.Of(at)))).Id
+               select new BakePiece(part, geometry, attributes, shape,
+                   ContentKeys.Of(nameof(BakePiece.Dress), hash => hash.Id(dress).Integer((int)attributes.Mode)).Id, attributes.Mode) { Faces = faces, Layouts = layouts };
+    }
+
+    private Fin<(Guid Id, int Index)> Worn(ModelPart part, PartMaterial material)
         => Materials.Find(Use(part, material)).ToFin(Fault.Of(RhinoReason.Missing, material.Name));
 
     internal IO<Unit> Painted(Seq<(Guid Owner, BakePiece Piece)> rows)
         => Target switch {
-            RhinoDoc document => rows.Bind(static row => row.Piece.Faces.Map(face => (face.Material, Surface: new SurfaceTarget(row.Owner, face.Face)))).GroupBy(static row => row.Material.Id)
-                .IterM(worn => new MaterialTarget.Surfaces(toSeq(worn).Map(static row => row.Surface).Strict()).Assign(document, worn.First().Material).Map(static _ => unit)),
+            RhinoDoc document => rows.Bind(static row => row.Piece.Faces.Map(face => (face.Material, Surface: new SurfaceTarget(row.Owner, face.Face)))).GroupBy(static row => row.Material)
+                .IterM(worn => IO.lift(() => Conversions.Required(document.RenderMaterials.Find(worn.Key), subject: worn.Key))
+                    .Bind(material => new MaterialTarget.Surfaces(toSeq(worn).Map(static row => row.Surface).Strict()).Assign(document, material)).Map(static _ => unit)),
             File3dm => unitIO,
         };
 
@@ -128,18 +168,18 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
 
     private MaterialUse Use(ModelPart part, PartMaterial material) {
         MaterialUse use = part.Use(material);
-        return use with { Channel = use.Channel.Map(first => first + Channels.Find(use).IfNone(0)) };
+        return IsFile ? new MaterialUse(material.Name) : use with { Channel = use.Channel.Map(first => first + Channels.Find(use).IfNone(0)) };
     }
 
     private Seq<MaterialPlacement> Layouts(ModelPart part)
-        => part.Sheet.ToSeq().Bind(sheet => part.Materials.Map(material => Use(part, material)) switch {
+        => part.Sheet.Filter(_ => !IsFile).ToSeq().Bind(sheet => part.Materials.Map(material => Use(part, material)) switch {
             [] => Seq(sheet.At with { Channel = Some(ModelPart.Channel(sheet.At)) }),
             var uses => toSeq(uses.DistinctBy(static use => use.Channel)).Map(use => sheet.At with { Width = use.Width, Channel = use.Channel }),
         }).Strict();
 
-    internal static Seq<BakeEntry> Sheeted(Seq<BakeEntry> entries) {
+    internal Seq<BakeEntry> Sheeted(Seq<BakeEntry> entries) {
         HashMap<(Option<string> Body, MaterialPlacement At), Guid> sheets = toHashMap(toSeq(entries
-            .Choose(static entry => entry.Piece.Part.Sheet.Filter(static sheet => sheet.At.JoinsShapes).Map(sheet => (Sheet: sheet, entry.Piece.Shape))).GroupBy(static row => row.Sheet))
+            .Choose(entry => entry.Piece.Part.Sheet.Filter(sheet => !IsFile && sheet.At.JoinsShapes).Map(sheet => (Sheet: sheet, entry.Piece.Shape))).GroupBy(static row => row.Sheet))
             .Map(static sheet => (sheet.Key, ContentKeys.Of(nameof(BakePiece.Sheet), hash => hash.Rows(toSeq(sheet.Select(static row => row.Shape).Order()).Strict(),
                 static (held, shape) => held.Id(shape))).Id)));
         return entries.Map(entry => entry.Piece.Part.Sheet.Bind(sheets.Find).Map(id => entry with { Piece = entry.Piece with { Sheet = id } }).IfNone(entry)).Strict();
@@ -158,7 +198,49 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
                 from assigned in shapes.Zip(laid, static (row, placed) => row.Owner.Map(owner => (Owner: owner, Placed: placed))).Somes().Strict()
                     .IterM(row => Calls.Of(() => document.Objects.FindId(row.Owner)).Bind(row.Placed.Assign))
                 select unit).Bracket(),
-            File3dm => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (typeof(File3dm), at.Shape))),
+            File3dm => unitIO,
+        };
+
+    // --- [RESOURCES]
+
+    private static IO<BakeRecord.Resource> Carried(
+        Seq<BakeRecord.Resource> prior, string name, Guid wanted, Func<BakeRecord.Resource, bool, BakeFate> rule, Func<Guid, IO<Option<Guid>>> stored, Func<Option<Guid>, IO<Guid>> write)
+        => from found in prior.Find(row => BakeRecord.Named(row, name))
+               .Traverse(row => stored(row.Id).Map(held => held.Map(digest => (Row: row, Fate: rule(row, digest != row.Stored))))).As().Map(static held => held.Flatten())
+           from settled in found.Filter(static held => held.Fate is BakeFate.Kept or BakeFate.LeftAlone).Match(
+               Some: static held => IO.pure(held.Row),
+               None: () => from id in write(found.Filter(static held => held.Fate is BakeFate.Written).Map(static held => held.Row.Id))
+                           from digest in stored(id).Bind(made => IO.lift(made.ToFin(Fault.Of(RhinoReason.Missing, name))))
+                           select new BakeRecord.Resource(name, id, wanted, digest))
+           select settled;
+
+    private IO<(Seq<BakeRecord.Resource> Going, Seq<BakeRecord.Resource> Staying)> Leaving(
+        Seq<BakeRecord.Resource> prior, Seq<BakeRecord.Resource> kept, Func<Guid, IO<Option<Guid>>> stored)
+        => prior.Filter(row => !kept.Exists(held => held.Id == row.Id)).Strict()
+            .MapM(row => stored(row.Id).Map(found => (Row: row, Fate: found.Map(digest => Fate(Edited, edited: digest != row.Stored, same: false)))))
+            .Map(rows => (rows.Filter(static row => row.Fate == Some(BakeFate.Written)).Map(static row => row.Row).Strict(),
+                rows.Filter(row => row.Fate == Some(BakeFate.LeftAlone) && !kept.Exists(held => BakeRecord.Named(held, row.Row.Name))).Map(static row => row.Row).Strict()));
+
+    internal IO<(BakeRecord Record, IO<Unit> Cleared)> Settled()
+        => from blocks in Leaving(Prior.Blocks, Record.Blocks, Target.BlockContent).Bracket()
+           from materials in Leaving(Prior.Materials, Record.Materials, Target.MaterialContent)
+           from left in Target switch {
+               RhinoDoc document =>
+                   from placed in blocks.Going.Rev().FilterM(row => Definitions.Remove(document, row.Id, Prune.Delete).Map(static _ => false)
+                       | @catch(static error => error.Only(RhinoReason.Taken), static _ => IO.pure(value: true)))
+                   from purged in materials.Going.IsEmpty ? IO.pure(Seq<Guid>())
+                       : Contents.Purge(document, RenderContentKind.Material, Some(materials.Going.Map(static row => row.Id).Strict()))
+                   select (Blocks: placed.Rev(), Materials: materials.Going.Filter(row => !purged.Exists(id => id == row.Id)).Strict(), Cleared: unitIO),
+               File3dm file => IO.lift(() => BakeTarget.Clearing(file, blocks.Going, materials.Going, Record.Blocks)),
+           }
+           select (Record with { Materials = Record.Materials + materials.Staying + left.Materials, Blocks = blocks.Staying + left.Blocks + Record.Blocks }, left.Cleared);
+
+    internal static BakeFate Fate(StashOverwriteMode mode, bool edited, bool same)
+        => (edited, same, mode) switch {
+            (false, true, _) => BakeFate.Kept,
+            (false, false, _) or (true, _, StashOverwriteMode.Overwrite) => BakeFate.Written,
+            (true, _, StashOverwriteMode.Skip) => BakeFate.LeftAlone,
+            (true, _, StashOverwriteMode.Sever) => BakeFate.Detached,
         };
 
     // --- [MATERIALS]
@@ -175,94 +257,89 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
         }).Strict();
     }
 
+    private IO<BakeResources> Dressed(Seq<MaterialLook> looks)
+        => looks.IsEmpty ? IO.pure(this) : Target switch {
+            RhinoDoc document => looks.FoldM(this, (state, look) => state.Dressed(document, look)),
+            File3dm file => IO.lift(() => DocumentUnits.Of(file.Settings)).Bind(units => new DocumentSource.Holding([], Some(units)).Use(scratch => looks.FoldM(this, (state, look) =>
+                from made in IO.lift(() => Conversions.Required(look.Material.Appearance.Simulated(scratch).Last, subject: look.Material.Name)).Flatten()
+                let wanted = BakedContent.Of(made)
+                from kept in Carried(Prior.Materials, look.Material.Name, wanted, (row, edited) => Fate(Edited, edited, row.Wanted == wanted), Target.MaterialContent,
+                    held => BakeTarget.Filed(file, look.Material.Name, made, held, Staging))
+                from index in IO.lift(() => Conversions.Required(file.AllMaterials.FindId(kept.Id), subject: kept.Name).Map(static live => live.Index))
+                select state.Wearing(look, (kept.Id, index), Some(kept))))),
+        };
+
+    private BakeResources Wearing(MaterialLook look, (Guid Id, int Index) worn, Option<BakeRecord.Resource> row)
+        => this with {
+            Materials = look.Uses.Fold(Materials, (held, use) => held.AddOrUpdate(use, worn)),
+            Record = Record with { Materials = Record.Materials + row.ToSeq() },
+        };
+
     private IO<BakeResources> Dressed(RhinoDoc doc, MaterialLook look) {
         PartMaterial wanted = look.Material;
         Guid asked = ContentKeys.Of(nameof(MaterialLook.Channel), hash => hash.Rows(look.Channel.ToSeq(), static (held, channel) => held.Integer(channel))).Id;
-        return wanted.Appearance is StoredMaterial { Content: var stored } && stored.DocumentOwner?.RuntimeSerialNumber == doc.RuntimeSerialNumber
-            ? Indexed(stored, None)
-            : from held in IO.lift(() => Prior.Materials.Find(row => BakeRecord.Named(row, wanted.Name)).Bind(row => Optional(doc.RenderMaterials.Find(row.Id))
-                  .Map(live => (Row: row, Live: live, Fate: Fate(Edited, edited: BakedContent.Of(live) != row.Stored, same: false) switch {
-                      BakeFate.LeftAlone when row.Wanted != asked => BakeFate.Detached,
-                      var fate => fate,
-                  }))))
-              from content in held.Match(
-                  Some: found => found.Fate switch {
-                      BakeFate.Kept or BakeFate.LeftAlone => IO.pure(found.Live),
-                      BakeFate.Written => Brought(found.Live) >> IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(found.Row.Id), subject: wanted.Name)),
-                      BakeFate.Detached => Made(),
-                  },
-                  None: Made)
-              from indexed in Indexed(content, held.Filter(static found => found.Fate is BakeFate.LeftAlone).Map(static found => found.Row)
-                  || Some(new BakeRecord.Resource(wanted.Name, content.Id, asked, BakedContent.Of(content))))
-              select indexed;
+        return from kept in wanted.Appearance is StoredMaterial { Content: var stored } && stored.DocumentOwner?.RuntimeSerialNumber == doc.RuntimeSerialNumber
+                   ? IO.pure((stored.Id, Recorded: Option<BakeRecord.Resource>.None))
+                   : Carried(Prior.Materials, wanted.Name, asked,
+                       (row, edited) => Fate(row.Wanted == asked || Edited is not StashOverwriteMode.Skip ? Edited : StashOverwriteMode.Sever, edited, same: false),
+                       Target.MaterialContent, held => held.Match(Some: Brought, None: () => Contents.Add(doc, wanted.Appearance.Create(doc, Some(wanted.Name))).Map(static made => made.Id)))
+                       .Map(static row => (row.Id, Recorded: Some(row)))
+               from index in use(doc.CreateDefaultAttributes).Bind(scratch => EditStage.InPlace<ObjectAttributes>().Apply(scratch, [AttributeSteps.Material(doc, kept.Id)]))
+                   .Map(static scratch => scratch.MaterialIndex).Bracket()
+               select Wearing(look, (kept.Id, index), kept.Recorded);
 
-        IO<RenderMaterial> Made() => Contents.Add(doc, wanted.Appearance.Create(doc, Some(wanted.Name)));
-
-        IO<Unit> Brought(RenderMaterial live) => wanted.Appearance switch {
-            StoredMaterial { Content: var source } when BakedContent.Of(source) == BakedContent.Of(live) => unitIO,
-            StoredMaterial => Exchanged(live),
-            var appearance => appearance.Write(live) | @catch(static error => error.Only(RhinoReason.Mismatched), _ => Exchanged(live)),
-        };
+        IO<Guid> Brought(Guid id)
+            => (from live in IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(id), subject: wanted.Name))
+                from written in wanted.Appearance switch {
+                    StoredMaterial { Content: var source } when BakedContent.Of(source) == BakedContent.Of(live) => unitIO,
+                    StoredMaterial => Exchanged(live),
+                    var appearance => appearance.Write(live) | @catch(static error => error.Only(RhinoReason.Mismatched), _ => Exchanged(live)),
+                }
+                select id).Bracket();
 
         IO<Unit> Exchanged(RenderMaterial live)
             => Contents.Pending(wanted.Appearance.Create(doc, Some(wanted.Name))).Bind(made => Contents.Replace(live, new ContentReplacement.With(made))).Map(static _ => unit);
-
-        IO<BakeResources> Indexed(RenderMaterial content, Option<BakeRecord.Resource> row)
-            => use(doc.CreateDefaultAttributes).Bind(scratch => EditStage.InPlace<ObjectAttributes>().Apply(scratch, [AttributeSteps.Material(doc, content.Id)]))
-                .Map(static scratch => scratch.MaterialIndex).Bracket().Map(index => this with {
-                    Materials = look.Uses.Fold(Materials, (held, use) => held.AddOrUpdate(use, (content, index))),
-                    Record = Record with { Materials = Record.Materials + row.ToSeq() },
-                });
     }
 
     // --- [BLOCKS]
 
-    private IO<BakeResources> Defined(RhinoDoc doc, string name, Seq<PartBlock> variants, ObjectAttributes inherited) {
-        return (from staged in variants.MapM(variant => Keyed(variant, inherited))
-                from agreed in IO.lift(Fault.Unless(staged.Map(static variant => variant.Key).Distinct().Count is 1, RhinoReason.Repeated, name))
-                let wanted = staged[0]
-                let recorded = Prior.Blocks.Find(row => BakeRecord.Named(row, name))
-                from live in recorded.Traverse(row => Definitions.Find(doc, row.Id)).As().Map(static found => found.Flatten())
-                from held in IO.lift(() => recorded.Bind(row => live.Map(definition => (Row: row, Metadata: DefinitionMetadata.Of(definition),
-                    Fate: Fate(Edited, edited: BakedContent.Of(doc.Manifest, definition) != row.Stored, same: row.Wanted == wanted.Key)))))
-                from resource in held.Match(
-                    Some: found => found.Fate switch {
-                        BakeFate.Kept or BakeFate.LeftAlone => IO.pure(found.Row),
-                        BakeFate.Written => Members(wanted.Pieces).Bind(members => Definitions.ModifyGeometry(doc, found.Row.Id, members))
-                            >> unless(found.Metadata == wanted.Metadata with { Name = found.Metadata.Name },
-                                Definitions.ModifyMetadata(doc, found.Row.Id, wanted.Metadata with { Name = found.Metadata.Name })).As()
-                            >> Closed(found.Row.Id, wanted.Key),
-                        BakeFate.Detached => Made(wanted.Metadata, wanted.Pieces, wanted.Key),
-                    },
-                    None: () => Made(wanted.Metadata, wanted.Pieces, wanted.Key))
-                select this with { Blocks = Blocks.AddOrUpdate(name, resource.Id), Record = Record with { Blocks = Record.Blocks.Add(resource) } }).Bracket();
+    private IO<BakeResources> Defined(string name, Seq<PartBlock> variants, ObjectAttributes inherited)
+        => (from staged in variants.MapM(variant => Keyed(variant, inherited))
+            from agreed in IO.lift(Fault.Unless(staged.Map(static variant => variant.Key).Distinct().Count is 1, RhinoReason.Repeated, name))
+            let wanted = staged[0]
+            from kept in Carried(Prior.Blocks, name, wanted.Key, (row, edited) => Fate(Edited, edited, row.Wanted == wanted.Key), Target.BlockContent, held => Target switch {
+                RhinoDoc document => Defined(document, wanted.Metadata, wanted.Pieces, held),
+                File3dm file => BakeTarget.Defined(file, wanted.Metadata, wanted.Pieces, held, Staging),
+            })
+            select this with { Blocks = Blocks.AddOrUpdate(name, kept.Id), Record = Record with { Blocks = Record.Blocks.Add(kept) } }).Bracket();
 
-        IO<BakeRecord.Resource> Made(DefinitionMetadata metadata, Seq<BakePiece> pieces, Guid wanted)
-            => from taken in Definitions.Find(doc, name)
-               from free in taken.IsSome ? Definitions.GetUnusedName(doc, Some(name)) : IO.pure(name)
-               from members in Members(pieces)
-               from added in Definitions.Add(doc, metadata with { Name = free }, Point3d.Origin, members)
-               from closed in Closed(added, wanted)
-               select closed;
+    private IO<Guid> Defined(RhinoDoc doc, DefinitionMetadata metadata, Seq<BakePiece> pieces, Option<Guid> held)
+        => from members in Members(doc, pieces)
+           from id in held.Match(
+               Some: id => from shaped in Definitions.ModifyGeometry(doc, id, members)
+                           from found in Definitions.Find(doc, id).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, metadata.Name))))
+                           let live = DefinitionMetadata.Of(found)
+                           from described in unless(live == metadata with { Name = live.Name }, Definitions.ModifyMetadata(doc, id, metadata with { Name = live.Name })).As()
+                           select id,
+               None: () => from taken in Definitions.Find(doc, metadata.Name)
+                           from free in taken.IsSome ? Definitions.GetUnusedName(doc, Some(metadata.Name)) : IO.pure(metadata.Name)
+                           from added in Definitions.Add(doc, metadata with { Name = free }, Point3d.Origin, members)
+                           select added)
+           select id;
 
-        IO<BakeRecord.Resource> Closed(Guid id, Guid wanted)
-            => Definitions.Find(doc, id).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name))))
-                .Map(finished => new BakeRecord.Resource(name, id, wanted, BakedContent.Of(doc.Manifest, finished)));
-
-        IO<Seq<GeometryPair>> Members(Seq<BakePiece> pieces) {
-            Seq<GeometryPair> members = pieces.Map(static piece => new GeometryPair(piece.Geometry, Some(piece.Attributes))).Strict();
-            return pieces.ForAll(static piece => piece.Faces.IsEmpty && piece.Layouts.IsEmpty) ? IO.pure(members) :
-                from placed in ObjectEdits.Add(doc, members)
-                from painted in Painted(placed.Zip(pieces).Strict())
-                from laid in Laid(pieces.Zip(placed, static (piece, id) => (piece, Some(id))).Strict())
-                from finished in placed.MapM(id =>
-                    from found in Calls.Of(() => doc.Objects.FindId(id))
-                    from geometry in Scopes.Acquired(Calls.Copied(found.Geometry))
-                    from attributes in Scopes.Acquired(Calls.Of(found.Attributes.Duplicate))
-                    select new GeometryPair(geometry, Some(attributes)))
-                from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(placed), Prune.Delete, Some(ObjectModes.Ignored))
-                select finished;
-        }
+    private IO<Seq<GeometryPair>> Members(RhinoDoc doc, Seq<BakePiece> pieces) {
+        Seq<GeometryPair> members = pieces.Map(static piece => new GeometryPair(piece.Geometry, Some(piece.Attributes))).Strict();
+        return pieces.ForAll(static piece => piece.Faces.IsEmpty && piece.Layouts.IsEmpty) ? IO.pure(members) :
+            from placed in ObjectEdits.Add(doc, members)
+            from painted in Painted(placed.Zip(pieces).Strict())
+            from laid in Laid(pieces.Zip(placed, static (piece, id) => (piece, Some(id))).Strict())
+            from finished in placed.MapM(id =>
+                from found in Calls.Of(() => doc.Objects.FindId(id))
+                from geometry in Scopes.Acquired(Calls.Copied(found.Geometry))
+                from attributes in Scopes.Acquired(Calls.Of(found.Attributes.Duplicate))
+                select new GeometryPair(geometry, Some(attributes)))
+            from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(placed), Prune.Delete, Some(ObjectModes.Ignored))
+            select finished;
     }
 
     private IO<(DefinitionMetadata Metadata, Seq<BakePiece> Pieces, Guid Key)> Keyed(PartBlock block, ObjectAttributes inherited)
@@ -271,33 +348,6 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
            select (metadata, pieces, ContentKeys.Of(nameof(PartBlock), hash => hash
                .Text(Conversions.Unset(metadata.Description)).Text(Conversions.Unset(metadata.Url)).Text(Conversions.Unset(metadata.UrlDescription))
                .Rows(pieces, static (held, piece) => held.Id(piece.Shape).Id(piece.Dress))).Id);
-
-    internal IO<BakeRecord> Settled()
-        => Target switch {
-            RhinoDoc document =>
-                from blocks in Prior.Blocks.Filter(row => !Record.Blocks.Exists(kept => BakeRecord.Named(kept, row.Name))).Rev().FilterM(row => Remaining(document, row))
-                from materials in IO.lift(() => Prior.Materials.Filter(row => !Record.Materials.Exists(kept => BakeRecord.Named(kept, row.Name))
-                    && document.RenderMaterials.Find(row.Id) is not null).Strict())
-                select Record with { Materials = Record.Materials + materials, Blocks = blocks.Rev() + Record.Blocks },
-            File3dm => IO.pure(Record),
-        };
-
-    private static IO<bool> Remaining(RhinoDoc doc, BakeRecord.Resource row)
-        => Definitions.Find(doc, row.Id).Bind(found => found.Match(
-            Some: definition => BakedContent.Of(doc.Manifest, definition) == row.Stored
-                ? Definitions.Remove(doc, row.Id, Prune.Delete).Map(static _ => false) | @catch(static error => error.Only(RhinoReason.Taken), static _ => IO.pure(value: true))
-                : IO.pure(value: true),
-            None: static () => IO.pure(value: false))).Bracket();
-
-    // --- [DECISIONS]
-
-    internal static BakeFate Fate(StashOverwriteMode mode, bool edited, bool same)
-        => (edited, same, mode) switch {
-            (false, true, _) => BakeFate.Kept,
-            (false, false, _) or (true, _, StashOverwriteMode.Overwrite) => BakeFate.Written,
-            (true, _, StashOverwriteMode.Skip) => BakeFate.LeftAlone,
-            (true, _, StashOverwriteMode.Sever) => BakeFate.Detached,
-        };
 }
 
 internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Stored, ObjectMode Mode) {
@@ -316,9 +366,12 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
     internal static Guid Of(ManifestTable rows, File3dmObject owner)
         => ContentKeys.Of(nameof(RhinoObject), hash => hash.Id(Of(owner.Geometry)).Id(Of(rows, owner.Attributes))).Id;
 
-    internal static Guid Of(ManifestTable rows, InstanceDefinition definition)
-        => ContentKeys.Of(nameof(InstanceDefinition), hash => hash
-            .Rows(Conversions.Rows(definition.GetObjects()).Map(member => Of(rows, member)).Strict(), static (held, member) => held.Id(member))).Id;
+    internal static Guid Of(ManifestTable rows, InstanceDefinition definition) => Of(Conversions.Rows(definition.GetObjects()).Map(member => Of(rows, member)));
+
+    internal static Guid Of(File3dm file, InstanceDefinitionGeometry definition)
+        => Of(toSeq(definition.GetObjectIds()).Choose(id => Optional(file.Objects.FindId(id))).Map(member => Of(file.Manifest, member)));
+
+    private static Guid Of(Seq<Guid> members) => ContentKeys.Of(nameof(InstanceDefinition), hash => hash.Rows(members.Strict(), static (held, member) => held.Id(member))).Id;
 
     // --- [SHAPES]
 
@@ -341,7 +394,7 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
                 .Integer((int)attributes.PlotColorSource).Integer(attributes.PlotColor.ToArgb())
                 .Integer((int)attributes.PlotWeightSource).Number(attributes.PlotWeight)
                 .Integer((int)attributes.MaterialSource).Id(Conversions.Unset(Found<Material>(rows, attributes.MaterialIndex)
-                    .Filter(_ => attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject).Map(static row => row.RenderMaterialInstanceId)))
+                    .Filter(_ => attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject).Map(static row => Conversions.Present(row.RenderMaterialInstanceId).IfNone(row.Id))))
                 .Integer((int)attributes.SectionAttributesSource).Id(Row<SectionStyle>(rows, attributes.SectionStyleIndex))
                 .Rows(Optional(section).ToSeq(), (held, style) => held.Id(Row<HatchPattern>(rows, style.HatchIndex)).Number(style.HatchRotationRadians).Number(style.HatchScale))
                 .Rows(Texts(attributes.UserStringCount, attributes.GetUserStrings), static (held, row) => held.Text(row.Key).Text(row.Value));
@@ -360,8 +413,19 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
 
     internal static Guid Of(RenderContent content)
         => ContentKeys.Of(nameof(RenderContent), hash => hash.Rows(Contents.Tree(content), static (tree, part) => tree.Id(part.TypeId).Text(part.ChildSlotName ?? "")
-            .Rows(toSeq(part.Fields.Cast<Field>().Select(static field => (field.Name, Value: Stated(field.ValueAsObject()))).OrderBy(static row => row.Name, StringComparer.Ordinal)).Strict(),
+            .Rows(toSeq(part.Fields.Cast<Field>().Where(field => part is not IAppearanceContent held || held.States(field.Name))
+                .Select(static field => (field.Name, Value: Stated(field.ValueAsObject()))).OrderBy(static row => row.Name, StringComparer.Ordinal)).Strict(),
                 static (held, row) => held.Text(row.Name).Text(row.Value)))).Id;
+
+    internal static Guid Of(Material material) {
+        using Material surface = new(material);
+        surface.ToPhysicallyBased();
+        return ContentKeys.Of(nameof(Material), hash => hash
+            .Bytes(JsonSerializer.SerializeToUtf8Bytes(PhysicalMaterial.Surface(surface.PhysicallyBased, LengthUnit.Meters, 1d, []), RhinoJson.Options))
+            .Rows(toSeq(material.GetTextures()).Strict(), static (held, texture) => held
+                .Integer((int)texture.TextureType).Flag(texture.Enabled).Text(Path.GetFileName(texture.FileReference?.FullPath) ?? "")
+                .Rows(toSeq(texture.UvwTransform.ToDoubleArray(rowDominant: true)).Strict(), static (row, value) => row.Number(value)))).Id;
+    }
 
     internal static Guid Of(MaterialPlacement placement)
         => ContentKeys.Of(placement.GetType().Name, JsonSerializer.SerializeToUtf8Bytes(placement, placement.GetType(), RhinoJson.Options)).Id;

@@ -23,15 +23,6 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class DocumentVisibility {
-    internal static bool Enabled(DocumentDisplay display)
-        => display.Document.State is DocumentState.Active && display.Enabled && (display.DrawWires || display.DrawMeshes);
-
-    internal static bool IsDrawn(IDocumentObject owner, DocumentDisplay display)
-        => ReferenceEquals(owner.Document, display.Document) && Enabled(display) && owner.Activity is ObjectActivity.Enabled
-            && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
-}
-
 internal static class ViewportPreview {
     private readonly record struct DrawPass(nint Pipeline, int Render, int Eye, uint Projection, uint? Serial);
     private sealed record Observation(PreviewFrame? Ready = null, DrawPass? Entered = null, bool Drawn = false);
@@ -61,7 +52,7 @@ internal static class ViewportPreview {
 
     internal static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()
-            .Where(owner => DocumentVisibility.IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
+            .Where(owner => IsDrawn(owner, document.Display) && (!selectedOnly || owner.Selected))
             .FoldM(BoundingBox.Empty, (bounds, owner) => (owner is Component component and IDeclaredHost declared
                 ? declared.Host.Widgets.Values.FoldM(
                     toSeq(DisplayParameters(component)).Fold(component.DisplayCache?.Clipping ?? BoundingBox.Empty,
@@ -143,7 +134,7 @@ internal static class ViewportPreview {
     private static PreviewFrame Sampled(Document document) {
         DocumentDisplay display = document.Display;
         return new(display.Guises ?? Defaults.UserDefault, display.CurrentRuleSet, display.DrawWires, display.DrawMeshes, display.OnlySelected,
-            toSeq(document.Objects.DisplayableObjects().Where(owner => DocumentVisibility.IsDrawn(owner, display)))
+            toSeq(document.Objects.DisplayableObjects().Where(owner => IsDrawn(owner, display)))
                 .Map(PreviewOwner.Of).Strict());
     }
 
@@ -177,8 +168,14 @@ internal static class ViewportPreview {
 
     // --- [VISIBILITY]
 
-    internal static bool Visible(Document document, RhinoDoc model)
-        => !model.IsClosing && !model.IsHeadless && DocumentVisibility.Enabled(document.Display);
+    private static bool Enabled(DocumentDisplay display)
+        => display.Document.State is DocumentState.Active && display.Enabled && (display.DrawWires || display.DrawMeshes);
+
+    internal static bool Visible(Document document, RhinoDoc model) => !model.IsClosing && !model.IsHeadless && Enabled(document.Display);
+
+    internal static bool IsDrawn(IDocumentObject owner, DocumentDisplay display)
+        => ReferenceEquals(owner.Document, display.Document) && Enabled(display) && owner.Activity is ObjectActivity.Enabled
+            && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
 
     internal static IEnumerable<IParameter> DisplayParameters(Component component) {
         (IEnumerable<IParameter> inputs, IEnumerable<IParameter> outputs) = component switch {

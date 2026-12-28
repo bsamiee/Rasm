@@ -171,8 +171,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => FrameSource.Capture(session.Frame, run.Working, window: session.DataWindow, document: run.Document);
 
     private IO<Unit> Follow(RenderSession session)
-        => from changes in (session.Events.Of<RenderWindowEvent.ChannelChanged>().WithHeadless().Signal()
-               + session.Events.Of<RenderWindowEvent.SessionStateChanged>().WithHeadless().Signal())
+        => from changes in (session.Changed(RenderWindowChange.Channels) + session.Changed(RenderWindowChange.State))
                .OpenFeed(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest })
            let update = Reread(session)
            from worker in Scopes.Forked((update >> changes.ReduceIO(unit, (_, _) => update.Map(static done => Reduced.Continue(done))))

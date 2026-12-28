@@ -12,7 +12,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -20,6 +19,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
@@ -87,6 +87,8 @@ public abstract class BakedMaterial<TSelf, TState> : DefinedMaterial<TSelf, TSta
     public abstract Fin<MaterialFinish> Finish { get; }
 
     public Option<int> MappingChannel => Binding.Read().Bind(Worn).Map(static finish => finish.MappingChannel).ToOption();
+
+    public bool States(string field) => field is not (Maps or Strength);
 
     public IO<MaterialAppearance> Appearance => IO.lift(() => Finish.Map<MaterialAppearance>(static finish => finish)).OnMainThread;
 
@@ -263,7 +265,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
                 .PerTurn().Within(static changes => toSeq(changes.Distinct().GroupBy(static change => change.Document)).IterM(static alike => RhinoDoc.Live(alike.Key).Map(doc =>
                     Followed(doc, toSeq(alike).Choose(change => change.Content.Bind(id => Optional(doc.RenderMaterials.Find(id) as DesignMaterial))).Strict())).IfNone(unitIO))).Scoped()
-            >> RenderingEvent.Events.Of<RenderingEvent.SettingsChanged>()
+            >> RenderEvents.SettingsChanged
                 .Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
                 .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).IterM(Recoded), Delivery.Started).Scoped()),
         Registrations.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
@@ -455,7 +457,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
 
     private static Option<object> Read(MaterialParameter parameter, Seq<double> lanes)
         => (parameter, lanes) switch {
-            (MaterialParameter.Color, { Count: 3 or 4 }) => MaterialParameter.Color.From(toArray(lanes)).ToColor4f(),
+            (MaterialParameter.Color, { Count: 3 or 4 }) => RhinoTheme.ToColor4f(MaterialParameter.Color.From(toArray(lanes))),
             (MaterialParameter.Choice { Flags: false, Cases: var cases }, { Count: 1 }) => cases.Find(held => held.Value == (long)lanes[0]).Map<object>(static held => held.Name),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
@@ -469,8 +471,8 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
 
     private static Fin<Seq<double>> Lanes(string place, MaterialParameter parameter, object? value)
         => (parameter, value) switch {
-            (MaterialParameter.Color color, Color shown) => toSeq(color.To(new Color4f(shown).ToUnicolour())),
-            (MaterialParameter.Color color, Color4f shown) => toSeq(color.To(shown.ToUnicolour())),
+            (MaterialParameter.Color color, Color shown) => toSeq(color.To(RhinoTheme.ToUnicolour(new Color4f(shown)))),
+            (MaterialParameter.Color color, Color4f shown) => toSeq(color.To(RhinoTheme.ToUnicolour(shown))),
             (_, Vector2d vector) => Seq(vector.X, vector.Y),
             (_, Vector3d vector) => Seq(vector.X, vector.Y, vector.Z),
             (_, Point4d point) => Seq(point.X, point.Y, point.Z, point.W),

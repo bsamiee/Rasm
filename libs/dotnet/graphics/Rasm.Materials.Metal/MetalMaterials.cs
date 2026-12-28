@@ -66,7 +66,7 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
                         from library in (from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
                                          from native in Apart(_ => renderer.Match(
                                              Some: held => held.Opened((Shaders: sources.Digest, Pipelines: kept), queue => Compiled(pins, sources, queue, held.Textures.NativeRoom)),
-                                             None: () => Compiled(pins, sources, null, default)))
+                                             None: () => Compiled(pins, sources, queue: null, default)))
                                          select new MetalMaterials(native, renderer, sources)).BracketFail()
                         select library).Bracket());
 
