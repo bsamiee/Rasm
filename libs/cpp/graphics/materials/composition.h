@@ -383,6 +383,7 @@ template <typename Join, typename = decltype(Join::gives)>
         &Surface_state::body_hardness,
         &Surface_state::spread,
         &Surface_state::local_visibility,
+        &Surface_state::fold,
         &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING),
         &Surface_state::coat>(phase_mixed(first.surface, second.surface, share.value),
         around,
@@ -393,6 +394,7 @@ template <typename Join, typename = decltype(Join::gives)>
         first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
         spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
         area(first.local_visibility, second.local_visibility),
+        seen.fold.stated() ? seen.fold : first.fold,
         first.flakes.mixed(second.flakes, share.value) MATERIAL_PROPERTIES(HELD_MIXED, NOTHING, NOTHING),
         mix(first.coat, second.coat, share, carried));
 }

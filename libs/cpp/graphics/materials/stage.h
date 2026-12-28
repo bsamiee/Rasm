@@ -287,6 +287,16 @@ struct Surface_pieces {
     }
 };
 
+struct Surface_fold {
+    Differential away MEANING("Meters to the nearest fold or crushed ridge across the face, below 0 to its left, infinite where none is near") = Dual<2>(INFINITY);
+    float tilt MEANING("Radians each side leans from level beside it, above 0 for a ridge and below 0 for a valley") = 0.0F;
+    float reach MEANING("Meters over which the sheet turns back to level") = 0.0F;
+
+    auto stated() const -> bool { return metal::isfinite(away.value); }
+
+    auto nearer(const Surface_fold other) const -> Surface_fold { return metal::abs(other.away.value) < metal::abs(away.value) ? other : *this; }
+};
+
 struct Surface_object {
     uint object;
     uint instance;
@@ -350,6 +360,7 @@ struct Surface_state {
     uint constituent;
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     Differential strain{};
+    Surface_fold fold MEANING("Nearest fold of the sheet, which pile, hairs and broken threads part along"){};
     Surface_corner corner{};
     float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
     uint lot MEANING("Name of the lot the piece came from") = 0U;
